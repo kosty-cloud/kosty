@@ -126,8 +126,22 @@ kosty audit --profile production
 | `connect_timeout` | number | boto3 client connect timeout, seconds | `60` |
 | `read_timeout` | number | boto3 client read timeout, seconds | `60` |
 | `max_retries` | integer | boto3 retry attempts per API call | `3` |
-| `strict_plugins` | boolean | Refuse plugins absent from `plugins.sha256` | `false` |
+| `strict_plugins` | boolean | Refuse plugins absent from `plugins.sha256`, and refuse all plugins when the manifest is missing or unreadable | `false` |
 | `save_to_allow_outside` | boolean | Permit `--save-to` local paths outside the current directory | `false` |
+
+### Plugin integrity (`strict_plugins`)
+
+Before importing a check file, the loader compares its SHA-256 with
+`kosty/providers/aws/services/plugins.sha256`. A file whose hash does not match is always
+refused. With `strict_plugins: false` (default), a file missing from the manifest, or a
+missing manifest, only produces a warning. With `strict_plugins: true`, such a file is
+refused, and a missing or unreadable manifest refuses every plugin and records an error, so
+the scan runs no check.
+
+The open-source manifest is unsigned and sits in the same directory as the plugins. It
+detects stray, edited or corrupted files. It does not stop someone who can write to that
+directory, because they can rewrite the manifest too; file permissions on the directory
+remain the control against that.
 
 ## boto3 Client Timeouts
 
