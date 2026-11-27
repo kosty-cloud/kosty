@@ -44,7 +44,7 @@ import boto3
 from .engine import ScanEngine
 from .registry import registry
 from .reporter import CostOptimizationReporter
-from .models import Finding
+from .models import Finding, ScanResult
 from .scan_progress import SingleAccountProgress, MultiAccountProgress
 
 
@@ -286,6 +286,70 @@ class EngineScanner:
         global_checks = [c for c in checks if c['metadata'].region_scope == 'global']
         regional_checks = [c for c in checks if c['metadata'].region_scope != 'global']
         return len(regional_checks) * len(self.regions) + len(global_checks)
+
+    async def run_service_across_organization(
+        self,
+        service: str = None,
+        check_id: str = None,
+        finding_type=None,
+        **kwargs,
+    ) -> ScanResult:
+        """Run a per-service check set in every member account.
+
+        This is the organization path of `kosty <service> ... --organization`
+        and `kosty ai ... --organization`. It reuses the access validation,
+        account listing, account exclusions and AssumeRole logic of
+        `kosty audit --organization`, then calls ScanEngine.run_service once
+        per account. Errors are prefixed with the account ID.
+        """
+        result = ScanResult()
+        if not await self._validate_organization_access():
+            print("\n🛑 Organization scan aborted: access validation failed", file=sys.stderr)
+            result.errors.append("organization: access validation failed")
+            return result
+
+        session = self.session or boto3.Session()
+        accounts = await self._list_org_accounts(session)
+        if self.config_manager:
+            accounts = [a for a in accounts if not self.config_manager.should_exclude_account(a)]
+        if not accounts:
+            result.errors.append("organization: no account to scan")
+            return result
+
+        print(f"\n📋 Scanning {len(accounts)} accounts...", file=sys.stderr)
+        semaphore = asyncio.Semaphore(self.max_workers)
+
+        async def scan_account(account_id: str):
+            """Scan one member account under the org semaphore."""
+            async with semaphore:
+                try:
+                    assumed_session = await self._assume_role(session, account_id)
+                    loop = asyncio.get_running_loop()
+                    account_result = await loop.run_in_executor(
+                        None,
+                        lambda s=assumed_session: self._engine.run_service(
+                            s, self.regions,
+                            service=service,
+                            check_id=check_id,
+                            finding_type=finding_type,
+                            config_manager=self.config_manager,
+                            debug=self.debug,
+                            **kwargs,
+                        )
+                    )
+                    return account_id, account_result
+                except Exception as e:
+                    failed = ScanResult()
+                    failed.errors.append(f"{type(e).__name__}: {e}")
+                    return account_id, failed
+
+        for account_id, account_result in await asyncio.gather(*(scan_account(a) for a in accounts)):
+            result.findings.extend(account_result.findings)
+            for error in account_result.errors:
+                message = f"{account_id}: {error}"
+                if message not in result.errors:
+                    result.errors.append(message)
+        return result
 
     def _feed_reporter(self, findings: List[Finding]):
         """Group findings by (account, service) and push into the reporter.
