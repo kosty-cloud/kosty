@@ -261,7 +261,7 @@ Pro plugins follow the exact same format. They live in a private repo that's mou
 - **CLI fully wired to engine** — zero legacy execution paths. `kosty audit` uses `ScanEngine.run()`; every per-service command (and `kosty ai …`) uses `ScanEngine.run_service()`. There is a single executor and a single file-write path (`StorageManager`).
 - **1 STS call per scan** via `session_utils.get_account_id()` cache
 - **Progress bars** on TTY (silent when piped)
-- **Global checks run once** — IAM and S3 checks have `region_scope='global'` and execute only on the first region, avoiding N duplicate scans in multi-region mode. This now applies to per-service commands too, not just `kosty audit`.
+- **Global checks run once** — IAM and S3 checks have `region_scope='global'` and execute only on the first region, avoiding N duplicate scans in multi-region mode. This now applies to per-service commands too, not just `kosty audit`. The engine also passes `primary_region` (that first region) to every check in `**kwargs`, so a regional check with an account-wide part can run that part once; the public-exposure scan (`aws-exposure-001`) uses it to list S3 buckets once and report each public bucket under its own region.
 - **Plugin integrity** — SHA-256 manifest at `providers/aws/services/plugins.sha256` verified at load time
 - **Report integrity** — local JSON/CSV reports get a `.sha256` sidecar automatically
 - **All legacy code removed** — no `kosty/core/services/` (old monolithic classes), no adapter, no bridge

@@ -190,6 +190,10 @@ class ScanEngine:
         Shared by run() and run_service() so the split and error routing are
         defined in exactly one place.
 
+        Every check also receives primary_region (the first region) so a
+        regional check with an account-wide part, such as the S3 section of
+        the public-exposure scan, can run that part once.
+
         Returns:
             Tuple of (findings, errors).
         """
@@ -217,6 +221,7 @@ class ScanEngine:
                 config_manager=config_manager,
                 on_check_complete=on_check_complete,
                 debug=debug,
+                primary_region=first_region,
                 **kwargs
             )
             all_findings.extend(region_findings)
