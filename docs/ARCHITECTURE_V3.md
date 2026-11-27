@@ -138,6 +138,18 @@ region) and error routing into `ScanResult.errors` behave identically on every
 command. This is what "zero legacy execution paths" below refers to: there is a
 single executor and a single file-write path (`StorageManager`) across the CLI.
 
+`ScanResult.errors` holds two kinds of entries, never findings:
+- a check that raised (including a permission error re-raised by `handle_check_error`):
+  `"<check_id> [<region>]: <Type>: <message>"`;
+- an error a check contained and continued past (`handle_check_error` on a non-permission
+  error, e.g. throttling or an unexpected response): the same prefix, followed by
+  `(check continued; results may be incomplete)`. It is recorded once per check, region and
+  error code. Errors meaning "no such configuration" (codes starting with `NoSuch`, or
+  containing `NotFound` or `Nonexistent`) are a normal answer and are not recorded.
+
+`kosty audit` and the per-service commands print the number of such entries to stderr after
+the scan; `--debug` prints each one.
+
 ### Data Models (`kosty/core/models.py`)
 
 - `Finding` — single audit finding with standardized fields

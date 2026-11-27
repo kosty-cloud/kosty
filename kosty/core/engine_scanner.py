@@ -89,6 +89,7 @@ class EngineScanner:
         self.session = session
         self.debug = debug
         self.deep = deep
+        self.errors: List[str] = []  # check errors from the last scan (ScanResult.errors)
         self.strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
 
         self.reporter = CostOptimizationReporter()
@@ -191,10 +192,17 @@ class EngineScanner:
         findings = result.findings
         self._feed_reporter(findings)
 
+        self.errors = list(result.errors)
         if self.debug and result.errors:
             print(f"\n[DEBUG] {len(result.errors)} check error(s):", file=sys.stderr)
             for err in result.errors:
                 print(f"[DEBUG]   ✗ {err}", file=sys.stderr)
+        elif result.errors:
+            print(
+                f"\n⚠️  {len(result.errors)} check(s) could not complete or returned partial"
+                f" results; re-run with --debug for per-check details.",
+                file=sys.stderr,
+            )
 
         total = len(findings)
         print("\n" + "=" * 60)
@@ -246,6 +254,7 @@ class EngineScanner:
                             debug=self.debug,
                         )
                     )
+                    self.errors.extend(f"{account_id}: {err}" for err in result.errors)
                     if self.debug and result.errors:
                         for err in result.errors:
                             print(f"[DEBUG]   ✗ {account_id}: {err}", file=sys.stderr)
@@ -268,6 +277,13 @@ class EngineScanner:
             all_findings = [f for f in all_findings if f.service.lower() not in excluded_lower]
 
         self._feed_reporter(all_findings)
+
+        if self.errors and not self.debug:
+            print(
+                f"\n⚠️  {len(self.errors)} check(s) could not complete or returned partial"
+                f" results; re-run with --debug for per-check details.",
+                file=sys.stderr,
+            )
 
         total = len(all_findings)
         print("\n" + "=" * 60)
