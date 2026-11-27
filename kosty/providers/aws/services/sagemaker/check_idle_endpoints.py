@@ -16,7 +16,8 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        for ep in sm.list_endpoints(StatusEquals='InService').get('Endpoints', []):
+        pages = sm.get_paginator('list_endpoints').paginate(StatusEquals='InService')
+        for ep in (ep for page in pages for ep in page.get('Endpoints', [])):
             try:
                 metrics = cw.get_metric_statistics(
                     Namespace='AWS/SageMaker', MetricName='Invocations',
