@@ -53,6 +53,18 @@ class StorageManager:
     def __init__(self):
         self.s3_client = None
 
+    def _get_s3_client(self):
+        """Return the S3 client, creating it on first use.
+
+        Validation and save usually run on different StorageManager instances
+        (the CLI validates on one, the reporter saves through another), so the
+        save path cannot rely on validation having created the client. Both
+        paths build it the same way here.
+        """
+        if self.s3_client is None:
+            self.s3_client = boto3.client('s3')
+        return self.s3_client
+
     async def validate_save_location(self, save_to: str, allow_outside_cwd: bool = False) -> bool:
         """Probe the target location before the scan starts.
 
@@ -68,24 +80,28 @@ class StorageManager:
         return await self._validate_local_path(save_to, allow_outside_cwd=allow_outside_cwd)
 
     async def _validate_s3_access(self, s3_path: str) -> bool:
-        """Confirm s3:PutObject access by writing and deleting a test object."""
+        """Confirm write access by writing and deleting a test object.
+
+        Needs s3:PutObject on the prefix and s3:DeleteObject on the
+        kosty_access_test.txt probe key, so no probe object is left behind.
+        """
         try:
             bucket, key_prefix = self._parse_s3_path(s3_path)
-            self.s3_client = boto3.client('s3')
+            s3_client = self._get_s3_client()
             test_key = f"{key_prefix}/kosty_access_test.txt" if key_prefix else "kosty_access_test.txt"
 
             loop = asyncio.get_running_loop()
             with ThreadPoolExecutor() as executor:
                 await loop.run_in_executor(
                     executor,
-                    lambda: self.s3_client.put_object(
+                    lambda: s3_client.put_object(
                         Bucket=bucket, Key=test_key,
                         Body=b'test', ServerSideEncryption='AES256'
                     )
                 )
                 await loop.run_in_executor(
                     executor,
-                    lambda: self.s3_client.delete_object(Bucket=bucket, Key=test_key)
+                    lambda: s3_client.delete_object(Bucket=bucket, Key=test_key)
                 )
             return True
 
@@ -96,7 +112,7 @@ class StorageManager:
                 print(f"   • Bucket '{bucket}' does not exist", file=sys.stderr)
             elif "AccessDenied" in error_msg:
                 print(f"   • Access denied to bucket '{bucket}'", file=sys.stderr)
-                print("   • Ensure you have s3:PutObject permissions", file=sys.stderr)
+                print("   • Ensure you have s3:PutObject and s3:DeleteObject permissions", file=sys.stderr)
             elif "InvalidBucketName" in error_msg:
                 print(f"   • Invalid bucket name '{bucket}'", file=sys.stderr)
             else:
@@ -218,11 +234,12 @@ class StorageManager:
             s3_key = filename
 
         content_type = 'application/json' if file_format == 'json' else 'text/csv'
+        s3_client = self._get_s3_client()
         loop = asyncio.get_running_loop()
         with ThreadPoolExecutor() as executor:
             await loop.run_in_executor(
                 executor,
-                lambda: self.s3_client.put_object(
+                lambda: s3_client.put_object(
                     Bucket=bucket, Key=s3_key,
                     Body=content.encode('utf-8'),
                     ContentType=content_type,

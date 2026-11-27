@@ -192,10 +192,21 @@ kosty ec2 check-oversized-instances --save-to s3://cost-reports/ec2/
                 "s3:PutObject"
             ],
             "Resource": "arn:aws:s3:::your-bucket-name/*"
+        },
+        {
+            "Effect": "Allow",
+            "Action": [
+                "s3:DeleteObject"
+            ],
+            "Resource": "arn:aws:s3:::your-bucket-name/*kosty_access_test.txt"
         }
     ]
 }
 ```
+
+Before the scan starts, Kosty checks write access by uploading a small `kosty_access_test.txt`
+object under the target prefix and deleting it. `s3:DeleteObject` is only needed for that
+probe object, so the second statement limits it to that key name.
 
 ### Local Storage
 ```bash
