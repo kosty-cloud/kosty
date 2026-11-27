@@ -150,7 +150,13 @@ kosty audit --organization --max-workers 20
 
 # Organization scan for specific service
 kosty ec2 audit --organization
+kosty ai audit --organization
 ```
+
+Per-service commands (`kosty <service> ...`) and `kosty ai ...` use the same organization path
+as `kosty audit --organization`: Kosty validates Organizations access, lists the active
+accounts, skips the accounts excluded in `kosty.yaml`, assumes `--cross-account-role` in each
+one, and runs the selected checks there. `--org-admin-account-id` works the same way.
 
 ## 💾 Custom Storage Locations
 
