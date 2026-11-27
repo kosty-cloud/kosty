@@ -216,10 +216,11 @@ kosty audit --profile production
 kosty audit --profiles --output all    # all profiles in parallel
 ```
 
-Local reports include a `.sha256` sidecar for integrity verification:
+Every report written to disk (current directory, local or network `--save-to` path, `--profiles` output) includes a `.sha256` sidecar; S3 uploads do not:
 ```bash
 sha256sum -c kosty_full_*.json.sha256
 ```
+The sidecar detects corruption. It shows tampering only if you keep the digest somewhere the report's writer cannot change, e.g. a CI log.
 
 Full configuration guide → [docs/CONFIGURATION.md](docs/CONFIGURATION.md)
 

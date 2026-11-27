@@ -432,10 +432,18 @@ All commands support:
 - `--verbose` - Show full finding details: ARN, risk, monthly savings, check ID
 - `--debug` - Print check execution details, errors, and timing to stderr (for troubleshooting)
 
-Local JSON and CSV reports are written with a `.sha256` sidecar for integrity verification:
+Every JSON and CSV report written to a filesystem path gets a `.sha256` sidecar in `sha256sum`
+format: the default write in the current directory, a local or network-share `--save-to`
+path, and the `kosty audit --profiles` reports and summary. Reports uploaded with
+`--save-to s3://` get no sidecar; S3 keeps its own object checksums.
 ```bash
 sha256sum -c kosty_full_*.json.sha256
 ```
+
+A sidecar stored next to its report detects corruption and accidental edits. It does not
+prove the report was not tampered with, because whoever can rewrite the report can rewrite
+the sidecar. To detect tampering, send the digest through a separate channel (for example a
+CI log or a signed message) and compare against that copy.
 
 ## 🔍 Service Coverage
 
