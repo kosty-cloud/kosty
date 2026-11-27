@@ -203,10 +203,13 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
 
     if result.errors:
         print(
-            f"\n⚠️  {len(result.errors)} check(s) could not complete (e.g. missing"
-            f" permissions); re-run with --debug for per-check details.",
+            f"\n⚠️  {len(result.errors)} check(s) could not complete or returned partial"
+            f" results (e.g. missing permissions); re-run with --debug for per-check details.",
             file=sys.stderr,
         )
+        if debug:
+            for err in result.errors:
+                print(f"[DEBUG]   ✗ {err}", file=sys.stderr)
 
     findings = result.findings
     if config_manager:
