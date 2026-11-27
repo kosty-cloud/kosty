@@ -29,7 +29,7 @@
 
 🛡️ **151 Security & Cost Checks** — WAF hardening, API Gateway auth/throttling/TLS, CloudTrail, GuardDuty, VPC Flow Logs, KMS rotation
 
-💰 **Real Dollar Savings** — not just recommendations, actual monthly amounts for 11 services ($280/mo per stopped m5.2xlarge, $700/mo per oversized db.r5.4xlarge)
+💰 **Real Dollar Savings** — not just recommendations, actual monthly amounts for 11 services ($700/mo per oversized db.r5.4xlarge, $33/mo per unused NAT Gateway)
 
 ---
 
@@ -134,7 +134,7 @@ Real dollar savings for 11 services — not just recommendations, actual monthly
 
 | Finding | Typical Savings |
 |---------|----------------|
-| Stopped EC2 instances | $280/mo per m5.2xlarge |
+| Stopped EC2 instances | $10/mo per 100 GB of attached EBS (compute is not billed while stopped) |
 | Oversized RDS instances | $700/mo per db.r5.4xlarge |
 | Unused NAT Gateways | $33/mo each |
 | Orphaned EBS volumes | $10/mo per 100GB |
