@@ -13,7 +13,8 @@ def check_no_inference_components(session: 'boto3.Session', region: str, **kwarg
     findings = []
     gpu_families = ['ml.g4', 'ml.g5', 'ml.p3', 'ml.p4', 'ml.p5', 'ml.inf']
     try:
-        for ep in sm.list_endpoints(StatusEquals='InService').get('Endpoints', []):
+        pages = sm.get_paginator('list_endpoints').paginate(StatusEquals='InService')
+        for ep in (ep for page in pages for ep in page.get('Endpoints', [])):
             try:
                 detail = sm.describe_endpoint(EndpointName=ep['EndpointName'])
                 for variant in detail.get('ProductionVariants', []):
