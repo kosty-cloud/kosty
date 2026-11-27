@@ -263,5 +263,5 @@ Pro plugins follow the exact same format. They live in a private repo that's mou
 - **Progress bars** on TTY (silent when piped)
 - **Global checks run once** — IAM and S3 checks have `region_scope='global'` and execute only on the first region, avoiding N duplicate scans in multi-region mode. This now applies to per-service commands too, not just `kosty audit`.
 - **Plugin integrity** — SHA-256 manifest at `providers/aws/services/plugins.sha256` verified at load time
-- **Report integrity** — local JSON/CSV reports get a `.sha256` sidecar automatically
+- **Report integrity** — every JSON/CSV report written to a filesystem path (current directory, local or network `--save-to`, `--profiles` output) gets a `.sha256` sidecar through `reporter._write_with_hash`; S3 uploads do not. A sidecar next to the report detects corruption; it shows tampering only when the digest is also kept through a separate channel.
 - **All legacy code removed** — no `kosty/core/services/` (old monolithic classes), no adapter, no bridge
