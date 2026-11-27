@@ -1,0 +1,57 @@
+"""Offline test: the documented minimum IAM policy covers every API the checks call.
+
+Uses scripts/check_iam_policy.py, which reads the plugin sources with ast and
+maps each boto3 call to its IAM action through the local botocore service
+models. No AWS call, no network.
+"""
+
+import importlib.util
+import os
+
+import pytest
+
+_SCRIPT = os.path.join(os.path.dirname(__file__), '..', 'scripts', 'check_iam_policy.py')
+
+
+@pytest.fixture(scope="module")
+def policy_check():
+    spec = importlib.util.spec_from_file_location("check_iam_policy", _SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_documented_policy_covers_every_check_call(policy_check):
+    """Fails when a check calls an API whose IAM action the documented policy lacks."""
+    missing = policy_check.missing_actions()
+    assert missing == {}, "\n".join(f"{a}  ({p[0]})" for a, p in missing.items())
+
+
+def test_documented_policy_cannot_read_objects(policy_check):
+    """The auditor policy must not grant s3:GetObject (bucket contents)."""
+    documented = policy_check.documented_actions()
+    assert not policy_check.is_covered("s3:GetObject", documented)
+
+
+def test_scanner_finds_known_calls(policy_check):
+    """Sanity: the scanner sees calls made through clients and paginators."""
+    required = policy_check.required_actions()
+    assert "ec2:DescribeVolumes" in required          # ec2.describe_volumes(...)
+    assert "iam:ListRoles" in required                # iam.get_paginator('list_roles')
+    assert "budgets:ViewBudget" in required           # budgets.describe_budgets(...)
+    assert "s3:GetAccountPublicAccessBlock" in required  # s3control.get_public_access_block
+
+
+def test_action_mapping_exceptions(policy_check):
+    assert policy_check.iam_action("s3", "list_buckets") == "s3:ListAllMyBuckets"
+    assert policy_check.iam_action("s3", "list_multipart_uploads") == "s3:ListBucketMultipartUploads"
+    assert policy_check.iam_action("elbv2", "describe_load_balancers") == \
+        "elasticloadbalancing:DescribeLoadBalancers"
+    assert policy_check.iam_action("opensearch", "list_domain_names") == "es:ListDomainNames"
+    assert policy_check.iam_action("apigateway", "get_rest_apis") == "apigateway:GET"
+
+
+def test_is_covered_uses_iam_wildcards(policy_check):
+    assert policy_check.is_covered("ec2:DescribeVolumes", ["ec2:Describe*"])
+    assert policy_check.is_covered("EC2:describevolumes", ["ec2:Describe*"])
+    assert not policy_check.is_covered("ec2:RunInstances", ["ec2:Describe*"])
