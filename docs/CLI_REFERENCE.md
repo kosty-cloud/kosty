@@ -25,10 +25,12 @@ kosty audit [OPTIONS]
 - `--profiles` - Run all profiles from kosty.yaml in parallel
 - `--max-parallel-profiles INTEGER` - Max concurrent profiles (default: 3)
 - `--verbose` - Show full finding details (ARN, risk, savings, check ID) after the summary
+- `--deep` - Confirm privilege escalation paths via `iam:SimulatePrincipalPolicy` and run the deep-only checks (`aws-bedrock-011`, `aws-bedrock-012`, which query CloudWatch Logs Insights). Without it, privilege escalation still runs with pattern matching.
 
 **Examples:**
 ```bash
 kosty audit
+kosty audit --deep
 kosty audit --organization --max-workers 20
 kosty audit --output json --regions us-east-1,eu-west-1
 kosty audit --output all --save-to ./reports
@@ -168,9 +170,9 @@ kosty rds check-unused-parameter-groups
 
 #### Audit Commands
 ```bash
-kosty iam audit [--days INT]
+kosty iam audit [--days INT] [--deep]
 kosty iam cost-audit [--days INT]
-kosty iam security-audit [--days INT]
+kosty iam security-audit [--days INT] [--deep]
 ```
 
 #### Individual Checks
@@ -196,9 +198,10 @@ kosty iam check-privilege-escalation [--deep]
 ```
 
 **Privilege Escalation Detection:**
-The `--deep` flag is available on `audit`, `security-audit`, and `check-privilege-escalation`. Without it, Kosty uses fast pattern matching (21 known escalation paths). With `--deep`, findings are confirmed via `iam:SimulatePrincipalPolicy` for zero false positives.
+The privilege escalation check (`aws-iam-018`) runs on every IAM audit and every full `kosty audit`. Without `--deep`, Kosty uses fast pattern matching (21 known escalation paths). With `--deep`, each matched path is confirmed via `iam:SimulatePrincipalPolicy`: a path the simulation rejects is dropped, and a confirmed one is marked `[CONFIRMED]`. The `--deep` flag is available on `kosty audit`, `kosty iam audit`, `kosty iam security-audit`, and `kosty iam check-privilege-escalation`.
 
 ```bash
+kosty audit --deep
 kosty iam audit --deep
 kosty iam security-audit --deep
 kosty iam check-privilege-escalation --deep
@@ -392,6 +395,8 @@ kosty ai bedrock check-cross-account-model-access
 kosty ai bedrock check-model-sizing [--deep] [--days INT]
 kosty ai bedrock check-batch-eligible [--deep] [--days INT]
 ```
+
+`check-model-sizing` (`aws-bedrock-011`) and `check-batch-eligible` (`aws-bedrock-012`) only run with `--deep`, because they run a CloudWatch Logs Insights query (billed per GB scanned) on the Bedrock invocation log group. Without `--deep` they produce no finding. `kosty audit --deep` also runs them.
 
 #### SageMaker Subcommands
 ```bash
