@@ -3,12 +3,26 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.services.sagemaker._endpoints import endpoint_instance_types, is_gpu_instance
 from typing import List
+
+
+def _idle_risk(instance_types: List[str], days: int) -> str:
+    """Describe the cost of an idle endpoint without inventing a price.
+
+    "GPU" appears only when a variant runs on a GPU family; no dollar figure is
+    given because the price depends on instance type, count and region.
+    """
+    if any(is_gpu_instance(t) for t in instance_types):
+        return f"GPU instance billed 24/7 with no traffic in {days}d"
+    if instance_types:
+        return f"Instance billed 24/7 with no traffic in {days}d"
+    return f"No traffic in {days}d"
 
 
 @register_check(check_id="aws-sagemaker-001", service="SageMaker", provider="aws", finding_type=FindingType.COST, description="Find idle SageMaker endpoints (0 invocations)")
 def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs) -> List[Finding]:
-    """Flag GPU endpoints running 24/7 with zero traffic."""
+    """Flag InService endpoints with zero invocations over the last `days` days."""
     sm = session.client('sagemaker', region_name=region)
     cw = session.client('cloudwatch', region_name=region)
     account_id = get_account_id(session)
@@ -27,15 +41,16 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
                 total = sum(dp['Sum'] for dp in metrics['Datapoints']) if metrics['Datapoints'] else 0
                 if total == 0:
                     detail = sm.describe_endpoint(EndpointName=ep['EndpointName'])
-                    variants = detail.get('ProductionVariants', [])
-                    itype = variants[0].get('CurrentInstanceType', 'unknown') if variants else 'unknown'
+                    itypes = endpoint_instance_types(sm, detail)
+                    itype = ', '.join(itypes) if itypes else 'unknown'
                     findings.append(Finding(
                         check_id="aws-sagemaker-001", service="SageMaker",
                         resource_id=ep['EndpointName'], region=region, account_id=account_id,
                         issue=f"Idle endpoint ({itype}, 0 invocations in {days}d)",
                         severity=Severity.CRITICAL, finding_type=FindingType.COST,
-                        risk=f"GPU running 24/7 for nothing — $500-5000/mo",
+                        risk=_idle_risk(itypes, days),
                         arn=ep.get('EndpointArn', ''),
+                        details={'instance_types': itypes},
                     ))
             except Exception as _exc:
                 handle_check_error(_exc)

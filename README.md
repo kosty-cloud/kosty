@@ -23,7 +23,7 @@
 
 🔐 **IAM Privilege Escalation Detection** — 21 known escalation patterns with optional `--deep` confirmation via SimulatePrincipalPolicy
 
-🤖 **GenAI Security & Cost Audit** — Bedrock guardrails, shadow AI detection, SageMaker idle GPU endpoints, prompt caching
+🤖 **GenAI Security & Cost Audit** — Bedrock guardrails, shadow AI detection, SageMaker idle endpoints, prompt caching
 
 🏢 **Organization-Wide Scanning** — parallel audit across hundreds of AWS accounts with cross-account role assumption
 
@@ -121,7 +121,7 @@ Dedicated `kosty ai` command for Bedrock and SageMaker workloads. Catches the in
 kosty ai audit                              # full Bedrock + SageMaker
 kosty ai bedrock check-no-guardrails        # prompt injection protection
 kosty ai bedrock check-shadow-ai            # unapproved AI usage
-kosty ai sagemaker check-idle-endpoints     # GPU instances burning cash
+kosty ai sagemaker check-idle-endpoints     # endpoints billed with zero invocations
 ```
 
 **Bedrock** (12 checks) — guardrails, shadow AI detection, VPC endpoints, prompt caching, inference profiles, custom model encryption, logging, budget limits, TPM quota monitoring, cross-account model access, model sizing analysis, batch eligibility detection
