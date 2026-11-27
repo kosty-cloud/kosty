@@ -209,10 +209,10 @@ class StorageManager:
                         file_format: str, allow_outside_cwd: bool = False) -> str:
         """Persist content to the target location and return the final path/URL.
 
-        The empty-save_to branch is the per-service default write: a local file
-        in the current directory. It gets the same .sha256 sidecar as the
-        full-audit reports (reporter._write_with_hash). S3 and network-share
-        writes keep no sidecar, matching the documented policy.
+        Every write to a filesystem path (the current directory when save_to
+        is empty, a local --save-to path, or a network share) gets a .sha256
+        sidecar next to the report (reporter._write_with_hash). S3 uploads get
+        no sidecar; S3 keeps its own object checksums.
         """
         if not save_to:
             from .reporter import _write_with_hash
@@ -265,17 +265,18 @@ class StorageManager:
         else:
             final_path = path
 
+        from .reporter import _write_with_hash
         if is_network:
             await self._create_directory_with_timeout(final_path.parent)
             loop = asyncio.get_running_loop()
             with ThreadPoolExecutor() as executor:
                 await asyncio.wait_for(
-                    loop.run_in_executor(executor, lambda: final_path.write_text(content)),
+                    loop.run_in_executor(executor, lambda: _write_with_hash(content, str(final_path))),
                     timeout=30
                 )
         else:
             final_path.parent.mkdir(parents=True, exist_ok=True)
-            final_path.write_text(content)
+            _write_with_hash(content, str(final_path))
 
         return str(final_path)
 
