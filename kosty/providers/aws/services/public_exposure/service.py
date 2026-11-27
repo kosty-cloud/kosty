@@ -4,6 +4,7 @@ from typing import List, Dict, Any
 import json
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.policy_utils import is_public_allow_statement
 
 
 class PublicExposureService:
@@ -224,7 +225,7 @@ class PublicExposureService:
                         try:
                             policy = json.loads(s3.get_bucket_policy(Bucket=bucket_name)['Policy'])
                             for stmt in policy.get('Statement', []):
-                                if stmt.get('Effect') == 'Allow' and stmt.get('Principal') in ['*', {'AWS': '*'}]:
+                                if is_public_allow_statement(stmt):
                                     is_public = True
                                     break
                         except Exception as _exc:
@@ -502,9 +503,8 @@ class PublicExposureService:
                     try:
                         policy = json.loads(access_policy)
                         has_wildcard = any(
-                            stmt.get('Principal') in ['*', {'AWS': '*'}]
+                            is_public_allow_statement(stmt)
                             for stmt in policy.get('Statement', [])
-                            if stmt.get('Effect') == 'Allow'
                         )
                         protections.append('Access Policy ✗ (wildcard)' if has_wildcard else 'Access Policy ✓')
                     except Exception as _exc:
@@ -635,7 +635,7 @@ class PublicExposureService:
                     policy = json.loads(attrs['Attributes'].get('Policy', '{}'))
 
                     for stmt in policy.get('Statement', []):
-                        if stmt.get('Effect') == 'Allow' and stmt.get('Principal') in ['*', {'AWS': '*'}]:
+                        if is_public_allow_statement(stmt):
                             if not stmt.get('Condition', {}):
                                 topic_name = topic['TopicArn'].split(':')[-1]
                                 results.append(self._build_finding(
@@ -665,7 +665,7 @@ class PublicExposureService:
                     policy = json.loads(attrs.get('Attributes', {}).get('Policy', '{}'))
 
                     for stmt in policy.get('Statement', []):
-                        if stmt.get('Effect') == 'Allow' and stmt.get('Principal') in ['*', {'AWS': '*'}]:
+                        if is_public_allow_statement(stmt):
                             if not stmt.get('Condition', {}):
                                 queue_name = queue_url.split('/')[-1]
                                 results.append(self._build_finding(
