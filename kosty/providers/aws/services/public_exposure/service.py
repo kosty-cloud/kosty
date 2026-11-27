@@ -9,12 +9,19 @@ from kosty.providers.aws.error_utils import handle_check_error
 class PublicExposureService:
     """Scans all services for public-facing resources and evaluates their protection level"""
 
-    def audit(self, session: boto3.Session, region: str, config_manager=None, **kwargs) -> List[Dict[str, Any]]:
-        """Run full public exposure audit"""
+    def audit(self, session: boto3.Session, region: str, config_manager=None,
+              primary_region: str = None, **kwargs) -> List[Dict[str, Any]]:
+        """Run full public exposure audit.
+
+        list_buckets is account-wide, so the S3 section runs only on the
+        engine's primary region (each bucket is reported once, under its own
+        location). Called without primary_region, every call scans S3.
+        """
         results = []
         results.extend(self._check_load_balancers(session, region))
         results.extend(self._check_ec2_public_ips(session, region))
-        results.extend(self._check_s3_public(session, region))
+        if primary_region is None or region == primary_region:
+            results.extend(self._check_s3_public(session, region))
         results.extend(self._check_rds_public(session, region))
         results.extend(self._check_rds_snapshots_public(session, region))
         results.extend(self._check_ebs_snapshots_public(session, region))
