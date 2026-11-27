@@ -52,7 +52,7 @@ export AWS_DEFAULT_REGION=us-east-1
 Use IAM roles attached to your EC2 instances for secure, credential-free access.
 
 ### Required Permissions
-Kosty requires read-only permissions across all audited services. The minimum policy below covers all 32 services:
+Kosty requires read-only permissions across all audited services. The minimum policy below covers all 32 services. It is derived from the boto3 calls in `kosty/providers/aws/services/`; `python scripts/check_iam_policy.py` (and the test suite) fails when a check calls an API this policy does not grant. It grants no `s3:GetObject`, so the auditor cannot read bucket contents, and no `lambda:GetFunction`, so it cannot download function code.
 
 ```json
 {
@@ -63,21 +63,38 @@ Kosty requires read-only permissions across all audited services. The minimum po
             "Action": [
                 "ec2:Describe*",
                 "rds:Describe*",
-                "s3:List*",
-                "s3:Get*",
-                "s3control:GetPublicAccessBlock",
+                "s3:ListAllMyBuckets",
+                "s3:ListBucket",
+                "s3:ListBucketMultipartUploads",
+                "s3:GetAccountPublicAccessBlock",
+                "s3:GetBucketAcl",
+                "s3:GetBucketLocation",
+                "s3:GetBucketLogging",
+                "s3:GetBucketObjectLockConfiguration",
+                "s3:GetBucketPolicy",
+                "s3:GetBucketPublicAccessBlock",
+                "s3:GetBucketVersioning",
+                "s3:GetEncryptionConfiguration",
+                "s3:GetLifecycleConfiguration",
+                "s3:GetReplicationConfiguration",
                 "iam:List*",
                 "iam:Get*",
                 "iam:SimulatePrincipalPolicy",
                 "lambda:List*",
-                "lambda:Get*",
+                "lambda:GetPolicy",
+                "lambda:GetFunctionUrlConfig",
                 "elasticloadbalancing:Describe*",
                 "route53:List*",
                 "cloudwatch:Describe*",
                 "cloudwatch:List*",
                 "cloudwatch:GetMetricStatistics",
+                "cloudfront:ListDistributions",
                 "logs:DescribeLogGroups",
+                "logs:StartQuery",
+                "logs:GetQueryResults",
                 "backup:List*",
+                "backup:GetBackupPlan",
+                "budgets:ViewBudget",
                 "apigateway:GET",
                 "dynamodb:List*",
                 "dynamodb:Describe*",
@@ -93,6 +110,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "secretsmanager:Describe*",
                 "kms:List*",
                 "kms:Describe*",
+                "kms:GetKeyRotationStatus",
                 "acm:List*",
                 "acm:Describe*",
                 "elasticache:Describe*",
@@ -111,8 +129,8 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "eks:List*",
                 "eks:Describe*",
                 "ecr-public:Describe*",
-                "opensearch:List*",
-                "opensearch:Describe*",
+                "es:List*",
+                "es:Describe*",
                 "redshift:Describe*",
                 "organizations:ListAccounts",
                 "organizations:DescribeOrganization",
@@ -125,6 +143,12 @@ Kosty requires read-only permissions across all audited services. The minimum po
     ]
 }
 ```
+
+`logs:StartQuery` and `logs:GetQueryResults` are only used with `--deep` (`aws-bedrock-011`,
+`aws-bedrock-012`). In [organization mode](#-organization-mode) the identity that runs Kosty
+also needs `sts:AssumeRole` on the cross-account role of each member account
+(`arn:aws:iam::*:role/OrganizationAccountAccessRole`, or the `--cross-account-role` you pass),
+and that role needs the policy above.
 
 ## 🏢 Organization Mode
 
