@@ -116,6 +116,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "redshift:Describe*",
                 "organizations:ListAccounts",
                 "organizations:DescribeOrganization",
+                "organizations:DescribeEffectivePolicy",
                 "sts:GetCallerIdentity",
                 "servicequotas:ListServiceQuotas"
             ],

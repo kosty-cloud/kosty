@@ -229,7 +229,7 @@
 |-------|------|----------|
 | `check-no-logging` | Security | High |
 | `check-no-budget-limits` | Cost | High |
-| `check-no-guardrails` | Security | High |
+| `check-no-guardrails` | Security | High / Medium / Info |
 | `check-shadow-ai` | Security | Medium |
 | `check-no-vpc-endpoint` | Security | Medium |
 | `check-custom-model-no-kms` | Security | Medium |
@@ -239,6 +239,17 @@
 | `check-cross-account-model-access` | Security | High |
 | `check-model-sizing [--deep] [--days]` | Cost | Medium |
 | `check-batch-eligible [--deep] [--days]` | Cost | Medium |
+
+`check-no-guardrails` (`aws-bedrock-003`) reports one finding per region with the guardrail state:
+- **High**: no guardrail exists and none is enforced.
+- **Medium**: guardrails exist, but none is enforced at account or organization level, so they
+  only apply to calls that name them.
+- **Info**: a guardrail is enforced for the region at account level
+  (`bedrock:ListEnforcedGuardrailsConfiguration`) or organization level (the account's effective
+  AWS Organizations `BEDROCK_POLICY`, read with `organizations:DescribeEffectivePolicy`).
+
+If the organization lookup is denied or fails, the account-level state is still reported and the
+finding notes that organization-level enforcement was not verified.
 
 ### SageMaker (8 checks)
 | Check | Type | Severity |
