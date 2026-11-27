@@ -9,19 +9,16 @@ from typing import List
 
 @register_check(check_id="aws-bedrock-011", service="Bedrock", provider="aws", finding_type=FindingType.COST, description="Detect premium models used for simple tasks", requires_deep=True)
 def check_premium_model_for_simple_tasks(session: 'boto3.Session', region: str, days=7, deep=False, **kwargs) -> List[Finding]:
-    """Heuristic: flag premium models handling short prompts — likely over-specced."""
-    account_id = get_account_id(session)
-    findings = []
+    """Heuristic: flag premium models handling short prompts — likely over-specced.
 
+    Registered with requires_deep=True: the engine only runs it with --deep,
+    because the CloudWatch Logs Insights query is billed per GB scanned and
+    polls for up to 30 seconds per region.
+    """
+    findings = []
     if not deep:
-        findings.append(Finding(
-            check_id="aws-bedrock-011", service="Bedrock",
-            resource_id="model-sizing", region=region, account_id=account_id,
-            issue="Run with --deep to analyze model usage patterns",
-            severity=Severity.INFO, finding_type=FindingType.COST,
-            risk="Up to 30% savings by routing simple tasks to lighter models",
-        ))
         return findings
+    account_id = get_account_id(session)
 
     try:
         bedrock = session.client('bedrock', region_name=region)
