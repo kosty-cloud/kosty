@@ -1,4 +1,5 @@
 import json
+import re
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
@@ -28,7 +29,8 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                         if not isinstance(aws_p, list):
                             aws_p = [aws_p]
                         for p in aws_p:
-                            if ':' in str(p) and account_id not in str(p):
+                            trusted_account = _principal_account_id(p)
+                            if trusted_account and trusted_account != account_id:
                                 condition = stmt.get('Condition', {})
                                 if not any('ExternalId' in str(c) for c in condition.values()):
                                     findings.append(Finding(
@@ -45,3 +47,23 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+# A bare 12-digit account ID, or the account field of an IAM/STS ARN
+# (arn:<partition>:iam::<account>:... / arn:<partition>:sts::<account>:...).
+_BARE_ACCOUNT_RE = re.compile(r'^\d{12}$')
+_ARN_ACCOUNT_RE = re.compile(r'^arn:[^:]+:(?:iam|sts)::(\d{12}):')
+
+
+def _principal_account_id(principal) -> str:
+    """Return the account ID an AWS principal belongs to, or '' if it has none.
+
+    Handles both forms the IAM Principal element accepts: the bare account ID
+    ("111122223333") and an ARN. Wildcards and unique principal IDs (AROA...)
+    carry no account and return ''.
+    """
+    value = str(principal).strip()
+    if _BARE_ACCOUNT_RE.match(value):
+        return value
+    match = _ARN_ACCOUNT_RE.match(value)
+    return match.group(1) if match else ''
