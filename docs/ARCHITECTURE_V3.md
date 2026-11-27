@@ -262,6 +262,6 @@ Pro plugins follow the exact same format. They live in a private repo that's mou
 - **1 STS call per scan** via `session_utils.get_account_id()` cache
 - **Progress bars** on TTY (silent when piped)
 - **Global checks run once** — IAM and S3 checks have `region_scope='global'` and execute only on the first region, avoiding N duplicate scans in multi-region mode. This now applies to per-service commands too, not just `kosty audit`.
-- **Plugin integrity** — SHA-256 manifest at `providers/aws/services/plugins.sha256` verified at load time
+- **Plugin integrity** — SHA-256 manifest at `providers/aws/services/plugins.sha256` verified at load time; with `strict_plugins: true` a missing or unreadable manifest refuses every plugin. The manifest is unsigned and stored next to the plugins, so it detects stray or edited files; directory permissions remain the control against someone with write access
 - **Report integrity** — local JSON/CSV reports get a `.sha256` sidecar automatically
 - **All legacy code removed** — no `kosty/core/services/` (old monolithic classes), no adapter, no bridge
