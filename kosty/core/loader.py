@@ -27,6 +27,11 @@ Security note — plugin execution model:
     For the Pro version, plugin integrity is verified against a signed
     manifest before loading. The OSS version relies on standard VCS
     controls and file system permissions.
+
+    The OSS manifest (plugins.sha256) is unsigned and lives in the plugin
+    directory itself. It detects stray, edited or corrupted files, but anyone
+    who can write to that directory can also rewrite the manifest, so it is
+    not a control against such a person; directory permissions are.
 """
 
 import os
@@ -78,8 +83,10 @@ class PluginLoader:
                     duplicate registration occurs. Defaults to "kosty_plugins".
             debug: Print each loaded module and any integrity warnings to stderr.
             strict: When True, refuse plugins that are present on disk but absent
-                    from the manifest. Default False keeps local contributors
-                    unblocked by a stale manifest (warn and allow).
+                    from the manifest, and refuse every plugin when the
+                    manifest is missing or unreadable (an error is recorded).
+                    Default False keeps local contributors unblocked by a
+                    stale or missing manifest (warn and allow).
 
         Returns:
             Number of modules successfully loaded.
@@ -97,6 +104,19 @@ class PluginLoader:
         self._manifest = self._load_manifest(path)
         if self._manifest is not None:
             self._manifest_root = path
+        elif strict:
+            # Strict mode is fail-closed: without a readable manifest nothing
+            # can be verified, so nothing is loaded.
+            self._errors.append(
+                f"Refused all plugins in {path}: no readable plugins.sha256 (strict mode) — "
+                f"run scripts/generate_manifest.py"
+            )
+            self._loaded_paths.append(path)
+            return 0
+        else:
+            self._warnings.append(
+                f"no plugins.sha256 in {path} — plugin integrity not verified"
+            )
         if debug:
             if self._manifest is not None:
                 print(f"[DEBUG] loader: manifest loaded ({len(self._manifest)} entries) from {path}", file=sys.stderr)
