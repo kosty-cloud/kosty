@@ -6,7 +6,7 @@ from kosty.providers.aws.error_utils import handle_check_error
 from typing import List
 
 
-@register_check(check_id="aws-bedrock-004", service="Bedrock", provider="aws", finding_type=FindingType.SECURITY, description="Find IAM roles with AI permissions not tagged as approved")
+@register_check(check_id="aws-bedrock-004", service="Bedrock", provider="aws", finding_type=FindingType.SECURITY, description="Find IAM roles with AI permissions not tagged as approved", region_scope="global")
 def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag unapproved AI usage across the organization."""
     iam = session.client('iam')
