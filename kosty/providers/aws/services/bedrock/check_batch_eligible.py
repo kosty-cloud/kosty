@@ -9,19 +9,16 @@ from typing import List
 
 @register_check(check_id="aws-bedrock-012", service="Bedrock", provider="aws", finding_type=FindingType.COST, description="Detect On-Demand workloads eligible for Batch Inference", requires_deep=True)
 def check_on_demand_batch_eligible(session: 'boto3.Session', region: str, days=7, deep=False, **kwargs) -> List[Finding]:
-    """Heuristic: flag burst invocation patterns that could use the 50%-cheaper Batch API."""
-    account_id = get_account_id(session)
-    findings = []
+    """Heuristic: flag burst invocation patterns that could use the 50%-cheaper Batch API.
 
+    Registered with requires_deep=True: the engine only runs it with --deep,
+    because the CloudWatch Logs Insights query is billed per GB scanned and
+    polls for up to 30 seconds per region.
+    """
+    findings = []
     if not deep:
-        findings.append(Finding(
-            check_id="aws-bedrock-012", service="Bedrock",
-            resource_id="batch-inference", region=region, account_id=account_id,
-            issue="Run with --deep to analyze invocation patterns for batch eligibility",
-            severity=Severity.INFO, finding_type=FindingType.COST,
-            risk="50% savings by switching burst workloads to Batch Inference API",
-        ))
         return findings
+    account_id = get_account_id(session)
 
     try:
         bedrock = session.client('bedrock', region_name=region)

@@ -66,12 +66,16 @@ class EngineScanner:
         config_manager=None,
         session=None,
         debug: bool = False,
+        deep: bool = False,
     ):
         """Set up the scanner, reporter, and engine, then load plugins.
 
         org_admin_account_id is only needed when the current credentials
         don't have Organizations:ListAccounts — pass the management account
         ID and the scanner will assume a role there first.
+
+        deep enables checks registered with requires_deep and the extra API
+        calls some checks make under --deep (e.g. SimulatePrincipalPolicy).
         """
         self.organization = organization
         regions = regions if isinstance(regions, list) else [regions]
@@ -84,6 +88,7 @@ class EngineScanner:
         self.config_manager = config_manager
         self.session = session
         self.debug = debug
+        self.deep = deep
         self.strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
 
         self.reporter = CostOptimizationReporter()
@@ -163,10 +168,7 @@ class EngineScanner:
             excl_lower = set(s.lower() for s in excluded_services)
             checks = [c for c in checks if c['metadata'].service.lower() not in excl_lower]
 
-        non_deep = [c for c in checks if not c['metadata'].requires_deep]
-        non_deep_global = [c for c in non_deep if c['metadata'].region_scope == 'global']
-        non_deep_regional = [c for c in non_deep if c['metadata'].region_scope != 'global']
-        total_checks = len(non_deep_regional) * len(self.regions) + len(non_deep_global)
+        total_checks = self._count_check_runs(checks)
 
         progress = SingleAccountProgress(total_checks, debug=self.debug)
 
@@ -177,7 +179,7 @@ class EngineScanner:
                 session=session,
                 regions=self.regions,
                 services=None,
-                deep=False,
+                deep=self.deep,
                 config_manager=self.config_manager,
                 on_check_complete=progress.update,
                 debug=self.debug,
@@ -219,10 +221,7 @@ class EngineScanner:
         if excluded_services:
             excl_lower = set(s.lower() for s in excluded_services)
             checks = [c for c in checks if c['metadata'].service.lower() not in excl_lower]
-        non_deep = [c for c in checks if not c['metadata'].requires_deep]
-        non_deep_global = [c for c in non_deep if c['metadata'].region_scope == 'global']
-        non_deep_regional = [c for c in non_deep if c['metadata'].region_scope != 'global']
-        total_checks = len(non_deep_regional) * len(self.regions) + len(non_deep_global)
+        total_checks = self._count_check_runs(checks)
 
         print(f"\n📋 Scanning {len(accounts)} accounts...\n")
         progress = MultiAccountProgress(accounts, total_checks, debug=self.debug)
@@ -241,7 +240,7 @@ class EngineScanner:
                         lambda s=assumed_session, a=account_id: self._engine.run(
                             session=s,
                             regions=self.regions,
-                            deep=False,
+                            deep=self.deep,
                             config_manager=self.config_manager,
                             on_check_complete=lambda svc, aid=a: progress.update(aid),
                             debug=self.debug,
@@ -275,6 +274,18 @@ class EngineScanner:
         print("✅ Organization scan completed!")
         print(f"📊 Total issues found: {total}")
         print("=" * 60)
+
+    def _count_check_runs(self, checks: list) -> int:
+        """Return how many check executions the progress bar should expect.
+
+        Deep-only checks count only when --deep is set; global checks run
+        once, regional checks once per region.
+        """
+        if not self.deep:
+            checks = [c for c in checks if not c['metadata'].requires_deep]
+        global_checks = [c for c in checks if c['metadata'].region_scope == 'global']
+        regional_checks = [c for c in checks if c['metadata'].region_scope != 'global']
+        return len(regional_checks) * len(self.regions) + len(global_checks)
 
     def _feed_reporter(self, findings: List[Finding]):
         """Group findings by (account, service) and push into the reporter.
