@@ -68,6 +68,11 @@ RDS_HOURLY: dict = {
 
 HOURS_PER_MONTH = 730
 
+# EBS storage, $/GB-month. Flat rate shared with the EBS checks
+# (ebs/check_orphan_volumes.py), equal to gp2 in us-east-1; gp3 is lower,
+# so estimates built on it are an upper bound.
+EBS_GB_MONTHLY = 0.10
+
 
 def ec2_monthly(instance_type: str) -> float:
     """Return the monthly on-demand cost for an EC2 instance type.
@@ -89,6 +94,11 @@ def ec2_monthly(instance_type: str) -> float:
                 return round(known_price * HOURS_PER_MONTH, 2)
 
     return 0.0
+
+
+def ebs_monthly(size_gb: float) -> float:
+    """Return the monthly storage cost of an EBS volume of size_gb."""
+    return round(size_gb * EBS_GB_MONTHLY, 2)
 
 
 def rds_monthly(instance_class: str) -> float:
