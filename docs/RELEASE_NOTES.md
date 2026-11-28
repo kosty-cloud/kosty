@@ -1,5 +1,76 @@
 # Kosty Release Notes
 
+## Version 3.7.0 — `--deep` and `--organization` restored, scan accuracy fixes (2026)
+
+Minor release. Two documented features work again: privilege escalation detection without
+`--deep`, and `--organization` on per-service commands. Several checks also report more
+accurately. No check ID, finding field or command name changed, but some findings change on
+purpose (see below), so totals can differ from 3.6.1.
+
+### Upgrade notes
+- Update the IAM policy of the scanning role from `docs/DOCUMENTATION.md`. New actions:
+  `cloudfront:ListDistributions`, `budgets:ViewBudget`, `backup:GetBackupPlan`,
+  `kms:GetKeyRotationStatus`, `es:List*`/`es:Describe*`, `organizations:DescribeEffectivePolicy`,
+  and `logs:StartQuery`/`logs:GetQueryResults` for `--deep`. `s3:Get*` is replaced by
+  bucket-level actions, so the role no longer needs (or gets) `s3:GetObject`.
+- `--save-to s3://` needs `s3:DeleteObject` on the `kosty_access_test.txt` probe key.
+- `aws-bedrock-003` now emits one finding per region, including an INFO finding when a
+  guardrail is enforced.
+- Checks that hit a non-permission error now show up in the "could not complete" count.
+
+### Wrong results and crashes
+- `aws-iam-018` (privilege escalation) runs on every IAM and full audit. It was registered as
+  deep-only, so it ran only under `kosty iam check-privilege-escalation --deep`. Pattern matching
+  always runs; `--deep` adds `SimulatePrincipalPolicy` confirmation and drops rejected paths.
+- New `kosty audit --deep`, passed to the engine (also through `--profiles`). `kosty iam audit`
+  and `kosty iam security-audit` now accept the `--deep` the docs already showed.
+- `aws-bedrock-011` / `aws-bedrock-012` stay `--deep` only (Logs Insights queries are billed);
+  their unreachable "Run with --deep" hint is removed.
+- `--save-to s3://…` no longer crashes after the scan: the save path creates its S3 client.
+  The documented S3 policy adds `s3:DeleteObject`, limited to the `kosty_access_test.txt` probe.
+- `aws-ec2-001`: a stopped instance's `monthly_savings` is the cost of its attached EBS volumes
+  ($0.10/GB-month), not the compute price, and `0.0` when no estimate is possible.
+- Wildcard principals written as a list (`{"AWS": ["*"]}`) are detected by `aws-s3-009`,
+  `aws-bedrock-010` and the public-exposure S3/OpenSearch/SNS/SQS scans. `aws-s3-009` no
+  longer reports `Deny` statements.
+- `aws-iam-012` flags cross-account trust that names a bare 12-digit account ID.
+
+### Duplicates, coverage and misleading output
+- `aws-bedrock-004` (shadow AI) runs once per scan (`region_scope="global"`), not once per region.
+- `aws-exposure-001` lists S3 buckets once per scan; each public bucket is reported once, under
+  its own region. The engine passes `primary_region` to checks for this.
+- `aws-sagemaker-001` / `aws-sagemaker-008` paginate `list_endpoints`.
+- SageMaker instance types come from `describe_endpoint_config`; `describe_endpoint` has no
+  `CurrentInstanceType`, so `aws-sagemaker-001` showed `unknown` and `aws-sagemaker-008` never
+  fired. The idle-endpoint risk text drops the flat "$500-5000/mo" and says "GPU" only for
+  `ml.g*` / `ml.p*` instances.
+- `--organization` on per-service and `kosty ai` commands scans every member account, through
+  the same validation, exclusions and AssumeRole path as `kosty audit --organization`. It was
+  accepted and ignored.
+- `aws-bedrock-003` reports account-level (`ListEnforcedGuardrailsConfiguration`) and
+  organization-level (`BEDROCK_POLICY` effective policy) guardrail enforcement: HIGH (no
+  guardrail), MEDIUM (guardrails, none enforced) or INFO (enforced).
+- Errors a check contains and continues past (throttling, unexpected responses) are recorded in
+  `ScanResult.errors` with check ID and region. `kosty audit` prints their count without `--debug`.
+
+### Documentation and integrity
+- The minimum IAM policy is derived from the checks' boto3 calls. It adds
+  `cloudfront:ListDistributions`, `budgets:ViewBudget`, `logs:StartQuery`,
+  `logs:GetQueryResults`, `backup:GetBackupPlan`, `kms:GetKeyRotationStatus`, `es:*` (was
+  `opensearch:*`, which grants nothing) and `organizations:DescribeEffectivePolicy`; replaces
+  `s3:Get*` (which granted `s3:GetObject`) with bucket-level actions; narrows `lambda:Get*`; and
+  references `sts:AssumeRole` for organization mode. `scripts/check_iam_policy.py` and a test
+  fail when a check calls an API the policy does not grant.
+- Every report written to disk gets a `.sha256` sidecar, including `--save-to` local paths and
+  `--profiles` reports. The docs explain that a sidecar detects corruption, not tampering.
+- `strict_plugins: true` refuses every plugin when `plugins.sha256` is missing or unreadable.
+  The docs state that the OSS manifest is unsigned and sits next to the plugins.
+
+### Tests
+- 15 new offline test files (Stubber or MagicMock, no AWS call); 175 tests in total.
+- `clean_registry` restores the evicted check modules, removing spurious duplicate-check_id
+  warnings; two reporter tests close the files they read.
+
 ## Version 3.6.1 — Hygiene patch: plugin-loading and datetime cleanup (2026)
 
 Hygiene patch. No change to which checks run or what they find; the duplicate
