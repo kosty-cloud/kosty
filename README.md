@@ -29,7 +29,7 @@
 
 🛡️ **151 Security & Cost Checks** — WAF hardening, API Gateway auth/throttling/TLS, CloudTrail, GuardDuty, VPC Flow Logs, KMS rotation
 
-💰 **Real Dollar Savings** — not just recommendations, actual monthly amounts for 11 services ($700/mo per oversized db.r5.4xlarge, $33/mo per unused NAT Gateway)
+💰 **Real Dollar Savings** — not just recommendations, actual monthly amounts for 10 services ($700/mo per oversized db.r5.4xlarge, $33/mo per unused NAT Gateway)
 
 ---
 
@@ -130,7 +130,7 @@ kosty ai sagemaker check-idle-endpoints     # endpoints billed with zero invocat
 
 ### 💰 Cost Optimization
 
-Real dollar savings for 11 services — not just recommendations, actual monthly amounts:
+Real dollar savings for 10 services — not just recommendations, actual monthly amounts:
 
 | Finding | Typical Savings |
 |---------|----------------|

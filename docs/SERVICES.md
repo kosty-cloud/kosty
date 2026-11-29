@@ -1,312 +1,332 @@
 # Kosty — Service Coverage
 
-32 AWS services. 151 checks. Full list below.
+32 AWS services. 151 checks. The catalogue below is generated from the code.
 
 ---
 
-## Compute
+## Check catalogue
 
-### EC2 (14 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-stopped-instances` | Cost | High |
-| `check-idle-instances` | Cost | High |
-| `check-oversized-instances` | Cost | High |
-| `check-previous-generation` | Cost | Medium |
-| `check-ssh-open` | Security | Critical |
-| `check-rdp-open` | Security | Critical |
-| `check-database-ports-open` | Security | Critical |
-| `check-public-non-web` | Security | High |
-| `check-old-ami` | Security | High |
-| `check-imdsv1` | Security | Medium |
-| `check-unencrypted-ebs` | Security | Medium |
-| `check-no-recent-backup` | Security | Medium |
-| `check-imdsv1-oversized` | Security | Critical |
+<!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-### Lambda (5 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-unused-functions` | Cost | Low |
-| `check-over-provisioned-memory` | Cost | Medium |
-| `check-public-functions` | Security | High |
-| `check-outdated-runtime` | Security | Medium |
-| `check-long-timeout-functions` | Security | Low |
-
-## Storage
-
-### S3 (13 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-empty-buckets` | Cost | Low |
-| `check-incomplete-uploads` | Cost | Medium |
-| `check-lifecycle-policy` | Cost | High |
-| `check-public-read-access` | Security | Critical |
-| `check-public-write-access` | Security | Critical |
-| `check-encryption-at-rest` | Security | Critical |
-| `check-versioning-disabled` | Security | High |
-| `check-access-logging` | Security | Medium |
-| `check-bucket-policy-wildcards` | Security | High |
-| `check-mfa-delete` | Security | Medium |
-| `check-no-object-lock` | Security | Medium |
-| `check-no-cross-region-replication` | Security | Low |
-| `check-no-account-public-access-block` | Security | High |
-
-### EBS (9 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-orphan-volumes` | Cost | High |
-| `check-low-io-volumes` | Cost | Medium |
-| `check-old-snapshots` | Cost | Low |
-| `check-gp2-volumes` | Cost | Medium |
-| `check-unencrypted-orphan` | Security | Critical |
-| `check-unencrypted-in-use` | Security | High |
-| `check-public-snapshots` | Security | Critical |
-| `check-no-recent-snapshot` | Security | Medium |
-
-### Snapshots (3 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-old-snapshots` | Cost | Low |
-| `check-public-snapshots` | Security | Critical |
-| `check-orphan-snapshots` | Cost | Medium |
-
-## Database
-
-### RDS (16 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-idle-instances` | Cost | High |
-| `check-oversized-instances` | Cost | High |
-| `check-unused-read-replicas` | Cost | High |
-| `check-multi-az-non-prod` | Cost | Medium |
-| `check-long-backup-retention` | Cost | Low |
-| `check-gp2-storage` | Cost | Medium |
-| `check-no-performance-insights` | Cost | Low |
-| `check-publicly-accessible` | Security | Critical |
-| `check-unencrypted-storage` | Security | Critical |
-| `check-default-username` | Security | High |
-| `check-wide-cidr-sg` | Security | High |
-| `check-disabled-backups` | Security | High |
-| `check-outdated-engine` | Security | Medium |
-| `check-no-ssl-enforcement` | Security | Medium |
-| `check-no-auto-minor-upgrade` | Security | Medium |
-| `check-no-event-subscription` | Security | Medium |
-
-### DynamoDB (2 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-idle-tables` | Cost | Medium |
-| `check-on-demand-candidates` | Cost | Low |
-
-## Network
-
-### EIP (4 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-unattached-eips` | Cost | Medium |
-
-### Load Balancer (7 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-no-healthy-targets` | Cost | High |
-
-### NAT Gateway (3 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-unused-gateways` | Cost | High |
-
-### Security Groups (6 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-unused-groups` | Cost | Low |
-| `check-ssh-rdp-open` | Security | Critical |
-| `check-database-ports-open` | Security | Critical |
-| `check-all-ports-open` | Security | Critical |
-| `check-complex-security-groups` | Security | Medium |
-| `check-wide-cidr-rules` | Security | High |
-
-### Route53 (2 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-unused-hosted-zones` | Cost | Low |
-
-### VPC (2 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-no-flow-logs` | Security | High |
-| `check-default-sg-open` | Security | Medium |
-
-## Security & Identity
-
-### IAM (18 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-root-access-keys` | Security | Critical |
-| `check-root-mfa` | Security | Critical |
-| `check-all-users-mfa` | Security | High |
-| `check-admin-no-mfa` | Security | High |
-| `check-old-access-keys` | Security | Critical |
-| `check-unused-access-keys` | Security | High |
-| `check-inactive-users` | Security | High |
-| `check-multiple-active-keys` | Security | Medium |
-| `check-wildcard-policies` | Security | High |
-| `check-wildcard-assume-role` | Security | Critical |
-| `check-passrole-permissions` | Security | Critical |
-| `check-inline-policies` | Security | Medium |
-| `check-shared-lambda-roles` | Security | Medium |
-| `check-unused-roles` | Security | High/Critical |
-| `check-weak-password-policy` | Security | Medium |
-| `check-no-password-rotation` | Security | Medium |
-| `check-cross-account-no-external-id` | Security | High |
-| `check-privilege-escalation [--deep]` | Security | Critical |
-
-### WAFv2 (6 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-unassociated-acls` | Security | High |
-| `check-missing-managed-rules` | Security | High |
-| `check-no-rate-based-rule` | Security | Critical |
-| `check-no-logging` | Security | High |
-| `check-default-count-action` | Security | High |
-| `check-no-bot-control` | Security | Medium |
-
-### GuardDuty (1 check)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-not-enabled` | Security | High |
-
-### KMS (1 check)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-no-key-rotation` | Security | Medium |
-
-## Management & Monitoring
-
-### CloudWatch (3 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-log-groups-without-retention` | Security | High |
-| `check-unused-alarms` | Security | Low |
-| `check-unused-custom-metrics [--max-metrics]` | Cost | Low |
-
-### Backup (3 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-empty-vaults` | Cost | Low |
-
-### CloudTrail (3 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-not-enabled` | Security | Critical |
-| `check-no-log-validation` | Security | High |
-| `check-no-encryption` | Security | Medium |
-
-### AWS Config (1 check)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-not-enabled` | Security | High |
-
-## Application
-
-### API Gateway (10 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-unused-apis` | Cost | Low |
-| `check-no-waf` | Security | High |
-| `check-no-authorization` | Security | High |
-| `check-no-logging` | Security | Medium |
-| `check-no-throttling` | Security | Medium |
-| `check-private-api-no-policy` | Security | High |
-| `check-http-api-no-jwt` | Security | High |
-| `check-custom-domain-no-tls12` | Security | Medium |
-| `check-missing-request-validation` | Security | Medium |
-| `check-cloudfront-bypass` | Security | High |
-
-## AI/ML
-
-### Bedrock (12 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-no-logging` | Security | High |
-| `check-no-budget-limits` | Cost | High |
-| `check-no-guardrails` | Security | High / Medium / Info |
-| `check-shadow-ai` | Security | Medium |
-| `check-no-vpc-endpoint` | Security | Medium |
-| `check-custom-model-no-kms` | Security | Medium |
-| `check-no-prompt-caching` | Cost | Medium |
-| `check-no-inference-profiles` | Cost | Low |
-| `check-tpm-quota` | Cost | Medium–High |
-| `check-cross-account-model-access` | Security | High |
-| `check-model-sizing [--deep] [--days]` | Cost | Medium |
-| `check-batch-eligible [--deep] [--days]` | Cost | Medium |
-
-`check-no-guardrails` (`aws-bedrock-003`) reports one finding per region with the guardrail state:
-- **High**: no guardrail exists and none is enforced.
-- **Medium**: guardrails exist, but none is enforced at account or organization level, so they
-  only apply to calls that name them.
-- **Info**: a guardrail is enforced for the region at account level
-  (`bedrock:ListEnforcedGuardrailsConfiguration`) or organization level (the account's effective
-  AWS Organizations `BEDROCK_POLICY`, read with `organizations:DescribeEffectivePolicy`).
-
-If the organization lookup is denied or fails, the account-level state is still reported and the
-finding notes that organization-level enforcement was not verified.
-
-### SageMaker (8 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-idle-endpoints` | Cost | Critical |
-| `check-zombie-notebooks` | Cost | Medium |
-| `check-no-spot-training` | Cost | Medium |
-| `check-no-checkpointing` | Cost | High |
-| `check-no-inference-components` | Cost | Medium |
-| `check-no-vpc-endpoint` | Security | Medium |
-| `check-notebook-direct-internet` | Security | High |
-| `check-notebook-root-access` | Security | Medium |
-
-## Secrets & Encryption
-
-### Secrets Manager (2 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-unused-secrets` | Cost | Low |
-| `check-no-rotation` | Security | Medium |
+32 services, 151 checks. "Scope: global" checks run once per scan;
+the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-expiring-certificates` | Security | Medium–Critical |
 
-### ElastiCache (2 checks)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-no-encryption-at-rest` | Security | High |
-| `check-no-encryption-in-transit` | Security | High |
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-acm-001` | `kosty acm check-expiring` | security | regional | Find certificates expiring within 30 days |
 
-### SNS (1 check)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-no-encryption` | Security | Medium |
+### APIGateway (10 checks)
 
-### SQS (1 check)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-no-encryption` | Security | Medium |
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-apigateway-001` | `kosty apigateway check-zero-requests` | cost | regional | Find APIs with zero requests |
+| `aws-apigateway-002` | `kosty apigateway check-no-waf` | security | regional | Find stages not protected by WAF |
+| `aws-apigateway-003` | `kosty apigateway check-no-auth` | security | regional | Find endpoints with no authorization |
+| `aws-apigateway-004` | `kosty apigateway check-no-logging` | security | regional | Find stages with logging disabled |
+| `aws-apigateway-005` | `kosty apigateway check-no-throttling` | security | regional | Find stages without custom throttling |
+| `aws-apigateway-006` | `kosty apigateway check-no-resource-policy` | security | regional | Find private APIs without resource policy |
+| `aws-apigateway-007` | `kosty apigateway check-no-jwt-auth` | security | regional | Find HTTP APIs without JWT authorizer |
+| `aws-apigateway-008` | `kosty apigateway check-no-tls12` | security | regional | Find custom domains not enforcing TLS 1.2 |
+| `aws-apigateway-009` | `kosty apigateway check-no-request-validation` | security | regional | Find methods without request validation |
+| `aws-apigateway-010` | `kosty apigateway check-cloudfront-bypass` | security | regional | Find APIs behind CloudFront without resource policy restricting direct access |
 
-## Containers & Patch Management
+### Backup (2 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-backup-001` | `kosty backup check-empty-vaults` | cost | regional | Find empty AWS Backup vaults |
+| `aws-backup-002` | `kosty backup check-cross-region-dev` | cost | regional | Find cross-region backup for dev/test environments |
+
+### Bedrock (12 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-bedrock-001` | `kosty ai bedrock check-no-logging` | security | regional | Check if Bedrock model invocation logging is enabled |
+| `aws-bedrock-002` | `kosty ai bedrock check-no-budget-limits` | cost | global | Check if AWS Budget exists for Bedrock spend |
+| `aws-bedrock-003` | `kosty ai bedrock check-no-guardrails` | security | regional | Check if Bedrock Guardrails are configured |
+| `aws-bedrock-004` | `kosty ai bedrock check-shadow-ai` | security | global | Find IAM roles with AI permissions not tagged as approved |
+| `aws-bedrock-005` | `kosty ai bedrock check-no-vpc-endpoint` | security | regional | Check if VPC endpoint exists for Bedrock runtime |
+| `aws-bedrock-006` | `kosty ai bedrock check-custom-model-no-kms` | security | regional | Check if custom models are encrypted with customer-managed KMS |
+| `aws-bedrock-007` | `kosty ai bedrock check-no-prompt-caching` | cost | regional | Check if prompt caching is being used |
+| `aws-bedrock-008` | `kosty ai bedrock check-no-inference-profiles` | cost | regional | Check if Application Inference Profiles are configured |
+| `aws-bedrock-009` | `kosty ai bedrock check-tpm-quota` | cost | regional | Check if TPM quota usage is above 80% |
+| `aws-bedrock-010` | `kosty ai bedrock check-cross-account-model-access` | security | regional | Check training data S3 buckets for cross-account access |
+| `aws-bedrock-011` | `kosty ai bedrock check-model-sizing` | cost | regional · --deep | Detect premium models used for simple tasks |
+| `aws-bedrock-012` | `kosty ai bedrock check-batch-eligible` | cost | regional · --deep | Detect On-Demand workloads eligible for Batch Inference |
+
+### CloudTrail (3 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-cloudtrail-001` | `kosty cloudtrail check-enabled` | security | regional | Verify CloudTrail is enabled with multi-region coverage |
+| `aws-cloudtrail-002` | `kosty cloudtrail check-log-validation` | security | regional | Verify log file validation is enabled |
+| `aws-cloudtrail-003` | `kosty cloudtrail check-encryption` | security | regional | Verify CloudTrail logs are encrypted with KMS |
+
+### CloudWatch (3 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-cloudwatch-001` | `kosty cloudwatch check-no-retention` | security | regional | Find log groups without retention policy |
+| `aws-cloudwatch-002` | `kosty cloudwatch check-stale-alarms` | security | regional | Find alarms with no state changes in 30+ days |
+| `aws-cloudwatch-003` | `kosty cloudwatch check-unused-metrics` | cost | regional | Find unused custom metrics (no data in 30 days) |
+
+### Config (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-config-001` | `kosty awsconfig check-enabled` | security | regional | Verify AWS Config is enabled and recording |
+
+### DynamoDB (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-dynamodb-001` | `kosty dynamodb check-idle-tables` | cost | regional | Find DynamoDB tables with near-zero consumed capacity |
+
+### EBS (7 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-ebs-001` | `kosty ebs check-detached` | cost | regional | Find detached EBS volumes |
+| `aws-ebs-002` | `kosty ebs check-gp2` | cost | regional | Find gp2 volumes (should be gp3) |
+| `aws-ebs-003` | `kosty ebs check-unencrypted-detached` | security | regional | Find unencrypted detached volumes |
+| `aws-ebs-004` | `kosty ebs check-unencrypted` | security | regional | Find unencrypted volumes in use |
+| `aws-ebs-005` | `kosty ebs check-public-snapshots` | security | regional | Find public EBS snapshots |
+| `aws-ebs-006` | `kosty ebs check-no-snapshot` | security | regional | Find in-use volumes with no recent snapshot |
+| `aws-ebs-007` | `kosty ebs check-low-io` | cost | regional | Find volumes with very low I/O |
+
+### EC2 (13 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-ec2-001` | `kosty ec2 check-stopped-instances` | cost | regional | Find instances stopped for 7+ days |
+| `aws-ec2-002` | `kosty ec2 check-idle-instances` | cost | regional | Find idle instances (<5% CPU) |
+| `aws-ec2-003` | `kosty ec2 check-oversized-instances` | cost | regional | Find oversized instances (<20% CPU) |
+| `aws-ec2-004` | `kosty ec2 check-previous-generation` | cost | regional | Find previous generation instance types |
+| `aws-ec2-005` | `kosty ec2 check-ssh-open` | security | regional | Find instances with SSH open to 0.0.0.0/0 |
+| `aws-ec2-006` | `kosty ec2 check-rdp-open` | security | regional | Find instances with RDP open to 0.0.0.0/0 |
+| `aws-ec2-007` | `kosty ec2 check-database-ports-open` | security | regional | Find instances with database ports open to internet |
+| `aws-ec2-008` | `kosty ec2 check-public-non-web` | security | regional | Find public IPs on non-web instances |
+| `aws-ec2-009` | `kosty ec2 check-old-ami` | security | regional | Find instances using AMIs older than 180 days |
+| `aws-ec2-010` | `kosty ec2 check-imdsv1` | security | regional | Find instances using IMDSv1 |
+| `aws-ec2-011` | `kosty ec2 check-unencrypted-ebs` | security | regional | Find instances with unencrypted EBS volumes |
+| `aws-ec2-012` | `kosty ec2 check-no-recent-backup` | security | regional | Find instances with no recent AMI backup |
+| `aws-ec2-013` | — | security | regional | Find instances that are both IMDSv1 and oversized |
 
 ### ECS (1 check)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-privileged-tasks` | Security | Critical |
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-ecs-001` | `kosty ecs check-privileged` | security | regional | Find task definitions with privileged containers |
+
+### EIP (3 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-eip-001` | `kosty eip check-unattached` | cost | regional | Find Elastic IPs not attached to any instance |
+| `aws-eip-002` | `kosty eip check-stopped-instance` | cost | regional | Find EIPs attached to stopped instances |
+| `aws-eip-003` | `kosty eip check-dangerous-sg` | security | regional | Find EIPs on instances with dangerous SG rules |
+
+### ElastiCache (2 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-elasticache-001` | `kosty elasticache check-no-encryption-at-rest` | security | regional | Find Redis clusters without encryption at rest |
+| `aws-elasticache-002` | `kosty elasticache check-no-encryption-in-transit` | security | regional | Find Redis clusters without encryption in transit |
+
+### GuardDuty (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-guardduty-001` | `kosty guardduty check-enabled` | security | regional | Verify GuardDuty threat detection is enabled |
+
+### IAM (18 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-iam-001` | `kosty iam check-unused-roles` | security | global | Find unused IAM roles (admin roles flagged critical) |
+| `aws-iam-002` | `kosty iam check-root-access-keys` | security | global | Check if root account has access keys |
+| `aws-iam-003` | `kosty iam check-root-mfa` | security | global | Check if root account has MFA enabled |
+| `aws-iam-004` | `kosty iam check-no-mfa` | security | global | Find console users without MFA |
+| `aws-iam-005` | `kosty iam check-old-access-keys` | security | global | Find access keys older than 90 days |
+| `aws-iam-006` | `kosty iam check-unused-access-keys` | security | global | Find active access keys unused for 90+ days |
+| `aws-iam-007` | `kosty iam check-inactive-users` | security | global | Find inactive users with active keys |
+| `aws-iam-008` | `kosty iam check-admin-no-mfa` | security | global | Find admin users without MFA |
+| `aws-iam-009` | `kosty iam check-wildcard-policies` | security | global | Find policies with Action:* or Resource:* |
+| `aws-iam-010` | `kosty iam check-weak-password-policy` | security | global | Find weak password policy |
+| `aws-iam-011` | `kosty iam check-no-password-rotation` | security | global | Find missing password rotation policy |
+| `aws-iam-012` | `kosty iam check-cross-account-no-external-id` | security | global | Find cross-account roles without ExternalId |
+| `aws-iam-013` | `kosty iam check-inline-policies` | security | global | Find inline policies on users, roles, and groups |
+| `aws-iam-014` | `kosty iam check-passrole-wildcard` | security | global | Find policies granting iam:PassRole with wildcard resource |
+| `aws-iam-015` | `kosty iam check-assumerole-wildcard` | security | global | Find policies granting sts:AssumeRole with wildcard |
+| `aws-iam-016` | `kosty iam check-shared-lambda-roles` | security | regional | Find Lambda functions sharing execution roles |
+| `aws-iam-017` | `kosty iam check-multiple-access-keys` | security | global | Find users with multiple active access keys |
+| `aws-iam-018` | `kosty iam check-privilege-escalation` | security | global | Detect privilege escalation paths (21 patterns) |
+
+### KMS (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-kms-001` | `kosty kms check-no-rotation` | security | regional | Find customer-managed keys without automatic rotation |
+
+### Lambda (5 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-lambda-001` | `kosty lambda check-unused` | cost | regional | Find Lambda functions with 0 invocations |
+| `aws-lambda-002` | `kosty lambda check-public` | security | regional | Find publicly accessible Lambda functions |
+| `aws-lambda-003` | `kosty lambda check-outdated-runtime` | security | regional | Find functions using outdated runtimes |
+| `aws-lambda-004` | `kosty lambda check-over-provisioned` | cost | regional | Find over-provisioned Lambda memory |
+| `aws-lambda-005` | `kosty lambda check-long-timeout` | security | regional | Find functions with timeout >5 minutes |
+
+### LB (6 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-lb-001` | `kosty lb check-no-targets` | cost | regional | Find load balancers with no healthy targets |
+| `aws-lb-002` | `kosty lb check-no-https` | security | regional | Find HTTP listeners without HTTPS redirect |
+| `aws-lb-003` | `kosty lb check-underutilized` | cost | regional | Find underutilized load balancers |
+| `aws-lb-004` | `kosty lb check-deprecated-tls` | security | regional | Find ALBs using deprecated TLS versions |
+| `aws-lb-005` | `kosty lb check-no-access-logs` | security | regional | Find ALBs without access logs enabled |
+| `aws-lb-006` | `kosty lb check-classic-lb` | cost | regional | Find Classic Load Balancers (should migrate to ALB/NLB) |
+
+### NAT (2 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-nat-001` | `kosty nat check-zero-traffic` | cost | regional | Find NAT Gateways with zero traffic |
+| `aws-nat-002` | `kosty nat check-redundant` | cost | regional | Find redundant NAT Gateways in same AZ |
+
+### PublicExposure (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-exposure-001` | `kosty public-exposure` | security | regional | Map external attack surface across 15 resource types |
+
+### RDS (16 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-rds-001` | `kosty rds check-idle-instances` | cost | regional | Find idle RDS instances (<5% CPU) |
+| `aws-rds-002` | `kosty rds check-oversized-instances` | cost | regional | Find oversized RDS instances (<20% CPU) |
+| `aws-rds-003` | `kosty rds check-unused-replicas` | cost | regional | Find unused read replicas |
+| `aws-rds-004` | `kosty rds check-multi-az-dev` | cost | regional | Find Multi-AZ on dev/test |
+| `aws-rds-005` | `kosty rds check-gp2-storage` | cost | regional | Find gp2 storage |
+| `aws-rds-006` | `kosty rds check-long-backup-retention` | cost | regional | Find long backup retention on dev/test |
+| `aws-rds-007` | `kosty rds check-no-performance-insights` | cost | regional | Find instances without Performance Insights |
+| `aws-rds-008` | `kosty rds check-public-databases` | security | regional | Find publicly accessible databases |
+| `aws-rds-009` | `kosty rds check-unencrypted` | security | regional | Find unencrypted RDS storage |
+| `aws-rds-010` | `kosty rds check-default-username` | security | regional | Find default master usernames |
+| `aws-rds-011` | `kosty rds check-wide-cidr` | security | regional | Find wide CIDR in RDS security groups |
+| `aws-rds-012` | `kosty rds check-no-backups` | security | regional | Find databases with backups disabled |
+| `aws-rds-013` | `kosty rds check-outdated-engine` | security | regional | Find outdated engine versions |
+| `aws-rds-014` | `kosty rds check-no-auto-upgrade` | security | regional | Find instances without auto minor version upgrade |
+| `aws-rds-015` | `kosty rds check-no-event-subscriptions` | security | regional | Find missing RDS event subscriptions |
+| `aws-rds-016` | `kosty rds check-no-ssl` | security | regional | Find databases without SSL enforcement |
+
+### Route53 (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-route53-001` | `kosty route53 check-empty-zones` | cost | global | Find hosted zones with no record sets beyond NS/SOA |
+
+### S3 (13 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-s3-001` | `kosty s3 check-empty-buckets` | cost | global | Find empty S3 buckets |
+| `aws-s3-002` | `kosty s3 check-incomplete-uploads` | cost | global | Find incomplete multipart uploads |
+| `aws-s3-003` | `kosty s3 check-no-lifecycle` | cost | global | Find buckets without lifecycle policy |
+| `aws-s3-004` | `kosty s3 check-public-read` | security | global | Find buckets with public read access via ACL |
+| `aws-s3-005` | `kosty s3 check-public-write` | security | global | Find buckets with public write access |
+| `aws-s3-006` | `kosty s3 check-no-encryption` | security | global | Find buckets without encryption at rest |
+| `aws-s3-007` | `kosty s3 check-no-versioning` | security | global | Find buckets without versioning |
+| `aws-s3-008` | `kosty s3 check-no-logging` | security | global | Find buckets without access logging |
+| `aws-s3-009` | `kosty s3 check-wildcard-principal` | security | global | Find buckets with wildcard principal in policy |
+| `aws-s3-010` | `kosty s3 check-no-mfa-delete` | security | global | Find buckets without MFA delete |
+| `aws-s3-011` | `kosty s3 check-no-object-lock` | security | global | Find buckets without Object Lock |
+| `aws-s3-012` | `kosty s3 check-no-replication` | security | global | Find buckets without cross-region replication |
+| `aws-s3-013` | `kosty s3 check-account-public-access` | security | global | Check account-level S3 Block Public Access |
+
+### SageMaker (8 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-sagemaker-001` | `kosty ai sagemaker check-idle-endpoints` | cost | regional | Find idle SageMaker endpoints (0 invocations) |
+| `aws-sagemaker-002` | `kosty ai sagemaker check-zombie-notebooks` | cost | regional | Find running notebook instances |
+| `aws-sagemaker-003` | `kosty ai sagemaker check-no-spot-training` | cost | regional | Find training jobs not using Spot instances |
+| `aws-sagemaker-004` | `kosty ai sagemaker check-no-checkpointing` | cost | regional | Find Spot training jobs without checkpointing |
+| `aws-sagemaker-005` | `kosty ai sagemaker check-no-vpc-endpoint` | security | regional | Check if VPC endpoint exists for SageMaker API |
+| `aws-sagemaker-006` | `kosty ai sagemaker check-notebook-direct-internet` | security | regional | Find notebooks with direct internet access |
+| `aws-sagemaker-007` | `kosty ai sagemaker check-notebook-root-access` | security | regional | Find notebooks with root access enabled |
+| `aws-sagemaker-008` | `kosty ai sagemaker check-no-inference-components` | cost | regional | Find GPU endpoints not using Inference Components |
+
+### SecretsManager (2 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-secretsmanager-001` | `kosty secretsmanager check-unused` | cost | regional | Find secrets never accessed but billed $0.40/mo |
+| `aws-secretsmanager-002` | `kosty secretsmanager check-no-rotation` | security | regional | Find secrets without automatic rotation enabled |
+
+### SG (6 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-sg-001` | `kosty sg check-ssh-rdp-open` | security | regional | Find security groups with SSH/RDP open to 0.0.0.0/0 |
+| `aws-sg-002` | `kosty sg check-all-ports-open` | security | regional | Find security groups with all ports open to 0.0.0.0/0 |
+| `aws-sg-003` | `kosty sg check-unused` | cost | regional | Find security groups not attached to any resource |
+| `aws-sg-004` | `kosty sg check-database-ports` | security | regional | Find SGs with database ports open to 0.0.0.0/0 |
+| `aws-sg-005` | `kosty sg check-wide-cidr` | security | regional | Find SGs with wide CIDR rules (>=/16) |
+| `aws-sg-006` | `kosty sg check-complex` | security | regional | Find overly complex security groups (50+ rules) |
+
+### Snapshots (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-snapshots-001` | `kosty snapshots check-old-snapshots` | cost | regional | Find EBS snapshots older than old_snapshot_days (default 30) |
+
+### SNS (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-sns-001` | `kosty sns check-no-encryption` | security | regional | Find SNS topics without server-side encryption |
+
+### SQS (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-sqs-001` | `kosty sqs check-no-encryption` | security | regional | Find SQS queues without server-side encryption |
 
 ### SSM (1 check)
-| Check | Type | Severity |
-|-------|------|----------|
-| `check-non-compliant-patches` | Security | Medium–Critical |
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-ssm-001` | `kosty ssm check-missing-patches` | security | regional | Find instances with missing security patches |
+
+### VPC (2 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-vpc-001` | `kosty vpc check-no-flow-logs` | security | regional | Find VPCs without Flow Logs enabled |
+| `aws-vpc-002` | `kosty vpc check-default-sg` | security | regional | Find default security groups with inbound rules |
+
+### WAF (6 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-waf-001` | `kosty waf check-unassociated` | security | regional | Find Web ACLs not associated with any resource |
+| `aws-waf-002` | `kosty waf check-managed-rules` | security | regional | Verify presence of AWS Managed Rules (CRS, IP Rep, SQLi, Known Bad Inputs) |
+| `aws-waf-003` | `kosty waf check-rate-limiting` | security | regional | Check for rate-based rules (DDoS/brute-force protection) |
+| `aws-waf-004` | `kosty waf check-logging` | security | regional | Verify WAF logging is enabled |
+| `aws-waf-005` | `kosty waf check-count-mode` | security | regional | Ensure critical managed rules are not set to Count mode |
+| `aws-waf-006` | `kosty waf check-bot-control` | security | regional | Check for Bot Control managed rule group |
+
+<!-- END GENERATED: check catalogue -->
 
 ---
 
-## Public Exposure Audit
+## Public Exposure Audit (1 check)
 
 `kosty public-exposure` scans 15 resource types and evaluates protection layers for each:
 
