@@ -15,8 +15,8 @@ returns 5 resources, 1 region), the count drops from 2,416 to about 730; with
   IAM checks use their per-resource calls.
 - **Retries use botocore's `standard` mode** (botocore's own default is `legacy`):
   throttling and transient errors are retried with backoff and a retry quota.
-  `max_retries` still counts the retries after the first attempt.
-  `AWS_RETRY_MODE=adaptive` still wins.
+  `max_retries` still counts the retries after the first attempt. A mode you set
+  yourself still wins: `AWS_RETRY_MODE`, then `retry_mode` in the AWS profile.
 - **Organization scans run at most `max_accounts` accounts at once** (new `kosty.yaml`
   key and `kosty audit --max-accounts`, 1-50, default `min(max_workers, 4)`) on an
   executor of their own. Before, up to `max_workers` accounts ran at once, each with
@@ -30,19 +30,25 @@ returns 5 resources, 1 region), the count drops from 2,416 to about 730; with
 - **CloudWatch**: the 14 metric-based checks (EC2 idle/oversized/IMDSv1, RDS idle/oversized/
   replicas, Lambda unused/memory, NAT, load balancers, DynamoDB, EBS I/O, API Gateway,
   SageMaker) read every resource of a region in one `GetMetricData` call per 500 metrics,
-  instead of one or two calls per resource.
+  instead of one or two calls per resource. A metric CloudWatch could not answer
+  (`InternalError` / `Forbidden`) is unknown, never "no traffic": the resource is skipped
+  and the error reported. A failed batch is retried one query at a time, as before.
 - **Security groups** are described in batches of 200 (public exposure, rds-011, eip-003,
-  ec2-008). A group deleted meanwhile no longer fails its batch: the batch is then read
-  one group at a time.
-- **S3**: the bucket region comes from `ListBuckets` (`BucketRegion`) or is looked up once
-  per bucket and account, not once per bucket per check (12 checks).
+  ec2-008); eip-003 reads its instances in batches of 500. A group or instance deleted
+  meanwhile is retried one at a time; any other failure is reported and the resources are
+  still checked (public exposure lists them without SG details, ec2-008 skips an instance
+  whose groups are unknown), as with the per-resource calls.
+- **S3**: the bucket region is looked up once per bucket and account, not once per bucket
+  per check (12 checks).
 - **Listing filters** instead of one attribute call per resource: public EBS snapshots
-  (`RestorableByUserIds=['all']`, ebs-005 and public exposure), public RDS snapshots
-  (`SnapshotType='public'`), unencrypted volumes (ec2-011, `encrypted=false` filter),
-  API Gateway methods (`get_resources(embed=['methods'])`, apigateway-003 and public
-  exposure).
+  (`RestorableByUserIds=['all']`, ebs-005 and public exposure), unencrypted volumes
+  (ec2-011, `encrypted=false` filter), API Gateway methods
+  (`get_resources(embed=['methods'])`, apigateway-003 and public exposure). Public RDS
+  snapshots keep one attribute call per manual snapshot: `SnapshotType='public'` would list
+  the public snapshots of every AWS account in the region.
 - **Scheduling**: one thread pool for every (check, region) pair, with global checks (IAM,
   S3) queued first. Before, each region waited for the slowest check of the previous one.
+  Ctrl-C cancels the queued checks at once; with every region excluded nothing runs.
 
 ### Fixed
 - `scripts/check_iam_policy.py` now also reads the shared helpers under
@@ -58,6 +64,9 @@ returns 5 resources, 1 region), the count drops from 2,416 to about 730; with
   clients whose responses are generated from the botocore models validate every request
   parameter and run each check with empty and populated inventories, offline.
 - Positive and negative cases for the 23 CRITICAL/HIGH checks; reporter and progress bars.
+- `test_regress_lot12_performance.py` and `test_regress_lot13_review.py`: every call
+  reduction, and the error handling of every batch (a failed batch neither drops nor
+  invents findings).
 - **API call budget** (`tests/test_perf_budget.py`): a full audit of the synthetic
   inventory must stay under 850 calls, and per-resource calls (GetMetricStatistics,
   GetPolicyVersion, DescribeSnapshotAttribute, GetMethod ...) must not come back.

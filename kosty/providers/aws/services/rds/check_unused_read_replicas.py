@@ -30,7 +30,9 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
                                          for db in replicas], start, end, 86400, 'Maximum') if replicas else {}
         for db in replicas:
             try:
-                peak = max(connections.get(db['DBInstanceIdentifier'], []), default=0)
+                if db['DBInstanceIdentifier'] not in connections:
+                    continue  # metric unknown (error recorded), not unused
+                peak = max(connections[db['DBInstanceIdentifier']], default=0)
                 if peak == 0:
                     findings.append(Finding(
                         check_id="aws-rds-003", service="RDS",

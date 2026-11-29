@@ -29,10 +29,13 @@ def check_inline_policies(session: 'boto3.Session', region: str, **kwargs) -> Li
                 ('group', list(snap.groups.values()), 'GroupName', 'GroupPolicyList'),
                 ('role', snap.roles, 'RoleName', 'RolePolicyList')):
             for principal in items:
-                if kind == 'role' and principal[name_key].startswith(('aws-', 'AWSServiceRole')):
-                    continue
-                for policy in principal.get(inline_key, []) or []:
-                    flag(principal[name_key], principal['Arn'], policy.get('PolicyName'), kind)
+                try:  # one unexpected entry must not abort the whole account
+                    if kind == 'role' and principal[name_key].startswith(('aws-', 'AWSServiceRole')):
+                        continue
+                    for policy in principal.get(inline_key, []) or []:
+                        flag(principal[name_key], principal['Arn'], policy.get('PolicyName'), kind)
+                except Exception as _exc:
+                    handle_check_error(_exc)
         return findings
     try:
         paginator_users = iam.get_paginator('list_users')

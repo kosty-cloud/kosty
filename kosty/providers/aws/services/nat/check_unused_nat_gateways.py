@@ -35,7 +35,9 @@ def check_unused_nat_gateways(session: 'boto3.Session', region: str, days=7, **k
                                 start, end, 86400, 'Sum') if gateways else {}
         for gw in gateways:
             try:
-                total = sum(traffic.get(gw['NatGatewayId'], []))
+                if gw['NatGatewayId'] not in traffic:
+                    continue  # metric unknown (error recorded), not zero traffic
+                total = sum(traffic[gw['NatGatewayId']])
                 if total == 0:
                     findings.append(Finding(
                         check_id="aws-nat-001", service="NAT",

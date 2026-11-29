@@ -32,7 +32,10 @@ def _policies_granting(session, region, action, check_id, issue, risk):
     snap = authz.snapshot(session, iam)
     if snap is not None:
         for arn, policy in snap.policies.items():
-            evaluate(policy['PolicyName'], arn, snap.policy_document(arn))
+            try:  # one unexpected policy must not abort the whole account
+                evaluate(policy['PolicyName'], arn, snap.policy_document(arn))
+            except Exception as _exc:
+                handle_check_error(_exc)
         return findings
     try:
         for page in iam.get_paginator('list_policies').paginate(Scope='Local'):

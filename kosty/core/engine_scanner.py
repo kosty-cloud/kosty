@@ -6,10 +6,10 @@ This is the only scanner in v3.0.0 — the legacy ComprehensiveScanner
 has been removed.
 
 Notes on boto3 timeouts:
-    Individual check functions call boto3 without explicit socket timeouts.
-    boto3 defaults to a 60-second connect timeout and a 60-second read
-    timeout, with up to 3 retry attempts — so a single stuck API call can
-    hold a thread for up to ~3 minutes before giving up.
+    The engine gives every client a botocore Config (config.build_boto_config):
+    60-second connect and read timeouts and 3 retries after the first attempt
+    ('standard' retry mode) by default — so a single stuck API call can hold
+    a thread for several minutes before giving up.
 
     In practice this is rarely a problem: AWS endpoints are fast and the
     ThreadPoolExecutor keeps other checks running in parallel. If you hit

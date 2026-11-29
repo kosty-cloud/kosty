@@ -2,8 +2,8 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
-from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.sg_utils import covered_ports, is_world_open, security_groups_by_id
+from kosty.providers.aws.error_utils import error_code, handle_check_error
+from kosty.providers.aws.sg_utils import covered_ports, is_world_open, security_groups_contained
 from kosty.providers.aws.pagination import iter_items
 from typing import List
 
@@ -56,12 +56,28 @@ def check_eips_with_dangerous_sg(session: 'boto3.Session', region: str, **kwargs
         # DescribeSecurityGroups per 200 groups, not one of each per address.
         instance_ids = sorted({a['InstanceId'] for a in addresses})
         instances = {}
-        for start in range(0, len(instance_ids), 500):
-            for res in iter_items(ec2, 'describe_instances', 'Reservations',
-                                  InstanceIds=instance_ids[start:start + 500]):
+
+        def describe(ids):
+            for res in iter_items(ec2, 'describe_instances', 'Reservations', InstanceIds=ids):
                 for inst in res['Instances']:
                     instances[inst['InstanceId']] = inst
-        groups = security_groups_by_id(
+
+        for start in range(0, len(instance_ids), 500):
+            chunk = instance_ids[start:start + 500]
+            try:
+                describe(chunk)
+            except Exception as exc:
+                if error_code(exc) != 'InvalidInstanceID.NotFound':
+                    raise
+                # An instance terminated since DescribeAddresses fails the whole
+                # call: describe the batch one instance at a time.
+                for instance_id in chunk:
+                    try:
+                        describe([instance_id])
+                    except Exception as single:
+                        if error_code(single) != 'InvalidInstanceID.NotFound':
+                            handle_check_error(single)
+        groups = security_groups_contained(
             ec2, [sg['GroupId'] for inst in instances.values() for sg in inst.get('SecurityGroups', [])])
         for addr in addresses:
             try:

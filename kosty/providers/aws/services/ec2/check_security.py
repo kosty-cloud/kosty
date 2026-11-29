@@ -64,25 +64,24 @@ def check_unencrypted_ebs(session: 'boto3.Session', region: str, **kwargs) -> Li
             ec2, 'describe_volumes', 'Volumes',
             Filters=[{'Name': 'encrypted', 'Values': ['false']},
                      {'Name': 'status', 'Values': ['in-use']}])} if instances else {}
-        for res in [{'Instances': instances}]:
-            for inst in res['Instances']:
-                for bdm in inst.get('BlockDeviceMappings', []):
-                    vol_id = bdm.get('Ebs', {}).get('VolumeId')
-                    if vol_id in volumes:
-                        try:
-                            vol = volumes[vol_id]
-                            if not vol.get('Encrypted', False):
-                                findings.append(Finding(
-                                    check_id="aws-ec2-011", service="EC2",
-                                    resource_id=inst['InstanceId'], region=region, account_id=account_id,
-                                    issue="Unencrypted EBS volume attached",
-                                    severity=Severity.MEDIUM, finding_type=FindingType.SECURITY,
-                                    risk="Data exposure if storage compromised",
-                                ))
-                                break
-                        except Exception as _exc:
-                            handle_check_error(_exc)
-                            continue
+        for inst in instances:
+            for bdm in inst.get('BlockDeviceMappings', []):
+                vol_id = bdm.get('Ebs', {}).get('VolumeId')
+                if vol_id in volumes:
+                    try:
+                        vol = volumes[vol_id]
+                        if not vol.get('Encrypted', False):
+                            findings.append(Finding(
+                                check_id="aws-ec2-011", service="EC2",
+                                resource_id=inst['InstanceId'], region=region, account_id=account_id,
+                                issue="Unencrypted EBS volume attached",
+                                severity=Severity.MEDIUM, finding_type=FindingType.SECURITY,
+                                risk="Data exposure if storage compromised",
+                            ))
+                            break
+                    except Exception as _exc:
+                        handle_check_error(_exc)
+                        continue
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
@@ -151,23 +150,22 @@ def check_imdsv1_oversized(session: 'boto3.Session', region: str, days=14, cpu_t
         cpu = metric_values(cw, [(i['InstanceId'], 'AWS/EC2', 'CPUUtilization',
                                   [{'Name': 'InstanceId', 'Value': i['InstanceId']}]) for i in candidates],
                             start, end, 3600, 'Average') if candidates else {}
-        for res in [{'Instances': candidates}]:
-            for inst in res['Instances']:
-                try:
-                    values = cpu.get(inst['InstanceId'], [])
-                    if values:
-                        avg = sum(values) / len(values)
-                        if avg < cpu_threshold:
-                            findings.append(Finding(
-                                check_id="aws-ec2-013", service="EC2",
-                                resource_id=inst['InstanceId'], region=region, account_id=account_id,
-                                issue=f"IMDSv1 + Oversized ({round(avg, 1)}% CPU) — remediate first",
-                                severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                                risk="SSRF-vulnerable instance wasting money — highest priority",
-                            ))
-                except Exception as _exc:
-                    handle_check_error(_exc)
-                    continue
+        for inst in candidates:
+            try:
+                values = cpu.get(inst['InstanceId'], [])
+                if values:
+                    avg = sum(values) / len(values)
+                    if avg < cpu_threshold:
+                        findings.append(Finding(
+                            check_id="aws-ec2-013", service="EC2",
+                            resource_id=inst['InstanceId'], region=region, account_id=account_id,
+                            issue=f"IMDSv1 + Oversized ({round(avg, 1)}% CPU) — remediate first",
+                            severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                            risk="SSRF-vulnerable instance wasting money — highest priority",
+                        ))
+            except Exception as _exc:
+                handle_check_error(_exc)
+                continue
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
