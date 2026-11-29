@@ -90,6 +90,10 @@ DEFAULT_STRICT_PLUGINS = False
 DEFAULT_CONNECT_TIMEOUT = 60
 DEFAULT_READ_TIMEOUT = 60
 DEFAULT_MAX_RETRIES = 3
+# Accounts scanned at the same time in an organization scan (each one runs
+# max_workers threads): a conservative default against API throttling.
+DEFAULT_MAX_ACCOUNTS = 4
+MAX_ACCOUNTS_LIMIT = 50
 
 # Hardcoded defaults
 DEFAULT_CONFIG = {
@@ -109,6 +113,7 @@ DEFAULT_CONFIG = {
     'connect_timeout': DEFAULT_CONNECT_TIMEOUT,
     'read_timeout': DEFAULT_READ_TIMEOUT,
     'max_retries': DEFAULT_MAX_RETRIES,
+    'max_accounts': None,  # None: min(max_workers, DEFAULT_MAX_ACCOUNTS)
 }
 
 DEFAULT_THRESHOLDS = {
@@ -163,10 +168,15 @@ def build_boto_config(config_manager: Optional["ConfigManager"] = None) -> "Conf
         read_timeout = DEFAULT_READ_TIMEOUT
         max_retries = DEFAULT_MAX_RETRIES
 
+    # max_retries counts the retries after the first attempt, hence +1.
+    # 'standard' retries every throttling / transient error code with
+    # exponential backoff and a retry quota; botocore's own default is the
+    # older 'legacy' mode. AWS_RETRY_MODE (e.g. 'adaptive') still wins.
     return Config(
         connect_timeout=connect_timeout,
         read_timeout=read_timeout,
-        retries={'max_attempts': max_retries},
+        retries={'total_max_attempts': max_retries + 1,
+                 'mode': os.environ.get('AWS_RETRY_MODE') or 'standard'},
     )
 
 
@@ -259,6 +269,7 @@ def resolve_run_settings(config_manager: Optional["ConfigManager"],
         'cross_account_role': pick('cross_account_role') or DEFAULT_CONFIG['cross_account_role'],
         'org_admin_account_id': pick('org_admin_account_id'),
         'save_to': pick('save_to'),
+        'max_accounts': pick('max_accounts'),
     }
 
 
@@ -476,6 +487,12 @@ class ConfigManager:
             value = self.config['max_retries']
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 errors.append("'max_retries' must be a non-negative integer")
+
+        if self.config.get('max_accounts') is not None:
+            value = self.config['max_accounts']
+            if (not isinstance(value, int) or isinstance(value, bool)
+                    or not 1 <= value <= MAX_ACCOUNTS_LIMIT):
+                errors.append(f"'max_accounts' must be an integer between 1 and {MAX_ACCOUNTS_LIMIT}")
         
         thresholds = self.get_thresholds()
         for key, value in thresholds.items():

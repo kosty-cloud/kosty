@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List
 
 
@@ -26,24 +27,26 @@ def check_idle_tables(session: 'boto3.Session', region: str, days=7, **kwargs) -
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
 
+        provisioned = []
         for table_name in tables:
             try:
                 table = dynamodb.describe_table(TableName=table_name)['Table']
-                if table.get('BillingModeSummary', {}).get('BillingMode') == 'PAY_PER_REQUEST':
-                    continue
+            except Exception as _exc:
+                handle_check_error(_exc)
+                continue
+            if table.get('BillingModeSummary', {}).get('BillingMode') != 'PAY_PER_REQUEST':
+                provisioned.append((table_name, table))
 
-                # Reads and writes: a write-heavy table (logs, ingest) with few
-                # reads is not idle.
-                consumed = {}
-                for metric_name in ('ConsumedReadCapacityUnits', 'ConsumedWriteCapacityUnits'):
-                    metrics = cw.get_metric_statistics(
-                        Namespace='AWS/DynamoDB', MetricName=metric_name,
-                        Dimensions=[{'Name': 'TableName', 'Value': table_name}],
-                        StartTime=start, EndTime=end, Period=86400, Statistics=['Sum']
-                    )
-                    consumed[metric_name] = sum(dp['Sum'] for dp in metrics.get('Datapoints', []))
-                total_rcu = consumed['ConsumedReadCapacityUnits']
-                total_wcu = consumed['ConsumedWriteCapacityUnits']
+        # Reads and writes: a write-heavy table (logs, ingest) with few reads
+        # is not idle. All tables in one batched GetMetricData.
+        consumed = metric_values(cw, [((name, metric), 'AWS/DynamoDB', metric, [{'Name': 'TableName', 'Value': name}])
+                                      for name, _ in provisioned
+                                      for metric in ('ConsumedReadCapacityUnits', 'ConsumedWriteCapacityUnits')],
+                                 start, end, 86400, 'Sum') if provisioned else {}
+        for table_name, table in provisioned:
+            try:
+                total_rcu = sum(consumed.get((table_name, 'ConsumedReadCapacityUnits'), []))
+                total_wcu = sum(consumed.get((table_name, 'ConsumedWriteCapacityUnits'), []))
 
                 if total_rcu < 100 and total_wcu < 100:
                     findings.append(Finding(

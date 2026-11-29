@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from botocore.stub import ANY
 
-from tests.aws_stubs import ACCOUNT_ID, StubbedAWS
+from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_metric_data
 
 NOW = datetime.now(timezone.utc)
 OLD = NOW - timedelta(days=400)
@@ -119,11 +119,9 @@ def test_sagemaker_idle_queries_variant_dimension():
         "EndpointName": "ep", "EndpointArn": arn, "EndpointConfigName": "cfg",
         "EndpointStatus": "InService", "CreationTime": NOW, "LastModifiedTime": NOW,
         "ProductionVariants": [{"VariantName": "blue"}]}, {"EndpointName": "ep"})
-    aws.stub("cloudwatch").add_response(
-        "get_metric_statistics", {"Datapoints": [{"Sum": 42.0, "Timestamp": NOW}]},
-        {"Namespace": "AWS/SageMaker", "MetricName": "Invocations",
-         "Dimensions": [{"Name": "EndpointName", "Value": "ep"}, {"Name": "VariantName", "Value": "blue"}],
-         "StartTime": ANY, "EndTime": ANY, "Period": 86400, "Statistics": ["Sum"]})
+    stub_metric_data(aws.stub("cloudwatch"), [(
+        "AWS/SageMaker", "Invocations",
+        [{"Name": "EndpointName", "Value": "ep"}, {"Name": "VariantName", "Value": "blue"}])], [[42.0]], 86400, "Sum")
     with aws:
         assert check_idle_endpoints(session=aws.session, region=aws.region) == []
 
@@ -145,11 +143,9 @@ def test_nlb_uses_network_metrics_and_gwlb_is_skipped():
     aws = StubbedAWS()
     aws.stub("elbv2").add_response("describe_load_balancers", {"LoadBalancers": [
         _lb("nlb", "network"), _lb("gwlb", "gateway")]})
-    aws.stub("cloudwatch").add_response(
-        "get_metric_statistics", {"Datapoints": [{"Sum": 5000.0, "Timestamp": NOW}]},
-        {"Namespace": "AWS/NetworkELB", "MetricName": "NewFlowCount",
-         "Dimensions": [{"Name": "LoadBalancer", "Value": "net/nlb/abc"}],
-         "StartTime": ANY, "EndTime": ANY, "Period": 86400, "Statistics": ["Sum"]})
+    stub_metric_data(aws.stub("cloudwatch"), [(
+        "AWS/NetworkELB", "NewFlowCount", [{"Name": "LoadBalancer", "Value": "net/nlb/abc"}])],
+        [[5000.0]], 86400, "Sum")
     with aws:
         assert check_underutilized_lbs(session=aws.session, region=aws.region) == []
 
@@ -337,11 +333,10 @@ def test_dynamodb_write_heavy_table_is_not_idle():
     ddb.add_response("describe_table", {"Table": {"TableName": "logs",
                                                   "BillingModeSummary": {"BillingMode": "PROVISIONED"}}},
                      {"TableName": "logs"})
-    cw = aws.stub("cloudwatch")
-    for metric, value in (("ConsumedReadCapacityUnits", 0.0), ("ConsumedWriteCapacityUnits", 90000.0)):
-        cw.add_response("get_metric_statistics", {"Datapoints": [{"Sum": value, "Timestamp": NOW}]},
-                        {"Namespace": "AWS/DynamoDB", "MetricName": metric, "Dimensions": ANY,
-                         "StartTime": ANY, "EndTime": ANY, "Period": 86400, "Statistics": ["Sum"]})
+    dims = [{"Name": "TableName", "Value": "logs"}]
+    stub_metric_data(aws.stub("cloudwatch"), [("AWS/DynamoDB", "ConsumedReadCapacityUnits", dims),
+                                              ("AWS/DynamoDB", "ConsumedWriteCapacityUnits", dims)],
+                     [[0.0], [90000.0]], 86400, "Sum")
     with aws:
         assert check_idle_tables(session=aws.session, region=aws.region) == []
 
@@ -417,11 +412,10 @@ def test_options_preflight_is_not_unauthenticated_endpoint():
     aws = StubbedAWS()
     apigw = aws.stub("apigateway")
     apigw.add_response("get_rest_apis", {"items": [{"id": "a1", "name": "api"}]})
-    apigw.add_response("get_resources", {"items": [{"id": "r1", "path": "/x",
-                                                    "resourceMethods": {"OPTIONS": {}, "GET": {}}}]},
-                       {"restApiId": "a1"})
-    apigw.add_response("get_method", {"httpMethod": "GET", "authorizationType": "AWS_IAM"},
-                       {"restApiId": "a1", "resourceId": "r1", "httpMethod": "GET"})
+    apigw.add_response("get_resources", {"items": [{"id": "r1", "path": "/x", "resourceMethods": {
+        "OPTIONS": {"httpMethod": "OPTIONS", "authorizationType": "NONE"},
+        "GET": {"httpMethod": "GET", "authorizationType": "AWS_IAM"}}}]},
+        {"restApiId": "a1", "embed": ["methods"]})
     with aws:
         assert check_no_authorization(session=aws.session, region=aws.region) == []
 

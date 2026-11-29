@@ -5,6 +5,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import is_public_statement
+from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List
 
 # Lambda runtimes past their AWS deprecation date (AWS Lambda "Runtime
@@ -31,18 +32,16 @@ def check_unused_functions(session: 'boto3.Session', region: str, days=30, **kwa
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        paginator = lam.get_paginator('list_functions')
-        for page in paginator.paginate():
+        functions = [f for page in lam.get_paginator('list_functions').paginate() for f in page['Functions']
+                     # created / redeployed inside the window: too new to call unused
+                     if not _changed_since(f.get('LastModified'), start)]
+        invocations = metric_values(cw, [(f['FunctionName'], 'AWS/Lambda', 'Invocations',
+                                          [{'Name': 'FunctionName', 'Value': f['FunctionName']}]) for f in functions],
+                                    start, end, 86400, 'Sum') if functions else {}
+        for page in [{'Functions': functions}]:
             for func in page['Functions']:
-                if _changed_since(func.get('LastModified'), start):
-                    continue  # created / redeployed inside the window: too new to call unused
                 try:
-                    metrics = cw.get_metric_statistics(
-                        Namespace='AWS/Lambda', MetricName='Invocations',
-                        Dimensions=[{'Name': 'FunctionName', 'Value': func['FunctionName']}],
-                        StartTime=start, EndTime=end, Period=86400, Statistics=['Sum']
-                    )
-                    if not metrics['Datapoints'] or sum(dp['Sum'] for dp in metrics['Datapoints']) == 0:
+                    if sum(invocations.get(func['FunctionName'], [])) == 0:
                         findings.append(Finding(
                             check_id="aws-lambda-001", service="Lambda",
                             resource_id=func['FunctionName'], region=region, account_id=account_id,

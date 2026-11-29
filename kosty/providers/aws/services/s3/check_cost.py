@@ -3,6 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import error_code, handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.services.s3._regions import bucket_location
 from typing import List
 
 
@@ -17,7 +18,7 @@ def check_empty_buckets(session: 'boto3.Session', region: str, **kwargs) -> List
             try:
                 objects = s3.list_objects_v2(Bucket=bucket['Name'], MaxKeys=1)
                 if 'Contents' not in objects:
-                    loc = s3.get_bucket_location(Bucket=bucket['Name'])
+                    loc = bucket_location(session, s3, bucket)
                     bucket_region = loc['LocationConstraint'] or 'us-east-1'
                     findings.append(Finding(
                         check_id="aws-s3-001", service="S3",
@@ -45,7 +46,7 @@ def check_incomplete_uploads(session: 'boto3.Session', region: str, **kwargs) ->
             try:
                 uploads = s3.list_multipart_uploads(Bucket=bucket['Name'])
                 if uploads.get('Uploads'):
-                    loc = s3.get_bucket_location(Bucket=bucket['Name'])
+                    loc = bucket_location(session, s3, bucket)
                     bucket_region = loc['LocationConstraint'] or 'us-east-1'
                     findings.append(Finding(
                         check_id="aws-s3-002", service="S3",
@@ -71,7 +72,7 @@ def check_no_lifecycle(session: 'boto3.Session', region: str, **kwargs) -> List[
     try:
         for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
-                loc = s3.get_bucket_location(Bucket=bucket['Name'])
+                loc = bucket_location(session, s3, bucket)
                 bucket_region = loc['LocationConstraint'] or 'us-east-1'
                 try:
                     s3.get_bucket_lifecycle_configuration(Bucket=bucket['Name'])

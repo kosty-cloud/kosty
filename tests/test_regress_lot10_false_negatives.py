@@ -134,13 +134,14 @@ def test_rds_wide_cidr_sees_ipv6_and_reports_each_db_once():
         "DBInstanceIdentifier": "db1", "DBInstanceArn": f"arn:aws:rds:us-east-1:{ACCOUNT_ID}:db:db1",
         "VpcSecurityGroups": [{"VpcSecurityGroupId": "sg-1"}, {"VpcSecurityGroupId": "sg-2"}]}]})
     ec2 = aws.stub("ec2")
-    ec2.add_response("describe_security_groups", {"SecurityGroups": [{"GroupId": "sg-1", "IpPermissions": [
-        {"IpProtocol": "tcp", "FromPort": 5432, "ToPort": 5432, "IpRanges": [{"CidrIp": "10.0.0.0/8"}]},
-        {"IpProtocol": "tcp", "FromPort": 3306, "ToPort": 3306, "IpRanges": [{"CidrIp": "10.0.0.0/8"}]}]}]},
-        {"GroupIds": ["sg-1"]})
-    ec2.add_response("describe_security_groups", {"SecurityGroups": [{"GroupId": "sg-2", "IpPermissions": [
-        {"IpProtocol": "tcp", "FromPort": 5432, "ToPort": 5432, "Ipv6Ranges": [{"CidrIpv6": "::/0"}]}]}]},
-        {"GroupIds": ["sg-2"]})
+    # one batched DescribeSecurityGroups for every group of every database
+    ec2.add_response("describe_security_groups", {"SecurityGroups": [
+        {"GroupId": "sg-1", "IpPermissions": [
+            {"IpProtocol": "tcp", "FromPort": 5432, "ToPort": 5432, "IpRanges": [{"CidrIp": "10.0.0.0/8"}]},
+            {"IpProtocol": "tcp", "FromPort": 3306, "ToPort": 3306, "IpRanges": [{"CidrIp": "10.0.0.0/8"}]}]},
+        {"GroupId": "sg-2", "IpPermissions": [
+            {"IpProtocol": "tcp", "FromPort": 5432, "ToPort": 5432, "Ipv6Ranges": [{"CidrIpv6": "::/0"}]}]}]},
+        {"GroupIds": ["sg-1", "sg-2"]})
     with aws:
         findings = check_wide_cidr_sg(session=aws.session, region=aws.region)
     assert len(findings) == 1

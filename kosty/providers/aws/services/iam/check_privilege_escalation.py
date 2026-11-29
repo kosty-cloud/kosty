@@ -5,7 +5,9 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.iam._permissions import (  # noqa: F401  (re-exported)
     _Permissions, _as_list, _extract, _extract_managed, _get_actions, _is_aws_managed, _is_broad_resource,
+    permissions_from_snapshot,
 )
+from kosty.providers.aws.services.iam import _authz as authz
 from typing import List
 
 
@@ -42,24 +44,32 @@ def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False
     account_id = get_account_id(session)
     findings = []
 
+    # One GetAccountAuthorizationDetails snapshot instead of ~10 calls per
+    # principal; the per-resource path below is the fallback.
+    snap = authz.snapshot(session, iam)
     principals = []
-    try:
-        for page in iam.get_paginator('list_users').paginate():
-            for user in page['Users']:
-                principals.append(('User', user['UserName'], user['Arn']))
-    except Exception as _exc:
-        handle_check_error(_exc)
-    try:
-        for page in iam.get_paginator('list_roles').paginate():
-            for role in page['Roles']:
-                if not role['RoleName'].startswith('aws-') and not role['RoleName'].startswith('AWSServiceRole'):
-                    principals.append(('Role', role['RoleName'], role['Arn']))
-    except Exception as _exc:
-        handle_check_error(_exc)
-
-    for ptype, name, arn in principals:
+    if snap is not None:
+        principals += [('User', u['UserName'], u['Arn'], u) for u in snap.users]
+        principals += [('Role', r['RoleName'], r['Arn'], r) for r in snap.roles if not _service_role(r['RoleName'])]
+    else:
         try:
-            actions = _get_actions(iam, ptype, name)
+            for page in iam.get_paginator('list_users').paginate():
+                for user in page['Users']:
+                    principals.append(('User', user['UserName'], user['Arn'], None))
+        except Exception as _exc:
+            handle_check_error(_exc)
+        try:
+            for page in iam.get_paginator('list_roles').paginate():
+                for role in page['Roles']:
+                    if not _service_role(role['RoleName']):
+                        principals.append(('Role', role['RoleName'], role['Arn'], None))
+        except Exception as _exc:
+            handle_check_error(_exc)
+
+    for ptype, name, arn, detail in principals:
+        try:
+            actions = (permissions_from_snapshot(snap, ptype, detail) if detail is not None
+                       else _get_actions(iam, ptype, name))
             if not actions:
                 continue
             for pattern_name, pattern in ESCALATION_PATTERNS.items():
@@ -81,6 +91,10 @@ def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False
             continue
 
     return findings
+
+
+def _service_role(name: str) -> bool:
+    return name.startswith('aws-') or name.startswith('AWSServiceRole')
 
 
 def _matches(perms, pattern):

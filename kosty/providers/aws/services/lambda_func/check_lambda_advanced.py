@@ -4,6 +4,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List
 
 
@@ -18,21 +19,19 @@ def check_over_provisioned_memory(session: 'boto3.Session', region: str, days=30
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        paginator = lam.get_paginator('list_functions')
-        for page in paginator.paginate():
+        functions = [f for page in lam.get_paginator('list_functions').paginate() for f in page['Functions']
+                     if f.get('MemorySize', 128) > memory_threshold]
+        durations = metric_values(cw, [(f['FunctionName'], 'AWS/Lambda', 'Duration',
+                                        [{'Name': 'FunctionName', 'Value': f['FunctionName']}]) for f in functions],
+                                  start, end, 86400, 'Average') if functions else {}
+        for page in [{'Functions': functions}]:
             for func in page['Functions']:
                 memory = func.get('MemorySize', 128)
                 timeout = func.get('Timeout', 3)
-                if memory <= memory_threshold:
-                    continue
                 try:
-                    metrics = cw.get_metric_statistics(
-                        Namespace='AWS/Lambda', MetricName='Duration',
-                        Dimensions=[{'Name': 'FunctionName', 'Value': func['FunctionName']}],
-                        StartTime=start, EndTime=end, Period=86400, Statistics=['Average']
-                    )
-                    if metrics['Datapoints']:
-                        avg_ms = sum(dp['Average'] for dp in metrics['Datapoints']) / len(metrics['Datapoints'])
+                    values = durations.get(func['FunctionName'], [])
+                    if values:
+                        avg_ms = sum(values) / len(values)
                         if avg_ms < (timeout * 1000 * 0.2):
                             findings.append(Finding(
                                 check_id="aws-lambda-004", service="Lambda",

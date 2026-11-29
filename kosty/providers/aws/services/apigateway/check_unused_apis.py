@@ -4,6 +4,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List
 
 
@@ -17,14 +18,12 @@ def check_unused_apis(session: 'boto3.Session', region: str, days=30, **kwargs) 
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        for api in iter_items(apigw, 'get_rest_apis', 'items'):
+        apis = list(iter_items(apigw, 'get_rest_apis', 'items'))
+        counts = metric_values(cw, [(api['id'], 'AWS/ApiGateway', 'Count', [{'Name': 'ApiName', 'Value': api['name']}])
+                                    for api in apis], start, end, 86400, 'Sum') if apis else {}
+        for api in apis:
             try:
-                metrics = cw.get_metric_statistics(
-                    Namespace='AWS/ApiGateway', MetricName='Count',
-                    Dimensions=[{'Name': 'ApiName', 'Value': api['name']}],
-                    StartTime=start, EndTime=end, Period=86400, Statistics=['Sum']
-                )
-                total = sum(dp['Sum'] for dp in metrics['Datapoints']) if metrics['Datapoints'] else 0
+                total = sum(counts.get(api['id'], []))
                 if total == 0:
                     findings.append(Finding(
                         check_id="aws-apigateway-001", service="APIGateway",

@@ -15,12 +15,14 @@ def check_no_authorization(session: 'boto3.Session', region: str, **kwargs) -> L
     try:
         for api in iter_items(apigw, 'get_rest_apis', 'items'):
             try:
-                for res in iter_items(apigw, 'get_resources', 'items', restApiId=api['id']):
-                    for method_name in res.get('resourceMethods', {}):
+                # embed=methods returns each method's settings with its resource,
+                # so no GetMethod call is made per method.
+                for res in iter_items(apigw, 'get_resources', 'items', restApiId=api['id'], embed=['methods']):
+                    for method_name, method in (res.get('resourceMethods') or {}).items():
                         if method_name.upper() == 'OPTIONS':
                             continue  # CORS preflight must be unauthenticated
                         try:
-                            method = apigw.get_method(restApiId=api['id'], resourceId=res['id'], httpMethod=method_name)
+                            method = method or {}
                             if method.get('authorizationType') == 'NONE':
                                 path = res.get('path', '/')
                                 key_only = bool(method.get('apiKeyRequired'))

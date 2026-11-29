@@ -88,6 +88,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "cloudwatch:Describe*",
                 "cloudwatch:List*",
                 "cloudwatch:GetMetricStatistics",
+                "cloudwatch:GetMetricData",
                 "cloudfront:ListDistributions",
                 "logs:DescribeLogGroups",
                 "logs:StartQuery",

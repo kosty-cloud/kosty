@@ -175,3 +175,22 @@ class StubbedAWS:
             session_utils._cache.clear()
         session_utils._partition_cache.clear()
         return False
+
+
+def stub_metric_data(stub: Stubber, queries, values, period: int, stat: str) -> None:
+    """Queue one GetMetricData answer for *queries*, pinning the exact queries.
+
+    *queries* is a list of ``(namespace, metric_name, dimensions)`` in the order
+    the check builds them (ids q0, q1, ...); *values* the list of datapoint
+    values returned for each query.
+    """
+    from botocore.stub import ANY
+    metric_queries = [{
+        'Id': f'q{i}',
+        'MetricStat': {'Metric': {'Namespace': ns, 'MetricName': name, 'Dimensions': list(dims)},
+                       'Period': period, 'Stat': stat},
+        'ReturnData': True,
+    } for i, (ns, name, dims) in enumerate(queries)]
+    results = [{'Id': f'q{i}', 'Values': list(v), 'StatusCode': 'Complete'} for i, v in enumerate(values)]
+    stub.add_response('get_metric_data', {'MetricDataResults': results},
+                      {'MetricDataQueries': metric_queries, 'StartTime': ANY, 'EndTime': ANY})

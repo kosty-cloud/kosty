@@ -5,6 +5,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import statements
 import fnmatch
+from kosty.providers.aws.services.iam import _authz as authz
 from typing import List
 
 # Actions that mean "can run GenAI / ML workloads".
@@ -18,6 +19,29 @@ def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Fin
     iam = session.client('iam')
     account_id = get_account_id(session)
     findings = []
+
+    def flag(role):
+        findings.append(Finding(
+            check_id="aws-bedrock-004", service="Bedrock",
+            resource_id=role['RoleName'], region=region, account_id=account_id,
+            issue="IAM role with AI/ML permissions not tagged as approved project",
+            severity=Severity.MEDIUM, finding_type=FindingType.SECURITY,
+            risk="Potential shadow AI — untracked GenAI spend and data exposure",
+            arn=role['Arn'],
+        ))
+
+    snap = authz.snapshot(session, iam)
+    if snap is not None:
+        for role in snap.roles:
+            if role['RoleName'].startswith(('aws-', 'AWSServiceRole')):
+                continue
+            has_ai = any(any(s in str(p.get('PolicyName', '')).lower() for s in ('bedrock', 'sagemaker'))
+                         for p in role.get('AttachedManagedPolicies', []) or [])
+            if not has_ai:
+                has_ai = any(_grants_ai(policy.get('PolicyDocument')) for policy in role.get('RolePolicyList', []) or [])
+            if has_ai and not _approved(role.get('Tags', []) or []):
+                flag(role)
+        return findings
     try:
         paginator = iam.get_paginator('list_roles')
         for page in paginator.paginate():
@@ -69,3 +93,20 @@ def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Fin
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _grants_ai(doc) -> bool:
+    for stmt in statements(doc):
+        if stmt.get('Effect') != 'Allow':
+            continue
+        actions = stmt.get('Action', [])
+        if not isinstance(actions, list):
+            actions = [actions]
+        if any(fnmatch.fnmatchcase(probe, str(a).lower()) for a in actions for probe in _AI_PROBES):
+            return True
+    return False
+
+
+def _approved(tags) -> bool:
+    return any(str(t.get('Key', '')).lower() in ('ai-project', 'ai_project', 'ml-project', 'ml_project', 'genai')
+               for t in tags)

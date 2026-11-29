@@ -7,6 +7,7 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List
 
 
@@ -21,18 +22,19 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=[{'Name': 'instance-state-name', 'Values': ['running']}]):
+        instances = [inst for res in iter_items(ec2, 'describe_instances', 'Reservations',
+                                                Filters=[{'Name': 'instance-state-name', 'Values': ['running']}])
+                     for inst in res['Instances'] if not excluded_by_tags(inst, kwargs)]
+        # One GetMetricData call per 500 instances instead of one call per instance.
+        cpu = metric_values(cw, [(i['InstanceId'], 'AWS/EC2', 'CPUUtilization',
+                                  [{'Name': 'InstanceId', 'Value': i['InstanceId']}]) for i in instances],
+                            start, end, 3600, 'Average')
+        for res in [{'Instances': instances}]:
             for inst in res['Instances']:
-                if excluded_by_tags(inst, kwargs):
-                    continue
                 try:
-                    metrics = cw.get_metric_statistics(
-                        Namespace='AWS/EC2', MetricName='CPUUtilization',
-                        Dimensions=[{'Name': 'InstanceId', 'Value': inst['InstanceId']}],
-                        StartTime=start, EndTime=end, Period=3600, Statistics=['Average']
-                    )
-                    if metrics['Datapoints']:
-                        avg = sum(dp['Average'] for dp in metrics['Datapoints']) / len(metrics['Datapoints'])
+                    values = cpu.get(inst['InstanceId'], [])
+                    if values:
+                        avg = sum(values) / len(values)
                         if avg < cpu_threshold:
                             instance_type = inst['InstanceType']
                             # Downsizing to the next smaller type saves roughly 50% of the current cost
