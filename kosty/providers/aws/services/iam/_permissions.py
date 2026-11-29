@@ -42,8 +42,8 @@ def _get_actions(iam, ptype, name):
 
     Reads inline policies, customer-managed attached policies and, for users,
     the inline and attached policies of every group they belong to (users
-    inherit them). AWS-managed policies (arn:aws:iam::aws:policy/*) are
-    skipped — they're well-known and rarely the escalation vector in practice.
+    inherit them). AWS-managed policies are read too (IAMFullAccess is the
+    textbook escalation path), once per scan through _authz's cache.
     """
     perms = _Permissions()
     try:
@@ -51,31 +51,30 @@ def _get_actions(iam, ptype, name):
             for pn in iam.list_user_policies(UserName=name).get('PolicyNames', []):
                 _extract(iam.get_user_policy(UserName=name, PolicyName=pn)['PolicyDocument'], perms)
             for p in iam.list_attached_user_policies(UserName=name).get('AttachedPolicies', []):
-                if not _is_aws_managed(p['PolicyArn']):
-                    _extract_managed(iam, p['PolicyArn'], perms)
+                _extract_attached(iam, p['PolicyArn'], perms)
             for group in iam.list_groups_for_user(UserName=name).get('Groups', []):
                 gname = group['GroupName']
                 for pn in iam.list_group_policies(GroupName=gname).get('PolicyNames', []):
                     _extract(iam.get_group_policy(GroupName=gname, PolicyName=pn)['PolicyDocument'], perms)
                 for p in iam.list_attached_group_policies(GroupName=gname).get('AttachedPolicies', []):
-                    if not _is_aws_managed(p['PolicyArn']):
-                        _extract_managed(iam, p['PolicyArn'], perms)
+                    _extract_attached(iam, p['PolicyArn'], perms)
         else:
             for pn in iam.list_role_policies(RoleName=name).get('PolicyNames', []):
                 _extract(iam.get_role_policy(RoleName=name, PolicyName=pn)['PolicyDocument'], perms)
             for p in iam.list_attached_role_policies(RoleName=name).get('AttachedPolicies', []):
-                if not _is_aws_managed(p['PolicyArn']):
-                    _extract_managed(iam, p['PolicyArn'], perms)
+                _extract_attached(iam, p['PolicyArn'], perms)
     except Exception as _exc:
         handle_check_error(_exc)
     return perms
 
 
-def permissions_from_snapshot(snap, ptype: str, detail) -> "_Permissions":
-    """Same result as _get_actions, read from an AuthzSnapshot (no API call).
+def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissions":
+    """Same result as _get_actions, read from an AuthzSnapshot.
 
     *detail* is a UserDetailList / RoleDetailList entry of
-    GetAccountAuthorizationDetails.
+    GetAccountAuthorizationDetails. The snapshot holds the customer-managed
+    documents; AWS-managed ones are read through *iam* (cached per scan), and
+    skipped when no client is given.
     """
     perms = _Permissions()
     inline_key = 'UserPolicyList' if ptype == 'User' else 'RolePolicyList'
@@ -87,9 +86,12 @@ def permissions_from_snapshot(snap, ptype: str, detail) -> "_Permissions":
         for policy in inline:
             _extract(policy.get('PolicyDocument'), perms)
         for attached in source.get('AttachedManagedPolicies', []) or []:
-            if _is_aws_managed(attached.get('PolicyArn', '')):
+            arn = attached.get('PolicyArn', '')
+            if _is_aws_managed(arn):
+                if iam is not None:
+                    _extract_attached(iam, arn, perms)
                 continue
-            document = snap.policy_document(attached.get('PolicyArn', ''))
+            document = snap.policy_document(arn)
             if document is not None:
                 _extract(document, perms)
     return perms
@@ -146,6 +148,21 @@ def _extract_managed(iam, arn, perms):
         pv = iam.get_policy(PolicyArn=arn)
         doc = iam.get_policy_version(PolicyArn=arn, VersionId=pv['Policy']['DefaultVersionId'])['PolicyVersion']['Document']
         _extract(doc, perms)
+    except Exception as _exc:
+        handle_check_error(_exc)
+
+
+def _extract_attached(iam, arn, perms):
+    """Grants of an attached managed policy (customer- or AWS-managed)."""
+    if not _is_aws_managed(arn):
+        _extract_managed(iam, arn, perms)
+        return
+    if str(arn).endswith(':policy/AdministratorAccess'):
+        perms.patterns.add('*')  # well-known document: Allow * on *, no call needed
+        return
+    try:
+        from kosty.providers.aws.services.iam._authz import aws_managed_document
+        _extract(aws_managed_document(iam, arn), perms)
     except Exception as _exc:
         handle_check_error(_exc)
 

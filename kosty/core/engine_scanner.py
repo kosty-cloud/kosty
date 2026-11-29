@@ -179,18 +179,22 @@ class EngineScanner:
         progress = SingleAccountProgress(total_checks, debug=self.debug)
 
         loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(
-            None,
-            lambda: self._engine.run(
-                session=session,
-                regions=self.regions,
-                exclude_services=excluded_services,
-                deep=self.deep,
-                config_manager=self.config_manager,
-                on_check_complete=progress.update,
-                debug=self.debug,
+        try:
+            result = await loop.run_in_executor(
+                None,
+                lambda: self._engine.run(
+                    session=session,
+                    regions=self.regions,
+                    exclude_services=excluded_services,
+                    deep=self.deep,
+                    config_manager=self.config_manager,
+                    on_check_complete=progress.update,
+                    debug=self.debug,
+                )
             )
-        )
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            self._engine.cancel()  # the engine thread never sees Ctrl-C itself
+            raise
 
         progress.finish()
 
@@ -248,19 +252,23 @@ class EngineScanner:
                 try:
                     assumed_session = await self._session_for(session, account_id, caller_account)
                     loop = asyncio.get_running_loop()
-                    result = await loop.run_in_executor(
-                        executor,
-                        lambda s=assumed_session, a=account_id: self._engine.run(
-                            session=s,
-                            regions=self.regions,
-                            exclude_services=excluded_services,
-                            include_loader_errors=False,
-                            deep=self.deep,
-                            config_manager=self.config_manager,
-                            on_check_complete=lambda svc, aid=a: progress.update(aid),
-                            debug=self.debug,
+                    try:
+                        result = await loop.run_in_executor(
+                            executor,
+                            lambda s=assumed_session, a=account_id: self._engine.run(
+                                session=s,
+                                regions=self.regions,
+                                exclude_services=excluded_services,
+                                include_loader_errors=False,
+                                deep=self.deep,
+                                config_manager=self.config_manager,
+                                on_check_complete=lambda svc, aid=a: progress.update(aid),
+                                debug=self.debug,
+                            )
                         )
-                    )
+                    except (KeyboardInterrupt, asyncio.CancelledError):
+                        self._engine.cancel()  # the engine thread never sees Ctrl-C itself
+                        raise
                     self.errors.extend(f"{account_id}: {err}" for err in result.errors)
                     if self.debug and result.errors:
                         for err in result.errors:
@@ -278,7 +286,7 @@ class EngineScanner:
         try:
             results = await asyncio.gather(*tasks, return_exceptions=True)
         finally:
-            executor.shutdown(wait=False)
+            executor.shutdown(wait=False, cancel_futures=True)
 
         progress.finish()
 
@@ -358,19 +366,23 @@ class EngineScanner:
                 try:
                     assumed_session = await self._session_for(session, account_id, caller_account)
                     loop = asyncio.get_running_loop()
-                    account_result = await loop.run_in_executor(
-                        executor,
-                        lambda s=assumed_session: self._engine.run_service(
-                            s, self.regions,
-                            service=service,
-                            check_id=check_id,
-                            finding_type=finding_type,
-                            config_manager=self.config_manager,
-                            debug=self.debug,
-                            include_loader_errors=False,
-                            **kwargs,
+                    try:
+                        account_result = await loop.run_in_executor(
+                            executor,
+                            lambda s=assumed_session: self._engine.run_service(
+                                s, self.regions,
+                                service=service,
+                                check_id=check_id,
+                                finding_type=finding_type,
+                                config_manager=self.config_manager,
+                                debug=self.debug,
+                                include_loader_errors=False,
+                                **kwargs,
+                            )
                         )
-                    )
+                    except (KeyboardInterrupt, asyncio.CancelledError):
+                        self._engine.cancel()  # the engine thread never sees Ctrl-C itself
+                        raise
                     return account_id, account_result
                 except Exception as e:
                     failed = ScanResult()
@@ -381,7 +393,7 @@ class EngineScanner:
         try:
             account_results = await asyncio.gather(*(scan_account(a) for a in accounts))
         finally:
-            executor.shutdown(wait=False)
+            executor.shutdown(wait=False, cancel_futures=True)
         for account_id, account_result in account_results:
             result.findings.extend(account_result.findings)
             for error in account_result.errors:

@@ -27,6 +27,11 @@ _CACHE: Dict[str, tuple] = {}
 _LOCK = threading.Lock()
 _KEY_LOCKS: Dict[str, threading.Lock] = {}
 
+# AWS-managed policy documents (arn:<partition>:iam::aws:policy/...): the same
+# in every account, so one read serves the whole scan, organization included.
+_AWS_MANAGED: Dict[str, tuple] = {}
+_AWS_MANAGED_LOCKS: Dict[str, threading.Lock] = {}
+
 
 class AuthzSnapshot:
     """Parsed GetAccountAuthorizationDetails result."""
@@ -104,8 +109,31 @@ def _safe_fetch(iam) -> Optional[AuthzSnapshot]:
         return None
 
 
+def aws_managed_document(iam, arn: str) -> Any:
+    """Default-version document of an AWS-managed policy, cached by ARN.
+
+    GetAccountAuthorizationDetails is asked for LocalManagedPolicy only (the
+    ~1 300 AWS-managed policies would add megabytes per account), so the
+    AWS-managed policies a principal actually has are read here, once per scan.
+    Errors propagate to the caller (handle_check_error).
+    """
+    with _LOCK:
+        lock = _AWS_MANAGED_LOCKS.setdefault(arn, threading.Lock())
+    with lock:
+        cached = _AWS_MANAGED.get(arn)
+        now = time.monotonic()
+        if cached and now - cached[0] < _TTL_SECONDS:
+            return cached[1]
+        version = iam.get_policy(PolicyArn=arn)['Policy']['DefaultVersionId']
+        document = iam.get_policy_version(PolicyArn=arn, VersionId=version)['PolicyVersion']['Document']
+        _AWS_MANAGED[arn] = (now, document)
+        return document
+
+
 def clear_cache() -> None:
     """Forget every snapshot (tests; a new scan in the same process)."""
     with _LOCK:
         _CACHE.clear()
         _KEY_LOCKS.clear()
+        _AWS_MANAGED.clear()
+        _AWS_MANAGED_LOCKS.clear()

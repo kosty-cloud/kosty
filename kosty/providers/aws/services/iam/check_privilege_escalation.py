@@ -5,7 +5,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.iam._permissions import (  # noqa: F401  (re-exported)
     _Permissions, _as_list, _extract, _extract_managed, _get_actions, _is_aws_managed, _is_broad_resource,
-    permissions_from_snapshot,
+    grants_everything, permissions_from_snapshot,
 )
 from kosty.providers.aws.services.iam import _authz as authz
 from typing import List
@@ -68,9 +68,19 @@ def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False
 
     for ptype, name, arn, detail in principals:
         try:
-            actions = (permissions_from_snapshot(snap, ptype, detail) if detail is not None
+            actions = (permissions_from_snapshot(snap, ptype, detail, iam) if detail is not None
                        else _get_actions(iam, ptype, name))
             if not actions:
+                continue
+            if grants_everything(actions):
+                # Full administrator: every pattern matches; one finding, not 21.
+                findings.append(Finding(
+                    check_id="aws-iam-018", service="IAM",
+                    resource_id=name, region=region, account_id=account_id,
+                    issue=f"{ptype} has full administrator access (every escalation path)",
+                    severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                    risk="Already administrator: can grant itself or anyone any permission", arn=arn,
+                ))
                 continue
             for pattern_name, pattern in ESCALATION_PATTERNS.items():
                 if _matches(actions, pattern):
