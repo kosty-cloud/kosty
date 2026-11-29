@@ -52,7 +52,8 @@ def common_options(f):
     across all 30+ commands without repeating the definitions.
     """
     f = click.option('--profile', help='Configuration profile to use')(f)
-    f = click.option('--output', default='console', type=click.Choice(['console', 'json', 'csv']), help='Output format')(f)
+    f = click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv']),
+                     help='Output format (default: output in kosty.yaml, else console)')(f)
     f = click.option('--save-to', help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')(f)
     f = click.option('--allow-outside-cwd', is_flag=True, expose_value=False,
                      callback=_allow_outside_cwd_callback, is_eager=False,
@@ -109,11 +110,27 @@ def load_config_or_exit(ctx, profile_name, config_file=None):
 
 def session_or_exit(ctx, config_manager):
     """Return the configured AWS session, or exit with code 3 (credentials error)."""
+    import sys
     from ..core.exceptions import AuthenticationError
     try:
-        return config_manager.get_aws_session()
+        session = config_manager.get_aws_session()
     except AuthenticationError:
         ctx.exit(3)
+    if not has_credentials(session):
+        # Checked once here: otherwise every check probes the credential chain
+        # (instance metadata, ~6 s) on its own before failing.
+        print("\n❌ No AWS credentials found (environment, ~/.aws, SSO or instance role)."
+              " Configure credentials or set aws_profile / role_arn in kosty.yaml.", file=sys.stderr)
+        ctx.exit(3)
+    return session
+
+
+def has_credentials(session):
+    """True when the session resolves credentials (test doubles count as having them)."""
+    try:
+        return session.get_credentials() is not None
+    except Exception:
+        return False
 
 
 def group_args(ctx):
@@ -150,6 +167,18 @@ def _resolve_scan_params(ctx, profile, organization, region, max_workers, region
         'org_admin_account_id': settings['org_admin_account_id'],
     }
     return session, settings['regions'], settings['max_workers'], config_manager, org
+
+
+def resolve_output(ctx, config_manager, output, save_to):
+    """--output / --save-to, falling back to `output:` / `save_to:` in kosty.yaml."""
+    import sys
+    output = output or (config_manager.get('output') if config_manager else None) or 'console'
+    if output not in ('console', 'json', 'csv', 'all'):
+        print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
+              file=sys.stderr)
+        ctx.exit(1)
+    save_to = save_to or (config_manager.get('save_to') if config_manager else None)
+    return output, save_to
 
 
 def check_overrides(mapping):
@@ -218,6 +247,7 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
     # Unset threshold flags arrive as None: drop them so each check falls back
     # to kosty.yaml `thresholds:` and then to its own default.
     kwargs = {k: v for k, v in kwargs.items() if v is not None and v != {}}
+    output, save_to = resolve_output(ctx, config_manager, output, save_to)
 
     # The opt-out is enabled by either the CLI flag or the config key.
     if config_manager and config_manager.get('save_to_allow_outside', False):

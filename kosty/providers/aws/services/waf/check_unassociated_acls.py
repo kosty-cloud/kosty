@@ -1,7 +1,7 @@
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.error_utils import handle_check_error, is_permission_error
+from kosty.providers.aws.error_utils import error_code, handle_check_error, is_permission_error
 from kosty.providers.aws.services.waf._acls import (REGIONAL_RESOURCE_TYPES, cloudfront_web_acl_ids,
                                                     iter_web_acls)
 from typing import List
@@ -42,6 +42,11 @@ def check_unassociated_acls(session: 'boto3.Session', region: str, **kwargs) -> 
     return findings
 
 
+# Answers meaning "this resource type is not available here", not a failure.
+UNSUPPORTED_TYPE_ERRORS = {'WAFInvalidParameterException', 'WAFInvalidOperationException',
+                           'ValidationException', 'InvalidParameterException'}
+
+
 def _is_associated(session, waf, scope, acl, cf_state):
     """True/False when known, None when association could not be determined.
 
@@ -56,9 +61,15 @@ def _is_associated(session, waf, scope, acl, cf_state):
         if 'ids' not in cf_state:
             cf_state['ids'] = cloudfront_web_acl_ids(session)
         ids = cf_state['ids']
-        if ids is None:
-            return None
-        return acl['ARN'] in ids or acl.get('Id') in ids
+        if ids is not None and (acl['ARN'] in ids or acl.get('Id') in ids):
+            return True
+        try:  # Amplify Hosting apps attach CLOUDFRONT-scope ACLs too
+            if waf.list_resources_for_web_acl(WebACLArn=acl['ARN'], ResourceType='AMPLIFY').get('ResourceArns'):
+                return True
+        except Exception as exc:
+            if is_permission_error(exc):
+                raise
+        return None if ids is None else False
 
     unknown = False
     for resource_type in REGIONAL_RESOURCE_TYPES:
@@ -67,6 +78,8 @@ def _is_associated(session, waf, scope, acl, cf_state):
         except Exception as exc:
             if is_permission_error(exc):
                 raise
+            if error_code(exc) in UNSUPPORTED_TYPE_ERRORS:
+                continue  # resource type not offered in this region: nothing attached
             unknown = True
             continue
         if resp.get('ResourceArns'):

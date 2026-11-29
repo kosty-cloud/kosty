@@ -14,10 +14,24 @@ def _aware(value):
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
+# Snapshots created by CopySnapshot (and some imports) carry this placeholder
+# VolumeId, so it says nothing about which chain they belong to.
+_PLACEHOLDER_VOLUME = 'vol-ffffffff'
+
+
+def _chain_key(snap):
+    """Group snapshots by source volume; copies / placeholders stand alone."""
+    volume = snap.get('VolumeId')
+    if not volume or volume == _PLACEHOLDER_VOLUME:
+        return snap['SnapshotId']
+    return volume
+
+
 def _ami_snapshot_ids(ec2) -> set:
     """Snapshot ids referenced by AMIs this account owns."""
     ids = set()
-    for image in iter_items(ec2, 'describe_images', 'Images', Owners=['self']):
+    # IncludeDisabled: a disabled AMI still owns its snapshots.
+    for image in iter_items(ec2, 'describe_images', 'Images', Owners=['self'], IncludeDisabled=True):
         for mapping in image.get('BlockDeviceMappings', []):
             snap_id = (mapping.get('Ebs') or {}).get('SnapshotId')
             if snap_id:
@@ -52,7 +66,7 @@ def check_old_snapshots(session: 'boto3.Session', region: str, **kwargs) -> List
         # every snapshot of that volume is old.
         newest_by_volume = {}
         for snap in snapshots:
-            vol = snap.get('VolumeId') or snap['SnapshotId']
+            vol = _chain_key(snap)
             start_time = _aware(snap['StartTime'])
             if vol not in newest_by_volume or start_time > newest_by_volume[vol][0]:
                 newest_by_volume[vol] = (start_time, snap['SnapshotId'])
@@ -65,7 +79,7 @@ def check_old_snapshots(session: 'boto3.Session', region: str, **kwargs) -> List
             start_time = _aware(snap['StartTime'])
             if start_time >= cutoff:
                 continue
-            vol = snap.get('VolumeId') or snap['SnapshotId']
+            vol = _chain_key(snap)
             newest_time, newest_id = newest_by_volume[vol]
             whole_chain_old = newest_time < cutoff
             savings = (round(snap.get('VolumeSize', 0) * SNAPSHOT_GB_MONTHLY, 2)

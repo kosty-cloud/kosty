@@ -1,64 +1,62 @@
 """Offline tests for kosty.providers.aws.session_utils._session_key.
 
-No boto3/STS/network: the session is a MagicMock whose get_credentials()
-returns a hand-built credentials object, and get_account_id is not called.
+Uses real botocore Credentials objects: the previous version of these tests
+mocked a ``resolve()`` method that botocore does not have, which hid the fact
+that the production code always fell back to ``id(session)``.
 """
 
 import hashlib
 from unittest.mock import MagicMock
 
+import boto3
+from botocore.credentials import Credentials, RefreshableCredentials
+
 from kosty.providers.aws.session_utils import _session_key
 
 
-class _FakeCreds:
-    """Stand-in for botocore frozen credentials with an access key + token."""
-
-    def __init__(self, access_key: str, token=None):
-        self.access_key = access_key
-        self.token = token
-
-    def resolve(self):
-        return self
+def _session(access_key: str, token=None):
+    return boto3.Session(aws_access_key_id=access_key, aws_secret_access_key="secret",
+                         aws_session_token=token, region_name="us-east-1")
 
 
-def _session_with_access_key(access_key: str, token=None) -> MagicMock:
-    session = MagicMock()
-    session.get_credentials.return_value = _FakeCreds(access_key, token)
-    return session
-
-
-def test_session_key_uses_sha256_digest_not_raw_prefix():
-    """The key embeds a sha256[:12] digest, never the raw AKIA/ASIA prefix."""
+def test_session_key_uses_sha256_digest_not_raw_key():
+    """The key is a sha256 digest of the access key, never the key itself."""
     access_key = "AKIAIOSFODNN7EXAMPLE"
-    session = _session_with_access_key(access_key)
-    key = _session_key(session)
-
-    expected_digest = hashlib.sha256(access_key.encode()).hexdigest()[:12]
-    assert key == f"{expected_digest}:0"
+    key = _session_key(_session(access_key))
+    assert key == hashlib.sha256(access_key.encode()).hexdigest()[:16]
     assert "AKIA" not in key
-    assert access_key not in key
 
 
-def test_session_key_token_flag_distinguishes_sessions():
-    """The token flag differs between a static key and a session token."""
-    access_key = "AKIAIOSFODNN7EXAMPLE"
-    no_token = _session_key(_session_with_access_key(access_key))
-    with_token = _session_key(_session_with_access_key(access_key, token="FwoGZXIvYXdz"))
-    assert no_token.endswith(":0")
-    assert with_token.endswith(":1")
-    assert no_token != with_token
+def test_same_credentials_same_key_different_accounts_different_keys():
+    assert _session_key(_session("AKIAAAAAAAAAAAAAAAA1")) == _session_key(_session("AKIAAAAAAAAAAAAAAAA1"))
+    assert _session_key(_session("AKIAAAAAAAAAAAAAAAA1")) != _session_key(_session("AKIABBBBBBBBBBBBBBB2"))
 
 
-def test_session_key_falls_back_to_object_id_without_credentials():
-    """When no credentials resolve, the key falls back to str(id(session))."""
+def test_session_key_reads_refreshable_credentials():
+    """Assumed-role / SSO sessions use RefreshableCredentials (frozen view)."""
+    creds = RefreshableCredentials.create_from_metadata(
+        {"access_key": "ASIAREFRESHREFRESH01", "secret_key": "s", "token": "t",
+         "expiry_time": "2999-01-01T00:00:00Z"},
+        refresh_using=lambda: {}, method="test")
+    session = MagicMock()
+    session.get_credentials.return_value = creds
+    assert _session_key(session) == hashlib.sha256(b"ASIAREFRESHREFRESH01").hexdigest()[:16]
+
+
+def test_plain_credentials_object():
+    session = MagicMock()
+    session.get_credentials.return_value = Credentials("AKIAPLAINPLAINPLAIN1", "s")
+    assert _session_key(session) == hashlib.sha256(b"AKIAPLAINPLAINPLAIN1").hexdigest()[:16]
+
+
+def test_no_credentials_means_no_key():
+    """Without credentials nothing is cached (never an id()-based key)."""
     session = MagicMock()
     session.get_credentials.return_value = None
-    key = _session_key(session)
-    assert key == str(id(session))
+    assert _session_key(session) is None
 
 
-def test_session_key_falls_back_when_resolve_raises():
-    """A failure resolving credentials falls back to the id-based key."""
+def test_credential_lookup_failure_means_no_key():
     session = MagicMock()
     session.get_credentials.side_effect = RuntimeError("no creds")
-    assert _session_key(session) == str(id(session))
+    assert _session_key(session) is None

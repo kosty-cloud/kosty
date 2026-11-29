@@ -56,6 +56,9 @@ class MultiProfileRunner:
             settings = resolve_run_settings(config_manager, cli_args, self._group_args)
 
             session = config_manager.get_aws_session()
+            if session.get_credentials() is None:
+                from .exceptions import AuthenticationError
+                raise AuthenticationError(f"profile '{profile}': no AWS credentials found")
             scanner = EngineScanner(
                 settings['organization'],
                 settings['regions'],
@@ -87,6 +90,7 @@ class MultiProfileRunner:
                 'profile': profile,
                 'status': 'success',
                 'reporter': reporter,
+                'errors': list(getattr(scanner, 'errors', []) or []),
                 'total_issues': total_issues,
                 'total_savings': total_savings,
                 'timestamp': datetime.now(timezone.utc).isoformat(),
