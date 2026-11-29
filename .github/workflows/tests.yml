@@ -1,0 +1,46 @@
+name: Tests
+
+on:
+  push:
+    branches: [main, 'release/**', 'fix/**']
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.11', '3.12', '3.13']
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install kosty with dev extras
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+
+      - name: Static checks (undefined names, syntax errors)
+        run: |
+          if python -m pyflakes kosty | grep -E "undefined name|syntax" | grep -v -E "undefined name '(boto3|Config)'"; then
+            echo "pyflakes found undefined names or syntax errors"; exit 1
+          fi
+
+      - name: Plugin manifest is up to date
+        run: |
+          python scripts/generate_manifest.py
+          git diff --exit-code kosty/providers/aws/services/plugins.sha256
+
+      - name: Run test suite (offline, no AWS credentials)
+        env:
+          AWS_ACCESS_KEY_ID: ''
+          AWS_SECRET_ACCESS_KEY: ''
+          AWS_DEFAULT_REGION: us-east-1
+        run: python -m pytest -q
