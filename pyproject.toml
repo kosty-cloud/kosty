@@ -37,6 +37,8 @@ dependencies = [
 dev = [
     "pytest>=7.0",
     "pyflakes>=3.0",
+    "setuptools>=61",
+    "wheel",
 ]
 
 [project.urls]
