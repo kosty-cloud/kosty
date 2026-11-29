@@ -241,6 +241,7 @@ class EngineScanner:
                             session=s,
                             regions=self.regions,
                             exclude_services=excluded_services,
+                            include_loader_errors=False,
                             deep=self.deep,
                             config_manager=self.config_manager,
                             on_check_complete=lambda svc, aid=a: progress.update(aid),
@@ -253,9 +254,13 @@ class EngineScanner:
                             print(f"[DEBUG]   ✗ {account_id}: {err}", file=sys.stderr)
                     return result.findings
                 except Exception as e:
+                    # e.g. AssumeRole denied: the account was not scanned at all,
+                    # which must count as an error, not as "0 issues".
                     print(f"  ✗ {account_id}: {e}", file=sys.stderr)
+                    self.errors.append(f"{account_id}: account not scanned: {type(e).__name__}: {e}")
                     return []
 
+        self.errors.extend(self._engine.loader_errors)  # once, not once per account
         tasks = [scan_account(acc) for acc in accounts]
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -339,6 +344,7 @@ class EngineScanner:
                             finding_type=finding_type,
                             config_manager=self.config_manager,
                             debug=self.debug,
+                            include_loader_errors=False,
                             **kwargs,
                         )
                     )
@@ -348,6 +354,7 @@ class EngineScanner:
                     failed.errors.append(f"{type(e).__name__}: {e}")
                     return account_id, failed
 
+        result.errors.extend(self._engine.loader_errors)
         for account_id, account_result in await asyncio.gather(*(scan_account(a) for a in accounts)):
             result.findings.extend(account_result.findings)
             for error in account_result.errors:
@@ -427,16 +434,23 @@ class EngineScanner:
             return []
 
     async def _assume_role(self, session, account_id: str):
-        """Assume cross-account role and return new session."""
-        sts = session.client('sts')
+        """Assume cross-account role and return new session.
+
+        The role ARN uses the caller's partition (aws, aws-us-gov, aws-cn), so
+        organization scans work outside the commercial partition.
+        """
+        from kosty.providers.aws.session_utils import get_partition
         loop = asyncio.get_running_loop()
+        partition = await loop.run_in_executor(None, get_partition, session)
+        region = self.regions[0] if self.regions else None
+        sts = session.client('sts', region_name=region) if region else session.client('sts')
         # account_id from Organizations is always 12 digits, but sanitise
         # anyway to match the same pattern used for profile names in config.py.
         safe_account_id = re.sub(r'[^\w+=,.@-]', '-', account_id)
         assumed = await loop.run_in_executor(
             None,
             lambda: sts.assume_role(
-                RoleArn=f'arn:aws:iam::{account_id}:role/{self.cross_account_role}',
+                RoleArn=f'arn:{partition}:iam::{account_id}:role/{self.cross_account_role}',
                 RoleSessionName=f'kosty-{safe_account_id}'
             )
         )

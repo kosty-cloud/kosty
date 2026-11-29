@@ -227,7 +227,7 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
         reg_list = [r for r in reg_list if not config_manager.should_exclude_region(r)]
 
     strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
-    _ensure_plugins_loaded(strict=strict_plugins, debug=debug)
+    plugin_errors = _ensure_plugins_loaded(strict=strict_plugins, debug=debug)
 
     finding_type = None
     if method == 'cost_audit':
@@ -250,6 +250,11 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
         finding_type=finding_type,
         **kwargs,
     )
+    # Plugins refused by the loader (strict mode, integrity failure) are
+    # errors of this run too; they used to be dropped silently.
+    for err in plugin_errors:
+        if err not in result.errors:
+            result.errors.insert(0, f"plugin loader: {err}")
 
     if result.errors:
         print(
@@ -268,8 +273,24 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
             if not (f.arn and config_manager.should_exclude_arn(f.arn))
         ]
 
-    _output_findings(findings, service_name, output, save_to, verbose=verbose,
-                     allow_outside_cwd=allow_outside_cwd)
+    saved = _output_findings(findings, service_name, output, save_to, verbose=verbose,
+                             allow_outside_cwd=allow_outside_cwd, errors=result.errors)
+    exit_with_status(ctx, result.errors, plugin_errors=plugin_errors, saved=saved)
+
+
+def exit_with_status(ctx, errors, plugin_errors=(), saved=True):
+    """Exit with the documented code (docs/CLI_REFERENCE.md, "Exit Codes").
+
+    Credentials (3) > permission denied (4) > service unavailable (5) >
+    general error (1: refused plugins, report not saved). Findings alone
+    never change the exit code.
+    """
+    from ..core.exit_codes import GENERAL_ERROR, exit_code_for_errors
+    code = exit_code_for_errors(errors)
+    if not code and (plugin_errors or saved is False):
+        code = GENERAL_ERROR
+    if code:
+        ctx.exit(code)
 
 
 def _ensure_plugins_loaded(strict: bool = False, debug: bool = False):
@@ -284,8 +305,9 @@ def _ensure_plugins_loaded(strict: bool = False, debug: bool = False):
     """
     import sys
     from ..core.registry import registry
-    if registry.count > 0:
-        return
+    global _PLUGIN_LOAD_ERRORS
+    if registry.count > 0 and _PLUGIN_LOAD_ERRORS is not None and not strict:
+        return list(_PLUGIN_LOAD_ERRORS)
     from ..core.loader import PluginLoader
     loader = PluginLoader()
     plugins_dir = os.path.join(os.path.dirname(__file__), '..', 'providers', 'aws', 'services')
@@ -294,8 +316,16 @@ def _ensure_plugins_loaded(strict: bool = False, debug: bool = False):
         loader.load_directory(plugins_dir, strict=strict, debug=debug)
         for warning in loader.warnings:
             print(f"⚠️  plugin loader: {warning}", file=sys.stderr)
+        for error in loader.errors:
+            print(f"❌ plugin loader: {error}", file=sys.stderr)
         for warning in registry.warnings:
             print(f"⚠️  registry: {warning}", file=sys.stderr)
+    _PLUGIN_LOAD_ERRORS = list(loader.errors)
+    return list(_PLUGIN_LOAD_ERRORS)
+
+
+# Errors of the first plugin load in this process (None = not loaded yet).
+_PLUGIN_LOAD_ERRORS = None
 
 
 _SEVERITY_ICONS = {'critical': '🔴', 'high': '🟠', 'medium': '🟡', 'low': '🔵'}
@@ -382,7 +412,7 @@ def _persist_report(content, filename, save_to, file_format, allow_outside_cwd):
 
 
 def _output_findings(findings, service_name, output, save_to=None, verbose=False,
-                     allow_outside_cwd=False):
+                     allow_outside_cwd=False, errors=None):
     """Display findings in the requested format.
 
     File writes go through StorageManager so --save-to accepts both s3://
@@ -394,9 +424,14 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
     from ..core.exceptions import SaveLocationError
     items = [f.to_dict() for f in findings]
     total = len(items)
+    saved = True
 
     if output == 'console' or output == 'all':
-        if total == 0:
+        if total == 0 and errors:
+            # Not a clean bill of health: some checks could not run.
+            print(f"\n⚠️  {service_name.upper()}: no issues found by the checks that completed;"
+                  f" {len(errors)} check(s) could not run (see warnings above)")
+        elif total == 0:
             print(f"\n✅ {service_name.upper()}: No issues found")
         else:
             print(f"\n🔍 {service_name.upper()}: {total} issues found")
@@ -412,20 +447,31 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
         content = _serialize_findings_json(items, service_name, total)
         try:
             dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd)
+            print(f"\n📄 JSON report saved: {dest}")
         except SaveLocationError as e:
+            # Keep going: the CSV may still be wanted, and the exit code says it failed.
             print(f"\n❌ {e}", file=sys.stderr)
-            return
-        print(f"\n📄 JSON report saved: {dest}")
+            saved = False
 
     if output in ['csv', 'all']:
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.csv"
-        if items:
-            content = _serialize_findings_csv(items)
-            try:
-                dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd)
-            except SaveLocationError as e:
-                print(f"\n❌ {e}", file=sys.stderr)
-                return
-            print(f"📊 CSV report saved: {dest}")
+        # Zero findings still produce a (header-only) file so scripts that
+        # expect one do not break.
+        content = _serialize_findings_csv(items) if items else _empty_findings_csv()
+        try:
+            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd)
+            print(f"📊 CSV report saved: {dest}" + ("" if items else " (0 findings)"))
+        except SaveLocationError as e:
+            print(f"\n❌ {e}", file=sys.stderr)
+            saved = False
+    return saved
+
+
+def _empty_findings_csv():
+    """Header-only CSV with the columns of a finding row."""
+    from ..core.models import Finding, FindingType, Severity
+    sample = Finding(check_id='', service='', resource_id='', region='', account_id='',
+                     issue='', severity=Severity.LOW, finding_type=FindingType.COST).to_dict()
+    return ','.join(sorted(sample.keys())) + '\r\n'
