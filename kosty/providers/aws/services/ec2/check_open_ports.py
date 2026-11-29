@@ -32,7 +32,7 @@ def _instances_behind(ec2, open_groups, kwargs):
     if not open_groups:
         return
     for inst in iter_instances(ec2):
-        if excluded_by_tags(inst, kwargs):
+        if excluded_by_tags(inst, kwargs) or not _reachable(inst):
             continue
         sources = []
         for sg in inst.get('SecurityGroups', []):
@@ -41,6 +41,23 @@ def _instances_behind(ec2, open_groups, kwargs):
                     sources.append(source)
         if sources:
             yield inst, ' and '.join(sources)
+
+
+def _reachable(inst) -> bool:
+    """Running (or starting) with a public IPv4 or an IPv6 address.
+
+    A stopped instance or one in a private subnet is not reachable from the
+    internet whatever its security group says (sg-001/002/004 report the
+    group itself).
+    """
+    if (inst.get('State') or {}).get('Name', 'running') not in ('running', 'pending'):
+        return False
+    if inst.get('PublicIpAddress'):
+        return True
+    for eni in inst.get('NetworkInterfaces', []) or []:
+        if (eni.get('Association') or {}).get('PublicIp') or eni.get('Ipv6Addresses'):
+            return True
+    return False
 
 
 def _open_port_findings(session, region, kwargs, ports, check_id, label, risk):

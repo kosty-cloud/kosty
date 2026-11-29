@@ -1,11 +1,10 @@
-import json
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.policy_utils import statements
 import fnmatch
 from kosty.providers.aws.services.iam import _authz as authz
+from kosty.providers.aws.services.iam._permissions import _get_actions, permissions_from_snapshot
 from typing import List
 
 # Actions that mean "can run GenAI / ML workloads".
@@ -39,8 +38,8 @@ def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Fin
                 has_ai = any(any(s in str(p.get('PolicyName', '')).lower() for s in ('bedrock', 'sagemaker'))
                              for p in role.get('AttachedManagedPolicies', []) or [])
                 if not has_ai:
-                    has_ai = any(_grants_ai(policy.get('PolicyDocument'))
-                                 for policy in role.get('RolePolicyList', []) or [])
+                    # Inline, customer-managed and AWS-managed documents.
+                    has_ai = _ai_grant(permissions_from_snapshot(snap, 'Role', role, iam))
                 if has_ai and not _approved(role.get('Tags', []) or []):
                     flag(role)
             except Exception as _exc:
@@ -59,21 +58,7 @@ def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Fin
                             has_ai = True
                             break
                     if not has_ai:
-                        for pname in iam.list_role_policies(RoleName=role['RoleName']).get('PolicyNames', []):
-                            doc = iam.get_role_policy(RoleName=role['RoleName'], PolicyName=pname)['PolicyDocument']
-                            if isinstance(doc, str):
-                                doc = json.loads(doc)
-                            for stmt in statements(doc):
-                                if stmt.get('Effect') != 'Allow':
-                                    continue
-                                actions = stmt.get('Action', [])
-                                if not isinstance(actions, list):
-                                    actions = [actions]
-                                # Wildcards count too: '*', 'bedrock:*', 'bedrock:Invoke*'.
-                                if any(fnmatch.fnmatchcase(probe, str(a).lower())
-                                       for a in actions for probe in _AI_PROBES):
-                                    has_ai = True
-                                    break
+                        has_ai = _ai_grant(_get_actions(iam, 'Role', role['RoleName']))
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue
@@ -99,16 +84,15 @@ def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Fin
     return findings
 
 
-def _grants_ai(doc) -> bool:
-    for stmt in statements(doc):
-        if stmt.get('Effect') != 'Allow':
-            continue
-        actions = stmt.get('Action', [])
-        if not isinstance(actions, list):
-            actions = [actions]
-        if any(fnmatch.fnmatchcase(probe, str(a).lower()) for a in actions for probe in _AI_PROBES):
-            return True
-    return False
+def _ai_grant(perms) -> bool:
+    """True when a policy explicitly grants Bedrock / SageMaker invocation.
+
+    Only patterns naming the service count ('bedrock:*', 'bedrock:Invoke*',
+    'sagemaker:InvokeEndpoint'): an administrator role ('*', NotAction) can do
+    anything, which is not "shadow AI".
+    """
+    return any(str(p).split(':', 1)[0] in ('bedrock', 'sagemaker') and fnmatch.fnmatchcase(probe, p)
+               for p in perms.patterns for probe in _AI_PROBES)
 
 
 def _approved(tags) -> bool:

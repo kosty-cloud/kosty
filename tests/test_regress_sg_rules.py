@@ -167,7 +167,8 @@ def test_ec2_open_port_checks(check_name, rule):
     aws = StubbedAWS()
     stub = aws.stub("ec2")
     stub.add_response("describe_security_groups", {"SecurityGroups": [_sg("sg-1", rule)]})
-    stub.add_response("describe_instances", _instances(_inst("i-1", "sg-1")))
+    # running with a public IP: reachable from the internet (lot 15)
+    stub.add_response("describe_instances", _instances(_inst("i-1", "sg-1", public_ip="1.2.3.4")))
     with aws:
         findings = check(session=aws.session, region=aws.region)
     assert [f.resource_id for f in findings] == ["i-1"]

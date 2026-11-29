@@ -18,14 +18,14 @@ def _policies_granting(session, region, action, check_id, issue, risk):
     account_id = get_account_id(session)
     findings = []
 
-    def evaluate(name, arn, doc):
+    def evaluate(name, arn, doc, where=''):
         perms = _Permissions()
         _extract(doc, perms)
         if perms.allows(action):
             findings.append(Finding(
                 check_id=check_id, service="IAM",
                 resource_id=name, region=region, account_id=account_id,
-                issue=issue, severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                issue=issue + where, severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
                 risk=risk, arn=arn,
             ))
 
@@ -36,6 +36,20 @@ def _policies_granting(session, region, action, check_id, issue, risk):
                 evaluate(policy['PolicyName'], arn, snap.policy_document(arn))
             except Exception as _exc:
                 handle_check_error(_exc)
+        # Inline policies grant the same escalation (reported on the principal).
+        for kind, items, name_key, inline_key in (
+                ('user', snap.users, 'UserName', 'UserPolicyList'),
+                ('group', list(snap.groups.values()), 'GroupName', 'GroupPolicyList'),
+                ('role', snap.roles, 'RoleName', 'RolePolicyList')):
+            for principal in items:
+                if kind == 'role' and principal[name_key].startswith(('aws-', 'AWSServiceRole')):
+                    continue
+                for inline in principal.get(inline_key, []) or []:
+                    try:
+                        evaluate(principal[name_key], principal.get('Arn', ''), inline.get('PolicyDocument'),
+                                 f" (inline policy '{inline.get('PolicyName')}' on {kind})")
+                    except Exception as _exc:
+                        handle_check_error(_exc)
         return findings
     try:
         for page in iam.get_paginator('list_policies').paginate(Scope='Local'):

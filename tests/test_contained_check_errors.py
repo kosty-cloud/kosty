@@ -95,9 +95,11 @@ def test_repeated_error_is_recorded_once_per_check_and_region(clean_registry):
     assert "aws-ec2-952 [us-east-1]" in result.errors[0]
 
 
-def test_permission_error_is_recorded_once(clean_registry):
+def test_permission_error_is_recorded_once(clean_registry, monkeypatch):
     """A permission error is still re-raised and recorded once, as before."""
     from kosty.providers.aws.services.bedrock import check_no_guardrails  # noqa: F401
+    # Bedrock counts as used in the region (lot 15: account-level Bedrock checks only run there).
+    monkeypatch.setattr(check_no_guardrails, 'bedrock_used', lambda session, region: True)
 
     session_utils._cache.clear()
     bedrock = boto3.client("bedrock", region_name=REGION,
@@ -118,9 +120,11 @@ def test_permission_error_is_recorded_once(clean_registry):
     assert "AccessDeniedException" in result.errors[0]
 
 
-def test_real_check_contained_error_is_recorded(clean_registry):
+def test_real_check_contained_error_is_recorded(clean_registry, monkeypatch):
     """A Bedrock throttling error, swallowed by aws-bedrock-003, is reported."""
     from kosty.providers.aws.services.bedrock import check_no_guardrails  # noqa: F401
+    # Bedrock counts as used in the region (lot 15: account-level Bedrock checks only run there).
+    monkeypatch.setattr(check_no_guardrails, 'bedrock_used', lambda session, region: True)
 
     session_utils._cache.clear()
     bedrock = boto3.client("bedrock", region_name=REGION,

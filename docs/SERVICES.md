@@ -26,7 +26,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-apigateway-003` | `kosty apigateway check-no-auth` | security | regional | Find endpoints with no authorization |
 | `aws-apigateway-004` | `kosty apigateway check-no-logging` | security | regional | Find stages with logging disabled |
 | `aws-apigateway-005` | `kosty apigateway check-no-throttling` | security | regional | Find stages without custom throttling |
-| `aws-apigateway-006` | `kosty apigateway check-no-resource-policy` | security | regional | Find private APIs without resource policy |
+| `aws-apigateway-006` | `kosty apigateway check-no-resource-policy` | security | regional | Find private APIs whose resource policy does not restrict VPC endpoints |
 | `aws-apigateway-007` | `kosty apigateway check-no-jwt-auth` | security | regional | Find HTTP APIs without JWT authorizer |
 | `aws-apigateway-008` | `kosty apigateway check-no-tls12` | security | regional | Find custom domains not enforcing TLS 1.2 |
 | `aws-apigateway-009` | `kosty apigateway check-no-request-validation` | security | regional | Find methods without request validation |
