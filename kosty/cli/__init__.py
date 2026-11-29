@@ -2,7 +2,9 @@
 import click
 import asyncio
 from .. import __version__
-from ..core.config import DEFAULT_MAX_WORKERS
+from ..core.config import DEFAULT_MAX_WORKERS, resolve_run_settings
+from .utils import (MAX_WORKERS_RANGE, explicit_option, group_args, load_config_or_exit,
+                    session_or_exit)
 
 from .ec2_commands import ec2
 from .s3_commands import s3
@@ -39,12 +41,15 @@ from .ai_commands import ai_audit
 @click.group(invoke_without_command=True)
 @click.option('--config-file', help='Path to configuration file (default: ./kosty.yaml or ~/.kosty/config.yaml)')
 @click.option('--profile', default='default', help='Configuration profile to use')
-@click.option('--organization', is_flag=True, help='Run across organization accounts')
-@click.option('--region', default='us-east-1', help='AWS region')
-@click.option('--max-workers', default=DEFAULT_MAX_WORKERS, help='Maximum concurrent workers')
-@click.option('--all', 'run_all', is_flag=True, help='Run comprehensive scan of all services')
-@click.option('--output', default='console', type=click.Choice(['console', 'json', 'csv', 'all']), help='Output format')
-@click.option('--cross-account-role', default='OrganizationAccountAccessRole', help='Role name for cross-account access')
+@click.option('--organization/--no-organization', default=False,
+              help='Run across organization accounts (applies to the subcommand unless it sets its own)')
+@click.option('--region', default=None, help='AWS region (applies to the subcommand unless it sets its own)')
+@click.option('--max-workers', type=MAX_WORKERS_RANGE, default=None,
+              help=f'Maximum concurrent workers, 1-200 (default: kosty.yaml, else {DEFAULT_MAX_WORKERS})')
+@click.option('--all', 'run_all', is_flag=True, help='Run comprehensive scan of all services (same as `kosty audit`)')
+@click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
+              help='Output format for --all')
+@click.option('--cross-account-role', default=None, help='Role name for cross-account access')
 @click.option('--org-admin-account-id', help='Organization admin account ID (if different from current account)')
 @click.version_option(version=__version__, prog_name='Kosty')
 @click.pass_context
@@ -53,17 +58,19 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
     ctx.ensure_object(dict)
     ctx.obj['config_file'] = config_file
     ctx.obj['profile'] = profile
-    ctx.obj['organization'] = organization
-    ctx.obj['region'] = region
-    ctx.obj['max_workers'] = max_workers
-    ctx.obj['cross_account_role'] = cross_account_role
-    ctx.obj['org_admin_account_id'] = org_admin_account_id
+    # Only options the user actually passed; None never overrides kosty.yaml.
+    ctx.obj['group_args'] = {
+        'organization': explicit_option(ctx, 'organization', organization),
+        'region': region,
+        'max_workers': max_workers,
+        'cross_account_role': cross_account_role,
+        'org_admin_account_id': org_admin_account_id,
+    }
 
     if run_all:
-        ctx.invoke(audit, output=output, organization=organization,
-                   region=region, max_workers=max_workers,
-                   cross_account_role=cross_account_role,
-                   org_admin_account_id=org_admin_account_id)
+        if ctx.invoked_subcommand is not None:
+            raise click.UsageError("--all runs the full audit; it cannot be combined with a subcommand")
+        ctx.invoke(audit, output=output)
         return
 
     if ctx.invoked_subcommand is None:
@@ -71,18 +78,20 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
 
 @cli.command('audit')
 @click.option('--profile', help='Configuration profile to use')
-@click.option('--organization', is_flag=True, help='Run across organization accounts')
+@click.option('--organization/--no-organization', default=False,
+              help='Run across organization accounts (default: organization in kosty.yaml)')
 @click.option('--regions', help='Comma-separated list of regions (e.g., us-east-1,eu-west-1)')
-@click.option('--region', help='AWS region to scan')
-@click.option('--max-workers', type=int, help='Maximum concurrent workers')
-@click.option('--output', default='console', type=click.Choice(['console', 'json', 'csv', 'all']), help='Output format')
+@click.option('--region', help='AWS region to scan (overrides regions in kosty.yaml)')
+@click.option('--max-workers', type=MAX_WORKERS_RANGE, help='Maximum concurrent workers, 1-200')
+@click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
+              help='Output format (default: output in kosty.yaml, else console)')
 @click.option('--save-to', help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')
 @click.option('--allow-outside-cwd', is_flag=True, default=False,
               help='Permit --save-to local paths outside the current working directory')
 @click.option('--cross-account-role', help='Role name for cross-account access')
 @click.option('--org-admin-account-id', help='Organization admin account ID')
 @click.option('--profiles', is_flag=True, help='Run audit on all profiles from config file')
-@click.option('--max-parallel-profiles', type=int, default=3, help='Max profiles to run in parallel (default: 3)')
+@click.option('--max-parallel-profiles', type=click.IntRange(1, 50), default=3, help='Max profiles to run in parallel (default: 3)')
 @click.option('--verbose', is_flag=True, help='Show full finding details (ARN, risk, savings, check ID)')
 @click.option('--debug', is_flag=True, help='Print check execution details, errors, and timing to stderr')
 @click.option('--deep', is_flag=True,
@@ -90,79 +99,80 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
 @click.pass_context
 def audit(ctx, profile, organization, region, regions, max_workers, output, save_to, allow_outside_cwd, cross_account_role, org_admin_account_id, profiles, max_parallel_profiles, verbose, debug, deep):
     """Run a full audit across all 32 services (cost + security)."""
+    import sys
     from ..core.engine_scanner import EngineScanner
-    from ..core.config import ConfigManager
     from ..core.multi_profile_runner import MultiProfileRunner
+    from ..core.exceptions import ConfigValidationError, ConfigNotFoundError
 
     ctx.ensure_object(dict)
     ctx.obj['verbose'] = verbose
     ctx.obj['debug'] = debug
 
+    cli_args = {
+        'organization': explicit_option(ctx, 'organization', organization),
+        'region': region, 'regions': regions,
+        'max_workers': max_workers, 'save_to': save_to,
+        'cross_account_role': cross_account_role,
+        'org_admin_account_id': org_admin_account_id,
+    }
+
     if profiles:
-        runner = MultiProfileRunner(config_file=ctx.obj.get('config_file'))
-        cli_args = {
-            'organization': organization, 'region': region, 'regions': regions,
-            'max_workers': max_workers, 'output': output, 'save_to': save_to,
-            'cross_account_role': cross_account_role,
-            'org_admin_account_id': org_admin_account_id,
-            'debug': debug,
-            'deep': deep,
-        }
-        runner.run_parallel(cli_args, max_parallel=max_parallel_profiles)
+        try:
+            runner = MultiProfileRunner(config_file=ctx.obj.get('config_file'))
+        except (ConfigValidationError, ConfigNotFoundError) as e:
+            print(f"\n❌ Configuration error: {e}", file=sys.stderr)
+            ctx.exit(1)
+        output = output or runner.base_config.get('output') or 'console'
+        output_dir = 'output'
+        if save_to:
+            if save_to.startswith('s3://'):
+                print("\n❌ --save-to s3:// is not supported with --profiles; use a local directory",
+                      file=sys.stderr)
+                ctx.exit(1)
+            from ..core.storage import StorageManager
+            if not asyncio.run(StorageManager().validate_save_location(
+                    save_to, allow_outside_cwd=allow_outside_cwd or bool(runner.base_config.get('save_to_allow_outside')))):
+                print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
+                ctx.exit(1)
+            output_dir = save_to
+        runner.run_parallel(dict(cli_args, debug=debug, deep=deep), max_parallel=max_parallel_profiles,
+                            group_args=group_args(ctx))
         if output in ['console', 'all']:
             runner.print_summary()
         if output in ['json', 'csv', 'all']:
-            runner.save_reports(output_format=output)
+            runner.save_reports(output_format=output, output_dir=output_dir)
         return
 
-    profile_name = profile or ctx.obj.get('profile', 'default')
-    try:
-        config_manager = ConfigManager(
-            config_file=ctx.obj.get('config_file'),
-            profile=profile_name
-        )
-    except Exception as e:
-        print(f"\n❌ Configuration error: {e}")
-        return
-
-    final_config = config_manager.merge_with_cli_args({
-        'organization': organization, 'region': region, 'regions': regions,
-        'max_workers': max_workers, 'output': output, 'save_to': save_to,
-        'cross_account_role': cross_account_role,
-        'org_admin_account_id': org_admin_account_id,
-    })
+    profile_name = profile or ctx.obj.get('profile') or 'default'
+    config_manager = load_config_or_exit(ctx, profile_name)
+    settings = resolve_run_settings(config_manager, cli_args, group_args(ctx))
+    output = output or config_manager.get('output') or 'console'
+    if output not in ('console', 'json', 'csv', 'all'):
+        print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
+              file=sys.stderr)
+        ctx.exit(1)
+    save_to = settings['save_to']
 
     # The opt-out is enabled by either the CLI flag or the config key.
     if config_manager.get('save_to_allow_outside', False):
         allow_outside_cwd = True
 
-    if final_config.get('regions'):
-        reg_list = (
-            [r.strip() for r in final_config['regions'].split(',')]
-            if isinstance(final_config['regions'], str)
-            else final_config['regions']
-        )
-    elif final_config.get('region'):
-        reg_list = [final_config['region']]
-    else:
-        reg_list = ['us-east-1']
+    session = session_or_exit(ctx, config_manager)
 
-    session = config_manager.get_aws_session()
-
-    if final_config.get('save_to') and final_config.get('output') in ['json', 'csv', 'all']:
+    if save_to and output in ['json', 'csv', 'all']:
         from ..core.storage import StorageManager
-        print(f"\n🔍 Validating save location: {final_config['save_to']}")
-        if not asyncio.run(StorageManager().validate_save_location(final_config['save_to'], allow_outside_cwd=allow_outside_cwd)):
+        print(f"\n🔍 Validating save location: {save_to}")
+        if not asyncio.run(StorageManager().validate_save_location(save_to, allow_outside_cwd=allow_outside_cwd)):
             print("\n🛑 Save location validation failed. Aborting scan.")
-            return
+            ctx.exit(1)
         print("✅ Save location validated successfully")
 
     scanner = EngineScanner(
-        final_config.get('organization', False),
-        reg_list,
-        final_config.get('max_workers', 5),
-        final_config.get('cross_account_role', 'OrganizationAccountAccessRole'),
-        final_config.get('org_admin_account_id'),
+        settings['organization'],
+        settings['regions'],
+        settings['max_workers'],
+        settings['cross_account_role'],
+        settings['org_admin_account_id'],
         config_manager=config_manager,
         session=session,
         debug=debug,
@@ -176,16 +186,16 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             _print_verbose_findings(reporter)
     if output in ['json', 'all']:
         json_file = reporter.save_json_report(
-            organization=final_config.get('organization', False),
-            org_admin_account_id=final_config.get('org_admin_account_id'),
+            organization=settings['organization'],
+            org_admin_account_id=settings['org_admin_account_id'],
             save_to=save_to,
             allow_outside_cwd=allow_outside_cwd,
         )
         print(f"\n📄 Detailed JSON report saved: {json_file}")
     if output in ['csv', 'all']:
         csv_file = reporter.save_csv_report(
-            organization=final_config.get('organization', False),
-            org_admin_account_id=final_config.get('org_admin_account_id'),
+            organization=settings['organization'],
+            org_admin_account_id=settings['org_admin_account_id'],
             save_to=save_to,
             allow_outside_cwd=allow_outside_cwd,
         )
