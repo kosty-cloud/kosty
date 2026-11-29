@@ -22,7 +22,9 @@ def check_cross_region_backup_dev_test(session: 'boto3.Session', region: str, **
                 detail = backup.get_backup_plan(BackupPlanId=plan['BackupPlanId'])
                 rules = detail.get('BackupPlan', {}).get('Rules', [])
                 for rule in rules:
-                    if rule.get('CopyActions'):
+                    # Only copies to a vault in *another* region are cross-region.
+                    destinations = [c.get('DestinationBackupVaultArn', '') for c in rule.get('CopyActions', [])]
+                    if any(_arn_region(arn) not in ('', region) for arn in destinations):
                         findings.append(Finding(
                             check_id="aws-backup-002", service="Backup",
                             resource_id=plan.get('BackupPlanName', ''),
@@ -38,3 +40,9 @@ def check_cross_region_backup_dev_test(session: 'boto3.Session', region: str, **
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _arn_region(arn: str) -> str:
+    """Region field of an ARN (arn:partition:service:region:account:...)."""
+    parts = str(arn).split(':')
+    return parts[3] if len(parts) > 3 else ''

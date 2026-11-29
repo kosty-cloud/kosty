@@ -4,7 +4,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.policy_utils import is_wildcard_principal
+from kosty.providers.aws.policy_utils import is_wildcard_principal, restricts_caller
 from typing import List
 
 
@@ -33,7 +33,7 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                         if is_wildcard_principal(principal):
                             # Anyone in any AWS account can assume this role
                             # unless a condition pins the caller down.
-                            if not _restricts_caller(condition):
+                            if not restricts_caller(condition):
                                 findings.append(Finding(
                                     check_id="aws-iam-012", service="IAM",
                                     resource_id=role['RoleName'], region=region, account_id=account_id,
@@ -90,20 +90,3 @@ def _principal_account_id(principal) -> str:
         return value
     match = _ARN_ACCOUNT_RE.match(value)
     return match.group(1) if match else ''
-
-
-# Condition keys that limit *who* may assume a role with Principal "*".
-_CALLER_KEYS = ('aws:principalorgid', 'aws:principalorgpaths', 'aws:principalaccount',
-                'aws:principalarn', 'aws:sourceaccount', 'aws:sourcearn',
-                'aws:sourceorgid', 'aws:sourceorgpaths', 'aws:sourceidentity')
-
-
-def _restricts_caller(condition) -> bool:
-    """True when the Condition block restricts the calling principal/account."""
-    if not isinstance(condition, dict):
-        return False
-    for operator_block in condition.values():
-        if isinstance(operator_block, dict):
-            if any(str(k).lower() in _CALLER_KEYS for k in operator_block):
-                return True
-    return False

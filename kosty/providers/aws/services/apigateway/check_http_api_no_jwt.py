@@ -16,14 +16,20 @@ def check_http_api_no_jwt(session: 'boto3.Session', region: str, **kwargs) -> Li
             if api.get('ProtocolType') != 'HTTP':
                 continue
             try:
-                authorizers = apigwv2.get_authorizers(ApiId=api['ApiId'])
-                has_jwt = any(a.get('AuthorizerType') == 'JWT' for a in authorizers.get('Items', []))
-                if not has_jwt:
+                # JWT and Lambda (REQUEST) authorizers and IAM-authorized
+                # routes are all real authentication; only an API with none of
+                # them is open.
+                authorizers = apigwv2.get_authorizers(ApiId=api['ApiId']).get('Items', [])
+                has_auth = any(a.get('AuthorizerType') in ('JWT', 'REQUEST') for a in authorizers)
+                if not has_auth:
+                    routes = apigwv2.get_routes(ApiId=api['ApiId']).get('Items', [])
+                    has_auth = any(r.get('AuthorizationType', 'NONE') != 'NONE' for r in routes)
+                if not has_auth:
                     findings.append(Finding(
                         check_id="aws-apigateway-007", service="APIGateway",
                         resource_id=api.get('Name', api['ApiId']),
                         region=region, account_id=account_id,
-                        issue="HTTP API has no JWT authorizer",
+                        issue="HTTP API has no authorizer (JWT, Lambda or IAM)",
                         severity=Severity.HIGH, finding_type=FindingType.SECURITY,
                         risk="No token-based authentication on routes",
                     ))

@@ -38,6 +38,8 @@ from datetime import datetime
 from io import StringIO
 from typing import Dict, List, Any
 
+from .models import deduplicated_savings
+
 # Characters that trigger formula evaluation when a cell is opened in a
 # spreadsheet. A value starting with one of these is a CSV-injection vector.
 _CSV_FORMULA_PREFIXES = ('=', '+', '-', '@')
@@ -104,7 +106,11 @@ class CostOptimizationReporter:
         if service not in self.results[account_id]:
             self.results[account_id][service] = {}
 
-        monthly_savings = sum(item.get('monthly_savings', 0) for item in data)
+        # One resource priced by several checks is counted once (max saving).
+        monthly_savings = deduplicated_savings(
+            ((item.get('Region'), item.get('ResourceId') or f'#{i}'), item.get('monthly_savings', 0))
+            for i, item in enumerate(data)
+        )
 
         self.results[account_id][service][command] = {
             'count': len(data),

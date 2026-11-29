@@ -33,14 +33,23 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
         pages = sm.get_paginator('list_endpoints').paginate(StatusEquals='InService')
         for ep in (ep for page in pages for ep in page.get('Endpoints', [])):
             try:
-                metrics = cw.get_metric_statistics(
-                    Namespace='AWS/SageMaker', MetricName='Invocations',
-                    Dimensions=[{'Name': 'EndpointName', 'Value': ep['EndpointName']}],
-                    StartTime=start, EndTime=end, Period=86400, Statistics=['Sum']
-                )
-                total = sum(dp['Sum'] for dp in metrics['Datapoints']) if metrics['Datapoints'] else 0
+                # Invocations is published per (EndpointName, VariantName);
+                # CloudWatch needs the exact dimension set, so querying with
+                # EndpointName alone returned no datapoints and every endpoint
+                # looked idle.
+                detail = sm.describe_endpoint(EndpointName=ep['EndpointName'])
+                variants = [v['VariantName'] for v in detail.get('ProductionVariants', [])
+                            if v.get('VariantName')] or ['AllTraffic']
+                total = 0
+                for variant in variants:
+                    metrics = cw.get_metric_statistics(
+                        Namespace='AWS/SageMaker', MetricName='Invocations',
+                        Dimensions=[{'Name': 'EndpointName', 'Value': ep['EndpointName']},
+                                    {'Name': 'VariantName', 'Value': variant}],
+                        StartTime=start, EndTime=end, Period=86400, Statistics=['Sum']
+                    )
+                    total += sum(dp['Sum'] for dp in metrics.get('Datapoints', []))
                 if total == 0:
-                    detail = sm.describe_endpoint(EndpointName=ep['EndpointName'])
                     itypes = endpoint_instance_types(sm, detail)
                     itype = ', '.join(itypes) if itypes else 'unknown'
                     findings.append(Finding(

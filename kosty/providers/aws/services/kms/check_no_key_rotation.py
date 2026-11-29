@@ -28,6 +28,13 @@ def check_no_key_rotation(session: 'boto3.Session', region: str, **kwargs) -> Li
                         continue
                     if meta.get('KeySpec') != 'SYMMETRIC_DEFAULT':
                         continue
+                    # Automatic rotation is not available for imported key
+                    # material or custom key stores, and replica keys follow
+                    # their primary: none of them can be "fixed" here.
+                    if meta.get('Origin', 'AWS_KMS') != 'AWS_KMS':
+                        continue
+                    if (meta.get('MultiRegionConfiguration') or {}).get('MultiRegionKeyType') == 'REPLICA':
+                        continue
 
                     rotation = kms.get_key_rotation_status(KeyId=key['KeyId'])
                     if not rotation.get('KeyRotationEnabled'):
