@@ -1,5 +1,6 @@
 import sys
 import boto3
+from kosty.providers.aws.pagination import iter_items, iter_pages
 from typing import List, Dict, Any
 import json
 from kosty.providers.aws.session_utils import get_account_id
@@ -29,11 +30,11 @@ class PublicExposureService:
         results.extend(self._check_ebs_snapshots_public(session, region))
         results.extend(self._check_apigateway(session, region))
         results.extend(self._check_lambda_urls(session, region))
-        results.extend(self._check_cloudfront(session, region))
+        results.extend(self._check_cloudfront(session, region, primary_region))
         results.extend(self._check_opensearch(session, region))
         results.extend(self._check_redshift(session, region))
         results.extend(self._check_eks(session, region))
-        results.extend(self._check_ecr_public(session, region))
+        results.extend(self._check_ecr_public(session, region, primary_region))
         results.extend(self._check_sns_public(session, region))
         results.extend(self._check_sqs_public(session, region))
         return results
@@ -47,8 +48,9 @@ class PublicExposureService:
         try:
             waf = session.client('wafv2', region_name=region)
             for scope in ['REGIONAL']:
-                acls = waf.list_web_acls(Scope=scope)
-                for acl in acls.get('WebACLs', []):
+                acls = [a for page in iter_pages(waf, 'list_web_acls', token_out='NextMarker', Scope=scope)
+                        for a in page.get('WebACLs', [])]
+                for acl in acls:
                     for res_type in ['APPLICATION_LOAD_BALANCER', 'API_GATEWAY']:
                         try:
                             resp = waf.list_resources_for_web_acl(WebACLArn=acl['ARN'], ResourceType=res_type)
@@ -119,7 +121,7 @@ class PublicExposureService:
             account_id = self._get_account_id(session)
             waf_protected = self._get_waf_acl_resource_arns(session, region)
 
-            for lb in elb.describe_load_balancers()['LoadBalancers']:
+            for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers'):
                 if lb.get('Scheme') != 'internet-facing':
                     continue
 
@@ -150,8 +152,7 @@ class PublicExposureService:
             ec2 = session.client('ec2', region_name=region)
             account_id = self._get_account_id(session)
 
-            instances = ec2.describe_instances(Filters=[{'Name': 'instance-state-name', 'Values': ['running']}])
-            for res in instances['Reservations']:
+            for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=[{'Name': 'instance-state-name', 'Values': ['running']}]):
                 for inst in res['Instances']:
                     public_ip = inst.get('PublicIpAddress')
                     if not public_ip:
@@ -210,7 +211,7 @@ class PublicExposureService:
                 account_block = False
             cf_origins = None  # CloudFront origin domains, listed once per scan
 
-            for bucket in s3.list_buckets()['Buckets']:
+            for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
                 bucket_name = bucket['Name']
                 is_public = False
                 protections = []
@@ -303,7 +304,7 @@ class PublicExposureService:
             ec2 = session.client('ec2', region_name=region)
             account_id = self._get_account_id(session)
 
-            for db in rds.describe_db_instances()['DBInstances']:
+            for db in iter_items(rds, 'describe_db_instances', 'DBInstances'):
                 if not db.get('PubliclyAccessible', False):
                     continue
 
@@ -335,7 +336,7 @@ class PublicExposureService:
             rds = session.client('rds', region_name=region)
             account_id = self._get_account_id(session)
 
-            for snap in rds.describe_db_snapshots(SnapshotType='manual')['DBSnapshots']:
+            for snap in iter_items(rds, 'describe_db_snapshots', 'DBSnapshots', SnapshotType='manual'):
                 try:
                     attrs = rds.describe_db_snapshot_attributes(DBSnapshotIdentifier=snap['DBSnapshotIdentifier'])
                     for attr in attrs['DBSnapshotAttributesResult'].get('DBSnapshotAttributes', []):
@@ -360,7 +361,7 @@ class PublicExposureService:
             ec2 = session.client('ec2', region_name=region)
             account_id = self._get_account_id(session)
 
-            for snap in ec2.describe_snapshots(OwnerIds=[account_id])['Snapshots']:
+            for snap in iter_items(ec2, 'describe_snapshots', 'Snapshots', OwnerIds=[account_id]):
                 try:
                     attrs = ec2.describe_snapshot_attribute(SnapshotId=snap['SnapshotId'], Attribute='createVolumePermission')
                     if any(p.get('Group') == 'all' for p in attrs.get('CreateVolumePermissions', [])):
@@ -384,7 +385,7 @@ class PublicExposureService:
             account_id = self._get_account_id(session)
             waf_protected = self._get_waf_acl_resource_arns(session, region)
 
-            for api in apigw.get_rest_apis().get('items', []):
+            for api in iter_items(apigw, 'get_rest_apis', 'items'):
                 endpoint_types = api.get('endpointConfiguration', {}).get('types', [])
                 if 'PRIVATE' in endpoint_types:
                     continue
@@ -403,8 +404,7 @@ class PublicExposureService:
                 # Check auth on methods
                 has_unauth = False
                 try:
-                    resources = apigw.get_resources(restApiId=api['id'])
-                    for res in resources.get('items', []):
+                    for res in iter_items(apigw, 'get_resources', 'items', restApiId=api['id']):
                         for method_name in res.get('resourceMethods', {}):
                             try:
                                 method = apigw.get_method(restApiId=api['id'], resourceId=res['id'], httpMethod=method_name)
@@ -436,7 +436,7 @@ class PublicExposureService:
             lam = session.client('lambda', region_name=region)
             account_id = self._get_account_id(session)
 
-            for func in lam.list_functions()['Functions']:
+            for func in iter_items(lam, 'list_functions', 'Functions'):
                 try:
                     url_config = lam.get_function_url_config(FunctionName=func['FunctionName'])
                     protections = []
@@ -465,19 +465,20 @@ class PublicExposureService:
         return results
 
     # --- CloudFront ---
-    def _check_cloudfront(self, session: boto3.Session, region: str) -> List[Dict[str, Any]]:
-        if region != 'us-east-1':
+    def _check_cloudfront(self, session: boto3.Session, region: str,
+                          primary_region: str = None) -> List[Dict[str, Any]]:
+        # Global service: scanned once, on the primary region (it used to run
+        # only when us-east-1 happened to be among the scanned regions).
+        if region != (primary_region or 'us-east-1'):
             return []
         results = []
         try:
             cf = session.client('cloudfront')
             account_id = self._get_account_id(session)
 
-            dists = cf.list_distributions()
-            if 'DistributionList' not in dists or 'Items' not in dists['DistributionList']:
-                return results
-
-            for dist in dists['DistributionList']['Items']:
+            dists = [d for page in iter_pages(cf, 'list_distributions')
+                     for d in (page.get('DistributionList') or {}).get('Items', []) or []]
+            for dist in dists:
                 if not dist.get('Enabled', False):
                     continue
 
@@ -510,9 +511,13 @@ class PublicExposureService:
             if not domain_names:
                 return results
 
-            domains = os_client.describe_domains(
-                DomainNames=[d['DomainName'] for d in domain_names]
-            )['DomainStatusList']
+            # DescribeDomains accepts at most 5 names per call; one call with
+            # every name failed the whole region beyond 5 domains.
+            names = [d['DomainName'] for d in domain_names]
+            domains = []
+            for start in range(0, len(names), 5):
+                domains.extend(os_client.describe_domains(
+                    DomainNames=names[start:start + 5])['DomainStatusList'])
 
             for domain in domains:
                 if domain.get('VPCOptions', {}).get('VPCId'):
@@ -557,7 +562,7 @@ class PublicExposureService:
             ec2 = session.client('ec2', region_name=region)
             account_id = self._get_account_id(session)
 
-            for cluster in redshift.describe_clusters()['Clusters']:
+            for cluster in iter_items(redshift, 'describe_clusters', 'Clusters'):
                 if not cluster.get('PubliclyAccessible', False):
                     continue
 
@@ -589,7 +594,7 @@ class PublicExposureService:
             eks = session.client('eks', region_name=region)
             account_id = self._get_account_id(session)
 
-            for cluster_name in eks.list_clusters().get('clusters', []):
+            for cluster_name in iter_items(eks, 'list_clusters', 'clusters'):
                 try:
                     cluster = eks.describe_cluster(name=cluster_name)['cluster']
                     vpc_config = cluster.get('resourcesVpcConfig', {})
@@ -601,7 +606,8 @@ class PublicExposureService:
                     protections.append('Private endpoint ✓' if vpc_config.get('endpointPrivateAccess') else 'Private endpoint ✗')
 
                     public_cidrs = vpc_config.get('publicAccessCidrs', ['0.0.0.0/0'])
-                    if public_cidrs == ['0.0.0.0/0']:
+                    # Any world-wide entry opens the endpoint, even next to others.
+                    if any(c in ('0.0.0.0/0', '::/0') for c in public_cidrs):
                         protections.append('Public CIDR 0.0.0.0/0 ✗')
                     else:
                         protections.append('Public CIDR restricted ✓')
@@ -625,15 +631,16 @@ class PublicExposureService:
         return results
 
     # --- ECR Public ---
-    def _check_ecr_public(self, session: boto3.Session, region: str) -> List[Dict[str, Any]]:
-        if region != 'us-east-1':
+    def _check_ecr_public(self, session: boto3.Session, region: str,
+                          primary_region: str = None) -> List[Dict[str, Any]]:
+        if region != (primary_region or 'us-east-1'):
             return []
         results = []
         try:
             ecr_public = session.client('ecr-public', region_name='us-east-1')
             account_id = self._get_account_id(session)
 
-            for repo in ecr_public.describe_repositories().get('repositories', []):
+            for repo in iter_items(ecr_public, 'describe_repositories', 'repositories'):
                 results.append(self._build_finding(
                     account_id, 'global', repo['repositoryName'], 'ECR Public', [],
                     {'RepositoryUri': repo.get('repositoryUri', '')}
@@ -649,7 +656,7 @@ class PublicExposureService:
             sns = session.client('sns', region_name=region)
             account_id = self._get_account_id(session)
 
-            for topic in sns.list_topics().get('Topics', []):
+            for topic in iter_items(sns, 'list_topics', 'Topics'):
                 try:
                     attrs = sns.get_topic_attributes(TopicArn=topic['TopicArn'])
                     policy = json.loads(attrs['Attributes'].get('Policy', '{}'))
@@ -678,7 +685,7 @@ class PublicExposureService:
             sqs = session.client('sqs', region_name=region)
             account_id = self._get_account_id(session)
 
-            queues = sqs.list_queues().get('QueueUrls', [])
+            queues = list(iter_items(sqs, 'list_queues', 'QueueUrls'))
             for queue_url in queues:
                 try:
                     attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=['Policy'])

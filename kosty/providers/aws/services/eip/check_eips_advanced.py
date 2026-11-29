@@ -4,6 +4,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.sg_utils import covered_ports, is_world_open
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -56,8 +57,7 @@ def check_eips_with_dangerous_sg(session: 'boto3.Session', region: str, **kwargs
             if not instance_id:
                 continue
             try:
-                instances = ec2.describe_instances(InstanceIds=[instance_id])
-                for res in instances['Reservations']:
+                for res in iter_items(ec2, 'describe_instances', 'Reservations', InstanceIds=[instance_id]):
                     for inst in res['Instances']:
                         group_ids = [sg['GroupId'] for sg in inst.get('SecurityGroups', [])]
                         if not group_ids:

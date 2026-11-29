@@ -5,6 +5,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -19,7 +20,7 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        for db in rds.describe_db_instances()['DBInstances']:
+        for db in iter_items(rds, 'describe_db_instances', 'DBInstances'):
             if excluded_by_tags(db, kwargs):
                 continue
             if db['DBInstanceStatus'] != 'available':

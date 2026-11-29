@@ -3,6 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -14,7 +15,7 @@ def check_wide_cidr_sg(session: 'boto3.Session', region: str, **kwargs) -> List[
     account_id = get_account_id(session)
     findings = []
     try:
-        for db in rds.describe_db_instances()['DBInstances']:
+        for db in iter_items(rds, 'describe_db_instances', 'DBInstances'):
             if excluded_by_tags(db, kwargs):
                 continue
             for sg in db.get('VpcSecurityGroups', []):

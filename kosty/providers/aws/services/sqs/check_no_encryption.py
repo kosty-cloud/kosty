@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -19,7 +20,7 @@ def check_no_encryption(session: 'boto3.Session', region: str, **kwargs) -> List
     findings = []
 
     try:
-        for queue_url in sqs.list_queues().get('QueueUrls', []):
+        for queue_url in iter_items(sqs, 'list_queues', 'QueueUrls'):
             try:
                 attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=['KmsMasterKeyId', 'SqsManagedSseEnabled'])
                 kms = attrs.get('Attributes', {}).get('KmsMasterKeyId', '')

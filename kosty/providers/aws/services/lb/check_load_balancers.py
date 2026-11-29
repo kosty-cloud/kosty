@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -12,7 +13,7 @@ def check_no_healthy_targets(session: 'boto3.Session', region: str, **kwargs) ->
     account_id = get_account_id(session)
     findings = []
     try:
-        for lb in elb.describe_load_balancers()['LoadBalancers']:
+        for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers'):
             try:
                 tgs = elb.describe_target_groups(LoadBalancerArn=lb['LoadBalancerArn'])
                 has_healthy = False
@@ -45,7 +46,7 @@ def check_http_without_redirect(session: 'boto3.Session', region: str, **kwargs)
     account_id = get_account_id(session)
     findings = []
     try:
-        for lb in elb.describe_load_balancers()['LoadBalancers']:
+        for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers'):
             try:
                 listeners = elb.describe_listeners(LoadBalancerArn=lb['LoadBalancerArn'])
                 for listener in listeners['Listeners']:
