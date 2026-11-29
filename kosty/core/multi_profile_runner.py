@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from .config import ConfigManager, resolve_run_settings
 from .engine_scanner import EngineScanner
+from .models import total_savings_of
 from .reporter import sanitize_csv_field, _write_with_hash
 
 
@@ -63,7 +64,11 @@ class MultiProfileRunner:
             config_manager = ConfigManager(config_file=self.config_file, profile=profile)
             settings = resolve_run_settings(config_manager, cli_args, self._group_args)
 
-            session = config_manager.get_aws_session()
+            regions = [r for r in settings['regions'] if not config_manager.should_exclude_region(r)]
+            if not regions:
+                from .exceptions import ConfigValidationError
+                raise ConfigValidationError(f"profile '{profile}': every region is excluded, nothing to scan")
+            session = config_manager.get_aws_session(region=regions[0])
             if session.get_credentials() is None:
                 from .exceptions import AuthenticationError
                 raise AuthenticationError(f"profile '{profile}': no AWS credentials found")
@@ -87,10 +92,13 @@ class MultiProfileRunner:
                 for acc in reporter.results.values()
                 for svc in acc.values()
             )
-            total_savings = sum(
-                sum(cmd.get('monthly_savings', 0) for cmd in svc.values())
+            # Each resource once, across services (models.total_savings_of).
+            total_savings = total_savings_of(
+                item
                 for acc in reporter.results.values()
                 for svc in acc.values()
+                for cmd in svc.values()
+                for item in cmd.get('items', [])
             )
 
             print(f"[{profile}] ✓ Completed: {total_issues} issues, ${total_savings:,.2f}/month", file=sys.stderr)
