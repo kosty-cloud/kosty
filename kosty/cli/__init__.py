@@ -3,8 +3,8 @@ import click
 import asyncio
 from .. import __version__
 from ..core.config import DEFAULT_MAX_WORKERS, resolve_run_settings
-from .utils import (MAX_WORKERS_RANGE, explicit_option, group_args, load_config_or_exit,
-                    session_or_exit)
+from .utils import (MAX_WORKERS_RANGE, exit_with_status, explicit_option, group_args,
+                    load_config_or_exit, session_or_exit)
 
 from .ec2_commands import ec2
 from .s3_commands import s3
@@ -141,6 +141,9 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             runner.print_summary()
         if output in ['json', 'csv', 'all']:
             runner.save_reports(output_format=output, output_dir=output_dir)
+        if runner.errors:
+            from ..core.exit_codes import GENERAL_ERROR
+            ctx.exit(GENERAL_ERROR)  # at least one profile failed
         return
 
     profile_name = profile or ctx.obj.get('profile') or 'default'
@@ -184,26 +187,39 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         print("\n" + reporter.generate_summary_report())
         if verbose:
             _print_verbose_findings(reporter)
+    from ..core.exceptions import SaveLocationError
+    saved = True
     if output in ['json', 'all']:
-        json_file = reporter.save_json_report(
-            organization=settings['organization'],
-            org_admin_account_id=settings['org_admin_account_id'],
-            save_to=save_to,
-            allow_outside_cwd=allow_outside_cwd,
-        )
-        print(f"\n📄 Detailed JSON report saved: {json_file}")
+        try:
+            json_file = reporter.save_json_report(
+                organization=settings['organization'],
+                org_admin_account_id=settings['org_admin_account_id'],
+                save_to=save_to,
+                allow_outside_cwd=allow_outside_cwd,
+            )
+            print(f"\n📄 Detailed JSON report saved: {json_file}")
+        except (SaveLocationError, OSError) as e:
+            print(f"\n❌ JSON report not saved: {e}", file=sys.stderr)
+            saved = False
     if output in ['csv', 'all']:
-        csv_file = reporter.save_csv_report(
-            organization=settings['organization'],
-            org_admin_account_id=settings['org_admin_account_id'],
-            save_to=save_to,
-            allow_outside_cwd=allow_outside_cwd,
-        )
-        print(f"📊 CSV report saved: {csv_file}")
+        try:
+            csv_file = reporter.save_csv_report(
+                organization=settings['organization'],
+                org_admin_account_id=settings['org_admin_account_id'],
+                save_to=save_to,
+                allow_outside_cwd=allow_outside_cwd,
+            )
+            print(f"📊 CSV report saved: {csv_file}")
+        except (SaveLocationError, OSError) as e:
+            print(f"\n❌ CSV report not saved: {e}", file=sys.stderr)
+            saved = False
     if output == 'all':
         total = sum(sum(cmd['count'] for cmd in svc.values()) for acc in reporter.results.values() for svc in acc.values())
-        print(f"\n🎉 All reports generated successfully!")
+        if saved:
+            print(f"\n🎉 All reports generated successfully!")
         print(f"📊 Total issues found: {total}")
+
+    exit_with_status(ctx, getattr(scanner, 'errors', []) or [], saved=saved)
 
 @cli.command()
 def version():

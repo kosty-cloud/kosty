@@ -154,6 +154,7 @@ class StubbedAWS:
     def __enter__(self):
         from kosty.providers.aws import session_utils
         session_utils._cache.clear()
+        session_utils._partition_cache.clear()
         self._stack = ExitStack()
         if self._sts_stub is not None:
             self._stack.enter_context(self._sts_stub)
@@ -172,4 +173,5 @@ class StubbedAWS:
             self._stack = None
             from kosty.providers.aws import session_utils
             session_utils._cache.clear()
+        session_utils._partition_cache.clear()
         return False

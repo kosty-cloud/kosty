@@ -13,6 +13,8 @@ from .utils import (
     check_overrides,
     _serialize_findings_csv,
     _persist_report,
+    _empty_findings_csv,
+    exit_with_status,
 )
 
 
@@ -35,7 +37,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         reg_list = [r for r in reg_list if not config_manager.should_exclude_region(r)]
 
     strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
-    _ensure_plugins_loaded(strict=strict_plugins, debug=debug)
+    plugin_errors = _ensure_plugins_loaded(strict=strict_plugins, debug=debug)
 
     finding_type_filter = None
     if method == 'cost_audit':
@@ -44,7 +46,8 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         finding_type_filter = FindingType.SECURITY
 
     all_findings = []
-    all_errors = []
+    all_errors = [f"plugin loader: {e}" for e in plugin_errors]
+    saved = True
     for service_name in ['Bedrock', 'SageMaker']:
         result = _run_scan(
             session, reg_list, workers, config_manager, org, debug=debug,
@@ -95,31 +98,37 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_ai_{account_id}_{timestamp}.json"
-        # AI report shape is preserved (method + results keyed by account).
-        report = {'scan_timestamp': datetime.now().isoformat(), 'method': f'ai_{method}', 'total_issues': total, 'results': {account_id: items}}
+        # AI report shape is preserved (method + results keyed by account);
+        # each finding goes under its own account (org scans used to file
+        # everything under the first finding's account).
+        by_account = {}
+        for item in items:
+            by_account.setdefault(item.get('AccountId') or 'unknown', []).append(item)
+        report = {'scan_timestamp': datetime.now().isoformat(), 'method': f'ai_{method}', 'total_issues': total,
+                  'results': by_account or {account_id: []}}
         content = json.dumps(report, indent=2, default=str)
         try:
             dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd)
+            print(f"\n📄 AI audit JSON report saved: {dest}")
         except SaveLocationError as e:
             print(f"\n❌ {e}", file=sys.stderr)
-            return
-        print(f"\n📄 AI audit JSON report saved: {dest}")
+            saved = False
 
     if output in ['csv', 'all']:
         from ..core.exceptions import SaveLocationError
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_ai_{account_id}_{timestamp}.csv"
-        if items:
-            content = _serialize_findings_csv(items)
-            try:
-                dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd)
-            except SaveLocationError as e:
-                print(f"\n❌ {e}", file=sys.stderr)
-                return
+        content = _serialize_findings_csv(items) if items else _empty_findings_csv()
+        try:
+            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd)
             print(f"📊 AI audit CSV report saved: {dest}")
+        except SaveLocationError as e:
+            print(f"\n❌ {e}", file=sys.stderr)
+            saved = False
 
     print(f"\n🎯 AI Audit Total: {total} issues (Bedrock + SageMaker)")
+    exit_with_status(ctx, all_errors, plugin_errors=plugin_errors, saved=saved)
 
 
 @click.group(name='ai')

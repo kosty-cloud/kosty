@@ -62,6 +62,7 @@ class ScanEngine:
         on_check_complete=None,
         debug: bool = False,
         exclude_services: Optional[List[str]] = None,
+        include_loader_errors: bool = True,
         **kwargs,
     ) -> ScanResult:
         """Execute all registered checks and return aggregated results.
@@ -100,7 +101,8 @@ class ScanEngine:
         result.findings.extend(findings)
         result.errors.extend(errors)
 
-        result.errors.extend(self._loader.errors)
+        if include_loader_errors:
+            result.errors.extend(self._loader.errors)
         return result
 
     @staticmethod
@@ -130,6 +132,7 @@ class ScanEngine:
         config_manager: Any = None,
         on_check_complete=None,
         debug: bool = False,
+        include_loader_errors: bool = True,
         **kwargs,
     ) -> ScanResult:
         """Run a filtered subset of checks and return a ScanResult.
@@ -183,7 +186,8 @@ class ScanEngine:
         result.findings.extend(findings)
         result.errors.extend(errors)
 
-        result.errors.extend(self._loader.errors)
+        if include_loader_errors:
+            result.errors.extend(self._loader.errors)
         return result
 
     def _run_over_regions(
@@ -267,7 +271,7 @@ class ScanEngine:
             futures = {}
             for check in checks:
                 future = executor.submit(
-                    self._execute_check, check, session, region, **kwargs
+                    self._timed_check, check, session, region, **kwargs
                 )
                 futures[future] = check['metadata']
 
@@ -275,8 +279,7 @@ class ScanEngine:
                 metadata = futures[future]
                 t0 = time.monotonic()
                 try:
-                    check_findings, contained_errors = future.result()
-                    elapsed = time.monotonic() - t0
+                    check_findings, contained_errors, elapsed = future.result()
                     findings.extend(check_findings)
                     errors.extend(contained_errors)
                     if debug:
@@ -286,7 +289,7 @@ class ScanEngine:
                             file=sys.stderr,
                         )
                 except Exception as e:
-                    elapsed = time.monotonic() - t0
+                    elapsed = getattr(e, '_kosty_elapsed', time.monotonic() - t0)
                     errors.append(f"{metadata.check_id} [{region}]: {type(e).__name__}: {e}")
                     if debug:
                         print(
@@ -299,6 +302,21 @@ class ScanEngine:
                         on_check_complete(metadata.service)
 
         return findings, errors
+
+    def _timed_check(self, check, session, region, **kwargs):
+        """Run _execute_check and return (findings, contained_errors, seconds).
+
+        Timing is measured around the check itself; measuring after
+        future.result() (as before) always printed ~0.00s.
+        """
+        import time
+        start = time.monotonic()
+        try:
+            findings, contained = self._execute_check(check, session, region, **kwargs)
+        except Exception as exc:
+            exc._kosty_elapsed = time.monotonic() - start
+            raise
+        return findings, contained, time.monotonic() - start
 
     def _execute_check(
         self,
