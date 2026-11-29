@@ -8,11 +8,12 @@ def iam(ctx):
     pass
 
 @iam.command('audit')
+@click.option('--deep', is_flag=True, help='Confirm privilege escalation paths via SimulatePrincipalPolicy')
 @common_options
 @click.pass_context
-def iam_audit(ctx, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
+def iam_audit(ctx, deep, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
     """Run IAM complete audit"""
-    execute_engine_command(ctx, 'IAM', 'audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile)
+    execute_engine_command(ctx, 'IAM', 'audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, deep=deep)
 
 @iam.command('cost-audit')
 @common_options
@@ -22,11 +23,12 @@ def iam_cost_audit(ctx, profile, organization, region, max_workers, regions, out
     execute_engine_command(ctx, 'IAM', 'cost_audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile)
 
 @iam.command('security-audit')
+@click.option('--deep', is_flag=True, help='Confirm privilege escalation paths via SimulatePrincipalPolicy')
 @common_options
 @click.pass_context
-def iam_security_audit(ctx, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
+def iam_security_audit(ctx, deep, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
     """Run IAM security audit"""
-    execute_engine_command(ctx, 'IAM', 'security_audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile)
+    execute_engine_command(ctx, 'IAM', 'security_audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, deep=deep)
 
 @iam.command('check-unused-roles')
 @common_options

@@ -10,6 +10,7 @@ from .utils import (
     execute_engine_command,
     _ensure_plugins_loaded,
     _resolve_scan_params,
+    _run_scan,
     _serialize_findings_csv,
     _persist_report,
 )
@@ -17,10 +18,9 @@ from .utils import (
 
 def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, **kwargs):
     """Run Bedrock + SageMaker through the engine, merge results, output once."""
-    from ..core.engine import ScanEngine
     from ..core.models import FindingType
 
-    session, reg_list, workers, config_manager = _resolve_scan_params(
+    session, reg_list, workers, config_manager, org = _resolve_scan_params(
         ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id
     )
 
@@ -42,17 +42,13 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
     elif method == 'security_audit':
         finding_type_filter = FindingType.SECURITY
 
-    engine = ScanEngine(max_workers=workers)
-
     all_findings = []
     all_errors = []
     for service_name in ['Bedrock', 'SageMaker']:
-        result = engine.run_service(
-            session, reg_list,
+        result = _run_scan(
+            session, reg_list, workers, config_manager, org, debug=debug,
             service=service_name,
             finding_type=finding_type_filter,
-            config_manager=config_manager,
-            debug=debug,
             **kwargs,
         )
         print(f"\n🤖 {service_name} Audit: {len(result.findings)} issues")

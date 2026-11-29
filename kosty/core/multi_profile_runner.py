@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from .config import ConfigManager
 from .engine_scanner import EngineScanner
-from .reporter import sanitize_csv_field
+from .reporter import sanitize_csv_field, _write_with_hash
 
 
 class MultiProfileRunner:
@@ -77,6 +77,7 @@ class MultiProfileRunner:
                 config_manager=config_manager,
                 session=session,
                 debug=cli_args.get('debug', False),
+                deep=cli_args.get('deep', False),
             )
 
             reporter = asyncio.run(scanner.run_comprehensive_scan())
@@ -172,7 +173,8 @@ class MultiProfileRunner:
 
         JSON reports include the full finding list. The summary JSON is
         always written regardless of output_format — it's lightweight and
-        useful for CI pipelines that just want the totals.
+        useful for CI pipelines that just want the totals. Every file gets a
+        .sha256 sidecar (reporter._write_with_hash).
         """
         Path(output_dir).resolve().mkdir(parents=True, exist_ok=True)
         saved_files = []
@@ -197,22 +199,19 @@ class MultiProfileRunner:
                     'total_savings': result['total_savings'],
                     'results': reporter.results,
                 }
-                with open(filename, 'w') as f:
-                    json.dump(report_data, f, indent=2, default=str)
+                _write_with_hash(json.dumps(report_data, indent=2, default=str), filename)
                 saved_files.append(filename)
                 print(f"📄 [{profile}] JSON report: {filename}", file=sys.stderr)
 
             if output_format in ('csv', 'all'):
                 filename = f"{output_dir}/kosty_audit_{safe_profile}_{timestamp}.csv"
                 csv_content = self._generate_csv_for_profile(reporter, profile)
-                with open(filename, 'w') as f:
-                    f.write(csv_content)
+                _write_with_hash(csv_content, filename)
                 saved_files.append(filename)
                 print(f"📊 [{profile}] CSV report: {filename}", file=sys.stderr)
 
         summary_file = f"{output_dir}/kosty_summary_{timestamp}.json"
-        with open(summary_file, 'w') as f:
-            json.dump(self._generate_summary(), f, indent=2, default=str)
+        _write_with_hash(json.dumps(self._generate_summary(), indent=2, default=str), summary_file)
         saved_files.append(summary_file)
         print(f"\n📋 Summary report: {summary_file}", file=sys.stderr)
 

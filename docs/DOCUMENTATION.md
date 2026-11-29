@@ -52,7 +52,7 @@ export AWS_DEFAULT_REGION=us-east-1
 Use IAM roles attached to your EC2 instances for secure, credential-free access.
 
 ### Required Permissions
-Kosty requires read-only permissions across all audited services. The minimum policy below covers all 32 services:
+Kosty requires read-only permissions across all audited services. The minimum policy below covers all 32 services. It is derived from the boto3 calls in `kosty/providers/aws/services/`; `python scripts/check_iam_policy.py` (and the test suite) fails when a check calls an API this policy does not grant. It grants no `s3:GetObject`, so the auditor cannot read bucket contents, and no `lambda:GetFunction`, so it cannot download function code.
 
 ```json
 {
@@ -63,21 +63,38 @@ Kosty requires read-only permissions across all audited services. The minimum po
             "Action": [
                 "ec2:Describe*",
                 "rds:Describe*",
-                "s3:List*",
-                "s3:Get*",
-                "s3control:GetPublicAccessBlock",
+                "s3:ListAllMyBuckets",
+                "s3:ListBucket",
+                "s3:ListBucketMultipartUploads",
+                "s3:GetAccountPublicAccessBlock",
+                "s3:GetBucketAcl",
+                "s3:GetBucketLocation",
+                "s3:GetBucketLogging",
+                "s3:GetBucketObjectLockConfiguration",
+                "s3:GetBucketPolicy",
+                "s3:GetBucketPublicAccessBlock",
+                "s3:GetBucketVersioning",
+                "s3:GetEncryptionConfiguration",
+                "s3:GetLifecycleConfiguration",
+                "s3:GetReplicationConfiguration",
                 "iam:List*",
                 "iam:Get*",
                 "iam:SimulatePrincipalPolicy",
                 "lambda:List*",
-                "lambda:Get*",
+                "lambda:GetPolicy",
+                "lambda:GetFunctionUrlConfig",
                 "elasticloadbalancing:Describe*",
                 "route53:List*",
                 "cloudwatch:Describe*",
                 "cloudwatch:List*",
                 "cloudwatch:GetMetricStatistics",
+                "cloudfront:ListDistributions",
                 "logs:DescribeLogGroups",
+                "logs:StartQuery",
+                "logs:GetQueryResults",
                 "backup:List*",
+                "backup:GetBackupPlan",
+                "budgets:ViewBudget",
                 "apigateway:GET",
                 "dynamodb:List*",
                 "dynamodb:Describe*",
@@ -93,6 +110,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "secretsmanager:Describe*",
                 "kms:List*",
                 "kms:Describe*",
+                "kms:GetKeyRotationStatus",
                 "acm:List*",
                 "acm:Describe*",
                 "elasticache:Describe*",
@@ -111,11 +129,12 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "eks:List*",
                 "eks:Describe*",
                 "ecr-public:Describe*",
-                "opensearch:List*",
-                "opensearch:Describe*",
+                "es:List*",
+                "es:Describe*",
                 "redshift:Describe*",
                 "organizations:ListAccounts",
                 "organizations:DescribeOrganization",
+                "organizations:DescribeEffectivePolicy",
                 "sts:GetCallerIdentity",
                 "servicequotas:ListServiceQuotas"
             ],
@@ -124,6 +143,12 @@ Kosty requires read-only permissions across all audited services. The minimum po
     ]
 }
 ```
+
+`logs:StartQuery` and `logs:GetQueryResults` are only used with `--deep` (`aws-bedrock-011`,
+`aws-bedrock-012`). In [organization mode](#-organization-mode) the identity that runs Kosty
+also needs `sts:AssumeRole` on the cross-account role of each member account
+(`arn:aws:iam::*:role/OrganizationAccountAccessRole`, or the `--cross-account-role` you pass),
+and that role needs the policy above.
 
 ## 🏢 Organization Mode
 
@@ -150,7 +175,13 @@ kosty audit --organization --max-workers 20
 
 # Organization scan for specific service
 kosty ec2 audit --organization
+kosty ai audit --organization
 ```
+
+Per-service commands (`kosty <service> ...`) and `kosty ai ...` use the same organization path
+as `kosty audit --organization`: Kosty validates Organizations access, lists the active
+accounts, skips the accounts excluded in `kosty.yaml`, assumes `--cross-account-role` in each
+one, and runs the selected checks there. `--org-admin-account-id` works the same way.
 
 ## 💾 Custom Storage Locations
 
@@ -192,10 +223,21 @@ kosty ec2 check-oversized-instances --save-to s3://cost-reports/ec2/
                 "s3:PutObject"
             ],
             "Resource": "arn:aws:s3:::your-bucket-name/*"
+        },
+        {
+            "Effect": "Allow",
+            "Action": [
+                "s3:DeleteObject"
+            ],
+            "Resource": "arn:aws:s3:::your-bucket-name/*kosty_access_test.txt"
         }
     ]
 }
 ```
+
+Before the scan starts, Kosty checks write access by uploading a small `kosty_access_test.txt`
+object under the target prefix and deleting it. `s3:DeleteObject` is only needed for that
+probe object, so the second statement limits it to that key name.
 
 ### Local Storage
 ```bash
@@ -390,10 +432,18 @@ All commands support:
 - `--verbose` - Show full finding details: ARN, risk, monthly savings, check ID
 - `--debug` - Print check execution details, errors, and timing to stderr (for troubleshooting)
 
-Local JSON and CSV reports are written with a `.sha256` sidecar for integrity verification:
+Every JSON and CSV report written to a filesystem path gets a `.sha256` sidecar in `sha256sum`
+format: the default write in the current directory, a local or network-share `--save-to`
+path, and the `kosty audit --profiles` reports and summary. Reports uploaded with
+`--save-to s3://` get no sidecar; S3 keeps its own object checksums.
 ```bash
 sha256sum -c kosty_full_*.json.sha256
 ```
+
+A sidecar stored next to its report detects corruption and accidental edits. It does not
+prove the report was not tampered with, because whoever can rewrite the report can rewrite
+the sidecar. To detect tampering, send the digest through a separate channel (for example a
+CI log or a signed message) and compare against that copy.
 
 ## 🔍 Service Coverage
 

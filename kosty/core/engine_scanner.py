@@ -44,7 +44,7 @@ import boto3
 from .engine import ScanEngine
 from .registry import registry
 from .reporter import CostOptimizationReporter
-from .models import Finding
+from .models import Finding, ScanResult
 from .scan_progress import SingleAccountProgress, MultiAccountProgress
 
 
@@ -66,12 +66,16 @@ class EngineScanner:
         config_manager=None,
         session=None,
         debug: bool = False,
+        deep: bool = False,
     ):
         """Set up the scanner, reporter, and engine, then load plugins.
 
         org_admin_account_id is only needed when the current credentials
         don't have Organizations:ListAccounts — pass the management account
         ID and the scanner will assume a role there first.
+
+        deep enables checks registered with requires_deep and the extra API
+        calls some checks make under --deep (e.g. SimulatePrincipalPolicy).
         """
         self.organization = organization
         regions = regions if isinstance(regions, list) else [regions]
@@ -84,6 +88,8 @@ class EngineScanner:
         self.config_manager = config_manager
         self.session = session
         self.debug = debug
+        self.deep = deep
+        self.errors: List[str] = []  # check errors from the last scan (ScanResult.errors)
         self.strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
 
         self.reporter = CostOptimizationReporter()
@@ -163,10 +169,7 @@ class EngineScanner:
             excl_lower = set(s.lower() for s in excluded_services)
             checks = [c for c in checks if c['metadata'].service.lower() not in excl_lower]
 
-        non_deep = [c for c in checks if not c['metadata'].requires_deep]
-        non_deep_global = [c for c in non_deep if c['metadata'].region_scope == 'global']
-        non_deep_regional = [c for c in non_deep if c['metadata'].region_scope != 'global']
-        total_checks = len(non_deep_regional) * len(self.regions) + len(non_deep_global)
+        total_checks = self._count_check_runs(checks)
 
         progress = SingleAccountProgress(total_checks, debug=self.debug)
 
@@ -177,7 +180,7 @@ class EngineScanner:
                 session=session,
                 regions=self.regions,
                 services=None,
-                deep=False,
+                deep=self.deep,
                 config_manager=self.config_manager,
                 on_check_complete=progress.update,
                 debug=self.debug,
@@ -189,10 +192,17 @@ class EngineScanner:
         findings = result.findings
         self._feed_reporter(findings)
 
+        self.errors = list(result.errors)
         if self.debug and result.errors:
             print(f"\n[DEBUG] {len(result.errors)} check error(s):", file=sys.stderr)
             for err in result.errors:
                 print(f"[DEBUG]   ✗ {err}", file=sys.stderr)
+        elif result.errors:
+            print(
+                f"\n⚠️  {len(result.errors)} check(s) could not complete or returned partial"
+                f" results; re-run with --debug for per-check details.",
+                file=sys.stderr,
+            )
 
         total = len(findings)
         print("\n" + "=" * 60)
@@ -219,10 +229,7 @@ class EngineScanner:
         if excluded_services:
             excl_lower = set(s.lower() for s in excluded_services)
             checks = [c for c in checks if c['metadata'].service.lower() not in excl_lower]
-        non_deep = [c for c in checks if not c['metadata'].requires_deep]
-        non_deep_global = [c for c in non_deep if c['metadata'].region_scope == 'global']
-        non_deep_regional = [c for c in non_deep if c['metadata'].region_scope != 'global']
-        total_checks = len(non_deep_regional) * len(self.regions) + len(non_deep_global)
+        total_checks = self._count_check_runs(checks)
 
         print(f"\n📋 Scanning {len(accounts)} accounts...\n")
         progress = MultiAccountProgress(accounts, total_checks, debug=self.debug)
@@ -241,12 +248,13 @@ class EngineScanner:
                         lambda s=assumed_session, a=account_id: self._engine.run(
                             session=s,
                             regions=self.regions,
-                            deep=False,
+                            deep=self.deep,
                             config_manager=self.config_manager,
                             on_check_complete=lambda svc, aid=a: progress.update(aid),
                             debug=self.debug,
                         )
                     )
+                    self.errors.extend(f"{account_id}: {err}" for err in result.errors)
                     if self.debug and result.errors:
                         for err in result.errors:
                             print(f"[DEBUG]   ✗ {account_id}: {err}", file=sys.stderr)
@@ -270,11 +278,94 @@ class EngineScanner:
 
         self._feed_reporter(all_findings)
 
+        if self.errors and not self.debug:
+            print(
+                f"\n⚠️  {len(self.errors)} check(s) could not complete or returned partial"
+                f" results; re-run with --debug for per-check details.",
+                file=sys.stderr,
+            )
+
         total = len(all_findings)
         print("\n" + "=" * 60)
         print("✅ Organization scan completed!")
         print(f"📊 Total issues found: {total}")
         print("=" * 60)
+
+    def _count_check_runs(self, checks: list) -> int:
+        """Return how many check executions the progress bar should expect.
+
+        Deep-only checks count only when --deep is set; global checks run
+        once, regional checks once per region.
+        """
+        if not self.deep:
+            checks = [c for c in checks if not c['metadata'].requires_deep]
+        global_checks = [c for c in checks if c['metadata'].region_scope == 'global']
+        regional_checks = [c for c in checks if c['metadata'].region_scope != 'global']
+        return len(regional_checks) * len(self.regions) + len(global_checks)
+
+    async def run_service_across_organization(
+        self,
+        service: str = None,
+        check_id: str = None,
+        finding_type=None,
+        **kwargs,
+    ) -> ScanResult:
+        """Run a per-service check set in every member account.
+
+        This is the organization path of `kosty <service> ... --organization`
+        and `kosty ai ... --organization`. It reuses the access validation,
+        account listing, account exclusions and AssumeRole logic of
+        `kosty audit --organization`, then calls ScanEngine.run_service once
+        per account. Errors are prefixed with the account ID.
+        """
+        result = ScanResult()
+        if not await self._validate_organization_access():
+            print("\n🛑 Organization scan aborted: access validation failed", file=sys.stderr)
+            result.errors.append("organization: access validation failed")
+            return result
+
+        session = self.session or boto3.Session()
+        accounts = await self._list_org_accounts(session)
+        if self.config_manager:
+            accounts = [a for a in accounts if not self.config_manager.should_exclude_account(a)]
+        if not accounts:
+            result.errors.append("organization: no account to scan")
+            return result
+
+        print(f"\n📋 Scanning {len(accounts)} accounts...", file=sys.stderr)
+        semaphore = asyncio.Semaphore(self.max_workers)
+
+        async def scan_account(account_id: str):
+            """Scan one member account under the org semaphore."""
+            async with semaphore:
+                try:
+                    assumed_session = await self._assume_role(session, account_id)
+                    loop = asyncio.get_running_loop()
+                    account_result = await loop.run_in_executor(
+                        None,
+                        lambda s=assumed_session: self._engine.run_service(
+                            s, self.regions,
+                            service=service,
+                            check_id=check_id,
+                            finding_type=finding_type,
+                            config_manager=self.config_manager,
+                            debug=self.debug,
+                            **kwargs,
+                        )
+                    )
+                    return account_id, account_result
+                except Exception as e:
+                    failed = ScanResult()
+                    failed.errors.append(f"{type(e).__name__}: {e}")
+                    return account_id, failed
+
+        for account_id, account_result in await asyncio.gather(*(scan_account(a) for a in accounts)):
+            result.findings.extend(account_result.findings)
+            for error in account_result.errors:
+                message = f"{account_id}: {error}"
+                if message not in result.errors:
+                    result.errors.append(message)
+        return result
 
     def _feed_reporter(self, findings: List[Finding]):
         """Group findings by (account, service) and push into the reporter.

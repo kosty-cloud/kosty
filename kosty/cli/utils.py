@@ -67,11 +67,15 @@ def common_options(f):
     return f
 
 def _resolve_scan_params(ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id):
-    """Resolve session, region list, and worker count from CLI args + config.
+    """Resolve session, region list, worker count and org settings from CLI args + config.
 
     Config file values are the baseline; CLI args take priority.
     Falls back to a plain boto3.Session() with the CLI-provided region
     if config loading fails (e.g. malformed kosty.yaml).
+
+    Returns:
+        (session, regions, max_workers, config_manager, org) where org is a
+        dict with organization, cross_account_role and org_admin_account_id.
     """
     import boto3
     profile_name = profile or ctx.obj.get('profile', 'default')
@@ -92,7 +96,12 @@ def _resolve_scan_params(ctx, profile, organization, region, max_workers, region
             reg_list = [final['region']]
         else:
             reg_list = ['us-east-1']
-        return session, reg_list, final.get('max_workers', DEFAULT_MAX_WORKERS), config_manager
+        org = {
+            'organization': bool(final.get('organization', False)),
+            'cross_account_role': final.get('cross_account_role') or 'OrganizationAccountAccessRole',
+            'org_admin_account_id': final.get('org_admin_account_id'),
+        }
+        return session, reg_list, final.get('max_workers', DEFAULT_MAX_WORKERS), config_manager, org
     except Exception:
         if regions:
             reg_list = [r.strip() for r in regions.split(',')]
@@ -102,7 +111,39 @@ def _resolve_scan_params(ctx, profile, organization, region, max_workers, region
             reg_list = [ctx.obj['region']]
         else:
             reg_list = ['us-east-1']
-        return boto3.Session(), reg_list, max_workers or ctx.obj.get('max_workers', DEFAULT_MAX_WORKERS), None
+        org = {
+            'organization': bool(organization),
+            'cross_account_role': cross_account_role or 'OrganizationAccountAccessRole',
+            'org_admin_account_id': org_admin_account_id,
+        }
+        return boto3.Session(), reg_list, max_workers or ctx.obj.get('max_workers', DEFAULT_MAX_WORKERS), None, org
+
+
+def _run_scan(session, reg_list, workers, config_manager, org, debug=False, **run_kwargs):
+    """Run ScanEngine.run_service for the current account, or every member account.
+
+    With org['organization'] set, the scan goes through
+    EngineScanner.run_service_across_organization, the same validation,
+    account listing, exclusions and AssumeRole path as `kosty audit
+    --organization`. Otherwise it runs once on the given session.
+    """
+    import asyncio
+    if org.get('organization'):
+        from ..core.engine_scanner import EngineScanner
+        scanner = EngineScanner(
+            True, reg_list, workers,
+            org.get('cross_account_role') or 'OrganizationAccountAccessRole',
+            org.get('org_admin_account_id'),
+            config_manager=config_manager,
+            session=session,
+            debug=debug,
+        )
+        return asyncio.run(scanner.run_service_across_organization(**run_kwargs))
+
+    from ..core.engine import ScanEngine
+    engine = ScanEngine(max_workers=workers)
+    return engine.run_service(session, reg_list, config_manager=config_manager,
+                              debug=debug, **run_kwargs)
 
 
 def execute_engine_command(ctx, service_name, method, output, organization, region,
@@ -121,10 +162,9 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
     debug = ctx.obj.get('debug', False) if ctx.obj else False
     if ctx.obj and ctx.obj.get('allow_outside_cwd'):
         allow_outside_cwd = True
-    from ..core.engine import ScanEngine
     from ..core.models import FindingType
 
-    session, reg_list, workers, config_manager = _resolve_scan_params(
+    session, reg_list, workers, config_manager, org = _resolve_scan_params(
         ctx, profile, organization, region, max_workers, regions,
         cross_account_role, org_admin_account_id
     )
@@ -148,27 +188,28 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
     if debug:
         print(
             f"[DEBUG] service={service_name} method={method or check_id}"
-            f" regions={reg_list} workers={workers}",
+            f" regions={reg_list} workers={workers}"
+            f" organization={org['organization']}",
             file=sys.stderr,
         )
 
-    engine = ScanEngine(max_workers=workers)
-    result = engine.run_service(
-        session, reg_list,
+    result = _run_scan(
+        session, reg_list, workers, config_manager, org, debug=debug,
         service=service_name if not check_id else None,
         check_id=check_id,
         finding_type=finding_type,
-        config_manager=config_manager,
-        debug=debug,
         **kwargs,
     )
 
     if result.errors:
         print(
-            f"\n⚠️  {len(result.errors)} check(s) could not complete (e.g. missing"
-            f" permissions); re-run with --debug for per-check details.",
+            f"\n⚠️  {len(result.errors)} check(s) could not complete or returned partial"
+            f" results (e.g. missing permissions); re-run with --debug for per-check details.",
             file=sys.stderr,
         )
+        if debug:
+            for err in result.errors:
+                print(f"[DEBUG]   ✗ {err}", file=sys.stderr)
 
     findings = result.findings
     if config_manager:

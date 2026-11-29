@@ -138,6 +138,18 @@ region) and error routing into `ScanResult.errors` behave identically on every
 command. This is what "zero legacy execution paths" below refers to: there is a
 single executor and a single file-write path (`StorageManager`) across the CLI.
 
+`ScanResult.errors` holds two kinds of entries, never findings:
+- a check that raised (including a permission error re-raised by `handle_check_error`):
+  `"<check_id> [<region>]: <Type>: <message>"`;
+- an error a check contained and continued past (`handle_check_error` on a non-permission
+  error, e.g. throttling or an unexpected response): the same prefix, followed by
+  `(check continued; results may be incomplete)`. It is recorded once per check, region and
+  error code. Errors meaning "no such configuration" (codes starting with `NoSuch`, or
+  containing `NotFound` or `Nonexistent`) are a normal answer and are not recorded.
+
+`kosty audit` and the per-service commands print the number of such entries to stderr after
+the scan; `--debug` prints each one.
+
 ### Data Models (`kosty/core/models.py`)
 
 - `Finding` — single audit finding with standardized fields
@@ -261,7 +273,7 @@ Pro plugins follow the exact same format. They live in a private repo that's mou
 - **CLI fully wired to engine** — zero legacy execution paths. `kosty audit` uses `ScanEngine.run()`; every per-service command (and `kosty ai …`) uses `ScanEngine.run_service()`. There is a single executor and a single file-write path (`StorageManager`).
 - **1 STS call per scan** via `session_utils.get_account_id()` cache
 - **Progress bars** on TTY (silent when piped)
-- **Global checks run once** — IAM and S3 checks have `region_scope='global'` and execute only on the first region, avoiding N duplicate scans in multi-region mode. This now applies to per-service commands too, not just `kosty audit`.
-- **Plugin integrity** — SHA-256 manifest at `providers/aws/services/plugins.sha256` verified at load time
-- **Report integrity** — local JSON/CSV reports get a `.sha256` sidecar automatically
+- **Global checks run once** — IAM and S3 checks have `region_scope='global'` and execute only on the first region, avoiding N duplicate scans in multi-region mode. This now applies to per-service commands too, not just `kosty audit`. The engine also passes `primary_region` (that first region) to every check in `**kwargs`, so a regional check with an account-wide part can run that part once; the public-exposure scan (`aws-exposure-001`) uses it to list S3 buckets once and report each public bucket under its own region.
+- **Plugin integrity** — SHA-256 manifest at `providers/aws/services/plugins.sha256` verified at load time; with `strict_plugins: true` a missing or unreadable manifest refuses every plugin. The manifest is unsigned and stored next to the plugins, so it detects stray or edited files; directory permissions remain the control against someone with write access
+- **Report integrity** — every JSON/CSV report written to a filesystem path (current directory, local or network `--save-to`, `--profiles` output) gets a `.sha256` sidecar through `reporter._write_with_hash`; S3 uploads do not. A sidecar next to the report detects corruption; it shows tampering only when the digest is also kept through a separate channel.
 - **All legacy code removed** — no `kosty/core/services/` (old monolithic classes), no adapter, no bridge
