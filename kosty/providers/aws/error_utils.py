@@ -122,21 +122,46 @@ def is_permission_error(exc: BaseException) -> bool:
 
 
 def handle_check_error(exc: Exception) -> None:
-    """Apply the shared check error convention: surface permission errors, contain the rest.
+    """Apply the shared check error convention: record the error, keep scanning.
 
-    Re-raises ``exc`` when it is a permission error so the engine/CLI error
-    channel records it; returns silently for any other error so the caller can
-    swallow it (``pass``/``continue``) and keep the scan running.
+    Under the engine (a collector is active), a permission error is recorded
+    and the caller goes on with the next resource: one bucket whose policy
+    denies the scanner must not discard what the check found on the others.
+    The recorded AccessDenied still sets exit code 4 (exit_codes counts
+    permission errors wherever they appear).
+
+    Re-raised as before:
+    - credential errors (expired token, no credentials): every later call
+      would fail too, so the check stops (exit code 3);
+    - a permission error outside the engine (check called directly), so the
+      caller sees it.
+
+    Any other error is contained (recorded) and the caller swallows it
+    (``pass``/``continue``).
 
     Args:
         exc: The exception caught inside a check.
 
     Raises:
-        Exception: the original ``exc`` when it is a permission error.
+        Exception: the original ``exc`` in the cases above.
     """
-    if is_permission_error(exc):
+    if is_credential_error(exc):
         raise exc
+    if is_permission_error(exc):
+        collector = _current_check.get()
+        if collector is None:
+            raise exc
+        collector.add(exc)
+        return
     _record_contained_error(exc)
+
+
+def is_credential_error(exc: BaseException) -> bool:
+    """True for missing / expired credentials (exit code 3)."""
+    if type(exc).__name__ in CREDENTIAL_ERROR_CODES or _error_code(exc) in CREDENTIAL_ERROR_CODES:
+        return True
+    text = str(exc)
+    return any(code in text for code in CREDENTIAL_ERROR_CODES)
 
 
 class _ContainedErrors:

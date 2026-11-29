@@ -9,7 +9,9 @@ The manifest is written to kosty/providers/aws/services/plugins.sha256
 and must be committed alongside the plugin files. The loader reads it
 at startup to verify plugin integrity before executing any code.
 
-Format: one line per plugin, sha256sum(1)-compatible:
+Every .py file is listed, package __init__.py files included.
+
+Format: one line per file, sha256sum(1)-compatible:
     <hex_digest>  <relative_path>
 """
 
@@ -41,7 +43,8 @@ def main():
     for root, dirs, files in os.walk(services_dir):
         dirs[:] = sorted(d for d in dirs if d != '__pycache__')
         for filename in sorted(files):
-            if not filename.endswith('.py') or filename.startswith('__'):
+            # __init__.py included: Python runs it when a plugin imports a sibling.
+            if not filename.endswith('.py'):
                 continue
             abs_path = os.path.join(root, filename)
             rel_path = os.path.relpath(abs_path, services_dir)
