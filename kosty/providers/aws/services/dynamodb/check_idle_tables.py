@@ -3,6 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.cloudwatch_utils import metric_values
+from kosty.providers.aws.services._age import created_after
 from typing import List
 
 
@@ -35,7 +36,8 @@ def check_idle_tables(session: 'boto3.Session', region: str, days=7, **kwargs) -
                 handle_check_error(_exc)
                 continue
             if table.get('BillingModeSummary', {}).get('BillingMode') != 'PAY_PER_REQUEST':
-                provisioned.append((table_name, table))
+                if not created_after(table.get('CreationDateTime'), start):  # too new to judge
+                    provisioned.append((table_name, table))
 
         # Reads and writes: a write-heavy table (logs, ingest) with few reads
         # is not idle. All tables in one batched GetMetricData.

@@ -124,6 +124,33 @@ def deduplicated_savings(keyed_savings) -> float:
     return round(sum(best.values()), 2)
 
 
+def savings_entries(item: Any):
+    """(key, savings) pairs of one finding, keyed by the physical resource priced.
+
+    *item* is a Finding or its to_dict() form. A finding whose saving is the
+    cost of other resources (ec2-001: the volumes of a stopped instance) lists
+    them in details['priced_volumes'] {volume_id: monthly cost}; those keys are
+    the volumes themselves, so ebs-002 on the same volume is not added on top.
+    """
+    if isinstance(item, Finding):
+        account, region, service = item.account_id, item.region, item.service
+        resource, savings, details = item.resource_id, item.monthly_savings, item.details or {}
+    else:
+        account, region, service = item.get('AccountId'), item.get('Region'), item.get('Service', '')
+        resource, savings, details = item.get('ResourceId'), item.get('monthly_savings'), item
+    volumes = details.get('priced_volumes') if isinstance(details, dict) else None
+    if isinstance(volumes, dict) and volumes:
+        for volume_id, cost in volumes.items():
+            yield (account, region, 'ebs', volume_id), cost or 0
+        return
+    yield (account, region, str(service or '').lower(), resource or id(item)), savings or 0
+
+
+def total_savings_of(items) -> float:
+    """Monthly savings of findings (or dicts) with each physical resource counted once."""
+    return deduplicated_savings(entry for item in items for entry in savings_entries(item))
+
+
 @dataclass
 class ScanResult:
     """Aggregated results from a scan run."""
@@ -146,10 +173,7 @@ class ScanResult:
         reported more than 100% of the resource's cost, so the largest saving
         per (account, region, service, resource) is kept.
         """
-        return deduplicated_savings(
-            ((f.account_id, f.region, f.service.lower(), f.resource_id), f.monthly_savings or 0)
-            for f in self.findings
-        )
+        return total_savings_of(self.findings)
 
     @property
     def security_findings(self) -> List[Finding]:

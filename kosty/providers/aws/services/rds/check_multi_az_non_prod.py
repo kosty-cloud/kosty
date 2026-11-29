@@ -4,6 +4,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.services._naming import looks_non_production
 from typing import List
 
 
@@ -20,7 +21,7 @@ def check_multi_az_non_prod(session: 'boto3.Session', region: str, **kwargs) -> 
             if not db.get('MultiAZ'):
                 continue
             name = db['DBInstanceIdentifier'].lower()
-            if any(k in name for k in ['dev', 'test', 'staging', 'demo', 'sandbox']):
+            if looks_non_production(name):
                 findings.append(Finding(
                     check_id="aws-rds-004", service="RDS",
                     resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,

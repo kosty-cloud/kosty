@@ -35,9 +35,10 @@ def check_over_provisioned_memory(session: 'boto3.Session', region: str, days=30
                         findings.append(Finding(
                             check_id="aws-lambda-004", service="Lambda",
                             resource_id=func['FunctionName'], region=region, account_id=account_id,
-                            issue=f"Over-provisioned ({memory}MB, avg {int(avg_ms)}ms vs {timeout}s timeout)",
+                            issue=(f"Large memory ({memory}MB) with short runs (avg {int(avg_ms)}ms vs "
+                                   f"{timeout}s timeout) — verify memory use (Lambda Power Tuning)"),
                             severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                            risk="Paying for unused memory allocation",
+                            risk="Memory may exceed what the function needs; duration alone does not prove it",
                             arn=func['FunctionArn'],
                         ))
             except Exception as _exc:
@@ -62,7 +63,7 @@ def check_long_timeout(session: 'boto3.Session', region: str, **kwargs) -> List[
                     findings.append(Finding(
                         check_id="aws-lambda-005", service="Lambda",
                         resource_id=func['FunctionName'], region=region, account_id=account_id,
-                        issue=f"Timeout >{func['Timeout']}s — consider ECS for long tasks",
+                        issue=f"Timeout of {func['Timeout']}s (over 5 minutes) — consider ECS for long tasks",
                         severity=Severity.LOW, finding_type=FindingType.SECURITY,
                         risk="Anti-pattern — Lambda not designed for long-running workloads",
                         arn=func['FunctionArn'],
