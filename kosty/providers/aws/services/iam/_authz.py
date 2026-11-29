@@ -94,8 +94,20 @@ def snapshot(session, iam) -> Optional[AuthzSnapshot]:
             return cached[1]
         snap = _safe_fetch(iam)
         if snap is not None:
-            _CACHE[key] = (now, snap)
+            with _LOCK:
+                _evict_expired(now, keep=key)
+                _CACHE[key] = (now, snap)
         return snap
+
+
+def _evict_expired(now: float, keep: str) -> None:
+    """Drop expired snapshots (and their locks): an organization scan must not
+    hold every account's IAM inventory for the whole process. Caller holds _LOCK."""
+    for stale in [k for k, (stamp, _) in _CACHE.items() if k != keep and now - stamp >= _TTL_SECONDS]:
+        del _CACHE[stale]
+        lock = _KEY_LOCKS.get(stale)
+        if lock is not None and not lock.locked():
+            del _KEY_LOCKS[stale]
 
 
 def _safe_fetch(iam) -> Optional[AuthzSnapshot]:

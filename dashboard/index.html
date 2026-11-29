@@ -225,7 +225,31 @@
 
             // --- Data helpers (accept a type filter so a view is coherent end-to-end) ---
 
+            // kosty:data-begin (pure functions, tested with node by tests/test_regress_lot17_core.py)
             const itemType = (item) => (item.type || item.Type || '').toLowerCase();
+
+            // Savings counted like the CLI (kosty/core/models.savings_entries):
+            // one resource priced by several checks counts once (largest
+            // saving); a stopped instance's priced volumes count per volume, so
+            // ebs-002 on the same volume is not added on top.
+            const savingsEntries = (item) => {
+                const account = item.AccountId || item.account_id || '';
+                const region = item.Region || item.region || '';
+                const volumes = item.priced_volumes;
+                if (volumes && typeof volumes === 'object' && Object.keys(volumes).length) {
+                    return Object.entries(volumes).map(([vol, cost]) => [`${account}|${region}|ebs|${vol}`, cost || 0]);
+                }
+                const service = (item.Service || item.service || '').toLowerCase();
+                const resource = item.ResourceId || item.resource_id || Math.random().toString(36);
+                return [[`${account}|${region}|${service}|${resource}`, item.monthly_savings || 0]];
+            };
+            const dedupSavings = (items) => {
+                const best = {};
+                items.forEach(item => savingsEntries(item).forEach(([key, value]) => {
+                    if (value > (best[key] || 0)) best[key] = value;
+                }));
+                return Math.round(Object.values(best).reduce((a, b) => a + b, 0) * 100) / 100;
+            };
             const itemSeverity = (item) => (item.severity || item.Severity || '').toLowerCase();
 
             // Normalize both the flat (results.<account>:[items]) and legacy nested
@@ -234,8 +258,18 @@
                 if (!currentData || !currentData.results) return { results: {} };
 
                 const normalized = { ...currentData, results: {} };
+                // Per-service reports (kosty ec2 audit --output json): results is
+                // a flat list of findings; group it by account.
+                let results = currentData.results;
+                if (Array.isArray(results)) {
+                    results = results.reduce((acc, item) => {
+                        const account = item.AccountId || item.account_id || 'current';
+                        (acc[account] = acc[account] || []).push(item);
+                        return acc;
+                    }, {});
+                }
 
-                Object.entries(currentData.results).forEach(([accountId, account]) => {
+                Object.entries(results).forEach(([accountId, account]) => {
                     if (Array.isArray(account)) {
                         normalized.results[accountId] = {};
                         account.forEach(item => {
@@ -286,11 +320,13 @@
             };
 
             const getSavingsByService = (currentData) => {
-                const services = {};
+                const byService = {};
                 getItems(currentData, 'cost').forEach(item => {
                     const svc = (item.Service || item.service || 'unknown').toUpperCase();
-                    services[svc] = (services[svc] || 0) + (item.monthly_savings || 0);
+                    (byService[svc] = byService[svc] || []).push(item);
                 });
+                const services = {};
+                Object.entries(byService).forEach(([svc, items]) => { services[svc] = dedupSavings(items); });
                 const sorted = Object.entries(services).filter(([,v]) => v > 0).sort(([,a], [,b]) => b - a);
                 return { labels: sorted.map(([s]) => s), values: sorted.map(([,v]) => Number(v.toFixed(2))) };
             };
@@ -316,8 +352,8 @@
 
                 const items = getItems(currentData, typeFilter);
                 const services = new Set();
-                const savingsByService = {};
-                let costIssues = 0, securityIssues = 0, criticalIssues = 0, highIssues = 0, mediumIssues = 0, lowIssues = 0, totalMonthlySavings = 0;
+                const costByService = {};
+                let costIssues = 0, securityIssues = 0, criticalIssues = 0, highIssues = 0, mediumIssues = 0, lowIssues = 0;
 
                 items.forEach(item => {
                     const type = itemType(item);
@@ -326,9 +362,7 @@
                     services.add(svc);
                     if (type === 'cost') {
                         costIssues++;
-                        const s = item.monthly_savings || 0;
-                        totalMonthlySavings += s;
-                        savingsByService[svc] = (savingsByService[svc] || 0) + s;
+                        (costByService[svc] = costByService[svc] || []).push(item);
                     }
                     if (type === 'security') securityIssues++;
                     if (sev === 'critical') criticalIssues++;
@@ -337,6 +371,9 @@
                     else lowIssues++;
                 });
 
+                const totalMonthlySavings = dedupSavings(items.filter(item => itemType(item) === 'cost'));
+                const savingsByService = {};
+                Object.entries(costByService).forEach(([svc, list]) => { savingsByService[svc] = dedupSavings(list); });
                 let topSavingsService = null;
                 let topVal = 0;
                 Object.entries(savingsByService).forEach(([svc, v]) => { if (v > topVal) { topVal = v; topSavingsService = svc; } });
@@ -349,6 +386,7 @@
                     topSavingsService
                 };
             };
+            // kosty:data-end
 
             // Group findings by service for the given view type.
             const getGroupedIssues = (currentData, typeFilter) => {
