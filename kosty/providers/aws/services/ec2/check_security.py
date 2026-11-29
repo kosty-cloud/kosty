@@ -135,7 +135,8 @@ def check_imdsv1_oversized(session: 'boto3.Session', region: str, days=14, cpu_t
             for inst in res['Instances']:
                 if excluded_by_tags(inst, kwargs):
                     continue
-                if inst.get('MetadataOptions', {}).get('HttpTokens', 'optional') != 'optional':
+                options = inst.get('MetadataOptions', {})
+                if options.get('HttpEndpoint') == 'disabled' or options.get('HttpTokens', 'optional') != 'optional':
                     continue
                 try:
                     metrics = cw.get_metric_statistics(
