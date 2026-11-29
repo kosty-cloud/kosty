@@ -3,7 +3,11 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.sg_utils import covered_ports, describe_sources, is_world_open, rule_is_all_ports
 from typing import List
+
+ADMIN_PORTS = (22, 3389)
 
 
 @register_check(check_id="aws-sg-001", service="SG", provider="aws", finding_type=FindingType.SECURITY, description="Find security groups with SSH/RDP open to 0.0.0.0/0")
@@ -13,24 +17,22 @@ def check_ssh_rdp_open(session: 'boto3.Session', region: str, **kwargs) -> List[
     account_id = get_account_id(session)
     findings = []
     try:
-        for sg in ec2.describe_security_groups()['SecurityGroups']:
+        for sg in iter_items(ec2, 'describe_security_groups', 'SecurityGroups'):
             if excluded_by_tags(sg, kwargs):
                 continue
             for rule in sg.get('IpPermissions', []):
-                from_port = rule.get('FromPort', 0)
-                to_port = rule.get('ToPort', 0)
-                if from_port in [22, 3389] or to_port in [22, 3389]:
-                    if any(ip.get('CidrIp') == '0.0.0.0/0' for ip in rule.get('IpRanges', [])):
-                        port = 22 if from_port == 22 or to_port == 22 else 3389
-                        findings.append(Finding(
-                            check_id="aws-sg-001", service="SG",
-                            resource_id=sg['GroupId'], region=region, account_id=account_id,
-                            issue=f"Port {port} open to 0.0.0.0/0",
-                            severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                            risk="Brute force attacks from the internet",
-                            resource_name=sg.get('GroupName', ''),
-                        ))
-                        break
+                ports = covered_ports(rule, ADMIN_PORTS)
+                if ports and is_world_open(rule):
+                    port = '/'.join(str(p) for p in ports)
+                    findings.append(Finding(
+                        check_id="aws-sg-001", service="SG",
+                        resource_id=sg['GroupId'], region=region, account_id=account_id,
+                        issue=f"Port {port} open to {describe_sources(rule)}",
+                        severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                        risk="Brute force attacks from the internet",
+                        resource_name=sg.get('GroupName', ''),
+                    ))
+                    break
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
@@ -43,21 +45,21 @@ def check_all_ports_open(session: 'boto3.Session', region: str, **kwargs) -> Lis
     account_id = get_account_id(session)
     findings = []
     try:
-        for sg in ec2.describe_security_groups()['SecurityGroups']:
+        for sg in iter_items(ec2, 'describe_security_groups', 'SecurityGroups'):
             if excluded_by_tags(sg, kwargs):
                 continue
             for rule in sg.get('IpPermissions', []):
-                if rule.get('IpProtocol') == '-1':
-                    if any(ip.get('CidrIp') == '0.0.0.0/0' for ip in rule.get('IpRanges', [])):
-                        findings.append(Finding(
-                            check_id="aws-sg-002", service="SG",
-                            resource_id=sg['GroupId'], region=region, account_id=account_id,
-                            issue="All traffic open to 0.0.0.0/0",
-                            severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                            risk="Entire instance exposed to the internet",
-                            resource_name=sg.get('GroupName', ''),
-                        ))
-                        break
+                if rule_is_all_ports(rule) and is_world_open(rule):
+                    what = "All traffic" if str(rule.get('IpProtocol')) == '-1' else f"All {rule.get('IpProtocol')} ports"
+                    findings.append(Finding(
+                        check_id="aws-sg-002", service="SG",
+                        resource_id=sg['GroupId'], region=region, account_id=account_id,
+                        issue=f"{what} open to {describe_sources(rule)}",
+                        severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                        risk="Entire instance exposed to the internet",
+                        resource_name=sg.get('GroupName', ''),
+                    ))
+                    break
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
@@ -70,13 +72,13 @@ def check_unused_security_groups(session: 'boto3.Session', region: str, **kwargs
     account_id = get_account_id(session)
     findings = []
     try:
-        all_sgs = {sg['GroupId'] for sg in ec2.describe_security_groups()['SecurityGroups']}
+        all_sgs = {sg['GroupId']: sg for sg in iter_items(ec2, 'describe_security_groups', 'SecurityGroups')}
         used_sgs = set()
-        for eni in ec2.describe_network_interfaces()['NetworkInterfaces']:
+        for eni in iter_items(ec2, 'describe_network_interfaces', 'NetworkInterfaces'):
             for sg in eni.get('Groups', []):
                 used_sgs.add(sg['GroupId'])
-        for sg_id in all_sgs - used_sgs:
-            sg_detail = ec2.describe_security_groups(GroupIds=[sg_id])['SecurityGroups'][0]
+        for sg_id in sorted(set(all_sgs) - used_sgs):
+            sg_detail = all_sgs[sg_id]
             if excluded_by_tags(sg_detail, kwargs):
                 continue
             if sg_detail['GroupName'] == 'default':

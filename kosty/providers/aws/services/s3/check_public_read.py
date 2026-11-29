@@ -4,6 +4,11 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from typing import List
 
+PUBLIC_GRANTEES = (
+    'http://acs.amazonaws.com/groups/global/AllUsers',
+    'http://acs.amazonaws.com/groups/global/AuthenticatedUsers',
+)
+
 
 @register_check(check_id="aws-s3-004", service="S3", provider="aws", finding_type=FindingType.SECURITY, description="Find buckets with public read access via ACL", region_scope="global")
 def check_public_read(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
@@ -17,7 +22,8 @@ def check_public_read(session: 'boto3.Session', region: str, **kwargs) -> List[F
                 acl = s3.get_bucket_acl(Bucket=bucket['Name'])
                 for grant in acl['Grants']:
                     uri = grant.get('Grantee', {}).get('URI', '')
-                    if 'AllUsers' in uri and 'READ' in grant['Permission']:
+                    # FULL_CONTROL implies READ; AuthenticatedUsers means any AWS account.
+                    if uri in PUBLIC_GRANTEES and grant.get('Permission') in ('READ', 'FULL_CONTROL'):
                         loc = s3.get_bucket_location(Bucket=bucket['Name'])
                         findings.append(Finding(
                             check_id="aws-s3-004", service="S3",
