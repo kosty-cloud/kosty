@@ -28,7 +28,11 @@ REGIONAL_RESOURCE_TYPES = (
     'COGNITO_USER_POOL',
     'APP_RUNNER_SERVICE',
     'VERIFIED_ACCESS_INSTANCE',
+    'ELB_PROXY',
+    'AGENTCORE_GATEWAY',
 )
+# AMPLIFY web ACLs use the CLOUDFRONT scope and are matched like CloudFront
+# distributions would be (ListResourcesForWebACL with ResourceType=AMPLIFY).
 
 
 def _scopes_for(session: Any, region: str, primary_region: Optional[str]):
