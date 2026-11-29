@@ -49,6 +49,8 @@ def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwa
             try:
                 # Dimension value is the ARN suffix: app/<name>/<id> or net/<name>/<id>
                 arn_suffix = '/'.join(lb['LoadBalancerArn'].split(':loadbalancer/')[1:])
+                if not arn_suffix:
+                    continue  # not a load balancer ARN: no CloudWatch dimension to query
                 metrics = cw.get_metric_statistics(
                     Namespace=namespace, MetricName=metric_name,
                     Dimensions=[{'Name': 'LoadBalancer', 'Value': arn_suffix}],
