@@ -12,7 +12,7 @@ kosty audit --profiles --output all
 kosty audit --profiles --max-parallel-profiles 5
 
 # Use custom config file
-kosty audit --config-file /path/to/config.yaml --profiles
+kosty --config-file /path/to/config.yaml audit --profiles
 ```
 
 ## Configuration
@@ -294,8 +294,10 @@ kosty audit --profiles --output csv
 ### Profile Not Found
 
 ```
-⚠️  Profile 'customer01' not found, using 'default'
+❌ Profile 'customer01' not found (kosty.yaml). Known profiles: default, production, staging
 ```
+
+Kosty stops with exit code 1 instead of scanning with another profile.
 
 Check your config file has the profile defined under `profiles:`.
 
@@ -324,7 +326,7 @@ kosty audit --profiles
 ### With Custom Config
 
 ```bash
-kosty audit --config-file ~/audits/config.yaml --profiles
+kosty --config-file ~/audits/config.yaml audit --profiles
 ```
 
 ### JSON Output Only

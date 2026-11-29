@@ -4,6 +4,16 @@
 
 ### Global Commands
 
+#### `kosty` (group options)
+```bash
+kosty [--config-file PATH] [--profile NAME] [--region REGION] [--max-workers N]
+      [--organization] [--cross-account-role NAME] [--org-admin-account-id ID] COMMAND
+kosty --all [--output console|json|csv|all]   # same as `kosty audit`
+kosty --version                               # or: kosty version
+```
+`--config-file` and `--profile` are group options: put them **before** the
+subcommand (`kosty --config-file ./kosty.yaml audit`).
+
 #### `kosty audit`
 Comprehensive scan of all 32 AWS services.
 
@@ -14,17 +24,19 @@ kosty audit [OPTIONS]
 
 **Options:**
 - `--profile TEXT` - Configuration profile from kosty.yaml
-- `--organization` - Scan entire AWS organization
-- `--region TEXT` - Single AWS region
+- `--organization / --no-organization` - Scan entire AWS organization (default: `organization` in kosty.yaml)
+- `--region TEXT` - Single AWS region (overrides `regions` in kosty.yaml)
 - `--regions TEXT` - Comma-separated regions (e.g., us-east-1,eu-west-1)
 - `--max-workers INTEGER` - Parallel workers, 1–200 (default: 5)
-- `--output [console|json|csv|all]` - Output format (default: console)
+- `--output [console|json|csv|all]` - Output format (default: `output` in kosty.yaml, else console)
 - `--save-to TEXT` - S3 bucket, local path, or network share
 - `--cross-account-role TEXT` - Role name for cross-account access
 - `--org-admin-account-id TEXT` - Organization admin account ID
 - `--profiles` - Run all profiles from kosty.yaml in parallel
 - `--max-parallel-profiles INTEGER` - Max concurrent profiles (default: 3)
 - `--verbose` - Show full finding details (ARN, risk, savings, check ID) after the summary
+- `--debug` - Print check execution details, errors, and timing to stderr
+- `--allow-outside-cwd` - Allow a local `--save-to` path outside the current directory
 - `--deep` - Confirm privilege escalation paths via `iam:SimulatePrincipalPolicy` and run the deep-only checks (`aws-bedrock-011`, `aws-bedrock-012`, which query CloudWatch Logs Insights). Without it, privilege escalation still runs with pattern matching.
 
 **Examples:**
@@ -53,7 +65,7 @@ kosty public-exposure [OPTIONS]
 ```bash
 kosty public-exposure --region eu-west-3 --output console
 kosty public-exposure --organization --output json
-kosty public-exposure --regions us-east-1,eu-west-1 --output all
+kosty public-exposure --regions us-east-1,eu-west-1 --output json
 ```
 
 **Resources scanned:** ALB/NLB, EC2, S3, RDS, RDS Snapshots, EBS Snapshots, API Gateway, Lambda URLs, CloudFront, OpenSearch, Redshift, EKS, ECR Public, SNS, SQS
@@ -85,407 +97,664 @@ kosty <service> check-<issue>   # Specific issue check
 
 ## 📊 Service-Specific Commands
 
-### EC2 Commands (16 total)
+<!-- BEGIN GENERATED: service commands (scripts/generate_cli_reference.py) -->
 
-#### Audit Commands
-```bash
-kosty ec2 audit [--cpu-threshold INT] [--days INT]
-kosty ec2 cost-audit [--cpu-threshold INT] [--days INT]
-kosty ec2 security-audit
-```
+Every service command also accepts the common parameters listed under
+[Common Parameters](#-common-parameters). Thresholds left unset fall back to
+`kosty.yaml` `thresholds:` and then to the check default.
 
-#### Individual Checks
-```bash
-kosty ec2 check-stopped-instances [--days INT]
-kosty ec2 check-idle-instances [--cpu-threshold INT] [--days INT]
-kosty ec2 check-oversized-instances [--cpu-threshold INT]
-kosty ec2 check-previous-generation
-kosty ec2 check-ssh-open
-kosty ec2 check-rdp-open
-kosty ec2 check-database-ports-open
-kosty ec2 check-public-non-web
-kosty ec2 check-old-ami [--days INT]
-kosty ec2 check-imdsv1
-kosty ec2 check-unencrypted-ebs
-kosty ec2 check-no-recent-backup [--days INT]
-kosty ec2 check-unused-key-pairs
-```
+### ACM — `kosty acm` (4 commands)
 
-### S3 Commands (17 total)
-
-#### Audit Commands
-```bash
-kosty s3 audit [--days INT]
-kosty s3 cost-audit [--days INT]
-kosty s3 security-audit
-```
-
-#### Individual Checks
-```bash
-kosty s3 check-empty-buckets
-kosty s3 check-incomplete-uploads [--days INT]
-kosty s3 check-lifecycle-policy [--days INT]
-kosty s3 check-public-read-access
-kosty s3 check-public-write-access
-kosty s3 check-encryption-at-rest
-kosty s3 check-versioning-disabled
-kosty s3 check-access-logging
-kosty s3 check-bucket-policy-wildcards
-kosty s3 check-public-snapshots
-kosty s3 check-mfa-delete
-kosty s3 check-no-object-lock
-kosty s3 check-no-cross-region-replication
-```
-
-### RDS Commands (20 total)
-
-#### Audit Commands
-```bash
-kosty rds audit [--days INT] [--cpu-threshold INT]
-kosty rds cost-audit [--days INT] [--cpu-threshold INT]
-kosty rds security-audit
-```
-
-#### Individual Checks
-```bash
-kosty rds check-idle-instances [--days INT] [--cpu-threshold INT]
-kosty rds check-oversized-instances [--cpu-threshold INT]
-kosty rds check-unused-read-replicas [--days INT]
-kosty rds check-multi-az-non-prod
-kosty rds check-long-backup-retention [--days INT]
-kosty rds check-gp2-storage
-kosty rds check-public-databases
-kosty rds check-unencrypted-storage
-kosty rds check-default-username
-kosty rds check-wide-cidr-sg
-kosty rds check-disabled-backups
-kosty rds check-outdated-engine [--months INT]
-kosty rds check-no-ssl-enforcement
-kosty rds check-no-auto-minor-upgrade
-kosty rds check-no-performance-insights
-kosty rds check-unused-parameter-groups
-```
-
-### IAM Commands (22 total)
-
-#### Audit Commands
-```bash
-kosty iam audit [--days INT] [--deep]
-kosty iam cost-audit [--days INT]
-kosty iam security-audit [--days INT] [--deep]
-```
-
-#### Individual Checks
-```bash
-kosty iam check-root-access-keys
-kosty iam check-root-mfa
-kosty iam check-all-users-mfa
-kosty iam check-admin-no-mfa
-kosty iam check-unused-roles [--days INT]
-kosty iam check-inactive-users [--days INT]
-kosty iam check-old-access-keys [--days INT]
-kosty iam check-unused-access-keys [--days INT]
-kosty iam check-multiple-active-keys
-kosty iam check-wildcard-policies
-kosty iam check-wildcard-assume-role
-kosty iam check-passrole-permissions
-kosty iam check-inline-policies
-kosty iam check-shared-lambda-roles
-kosty iam check-weak-password-policy
-kosty iam check-no-password-rotation
-kosty iam check-cross-account-no-external-id
-kosty iam check-privilege-escalation [--deep]
-```
-
-**Privilege Escalation Detection:**
-The privilege escalation check (`aws-iam-018`) runs on every IAM audit and every full `kosty audit`. Without `--deep`, Kosty uses fast pattern matching (21 known escalation paths). With `--deep`, each matched path is confirmed via `iam:SimulatePrincipalPolicy`: a path the simulation rejects is dropped, and a confirmed one is marked `[CONFIRMED]`. The `--deep` flag is available on `kosty audit`, `kosty iam audit`, `kosty iam security-audit`, and `kosty iam check-privilege-escalation`.
+**Audit commands**
 
 ```bash
-kosty audit --deep
-kosty iam audit --deep
-kosty iam security-audit --deep
-kosty iam check-privilege-escalation --deep
+kosty acm audit           # Run ACM complete audit
+kosty acm cost-audit      # Run ACM cost optimization audit
+kosty acm security-audit  # Run ACM security audit
 ```
 
-### Security Groups Commands (9 total)
-
-#### Audit Commands
-```bash
-kosty sg audit
-kosty sg cost-audit
-kosty sg security-audit
-```
-
-#### Individual Checks
-```bash
-kosty sg check-unused-groups
-kosty sg check-ssh-rdp-open
-kosty sg check-database-ports-open
-kosty sg check-all-ports-open
-kosty sg check-complex-security-groups [--rule-threshold INT]
-kosty sg check-wide-cidr-rules
-```
-
-### Lambda Commands (8 total)
-
-#### Audit Commands
-```bash
-kosty lambda audit [--days INT]
-kosty lambda cost-audit [--days INT]
-kosty lambda security-audit
-```
-
-#### Individual Checks
-```bash
-kosty lambda check-unused-functions [--days INT]
-kosty lambda check-over-provisioned-memory
-kosty lambda check-long-timeout-functions
-kosty lambda check-public-functions
-kosty lambda check-outdated-runtime
-```
-
-### EBS Commands (12 total)
-
-#### Audit Commands
-```bash
-kosty ebs audit [--days INT]
-kosty ebs cost-audit [--days INT]
-kosty ebs security-audit
-```
-
-#### Individual Checks
-```bash
-kosty ebs check-orphan-volumes
-kosty ebs check-low-io-volumes
-kosty ebs check-old-snapshots [--days INT]
-kosty ebs check-gp2-volumes
-kosty ebs check-unencrypted-orphan
-kosty ebs check-unencrypted-in-use
-kosty ebs check-public-snapshots
-kosty ebs check-no-recent-snapshot [--days INT]
-kosty ebs check-oversized-volumes
-```
-
----
-
-### WAFv2 Commands (9 total)
-
-#### Audit Commands
-```bash
-kosty waf audit
-kosty waf cost-audit
-kosty waf security-audit
-```
-
-#### Individual Checks
-```bash
-kosty waf check-unassociated-acls
-kosty waf check-missing-managed-rules
-kosty waf check-no-rate-based-rule
-kosty waf check-no-logging
-kosty waf check-default-count-action
-kosty waf check-no-bot-control
-```
-
-### API Gateway Commands (15 total)
-
-#### Audit Commands
-```bash
-kosty apigateway audit [--days INT]
-kosty apigateway cost-audit [--days INT]
-kosty apigateway security-audit
-```
-
-#### Individual Checks
-```bash
-kosty apigateway check-unused-apis [--days INT]
-kosty apigateway check-no-waf
-kosty apigateway check-no-authorization
-kosty apigateway check-no-logging
-kosty apigateway check-no-throttling
-kosty apigateway check-private-api-no-policy
-kosty apigateway check-http-api-no-jwt
-kosty apigateway check-custom-domain-no-tls12
-kosty apigateway check-missing-request-validation
-kosty apigateway check-cloudfront-bypass
-```
-
-### CloudTrail Commands (6 total)
-
-#### Audit Commands
-```bash
-kosty cloudtrail audit
-kosty cloudtrail security-audit
-```
-
-#### Individual Checks
-```bash
-kosty cloudtrail check-not-enabled
-kosty cloudtrail check-no-log-validation
-kosty cloudtrail check-no-encryption
-```
-
-### VPC Commands (5 total)
-
-#### Audit Commands
-```bash
-kosty vpc audit
-kosty vpc security-audit
-```
-
-#### Individual Checks
-```bash
-kosty vpc check-no-flow-logs
-kosty vpc check-default-sg-open
-```
-
-### GuardDuty Commands (2 total)
+**Individual checks**
 
 ```bash
-kosty guardduty audit
-kosty guardduty check-not-enabled
+kosty acm check-expiring  # Find certificates expiring within 30 days
 ```
 
-### AWS Config Commands (2 total)
+### AI/ML (Bedrock + SageMaker) — `kosty ai` (3 commands)
+
+**Audit commands**
 
 ```bash
-kosty config audit
-kosty config check-not-enabled
+kosty ai audit [--days INTEGER]       # Run full AI audit (Bedrock + SageMaker)
+kosty ai cost-audit [--days INTEGER]  # Run AI cost audit (Bedrock + SageMaker)
+kosty ai security-audit               # Run AI security audit (Bedrock + SageMaker)
 ```
 
-### Secrets Manager Commands (6 total)
+#### AI/ML (Bedrock + SageMaker) / bedrock — `kosty ai bedrock` (15 commands)
 
-#### Audit Commands
-```bash
-kosty secretsmanager audit [--days INT]
-kosty secretsmanager cost-audit [--days INT]
-kosty secretsmanager security-audit
-```
-
-#### Individual Checks
-```bash
-kosty secretsmanager check-unused-secrets [--days INT]
-kosty secretsmanager check-no-rotation
-```
-
-### AI/ML Commands — `kosty ai`
-
-#### Top-Level (Bedrock + SageMaker combined)
-```bash
-kosty ai audit [--days INT]
-kosty ai cost-audit [--days INT]
-kosty ai security-audit
-```
-
-#### Bedrock Subcommands
-```bash
-kosty ai bedrock audit
-kosty ai bedrock cost-audit
-kosty ai bedrock security-audit
-kosty ai bedrock check-no-logging
-kosty ai bedrock check-no-budget-limits
-kosty ai bedrock check-no-guardrails
-kosty ai bedrock check-shadow-ai
-kosty ai bedrock check-no-vpc-endpoint
-kosty ai bedrock check-custom-model-no-kms
-kosty ai bedrock check-no-prompt-caching
-kosty ai bedrock check-no-inference-profiles
-kosty ai bedrock check-tpm-quota
-kosty ai bedrock check-cross-account-model-access
-kosty ai bedrock check-model-sizing [--deep] [--days INT]
-kosty ai bedrock check-batch-eligible [--deep] [--days INT]
-```
-
-`check-model-sizing` (`aws-bedrock-011`) and `check-batch-eligible` (`aws-bedrock-012`) only run with `--deep`, because they run a CloudWatch Logs Insights query (billed per GB scanned) on the Bedrock invocation log group. Without `--deep` they produce no finding. `kosty audit --deep` also runs them.
-
-#### SageMaker Subcommands
-```bash
-kosty ai sagemaker audit [--days INT]
-kosty ai sagemaker cost-audit [--days INT]
-kosty ai sagemaker security-audit
-kosty ai sagemaker check-idle-endpoints [--days INT]
-kosty ai sagemaker check-zombie-notebooks
-kosty ai sagemaker check-no-spot-training
-kosty ai sagemaker check-no-checkpointing
-kosty ai sagemaker check-no-inference-components
-kosty ai sagemaker check-no-vpc-endpoint
-kosty ai sagemaker check-notebook-direct-internet
-kosty ai sagemaker check-notebook-root-access
-```
-
-
-
-### KMS Commands (3 total)
+**Audit commands**
 
 ```bash
-kosty kms audit
-kosty kms check-no-key-rotation
+kosty ai bedrock audit           # Run full Bedrock audit
+kosty ai bedrock cost-audit      # Run Bedrock cost audit
+kosty ai bedrock security-audit  # Run Bedrock security audit
 ```
 
-### ACM Commands (3 total)
+**Individual checks**
 
 ```bash
-kosty acm audit [--days INT]
-kosty acm check-expiring-certificates [--days INT]
+kosty ai bedrock check-batch-eligible [--deep] [--days INTEGER]  # Detect On-Demand workloads eligible for Batch Inference API (requires --deep)
+kosty ai bedrock check-cross-account-model-access                # Check S3 bucket policies on custom model training data for cross-account access
+kosty ai bedrock check-custom-model-no-kms                       # Check if custom models are encrypted with customer-managed KMS
+kosty ai bedrock check-model-sizing [--deep] [--days INTEGER]    # Detect premium models used for simple tasks (requires --deep)
+kosty ai bedrock check-no-budget-limits                          # Check if AWS Budget exists for Bedrock spend
+kosty ai bedrock check-no-guardrails                             # Check if Bedrock Guardrails are configured
+kosty ai bedrock check-no-inference-profiles                     # Check if Application Inference Profiles are configured
+kosty ai bedrock check-no-logging                                # Check if Bedrock invocation logging is enabled
+kosty ai bedrock check-no-prompt-caching                         # Check if prompt caching is being used
+kosty ai bedrock check-no-vpc-endpoint                           # Check if VPC endpoint exists for Bedrock
+kosty ai bedrock check-shadow-ai                                 # Find IAM roles with AI permissions not tagged as approved
+kosty ai bedrock check-tpm-quota                                 # Check if Bedrock TPM quota usage is above 80%
 ```
 
-### ElastiCache Commands (4 total)
+#### AI/ML (Bedrock + SageMaker) / sagemaker — `kosty ai sagemaker` (11 commands)
+
+**Audit commands**
 
 ```bash
-kosty elasticache audit
-kosty elasticache security-audit
-kosty elasticache check-no-encryption-at-rest
-kosty elasticache check-no-encryption-in-transit
+kosty ai sagemaker audit [--days INTEGER]       # Run full SageMaker audit
+kosty ai sagemaker cost-audit [--days INTEGER]  # Run SageMaker cost audit
+kosty ai sagemaker security-audit               # Run SageMaker security audit
 ```
 
-### SNS Commands (2 total)
+**Individual checks**
 
 ```bash
-kosty sns audit
-kosty sns check-no-encryption
+kosty ai sagemaker check-idle-endpoints [--days INTEGER]  # Find endpoints with zero invocations
+kosty ai sagemaker check-no-checkpointing                 # Find Spot training jobs without checkpointing
+kosty ai sagemaker check-no-inference-components          # Find GPU endpoints not using Inference Components (multi-model packing)
+kosty ai sagemaker check-no-spot-training                 # Find training jobs not using Spot instances
+kosty ai sagemaker check-no-vpc-endpoint                  # Check if VPC endpoint exists for SageMaker
+kosty ai sagemaker check-notebook-direct-internet         # Find notebooks with direct internet access
+kosty ai sagemaker check-notebook-root-access             # Find notebooks with root access enabled
+kosty ai sagemaker check-zombie-notebooks                 # Find running notebook instances
 ```
 
-### SQS Commands (2 total)
+### API Gateway — `kosty apigateway` (13 commands)
+
+**Audit commands**
 
 ```bash
-kosty sqs audit
-kosty sqs check-no-encryption
+kosty apigateway audit           # Run APIGateway complete audit
+kosty apigateway cost-audit      # Run APIGateway cost optimization audit
+kosty apigateway security-audit  # Run APIGateway security audit
 ```
 
-### ECS Commands (2 total)
+**Individual checks**
 
 ```bash
-kosty ecs audit
-kosty ecs check-privileged-tasks
+kosty apigateway check-cloudfront-bypass      # Find APIs behind CloudFront without direct access restriction
+kosty apigateway check-no-auth                # Find endpoints with no authorization
+kosty apigateway check-no-jwt-auth            # Find HTTP APIs without JWT authorizer
+kosty apigateway check-no-logging             # Find stages with logging disabled
+kosty apigateway check-no-request-validation  # Find methods without request validation
+kosty apigateway check-no-resource-policy     # Find private APIs without resource policy
+kosty apigateway check-no-throttling          # Find stages without custom throttling
+kosty apigateway check-no-tls12               # Find domains not enforcing TLS 1.2
+kosty apigateway check-no-waf                 # Find stages not protected by WAF
+kosty apigateway check-zero-requests          # Find APIs with zero requests
 ```
 
-### SSM Commands (2 total)
+### AWS Config — `kosty awsconfig` (4 commands)
+
+**Audit commands**
 
 ```bash
-kosty ssm audit
-kosty ssm check-non-compliant-patches
+kosty awsconfig audit           # Run Config complete audit
+kosty awsconfig cost-audit      # Run Config cost optimization audit
+kosty awsconfig security-audit  # Run Config security audit
 ```
+
+**Individual checks**
+
+```bash
+kosty awsconfig check-enabled  # Verify AWS Config is enabled
+```
+
+### AWS Backup — `kosty backup` (5 commands)
+
+**Audit commands**
+
+```bash
+kosty backup audit           # Run Backup complete audit
+kosty backup cost-audit      # Run Backup cost optimization audit
+kosty backup security-audit  # Run Backup security audit
+```
+
+**Individual checks**
+
+```bash
+kosty backup check-cross-region-dev  # Find cross-region backup for dev/test
+kosty backup check-empty-vaults      # Find empty AWS Backup vaults
+```
+
+### CloudTrail — `kosty cloudtrail` (6 commands)
+
+**Audit commands**
+
+```bash
+kosty cloudtrail audit           # Run CloudTrail complete audit
+kosty cloudtrail cost-audit      # Run CloudTrail cost optimization audit
+kosty cloudtrail security-audit  # Run CloudTrail security audit
+```
+
+**Individual checks**
+
+```bash
+kosty cloudtrail check-enabled         # Verify CloudTrail is enabled
+kosty cloudtrail check-encryption      # Verify CloudTrail logs are encrypted
+kosty cloudtrail check-log-validation  # Verify log file validation
+```
+
+### CloudWatch — `kosty cloudwatch` (6 commands)
+
+**Audit commands**
+
+```bash
+kosty cloudwatch audit           # Run CloudWatch complete audit
+kosty cloudwatch cost-audit      # Run CloudWatch cost optimization audit
+kosty cloudwatch security-audit  # Run CloudWatch security audit
+```
+
+**Individual checks**
+
+```bash
+kosty cloudwatch check-no-retention                            # Find log groups without retention policy
+kosty cloudwatch check-stale-alarms                            # Find alarms with no state changes
+kosty cloudwatch check-unused-metrics [--max-metrics INTEGER]  # Find unused custom metrics
+```
+
+### DynamoDB — `kosty dynamodb` (4 commands)
+
+**Audit commands**
+
+```bash
+kosty dynamodb audit           # Run DynamoDB complete audit
+kosty dynamodb cost-audit      # Run DynamoDB cost optimization audit
+kosty dynamodb security-audit  # Run DynamoDB security audit
+```
+
+**Individual checks**
+
+```bash
+kosty dynamodb check-idle-tables  # Find tables with near-zero consumed capacity
+```
+
+### EBS — `kosty ebs` (10 commands)
+
+**Audit commands**
+
+```bash
+kosty ebs audit           # Run EBS complete audit
+kosty ebs cost-audit      # Run EBS cost optimization audit
+kosty ebs security-audit  # Run EBS security audit
+```
+
+**Individual checks**
+
+```bash
+kosty ebs check-detached              # Find detached EBS volumes
+kosty ebs check-gp2                   # Find gp2 volumes (should be gp3)
+kosty ebs check-low-io                # Find volumes with very low I/O
+kosty ebs check-no-snapshot           # Find volumes with no recent snapshot
+kosty ebs check-public-snapshots      # Find public EBS snapshots
+kosty ebs check-unencrypted           # Find unencrypted volumes in use
+kosty ebs check-unencrypted-detached  # Find unencrypted detached volumes
+```
+
+### EC2 — `kosty ec2` (15 commands)
+
+**Audit commands**
+
+```bash
+kosty ec2 audit [--days INTEGER] [--cpu-threshold INTEGER]       # Run complete EC2 audit (cost + security)
+kosty ec2 cost-audit [--days INTEGER] [--cpu-threshold INTEGER]  # Run EC2 cost optimization audit only
+kosty ec2 security-audit [--days INTEGER]                        # Run EC2 security audit only
+```
+
+**Individual checks**
+
+```bash
+kosty ec2 check-database-ports-open                                             # Find instances with database ports open to internet
+kosty ec2 check-idle-instances [--cpu-threshold INTEGER] [--days INTEGER]       # Find idle EC2 instances
+kosty ec2 check-imdsv1                                                          # Find instances using IMDSv1
+kosty ec2 check-no-recent-backup [--days INTEGER]                               # Find instances with no recent AMI backup
+kosty ec2 check-old-ami [--days INTEGER]                                        # Find instances using old AMIs
+kosty ec2 check-oversized-instances [--cpu-threshold INTEGER] [--days INTEGER]  # Find oversized EC2 instances
+kosty ec2 check-previous-generation                                             # Find previous generation instance types
+kosty ec2 check-public-non-web                                                  # Find public IPs on non-web instances
+kosty ec2 check-rdp-open                                                        # Find instances with RDP open to internet
+kosty ec2 check-ssh-open                                                        # Find instances with SSH open to internet
+kosty ec2 check-stopped-instances [--days INTEGER]                              # Find stopped EC2 instances
+kosty ec2 check-unencrypted-ebs                                                 # Find instances with unencrypted EBS volumes
+```
+
+### ECS — `kosty ecs` (4 commands)
+
+**Audit commands**
+
+```bash
+kosty ecs audit           # Run ECS complete audit
+kosty ecs cost-audit      # Run ECS cost optimization audit
+kosty ecs security-audit  # Run ECS security audit
+```
+
+**Individual checks**
+
+```bash
+kosty ecs check-privileged  # Find privileged task definitions
+```
+
+### Elastic IP — `kosty eip` (6 commands)
+
+**Audit commands**
+
+```bash
+kosty eip audit           # Run EIP complete audit
+kosty eip cost-audit      # Run EIP cost optimization audit
+kosty eip security-audit  # Run EIP security audit
+```
+
+**Individual checks**
+
+```bash
+kosty eip check-dangerous-sg      # Find EIPs on instances with dangerous SG rules
+kosty eip check-stopped-instance  # Find EIPs on stopped instances
+kosty eip check-unattached        # Find unattached Elastic IPs
+```
+
+### ElastiCache — `kosty elasticache` (5 commands)
+
+**Audit commands**
+
+```bash
+kosty elasticache audit           # Run ElastiCache complete audit
+kosty elasticache cost-audit      # Run ElastiCache cost optimization audit
+kosty elasticache security-audit  # Run ElastiCache security audit
+```
+
+**Individual checks**
+
+```bash
+kosty elasticache check-no-encryption-at-rest     # Find clusters without encryption at rest
+kosty elasticache check-no-encryption-in-transit  # Find clusters without encryption in transit
+```
+
+### GuardDuty — `kosty guardduty` (4 commands)
+
+**Audit commands**
+
+```bash
+kosty guardduty audit           # Run GuardDuty complete audit
+kosty guardduty cost-audit      # Run GuardDuty cost optimization audit
+kosty guardduty security-audit  # Run GuardDuty security audit
+```
+
+**Individual checks**
+
+```bash
+kosty guardduty check-enabled  # Verify GuardDuty is enabled
+```
+
+### IAM — `kosty iam` (21 commands)
+
+**Audit commands**
+
+```bash
+kosty iam audit [--deep]           # Run IAM complete audit
+kosty iam cost-audit               # Run IAM cost optimization audit
+kosty iam security-audit [--deep]  # Run IAM security audit
+```
+
+**Individual checks**
+
+```bash
+kosty iam check-admin-no-mfa                   # Find admin users without MFA
+kosty iam check-assumerole-wildcard            # Find sts:AssumeRole with wildcard
+kosty iam check-cross-account-no-external-id   # Find cross-account roles without ExternalId
+kosty iam check-inactive-users                 # Find inactive users with active keys
+kosty iam check-inline-policies                # Find inline policies
+kosty iam check-multiple-access-keys           # Find users with multiple active access keys
+kosty iam check-no-mfa                         # Find console users without MFA
+kosty iam check-no-password-rotation           # Find missing password rotation policy
+kosty iam check-old-access-keys                # Find access keys older than 90 days
+kosty iam check-passrole-wildcard              # Find iam:PassRole with wildcard resource
+kosty iam check-privilege-escalation [--deep]  # Detect privilege escalation paths
+kosty iam check-root-access-keys               # Check root account access keys
+kosty iam check-root-mfa                       # Check root account MFA
+kosty iam check-shared-lambda-roles            # Find Lambda functions sharing execution roles
+kosty iam check-unused-access-keys             # Find active keys unused for 90+ days
+kosty iam check-unused-roles                   # Find unused IAM roles
+kosty iam check-weak-password-policy           # Find weak password policy
+kosty iam check-wildcard-policies              # Find policies with Action:* or Resource:*
+```
+
+### KMS — `kosty kms` (4 commands)
+
+**Audit commands**
+
+```bash
+kosty kms audit           # Run KMS complete audit
+kosty kms cost-audit      # Run KMS cost optimization audit
+kosty kms security-audit  # Run KMS security audit
+```
+
+**Individual checks**
+
+```bash
+kosty kms check-no-rotation  # Find keys without automatic rotation
+```
+
+### Lambda — `kosty lambda` (8 commands)
+
+**Audit commands**
+
+```bash
+kosty lambda audit           # Run Lambda complete audit
+kosty lambda cost-audit      # Run Lambda cost optimization audit
+kosty lambda security-audit  # Run Lambda security audit
+```
+
+**Individual checks**
+
+```bash
+kosty lambda check-long-timeout      # Find functions with timeout >5 minutes
+kosty lambda check-outdated-runtime  # Find functions using outdated runtimes
+kosty lambda check-over-provisioned  # Find over-provisioned Lambda memory
+kosty lambda check-public            # Find publicly accessible functions
+kosty lambda check-unused            # Find functions with 0 invocations
+```
+
+### Load Balancer — `kosty lb` (9 commands)
+
+**Audit commands**
+
+```bash
+kosty lb audit           # Run LB complete audit
+kosty lb cost-audit      # Run LB cost optimization audit
+kosty lb security-audit  # Run LB security audit
+```
+
+**Individual checks**
+
+```bash
+kosty lb check-classic-lb      # Find Classic Load Balancers
+kosty lb check-deprecated-tls  # Find ALBs using deprecated TLS
+kosty lb check-no-access-logs  # Find ALBs without access logs
+kosty lb check-no-https        # Find HTTP listeners without HTTPS redirect
+kosty lb check-no-targets      # Find load balancers with no healthy targets
+kosty lb check-underutilized   # Find underutilized load balancers
+```
+
+### NAT Gateway — `kosty nat` (5 commands)
+
+**Audit commands**
+
+```bash
+kosty nat audit           # Run NAT complete audit
+kosty nat cost-audit      # Run NAT cost optimization audit
+kosty nat security-audit  # Run NAT security audit
+```
+
+**Individual checks**
+
+```bash
+kosty nat check-redundant     # Find redundant NAT Gateways in same AZ
+kosty nat check-zero-traffic  # Find NAT Gateways with zero traffic
+```
+
+### RDS — `kosty rds` (19 commands)
+
+**Audit commands**
+
+```bash
+kosty rds audit           # Run RDS complete audit
+kosty rds cost-audit      # Run RDS cost optimization audit
+kosty rds security-audit  # Run RDS security audit
+```
+
+**Individual checks**
+
+```bash
+kosty rds check-default-username                      # Find default master usernames
+kosty rds check-gp2-storage                           # Find gp2 storage (should be gp3)
+kosty rds check-idle-instances [--days INTEGER]       # Find idle RDS instances
+kosty rds check-long-backup-retention                 # Find long backup retention on dev/test
+kosty rds check-multi-az-dev                          # Find Multi-AZ on dev/test
+kosty rds check-no-auto-upgrade                       # Find instances without auto minor version upgrade
+kosty rds check-no-backups                            # Find databases with backups disabled
+kosty rds check-no-event-subscriptions                # Find missing RDS event subscriptions
+kosty rds check-no-performance-insights               # Find instances without Performance Insights
+kosty rds check-no-ssl                                # Find databases without SSL enforcement
+kosty rds check-outdated-engine                       # Find outdated engine versions
+kosty rds check-oversized-instances [--days INTEGER]  # Find oversized RDS instances
+kosty rds check-public-databases                      # Find publicly accessible databases
+kosty rds check-unencrypted                           # Find unencrypted RDS storage
+kosty rds check-unused-replicas                       # Find unused read replicas
+kosty rds check-wide-cidr                             # Find wide CIDR in RDS security groups
+```
+
+### Route 53 — `kosty route53` (4 commands)
+
+**Audit commands**
+
+```bash
+kosty route53 audit           # Run Route53 complete audit
+kosty route53 cost-audit      # Run Route53 cost optimization audit
+kosty route53 security-audit  # Run Route53 security audit
+```
+
+**Individual checks**
+
+```bash
+kosty route53 check-empty-zones  # Find hosted zones with no records
+```
+
+### S3 — `kosty s3` (16 commands)
+
+**Audit commands**
+
+```bash
+kosty s3 audit           # Run complete S3 audit (cost + security)
+kosty s3 cost-audit      # Run S3 cost optimization audit only
+kosty s3 security-audit  # Run S3 security audit only
+```
+
+**Individual checks**
+
+```bash
+kosty s3 check-account-public-access  # Check account-level S3 Block Public Access
+kosty s3 check-empty-buckets          # Find empty S3 buckets
+kosty s3 check-incomplete-uploads     # Find incomplete multipart uploads
+kosty s3 check-no-encryption          # Find buckets without encryption
+kosty s3 check-no-lifecycle           # Find buckets without lifecycle policy
+kosty s3 check-no-logging             # Find buckets without access logging
+kosty s3 check-no-mfa-delete          # Find buckets without MFA delete
+kosty s3 check-no-object-lock         # Find buckets without Object Lock
+kosty s3 check-no-replication         # Find buckets without cross-region replication
+kosty s3 check-no-versioning          # Find buckets without versioning
+kosty s3 check-public-read            # Find buckets with public read access
+kosty s3 check-public-write           # Find buckets with public write access
+kosty s3 check-wildcard-principal     # Find buckets with wildcard principal in policy
+```
+
+### Secrets Manager — `kosty secretsmanager` (5 commands)
+
+**Audit commands**
+
+```bash
+kosty secretsmanager audit           # Run SecretsManager complete audit
+kosty secretsmanager cost-audit      # Run SecretsManager cost optimization audit
+kosty secretsmanager security-audit  # Run SecretsManager security audit
+```
+
+**Individual checks**
+
+```bash
+kosty secretsmanager check-no-rotation  # Find secrets without rotation
+kosty secretsmanager check-unused       # Find secrets never accessed
+```
+
+### Security Groups — `kosty sg` (9 commands)
+
+**Audit commands**
+
+```bash
+kosty sg audit           # Run SG complete audit
+kosty sg cost-audit      # Run SG cost optimization audit
+kosty sg security-audit  # Run SG security audit
+```
+
+**Individual checks**
+
+```bash
+kosty sg check-all-ports-open  # Find SGs with all ports open
+kosty sg check-complex         # Find overly complex security groups
+kosty sg check-database-ports  # Find SGs with database ports open
+kosty sg check-ssh-rdp-open    # Find SGs with SSH/RDP open to internet
+kosty sg check-unused          # Find unused security groups
+kosty sg check-wide-cidr       # Find SGs with wide CIDR rules
+```
+
+### EBS Snapshots — `kosty snapshots` (4 commands)
+
+**Audit commands**
+
+```bash
+kosty snapshots audit           # Run Snapshots complete audit
+kosty snapshots cost-audit      # Run Snapshots cost optimization audit
+kosty snapshots security-audit  # Run Snapshots security audit
+```
+
+**Individual checks**
+
+```bash
+kosty snapshots check-old-snapshots [--days INTEGER]  # Find old EBS snapshots (default: older than 30 days)
+```
+
+### SNS — `kosty sns` (4 commands)
+
+**Audit commands**
+
+```bash
+kosty sns audit           # Run SNS complete audit
+kosty sns cost-audit      # Run SNS cost optimization audit
+kosty sns security-audit  # Run SNS security audit
+```
+
+**Individual checks**
+
+```bash
+kosty sns check-no-encryption  # Find topics without encryption
+```
+
+### SQS — `kosty sqs` (4 commands)
+
+**Audit commands**
+
+```bash
+kosty sqs audit           # Run SQS complete audit
+kosty sqs cost-audit      # Run SQS cost optimization audit
+kosty sqs security-audit  # Run SQS security audit
+```
+
+**Individual checks**
+
+```bash
+kosty sqs check-no-encryption  # Find queues without encryption
+```
+
+### SSM — `kosty ssm` (4 commands)
+
+**Audit commands**
+
+```bash
+kosty ssm audit           # Run SSM complete audit
+kosty ssm cost-audit      # Run SSM cost optimization audit
+kosty ssm security-audit  # Run SSM security audit
+```
+
+**Individual checks**
+
+```bash
+kosty ssm check-missing-patches  # Find instances with missing patches
+```
+
+### VPC — `kosty vpc` (5 commands)
+
+**Audit commands**
+
+```bash
+kosty vpc audit           # Run VPC complete audit
+kosty vpc cost-audit      # Run VPC cost optimization audit
+kosty vpc security-audit  # Run VPC security audit
+```
+
+**Individual checks**
+
+```bash
+kosty vpc check-default-sg    # Find default SGs with inbound rules
+kosty vpc check-no-flow-logs  # Find VPCs without Flow Logs
+```
+
+### WAFv2 — `kosty waf` (9 commands)
+
+**Audit commands**
+
+```bash
+kosty waf audit           # Run WAF complete audit
+kosty waf cost-audit      # Run WAF cost optimization audit
+kosty waf security-audit  # Run WAF security audit
+```
+
+**Individual checks**
+
+```bash
+kosty waf check-bot-control    # Check for Bot Control rule group
+kosty waf check-count-mode     # Ensure rules not in Count mode
+kosty waf check-logging        # Verify WAF logging is enabled
+kosty waf check-managed-rules  # Verify AWS Managed Rules
+kosty waf check-rate-limiting  # Check for rate-based rules
+kosty waf check-unassociated   # Find Web ACLs not associated with any resource
+```
+
+<!-- END GENERATED: service commands -->
 
 ---
 
 ## 🔧 Common Parameters
 
 ### Threshold Parameters
-- `--cpu-threshold INTEGER` - CPU utilization threshold (default: 20)
-- `--days INTEGER` - Days threshold for various checks (default varies by check)
-- `--rule-threshold INTEGER` - Rule count threshold for complex security groups (default: 50)
-- `--months INTEGER` - Months threshold for outdated resources (default: 12)
+- `--days INTEGER` - Age / observation window of the check (default depends on the check, shown in `--help`)
+- `--cpu-threshold INTEGER` - CPU % threshold (EC2 idle / oversized checks)
 
 Threshold precedence is **CLI flag > `kosty.yaml` `thresholds:` > built-in default**.
-A flag passed on the command line always wins; otherwise the value comes from
-`kosty.yaml` if set, else the default. See [Configuration](CONFIGURATION.md#thresholds).
+A flag passed on the command line always wins; a flag you do not pass is not
+forwarded, so the value comes from `kosty.yaml` if set, else the check default.
+On `kosty ec2 audit` / `cost-audit`, `--days` applies to the stopped and idle
+instance checks and `--cpu-threshold` to the oversized check only;
+`kosty ec2 security-audit --days N` sets the AMI age. See [Configuration](CONFIGURATION.md#thresholds).
 
 ### Global Parameters
-- `--organization` - Scan entire AWS organization
-- `--region TEXT` - AWS region to scan (default: current region)
+These options are accepted by `kosty audit` and every service command. Options
+given on the `kosty` group itself (`kosty --region eu-west-3 ec2 audit`) apply to
+the subcommand unless it sets its own. Precedence: command option > group option >
+`kosty.yaml` profile > `kosty.yaml` default > built-in default.
+
+- `--organization / --no-organization` - Scan the entire AWS organization (default: `organization` in kosty.yaml)
+- `--region TEXT` - AWS region to scan; overrides `regions` in kosty.yaml (default: us-east-1)
 - `--regions TEXT` - Comma-separated regions
 - `--max-workers INTEGER` - Parallel workers, 1–200 (default: 5)
-- `--output [console|json|csv|all]` - Output format (default: console)
+- `--output [console|json|csv]` - Output format (default: console). `all` (console + JSON + CSV) is accepted by `kosty audit` and `kosty --all` only
 - `--save-to TEXT` - S3 bucket (s3://…), local path, or network share
 - `--profile TEXT` - Configuration profile from kosty.yaml
 - `--verbose` - Show full finding details: ARN, risk, monthly savings, check ID
@@ -532,12 +801,14 @@ Comma-separated values for spreadsheet analysis with columns:
 
 ## 🚀 Exit Codes
 
-- `0` - Success
-- `1` - General error
-- `2` - Invalid arguments
-- `3` - AWS credentials error
-- `4` - Permission denied
-- `5` - Service unavailable
+- `0` - Success (findings never change the exit code)
+- `1` - General error: invalid configuration, refused plugins (strict mode), a report that could not be saved, a failed profile with `--profiles`
+- `2` - Invalid arguments (unknown command/option, `--max-workers` out of 1–200, `--all` with a subcommand)
+- `3` - AWS credentials error: no or expired credentials, failed `role_arn` / `aws_profile`
+- `4` - Permission denied: at least one check was refused by IAM (results are partial)
+- `5` - Service unavailable: an AWS endpoint could not be reached
+
+When several apply, `3` wins over `4`, and `4` over `5`.
 
 ---
 
