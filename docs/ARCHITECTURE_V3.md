@@ -172,6 +172,9 @@ kosty/providers/aws/services/my_service/
 ```python
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
+from kosty.core.tag_utils import excluded_by_tags
+from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.session_utils import get_account_id
 
 
@@ -189,9 +192,15 @@ def check_something(session, region, **kwargs):
     findings = []
 
     try:
-        resources = client.list_resources()
-        for resource in resources.get('Items', []):
-            if resource_is_bad(resource):
+        for resource in iter_items(client, 'list_resources', 'Items'):   # every page
+            if excluded_by_tags(resource, kwargs):
+                continue
+            try:
+                detail = client.describe_resource(Id=resource['Id'])  # per-resource call
+            except Exception as exc:
+                handle_check_error(exc)  # recorded; the check goes on with the next resource
+                continue
+            if resource_is_bad(detail):
                 findings.append(Finding(
                     check_id="aws-myservice-001",
                     service="MyService",
@@ -204,8 +213,8 @@ def check_something(session, region, **kwargs):
                     risk="Why it matters",
                     arn=resource.get('Arn', ''),
                 ))
-    except Exception:
-        pass  # never raise — return empty list on failure
+    except Exception as exc:
+        handle_check_error(exc)  # never `except: pass`: errors must reach the scan report
 
     return findings
 ```
@@ -267,13 +276,28 @@ engine.load_plugins('/opt/kosty-pro/plugins')
 
 Pro plugins follow the exact same format. They live in a private repo that's mounted/installed only in the Pro environment.
 
-## Current State (v3.4.0)
+### Error convention
+
+Wrap each AWS call in `try` / `except Exception as exc: handle_check_error(exc)`. Under the
+engine, the error is recorded in the scan report and the check continues: a permission error
+on one resource sets exit code 4 without discarding the findings of the other resources;
+credential errors stop the check (exit code 3). A bare `except: pass` hides AccessDenied, and
+the user never learns the results are partial.
+
+After adding or editing a plugin file, run `python scripts/generate_manifest.py` (the loader
+refuses files whose SHA-256 differs from `plugins.sha256`) and `python scripts/check_iam_policy.py`
+(the documented IAM policy must grant every new API call).
+
+## Current State (v3.10.0)
 
 - **151 native plugin checks** across 32 services
 - **CLI fully wired to engine** — zero legacy execution paths. `kosty audit` uses `ScanEngine.run()`; every per-service command (and `kosty ai …`) uses `ScanEngine.run_service()`. There is a single executor and a single file-write path (`StorageManager`).
-- **1 STS call per scan** via `session_utils.get_account_id()` cache
+- **1 STS call per scan** via `session_utils.get_account_id()` cache; one IAM
+  `GetAccountAuthorizationDetails` snapshot per account, CloudWatch `GetMetricData` in batches of 500,
+  batched security-group / instance lookups
+- **One thread pool for every (check, region) pair**, global checks first; Ctrl-C cancels the queued checks
 - **Progress bars** on TTY (silent when piped)
 - **Global checks run once** — IAM and S3 checks have `region_scope='global'` and execute only on the first region, avoiding N duplicate scans in multi-region mode. This now applies to per-service commands too, not just `kosty audit`. The engine also passes `primary_region` (that first region) to every check in `**kwargs`, so a regional check with an account-wide part can run that part once; the public-exposure scan (`aws-exposure-001`) uses it to list S3 buckets once and report each public bucket under its own region.
-- **Plugin integrity** — SHA-256 manifest at `providers/aws/services/plugins.sha256` verified at load time; with `strict_plugins: true` a missing or unreadable manifest refuses every plugin. The manifest is unsigned and stored next to the plugins, so it detects stray or edited files; directory permissions remain the control against someone with write access
+- **Plugin integrity** — SHA-256 manifest at `providers/aws/services/plugins.sha256` (every `.py` file, package `__init__.py` included) verified at load time; with `strict_plugins: true` a missing or unreadable manifest refuses every plugin. The manifest is unsigned and stored next to the plugins, so it detects stray or edited files; directory permissions remain the control against someone with write access
 - **Report integrity** — every JSON/CSV report written to a filesystem path (current directory, local or network `--save-to`, `--profiles` output) gets a `.sha256` sidecar through `reporter._write_with_hash`; S3 uploads do not. A sidecar next to the report detects corruption; it shows tampering only when the digest is also kept through a separate channel.
 - **All legacy code removed** — no `kosty/core/services/` (old monolithic classes), no adapter, no bridge

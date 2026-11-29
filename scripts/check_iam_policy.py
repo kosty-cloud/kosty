@@ -35,6 +35,17 @@ SERVICES_DIR = os.path.join(ROOT, 'kosty', 'providers', 'aws', 'services')
 # Shared helpers that receive a client and call AWS for the checks
 # (cloudwatch_utils.metric_values, sg_utils.security_groups_by_id ...).
 HELPERS_DIR = os.path.join(ROOT, 'kosty', 'providers', 'aws')
+# The organization scan (ListAccounts, AssumeRole) and report saving
+# (s3:PutObject) are in the core and the CLI.
+CORE_DIRS = (os.path.join(ROOT, 'kosty', 'core'), os.path.join(ROOT, 'kosty', 'cli'))
+
+# Actions of the *caller*, not of the read-only audit role: documented with the
+# feature that needs them (doc file, text that must appear there).
+DOCUMENTED_ELSEWHERE = {
+    'sts:AssumeRole': ('docs/DOCUMENTATION.md', 'also needs `sts:AssumeRole`'),
+    's3:PutObject': ('docs/DOCUMENTATION.md', '"s3:PutObject"'),
+    's3:DeleteObject': ('docs/DOCUMENTATION.md', '"s3:DeleteObject"'),
+}
 DOC_PATH = os.path.join(ROOT, 'docs', 'DOCUMENTATION.md')
 
 # Client methods that are not API operations.
@@ -83,13 +94,26 @@ def _service_model(service: str):
     return _models[service]
 
 
+def _operation(service: str, method: str):
+    """The API operation of a client method ('list_buckets' -> 'ListBuckets'), or None."""
+    try:
+        model = _service_model(service)
+    except Exception:
+        return None
+    return {xform_name(op): op for op in model.operation_names}.get(method)
+
+
 def iam_action(service: str, method: str) -> str:
     """Return the IAM action for a boto3 client method, e.g. ('s3', 'list_buckets')."""
-    model = _service_model(service)
-    operations = {xform_name(op): op for op in model.operation_names}
-    if method not in operations:
+    operation = _operation(service, method)
+    if operation is None:
         raise KeyError(f"{service}.{method} is not an API operation")
-    operation = operations[method]
+    return action_for_operation(service, operation)
+
+
+def action_for_operation(service: str, operation: str) -> str:
+    """Return the IAM action of an API operation, e.g. ('s3', 'ListBuckets')."""
+    model = _service_model(service)
     if (service, operation) in ACTION_OVERRIDES:
         return ACTION_OVERRIDES[(service, operation)]
     if service in ('apigateway', 'apigatewayv2'):
@@ -113,8 +137,12 @@ def _module_clients(tree: ast.AST) -> Dict[str, str]:
     """Map variable/attribute names to the client service assigned to them."""
     names: Dict[str, str] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
-            service = _client_service(node.value)
+        value = getattr(node, 'value', None)
+        if isinstance(node, ast.Assign) and isinstance(value, ast.IfExp):
+            # x = s.client('svc', region_name=r) if r else s.client('svc')
+            value = value.body if isinstance(value.body, ast.Call) else value.orelse
+        if isinstance(node, ast.Assign) and isinstance(value, ast.Call):
+            service = _client_service(value)
             if not service:
                 continue
             for target in node.targets:
@@ -133,7 +161,8 @@ def _receiver_name(node: ast.AST):
     return None
 
 
-def find_calls(services_dir: str = SERVICES_DIR, helpers_dir: str = HELPERS_DIR) -> List[Tuple[str, str, str, int]]:
+def find_calls(services_dir: str = SERVICES_DIR, helpers_dir: str = HELPERS_DIR,
+               core_dirs=CORE_DIRS) -> List[Tuple[str, str, str, int]]:
     """Return (service, method, file, line) for every client call in the plugins.
 
     Client variables are resolved per module first, then through the names
@@ -155,6 +184,12 @@ def find_calls(services_dir: str = SERVICES_DIR, helpers_dir: str = HELPERS_DIR)
             if filename.endswith('.py') and filename != 'pagination.py' and os.path.isfile(path):
                 with open(path) as f:
                     trees[path] = ast.parse(f.read(), filename=path)
+    for core_dir in core_dirs or ():
+        for filename in sorted(os.listdir(core_dir)):
+            path = os.path.join(core_dir, filename)
+            if filename.endswith('.py') and os.path.isfile(path):
+                with open(path) as f:
+                    trees[path] = ast.parse(f.read(), filename=path)
 
     global_names: Dict[str, Set[str]] = {}
     module_names = {}
@@ -163,14 +198,25 @@ def find_calls(services_dir: str = SERVICES_DIR, helpers_dir: str = HELPERS_DIR)
         for name, service in module_names[path].items():
             global_names.setdefault(name, set()).add(service)
 
-    def resolve(receiver, path):
+    def resolve(receiver, path, method=None):
+        """Service of a client receiver. A name bound to several services in
+        different modules (sm: sagemaker / secretsmanager) is resolved by
+        which of them has the operation."""
         if isinstance(receiver, ast.Call):
             return _client_service(receiver)          # session.client('x').call()
         name = _receiver_name(receiver)
         if name in module_names[path]:
             return module_names[path][name]
-        if name in global_names and len(global_names[name]) == 1:
-            return next(iter(global_names[name]))
+        candidates = global_names.get(name) or set()
+        if len(candidates) == 1:
+            return next(iter(candidates))
+        if len(candidates) > 1 and method:
+            having = sorted(c for c in candidates if _operation(c, method))
+            if len(having) == 1:
+                return having[0]
+            if not having or len(having) > 1:
+                UNRESOLVED.append(f"{os.path.relpath(path, ROOT)}: {name}.{method}(...) client ambiguous "
+                                  f"({', '.join(sorted(candidates))})")
         return None
 
     calls = []
@@ -184,7 +230,8 @@ def find_calls(services_dir: str = SERVICES_DIR, helpers_dir: str = HELPERS_DIR)
             # iter_instances(ec2, ...) -> describe_instances.
             helper = _receiver_name(node.func)
             if helper in PAGINATION_HELPERS and node.args:
-                service = resolve(node.args[0], path)
+                op_arg = node.args[1].value if (len(node.args) > 1 and isinstance(node.args[1], ast.Constant)) else None
+                service = resolve(node.args[0], path, 'describe_instances' if helper == 'iter_instances' else op_arg)
                 if not service:
                     UNRESOLVED.append(f"{rel}:{node.lineno}: {helper}(...) client not resolved")
                     continue
@@ -196,7 +243,9 @@ def find_calls(services_dir: str = SERVICES_DIR, helpers_dir: str = HELPERS_DIR)
             if not isinstance(node.func, ast.Attribute):
                 continue
             method = node.func.attr
-            service = resolve(node.func.value, path)
+            op_name = (node.args[0].value if method == 'get_paginator' and node.args
+                       and isinstance(node.args[0], ast.Constant) else method)
+            service = resolve(node.func.value, path, op_name if op_name not in NON_API_METHODS else None)
             if not service:
                 continue
             if method == 'get_paginator' and node.args and isinstance(node.args[0], ast.Constant):
@@ -248,11 +297,15 @@ def is_covered(action: str, documented: Iterable[str]) -> bool:
 def missing_actions(services_dir: str = SERVICES_DIR, doc_path: str = DOC_PATH) -> Dict[str, List[str]]:
     """Return the required actions the documented policy does not grant."""
     documented = documented_actions(doc_path)
-    return {
-        action: places
-        for action, places in sorted(required_actions(services_dir).items())
-        if not is_covered(action, documented)
-    }
+    missing = {}
+    for action, places in sorted(required_actions(services_dir).items()):
+        if is_covered(action, documented):
+            continue
+        elsewhere = DOCUMENTED_ELSEWHERE.get(action)
+        if elsewhere and elsewhere[1] in open(os.path.join(ROOT, elsewhere[0]), encoding='utf-8').read():
+            continue  # caller-side permission, documented with its feature
+        missing[action] = places
+    return missing
 
 
 def main() -> int:

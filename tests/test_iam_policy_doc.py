@@ -79,3 +79,56 @@ def test_scanner_sees_calls_made_in_shared_helpers(policy_check):
                for p in required.get("cloudwatch:GetMetricData", []))
     assert any(p.startswith("kosty/providers/aws/sg_utils.py")
                for p in required.get("ec2:DescribeSecurityGroups", []))
+
+
+def test_ambiguous_client_names_are_resolved_by_operation(policy_check):
+    """Bug: a client variable used for two services (sm: sagemaker and
+    secretsmanager) was skipped silently, so sagemaker:DescribeEndpointConfig
+    (sagemaker/_endpoints.py) escaped the policy check."""
+    required = policy_check.required_actions()
+    assert any("sagemaker/_endpoints.py" in p for p in required.get("sagemaker:DescribeEndpointConfig", []))
+
+
+def test_core_and_cli_calls_are_checked(policy_check):
+    """The organization scan (ListAccounts, AssumeRole) and report saving
+    (s3:PutObject) live in kosty/core and kosty/cli: analysed too."""
+    required = policy_check.required_actions()
+    assert "organizations:ListAccounts" in required
+    assert "sts:AssumeRole" in required and "s3:PutObject" in required
+    assert policy_check.missing_actions() == {}
+
+
+def test_every_runtime_call_is_granted(policy_check):
+    """Record the API calls every check really makes (contract harness, --deep)
+    and require each IAM action in the documented policy: catches calls the
+    static analysis cannot see (getattr, dynamic operation names)."""
+    import os
+    from kosty.core.engine import ScanEngine
+    from kosty.core.loader import PluginLoader
+    from kosty.core.registry import registry
+    from tests.contract import FakeAWS, no_sleep
+    root = os.path.join(os.path.dirname(__file__), '..', 'kosty', 'providers', 'aws', 'services')
+    if len(registry.get_checks_by_provider('aws')) < 151:
+        PluginLoader().load_directory(os.path.abspath(root))
+    calls = set()
+    for mode in ('one', 'many'):
+        with no_sleep(), FakeAWS(mode, n=2, credentials=True) as aws:
+            ScanEngine(max_workers=4).run(aws.session, ['us-east-1'], deep=True)
+        calls.update(aws.calls)
+    documented = policy_check.documented_actions()
+    missing = sorted({policy_check.action_for_operation(s, op) for s, op in calls}
+                     - {a for a in (policy_check.action_for_operation(s, op) for s, op in calls)
+                        if policy_check.is_covered(a, documented)})
+    assert missing == []
+
+
+@pytest.mark.parametrize("action", [
+    "s3:GetObject", "secretsmanager:GetSecretValue", "kms:Decrypt", "ssm:GetParameter",
+    "ssm:ListCommandInvocations", "lambda:GetFunction", "logs:GetLogEvents", "ec2:DescribeInstanceAttribute",
+    "bedrock:GetAgentMemory", "bedrock:InvokeModel", "wafv2:GetSampledRequests", "cloudtrail:GetQueryResults",
+    "dynamodb:GetItem", "dynamodb:Scan",
+])
+def test_documented_policy_reads_no_data(policy_check, action):
+    """The auditor policy reads metadata only (3.10 removed the wildcards that
+    also granted data reads: ec2:Describe*, bedrock:Get*, ssm:List* ...)."""
+    assert not policy_check.is_covered(action, policy_check.documented_actions())

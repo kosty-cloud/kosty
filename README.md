@@ -198,7 +198,7 @@ default:
 
 exclude:
   services: [route53]
-  tags:
+  tags:                       # EC2, EBS, snapshots, RDS, NAT, SG, EIP (see docs/CONFIGURATION.md)
     - key: "kosty_ignore"
       value: "true"
 
