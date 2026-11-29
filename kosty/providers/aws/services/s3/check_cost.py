@@ -4,6 +4,8 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import error_code, handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.s3._regions import bucket_location
+from kosty.providers.aws.services._age import created_after
+from datetime import datetime, timedelta, timezone
 from typing import List
 
 
@@ -41,17 +43,21 @@ def check_incomplete_uploads(session: 'boto3.Session', region: str, **kwargs) ->
     s3 = session.client('s3')
     account_id = get_account_id(session)
     findings = []
+    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
     try:
         for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
-                uploads = s3.list_multipart_uploads(Bucket=bucket['Name'])
-                if uploads.get('Uploads'):
+                # Every page (1000 uploads each), and only uploads started more
+                # than a week ago: a recent one may still be in progress.
+                stale = [u for u in iter_items(s3, 'list_multipart_uploads', 'Uploads', Bucket=bucket['Name'])
+                         if not created_after(u.get('Initiated'), cutoff)]
+                if stale:
                     loc = bucket_location(session, s3, bucket)
                     bucket_region = loc['LocationConstraint'] or 'us-east-1'
                     findings.append(Finding(
                         check_id="aws-s3-002", service="S3",
                         resource_id=bucket['Name'], region=bucket_region, account_id=account_id,
-                        issue=f"{len(uploads['Uploads'])} incomplete multipart uploads",
+                        issue=f"{len(stale)} incomplete multipart upload(s) older than 7 days",
                         severity=Severity.MEDIUM, finding_type=FindingType.COST,
                         risk="Hidden storage cost from abandoned uploads",
                     ))

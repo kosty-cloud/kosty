@@ -6,6 +6,9 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_instances, iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
+from kosty.providers.aws.services._age import created_after
+from kosty.providers.aws.services._pricing import is_smallest_size
+from kosty.core.config import resolve_threshold
 from typing import List
 
 
@@ -129,11 +132,12 @@ def check_no_recent_backup(session: 'boto3.Session', region: str, days=30, **kwa
 
 
 @register_check(check_id="aws-ec2-013", service="EC2", provider="aws", finding_type=FindingType.SECURITY, description="Find instances that are both IMDSv1 and oversized")
-def check_imdsv1_oversized(session: 'boto3.Session', region: str, days=14, cpu_threshold=20, **kwargs) -> List[Finding]:
+def check_imdsv1_oversized(session: 'boto3.Session', region: str, days=14, **kwargs) -> List[Finding]:
     """Cross-reference: SSRF-vulnerable AND wasting money — highest remediation priority."""
     ec2 = session.client('ec2', region_name=region)
     cw = session.client('cloudwatch', region_name=region)
     account_id = get_account_id(session)
+    cpu_threshold = resolve_threshold(kwargs, 'cpu_threshold', 'ec2_cpu', 20)
     findings = []
     try:
         end = datetime.now(timezone.utc)
@@ -146,6 +150,8 @@ def check_imdsv1_oversized(session: 'boto3.Session', region: str, days=14, cpu_t
                 options = inst.get('MetadataOptions', {})
                 if options.get('HttpEndpoint') == 'disabled' or options.get('HttpTokens', 'optional') != 'optional':
                     continue
+                if created_after(inst.get('LaunchTime'), start) or is_smallest_size(inst.get('InstanceType', '')):
+                    continue  # too new to judge, or nothing smaller to move to
                 candidates.append(inst)
         cpu = metric_values(cw, [(i['InstanceId'], 'AWS/EC2', 'CPUUtilization',
                                   [{'Name': 'InstanceId', 'Value': i['InstanceId']}]) for i in candidates],

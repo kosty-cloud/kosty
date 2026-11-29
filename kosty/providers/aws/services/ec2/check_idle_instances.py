@@ -7,6 +7,7 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
+from kosty.providers.aws.services._age import created_after
 from typing import List
 
 
@@ -22,7 +23,9 @@ def check_idle_instances(session: 'boto3.Session', region: str, days=7, cpu_thre
         start = end - timedelta(days=days)
         instances = [inst for res in iter_items(ec2, 'describe_instances', 'Reservations',
                                                 Filters=[{'Name': 'instance-state-name', 'Values': ['running']}])
-                     for inst in res['Instances'] if not excluded_by_tags(inst, kwargs)]
+                     for inst in res['Instances'] if not excluded_by_tags(inst, kwargs)
+                     # launched inside the window: not enough history to judge
+                     and not created_after(inst.get('LaunchTime'), start)]
         # One GetMetricData call per 500 instances instead of one call per instance.
         cpu = metric_values(cw, [(i['InstanceId'], 'AWS/EC2', 'CPUUtilization',
                                   [{'Name': 'InstanceId', 'Value': i['InstanceId']}]) for i in instances],
