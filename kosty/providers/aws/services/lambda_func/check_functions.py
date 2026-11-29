@@ -4,8 +4,9 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.policy_utils import is_public_statement
+from kosty.providers.aws.policy_utils import is_public_statement, statements
 from kosty.providers.aws.cloudwatch_utils import metric_values
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 # Lambda runtimes past their AWS deprecation date (AWS Lambda "Runtime
@@ -69,29 +70,40 @@ def check_public_functions(session: 'boto3.Session', region: str, **kwargs) -> L
         paginator = lam.get_paginator('list_functions')
         for page in paginator.paginate():
             for func in page['Functions']:
+                # The unqualified function and each alias have their own
+                # resource policy: GetPolicy without Qualifier only reads the
+                # first, so a public policy on alias "prod" was missed.
+                targets = [(func['FunctionName'], None, func['FunctionArn'])]
                 try:
-                    policy = json.loads(lam.get_policy(FunctionName=func['FunctionName']).get('Policy') or '{}')
-                    statements = policy.get('Statement', [])
-                    if isinstance(statements, dict):
-                        statements = [statements]
-                    # Public = Allow + Principal "*" without a condition pinning
-                    # the caller (SourceAccount/SourceArn/PrincipalOrgID...).
-                    # A substring match on '"*"' also hit Deny statements and
-                    # wildcards inside conditions.
-                    if any(is_public_statement(st) for st in statements):
-                        findings.append(Finding(
-                            check_id="aws-lambda-002", service="Lambda",
-                            resource_id=func['FunctionName'], region=region, account_id=account_id,
-                            issue="Publicly accessible function",
-                            severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                            risk="Anyone can invoke this function",
-                            arn=func['FunctionArn'],
-                        ))
-                except lam.exceptions.ResourceNotFoundException:
-                    continue
+                    targets += [(f"{func['FunctionName']}:{alias['Name']}", alias['Name'],
+                                 alias.get('AliasArn', func['FunctionArn']))
+                                for alias in iter_items(lam, 'list_aliases', 'Aliases',
+                                                        FunctionName=func['FunctionName'])]
                 except Exception as _exc:
                     handle_check_error(_exc)
-                    continue
+                for resource_id, qualifier, arn in targets:
+                    try:
+                        params = {'FunctionName': func['FunctionName']}
+                        if qualifier:
+                            params['Qualifier'] = qualifier
+                        policy = json.loads(lam.get_policy(**params).get('Policy') or '{}')
+                        # Public = Allow open to every principal without a
+                        # condition pinning the caller (SourceAccount/SourceArn/
+                        # PrincipalOrgID...).
+                        if any(is_public_statement(st) for st in statements(policy)):
+                            findings.append(Finding(
+                                check_id="aws-lambda-002", service="Lambda",
+                                resource_id=resource_id, region=region, account_id=account_id,
+                                issue="Publicly accessible function" + (f" (alias {qualifier})" if qualifier else ""),
+                                severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                                risk="Anyone can invoke this function",
+                                arn=arn,
+                            ))
+                    except lam.exceptions.ResourceNotFoundException:
+                        continue
+                    except Exception as _exc:
+                        handle_check_error(_exc)
+                        continue
     except Exception as _exc:
         handle_check_error(_exc)
     return findings

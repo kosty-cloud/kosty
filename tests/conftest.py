@@ -92,12 +92,15 @@ def _reset_kosty_caches():
     from kosty.providers.aws import session_utils
     from kosty.providers.aws.services.iam import _authz
     from kosty.providers.aws.services.s3 import _regions
+    from kosty.providers.aws.services.bedrock import _usage
     session_utils._cache.clear()
     session_utils._partition_cache.clear()
     _authz.clear_cache()
     _regions.clear_cache()
+    _usage.clear_cache()
     yield
     session_utils._cache.clear()
     session_utils._partition_cache.clear()
     _authz.clear_cache()
     _regions.clear_cache()
+    _usage.clear_cache()

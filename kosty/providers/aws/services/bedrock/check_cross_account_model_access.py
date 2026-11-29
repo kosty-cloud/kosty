@@ -32,14 +32,20 @@ def check_cross_account_model_access(session: 'boto3.Session', region: str, **kw
                     policy = json.loads(s3.get_bucket_policy(Bucket=bucket)['Policy'])
                     for stmt in statements(policy):
                         if is_public_statement(stmt):
-                            findings.append(Finding(
-                                check_id="aws-bedrock-010", service="Bedrock",
-                                resource_id=bucket, region=region, account_id=account_id,
-                                issue=f"Training data bucket has wildcard principal",
-                                severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                                risk="Unauthorized access to model training data",
-                            ))
-                            break
+                            issue = "Training data bucket has wildcard principal"
+                        else:
+                            external = _external_accounts(stmt, account_id)
+                            if not external:
+                                continue
+                            issue = f"Training data bucket shared with account(s) {', '.join(external)}"
+                        findings.append(Finding(
+                            check_id="aws-bedrock-010", service="Bedrock",
+                            resource_id=bucket, region=region, account_id=account_id,
+                            issue=issue,
+                            severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                            risk="Unauthorized access to model training data",
+                        ))
+                        break
                 except Exception as _exc:
                     handle_check_error(_exc)
             except Exception as _exc:
@@ -48,3 +54,19 @@ def check_cross_account_model_access(session: 'boto3.Session', region: str, **kw
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _external_accounts(stmt, account_id: str) -> List[str]:
+    """Accounts other than *account_id* an Allow statement grants (AWS principals)."""
+    if not isinstance(stmt, dict) or stmt.get('Effect') != 'Allow':
+        return []
+    principal = stmt.get('Principal')
+    aws = principal.get('AWS', []) if isinstance(principal, dict) else []
+    accounts = []
+    for value in aws if isinstance(aws, list) else [aws]:
+        value = str(value)
+        account = value if value.isdigit() else (value.split(':')[4] if value.startswith('arn:') and
+                                                 len(value.split(':')) > 4 else '')
+        if account and account != account_id and account not in accounts:
+            accounts.append(account)
+    return accounts

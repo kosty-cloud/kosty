@@ -17,20 +17,22 @@ def check_http_api_no_jwt(session: 'boto3.Session', region: str, **kwargs) -> Li
             if api.get('ProtocolType') != 'HTTP':
                 continue
             try:
-                # JWT and Lambda (REQUEST) authorizers and IAM-authorized
-                # routes are all real authentication; only an API with none of
-                # them is open.
-                authorizers = apigwv2.get_authorizers(ApiId=api['ApiId']).get('Items', [])
-                has_auth = any(a.get('AuthorizerType') in ('JWT', 'REQUEST') for a in authorizers)
-                if not has_auth:
-                    routes = apigwv2.get_routes(ApiId=api['ApiId']).get('Items', [])
-                    has_auth = any(r.get('AuthorizationType', 'NONE') != 'NONE' for r in routes)
-                if not has_auth:
+                # An authorizer protects only the routes it is attached to
+                # (AuthorizationType JWT / CUSTOM / AWS_IAM): an API is open
+                # where a route has AuthorizationType NONE, whatever
+                # authorizers exist. CORS preflight (OPTIONS) routes are public
+                # by design.
+                routes = list(iter_items(apigwv2, 'get_routes', 'Items', ApiId=api['ApiId']))
+                open_routes = [r.get('RouteKey', '') for r in routes
+                               if r.get('AuthorizationType', 'NONE') == 'NONE'
+                               and not str(r.get('RouteKey', '')).upper().startswith('OPTIONS ')]
+                if open_routes:
+                    shown = ', '.join(open_routes[:3]) + (' ...' if len(open_routes) > 3 else '')
                     findings.append(Finding(
                         check_id="aws-apigateway-007", service="APIGateway",
                         resource_id=api.get('Name', api['ApiId']),
                         region=region, account_id=account_id,
-                        issue="HTTP API has no authorizer (JWT, Lambda or IAM)",
+                        issue=f"HTTP API route(s) without authorization: {shown}",
                         severity=Severity.HIGH, finding_type=FindingType.SECURITY,
                         risk="No token-based authentication on routes",
                     ))
