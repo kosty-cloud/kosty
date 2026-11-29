@@ -34,7 +34,6 @@ Notes on temporary credential lifecycle:
 """
 
 import os
-import re
 import sys
 import asyncio
 from concurrent.futures import ThreadPoolExecutor

@@ -393,4 +393,25 @@ def test_dashboard_external_assets_are_pinned_with_integrity():
     for tag in tags:
         url = re.search(r"(?:src|href)=\"([^\"]+)\"", tag).group(1)
         assert re.search(r"@\d+\.\d+\.\d+|/\d+\.\d+\.\d+", url), f"unpinned: {url}"
+        if any(url.startswith(host) for host in _NO_CORS_HOSTS):
+            continue  # see test_dashboard_sri_only_on_cors_enabled_hosts
         assert 'integrity="sha384-' in tag and 'crossorigin="anonymous"' in tag, f"no SRI: {url}"
+
+
+# Hosts that send no Access-Control-Allow-Origin header (checked with a real
+# browser): a crossorigin/integrity script from them is blocked by CORS.
+_NO_CORS_HOSTS = ("https://cdn.tailwindcss.com/",)
+
+
+def test_dashboard_sri_only_on_cors_enabled_hosts():
+    """Bug: the Tailwind Play CDN script got integrity + crossorigin="anonymous",
+    but cdn.tailwindcss.com sends no CORS header: Chrome blocked the script and
+    the dashboard rendered with no styling at all. Expected: that script stays
+    pinned to an exact version but carries no integrity/crossorigin attribute."""
+    import re
+    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    tags = re.findall(r"<script\b[^>]*src=\"https?://[^\"]+\"[^>]*>", text)
+    no_cors = [t for t in tags if any(h in t for h in _NO_CORS_HOSTS)]
+    assert no_cors, "the Tailwind script is expected in the page"
+    for tag in no_cors:
+        assert "integrity=" not in tag and "crossorigin=" not in tag, tag
