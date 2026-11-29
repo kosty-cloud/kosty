@@ -19,11 +19,11 @@ the proxy/engine path stays entirely in-process.
 import boto3
 import pytest
 from botocore.stub import Stubber
-from unittest.mock import MagicMock
 
 from kosty.core.engine import ScanEngine
 from kosty.core.models import FindingType
 from kosty.providers.aws import session_utils
+from tests.aws_stubs import dispatch_session, sts_stub
 
 
 REGION = "us-east-1"
@@ -40,27 +40,10 @@ def _clear_account_cache():
 
 def _sts_stub():
     """Return (client, Stubber) for an STS get_caller_identity returning ACCOUNT_ID."""
-    client = boto3.client("sts", region_name=REGION,
-                          aws_access_key_id="x", aws_secret_access_key="y")
-    stub = Stubber(client)
-    stub.add_response("get_caller_identity", {"Account": ACCOUNT_ID,
-                                              "UserId": "AIDA", "Arn": "arn:aws:iam::x:user/x"})
-    return client, stub
+    return sts_stub(ACCOUNT_ID, REGION)
 
 
-def _dispatch_session(clients):
-    """Build a MagicMock session whose .client(service, ...) returns a stub client.
-
-    clients maps a service name ('ec2', 'sts', ...) to the real stubbed client.
-    Extra kwargs (e.g. the config= injected by the timeout proxy) are ignored.
-    """
-    session = MagicMock()
-
-    def _client(service, *args, **kwargs):
-        return clients[service]
-
-    session.client.side_effect = _client
-    return session
+_dispatch_session = dispatch_session
 
 
 # ---------------------------------------------------------------------------
