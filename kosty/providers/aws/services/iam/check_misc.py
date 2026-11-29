@@ -5,7 +5,7 @@ from kosty.providers.aws.error_utils import handle_check_error
 from typing import List
 
 
-@register_check(check_id="aws-iam-016", service="IAM", provider="aws", finding_type=FindingType.SECURITY, description="Find Lambda functions sharing execution roles", region_scope="global")
+@register_check(check_id="aws-iam-016", service="IAM", provider="aws", finding_type=FindingType.SECURITY, description="Find Lambda functions sharing execution roles")
 def check_shared_lambda_roles(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag functions sharing a role — blast radius expansion on compromise."""
     lam = session.client('lambda', region_name=region)

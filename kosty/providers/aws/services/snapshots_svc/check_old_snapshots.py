@@ -1,11 +1,28 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.services._pricing import SNAPSHOT_GB_MONTHLY
 from typing import List
+
+
+def _aware(value):
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _ami_snapshot_ids(ec2) -> set:
+    """Snapshot ids referenced by AMIs this account owns."""
+    ids = set()
+    for image in iter_items(ec2, 'describe_images', 'Images', Owners=['self']):
+        for mapping in image.get('BlockDeviceMappings', []):
+            snap_id = (mapping.get('Ebs') or {}).get('SnapshotId')
+            if snap_id:
+                ids.add(snap_id)
+    return ids
 
 
 @register_check(
@@ -23,20 +40,47 @@ def check_old_snapshots(session: 'boto3.Session', region: str, **kwargs) -> List
     findings = []
 
     try:
-        cutoff = datetime.now() - timedelta(days=days)
-        for snap in ec2.describe_snapshots(OwnerIds=[account_id])['Snapshots']:
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(days=days)
+        snapshots = list(iter_items(ec2, 'describe_snapshots', 'Snapshots', OwnerIds=[account_id]))
+        ami_snapshots = _ami_snapshot_ids(ec2)
+
+        # Snapshots are incremental: deleting an old snapshot while a newer one
+        # of the same volume exists only frees the blocks unique to it, which
+        # the API does not report. Savings are therefore attributed once per
+        # source volume (an upper bound of VolumeSize x price), and only when
+        # every snapshot of that volume is old.
+        newest_by_volume = {}
+        for snap in snapshots:
+            vol = snap.get('VolumeId') or snap['SnapshotId']
+            start_time = _aware(snap['StartTime'])
+            if vol not in newest_by_volume or start_time > newest_by_volume[vol][0]:
+                newest_by_volume[vol] = (start_time, snap['SnapshotId'])
+
+        for snap in snapshots:
             if excluded_by_tags(snap, kwargs):
                 continue
-            start_time = snap['StartTime'].replace(tzinfo=None)
-            if start_time < cutoff:
-                findings.append(Finding(
-                    check_id="aws-snapshots-001", service="Snapshots",
-                    resource_id=snap['SnapshotId'], region=region, account_id=account_id,
-                    issue=f"Snapshot older than {days} days ({(datetime.now() - start_time).days}d)",
-                    severity=Severity.LOW, finding_type=FindingType.COST,
-                    risk="$0.05/GB/mo storage cost accumulating",
-                    monthly_savings=snap['VolumeSize'] * 0.05,
-                ))
+            if snap['SnapshotId'] in ami_snapshots:
+                continue  # backs a registered AMI; cannot be deleted on its own
+            start_time = _aware(snap['StartTime'])
+            if start_time >= cutoff:
+                continue
+            vol = snap.get('VolumeId') or snap['SnapshotId']
+            newest_time, newest_id = newest_by_volume[vol]
+            whole_chain_old = newest_time < cutoff
+            savings = (round(snap.get('VolumeSize', 0) * SNAPSHOT_GB_MONTHLY, 2)
+                       if whole_chain_old and newest_id == snap['SnapshotId'] else 0.0)
+            risk = ("Snapshot storage accumulating (upper-bound estimate: full volume size)"
+                    if savings else
+                    "Incremental snapshot — frees only its unique blocks when deleted")
+            findings.append(Finding(
+                check_id="aws-snapshots-001", service="Snapshots",
+                resource_id=snap['SnapshotId'], region=region, account_id=account_id,
+                issue=f"Snapshot older than {days} days ({(now - start_time).days}d)",
+                severity=Severity.LOW, finding_type=FindingType.COST,
+                risk=risk,
+                monthly_savings=savings,
+            ))
     except Exception as _exc:
         handle_check_error(_exc)
 

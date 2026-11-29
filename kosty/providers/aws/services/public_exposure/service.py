@@ -4,7 +4,7 @@ from typing import List, Dict, Any
 import json
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.policy_utils import is_public_allow_statement
+from kosty.providers.aws.policy_utils import is_public_allow_statement, is_public_statement
 from kosty.providers.aws.sg_utils import format_ranges, ranges_within, world_open_ranges
 
 
@@ -196,17 +196,19 @@ class PublicExposureService:
 
             # Check account-level public access block
             account_block = True
+            account_pab = {}
             try:
                 pab = s3control.get_public_access_block(AccountId=account_id)
-                config = pab['PublicAccessBlockConfiguration']
+                account_pab = pab['PublicAccessBlockConfiguration']
                 account_block = all([
-                    config.get('BlockPublicAcls', False),
-                    config.get('IgnorePublicAcls', False),
-                    config.get('BlockPublicPolicy', False),
-                    config.get('RestrictPublicBuckets', False)
+                    account_pab.get('BlockPublicAcls', False),
+                    account_pab.get('IgnorePublicAcls', False),
+                    account_pab.get('BlockPublicPolicy', False),
+                    account_pab.get('RestrictPublicBuckets', False)
                 ])
             except Exception:
                 account_block = False
+            cf_origins = None  # CloudFront origin domains, listed once per scan
 
             for bucket in s3.list_buckets()['Buckets']:
                 bucket_name = bucket['Name']
@@ -215,6 +217,7 @@ class PublicExposureService:
 
                 try:
                     # Check bucket-level public access block
+                    config = {}
                     try:
                         bpab = s3.get_public_access_block(Bucket=bucket_name)
                         config = bpab['PublicAccessBlockConfiguration']
@@ -229,20 +232,28 @@ class PublicExposureService:
                     except Exception as _exc:
                         handle_check_error(_exc)
 
-                    # Check ACL
-                    acl = s3.get_bucket_acl(Bucket=bucket_name)
-                    for grant in acl['Grants']:
-                        uri = grant.get('Grantee', {}).get('URI', '')
-                        if 'AllUsers' in uri or 'AuthenticatedUsers' in uri:
-                            is_public = True
-                            break
+                    # IgnorePublicAcls / RestrictPublicBuckets (account OR bucket
+                    # level) neutralise public ACLs / public policies, so such a
+                    # grant does not make the bucket reachable.
+                    ignore_acls = account_pab.get('IgnorePublicAcls') or config.get('IgnorePublicAcls')
+                    restrict_policy = (account_pab.get('RestrictPublicBuckets')
+                                       or config.get('RestrictPublicBuckets'))
 
-                    # Check policy
-                    if not is_public:
+                    # Check ACL
+                    if not ignore_acls:
+                        acl = s3.get_bucket_acl(Bucket=bucket_name)
+                        for grant in acl['Grants']:
+                            uri = grant.get('Grantee', {}).get('URI', '')
+                            if 'AllUsers' in uri or 'AuthenticatedUsers' in uri:
+                                is_public = True
+                                break
+
+                    # Check policy (a Condition pinning the caller is not public)
+                    if not is_public and not restrict_policy:
                         try:
                             policy = json.loads(s3.get_bucket_policy(Bucket=bucket_name)['Policy'])
                             for stmt in policy.get('Statement', []):
-                                if is_public_allow_statement(stmt):
+                                if is_public_statement(stmt):
                                     is_public = True
                                     break
                         except Exception as _exc:
@@ -258,15 +269,14 @@ class PublicExposureService:
 
                     # Check if CloudFront is in front
                     try:
-                        cf = session.client('cloudfront')
-                        dists = cf.list_distributions()
-                        has_cf = False
-                        if 'DistributionList' in dists and 'Items' in dists['DistributionList']:
-                            for dist in dists['DistributionList']['Items']:
-                                for origin in dist.get('Origins', {}).get('Items', []):
-                                    if bucket_name in origin.get('DomainName', ''):
-                                        has_cf = True
-                                        break
+                        if cf_origins is None:
+                            cf_origins = []
+                            cf = session.client('cloudfront')
+                            for page in cf.get_paginator('list_distributions').paginate():
+                                for dist in (page.get('DistributionList') or {}).get('Items', []) or []:
+                                    for origin in dist.get('Origins', {}).get('Items', []):
+                                        cf_origins.append(origin.get('DomainName', ''))
+                        has_cf = any(bucket_name in domain for domain in cf_origins)
                         protections.append('CloudFront ✓' if has_cf else 'CloudFront ✗')
                     except Exception as _exc:
                         handle_check_error(_exc)

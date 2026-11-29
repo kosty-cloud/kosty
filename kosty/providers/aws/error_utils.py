@@ -175,3 +175,8 @@ def _record_contained_error(exc: BaseException) -> None:
     if collector is None or is_absent_resource_error(exc):
         return
     collector.add(exc)
+
+
+def error_code(exc: BaseException) -> str:
+    """Public alias: the AWS error code of a botocore ClientError ('' otherwise)."""
+    return _error_code(exc)

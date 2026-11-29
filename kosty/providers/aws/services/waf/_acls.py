@@ -67,3 +67,39 @@ def cloudfront_web_acl_ids(session: Any) -> Optional[set]:
     except Exception as exc:
         handle_check_error(exc)
         return None
+
+
+def iter_rules(web_acl: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
+    """Yield every rule of a Web ACL, including Firewall Manager rule groups.
+
+    Rule groups pushed by AWS Firewall Manager live in
+    PreProcess/PostProcessFirewallManagerRuleGroups with a
+    ``FirewallManagerStatement``; they are yielded in the same shape as
+    ordinary rules (``{'Statement': ..., 'OverrideAction': ...}``) so the
+    checks see managed groups applied centrally.
+    """
+    for rule in web_acl.get('Rules', []) or []:
+        yield rule
+    for key in ('PreProcessFirewallManagerRuleGroups', 'PostProcessFirewallManagerRuleGroups'):
+        for group in web_acl.get(key, []) or []:
+            yield {
+                'Name': group.get('Name'),
+                'Statement': group.get('FirewallManagerStatement', {}) or {},
+                'OverrideAction': group.get('OverrideAction', {}) or {},
+            }
+
+
+def managed_group_names(web_acl: Dict[str, Any]) -> set:
+    """Names of the AWS managed rule groups used by the ACL (incl. FMS groups)."""
+    names = set()
+    for rule in iter_rules(web_acl):
+        mgr = (rule.get('Statement') or {}).get('ManagedRuleGroupStatement') or {}
+        if mgr.get('VendorName', 'AWS') == 'AWS' and mgr.get('Name'):
+            names.add(mgr['Name'])
+    return names
+
+
+def references_custom_rule_group(web_acl: Dict[str, Any]) -> bool:
+    """True when the ACL uses a customer rule group whose content is not inspected."""
+    return any('RuleGroupReferenceStatement' in (rule.get('Statement') or {})
+               for rule in iter_rules(web_acl))

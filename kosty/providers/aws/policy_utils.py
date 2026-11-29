@@ -36,3 +36,33 @@ def is_public_allow_statement(statement: Any) -> bool:
         and statement.get('Effect') == 'Allow'
         and is_wildcard_principal(statement.get('Principal'))
     )
+
+
+# Condition keys that limit *who* may use a statement whose Principal is "*".
+CALLER_RESTRICTING_KEYS = (
+    'aws:principalorgid', 'aws:principalorgpaths', 'aws:principalaccount',
+    'aws:principalarn', 'aws:sourceaccount', 'aws:sourcearn', 'aws:sourceorgid',
+    'aws:sourceorgpaths', 'aws:sourceidentity', 'aws:sourcevpce', 'aws:sourcevpc',
+    'aws:sourceip',
+)
+
+
+def restricts_caller(condition: Any) -> bool:
+    """True when a Condition block pins down the caller (org, account, ARN, VPC, IP).
+
+    A wildcard-principal statement guarded by e.g. ``aws:PrincipalOrgID`` or
+    ``AWS:SourceAccount`` is not public. Condition operators are matched
+    case-insensitively, as IAM does for condition keys.
+    """
+    if not isinstance(condition, dict):
+        return False
+    for operator_block in condition.values():
+        if isinstance(operator_block, dict):
+            if any(str(key).lower() in CALLER_RESTRICTING_KEYS for key in operator_block):
+                return True
+    return False
+
+
+def is_public_statement(statement: Any) -> bool:
+    """Allow + wildcard principal with no caller-restricting condition."""
+    return is_public_allow_statement(statement) and not restricts_caller(statement.get('Condition'))
