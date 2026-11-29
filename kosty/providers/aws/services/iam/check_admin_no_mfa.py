@@ -29,7 +29,7 @@ def check_admin_no_mfa(session: 'boto3.Session', region: str, **kwargs) -> List[
                     has_admin = any(admin_policy_attached(s.get('AttachedManagedPolicies'))
                                     for s in sources)
                     if not has_admin:
-                        has_admin = grants_everything(permissions_from_snapshot(snap, 'User', user))
+                        has_admin = grants_everything(permissions_from_snapshot(snap, 'User', user, iam))
                 else:
                     has_admin = admin_policy_attached(
                         iam.list_attached_user_policies(UserName=user['UserName']).get('AttachedPolicies', []))
