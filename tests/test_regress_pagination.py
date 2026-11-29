@@ -75,12 +75,10 @@ def test_apigateway_reads_past_25_rest_apis():
     apigw = aws.stub("apigateway")
     apigw.add_response("get_rest_apis", {"items": [], "position": "p2"}, {})
     apigw.add_response("get_rest_apis", {"items": [{"id": "a2", "name": "second"}]}, {"position": "p2"})
-    apigw.add_response("get_resources", {"items": [], "position": "r2"}, {"restApiId": "a2"})
-    apigw.add_response("get_resources", {"items": [{"id": "r9", "path": "/late",
-                                                    "resourceMethods": {"GET": {}}}]},
-                       {"restApiId": "a2", "position": "r2"})
-    apigw.add_response("get_method", {"httpMethod": "GET", "authorizationType": "NONE"},
-                       {"restApiId": "a2", "resourceId": "r9", "httpMethod": "GET"})
+    apigw.add_response("get_resources", {"items": [], "position": "r2"}, {"restApiId": "a2", "embed": ["methods"]})
+    apigw.add_response("get_resources", {"items": [{"id": "r9", "path": "/late", "resourceMethods": {
+        "GET": {"httpMethod": "GET", "authorizationType": "NONE"}}}]},
+        {"restApiId": "a2", "position": "r2", "embed": ["methods"]})
     with aws:
         findings = check_no_authorization(session=aws.session, region=aws.region)
     assert [f.resource_id for f in findings] == ["second:GET /late"]

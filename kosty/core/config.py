@@ -83,13 +83,19 @@ DEFAULT_MAX_WORKERS = 5
 # but absent from plugins.sha256 is refused instead of warned-and-allowed.
 DEFAULT_STRICT_PLUGINS = False
 
-# boto3 client socket timeouts (seconds) and retry attempts. These preserve the
-# historical boto3 behaviour (60s connect, 60s read, 3 total attempts) while
-# letting kosty.yaml tune them for slow or degraded accounts. build_boto_config()
-# turns these into a botocore Config consumed at client-construction time.
+# boto3 client socket timeouts (seconds) and retries. 60s connect and 60s read
+# are boto3's own defaults; DEFAULT_MAX_RETRIES counts the retries after the
+# first attempt (4 attempts in all), in botocore's 'standard' retry mode unless
+# AWS_RETRY_MODE or the AWS profile's retry_mode says otherwise. kosty.yaml
+# tunes them for slow or degraded accounts; build_boto_config() turns them into
+# the botocore Config used at client-construction time.
 DEFAULT_CONNECT_TIMEOUT = 60
 DEFAULT_READ_TIMEOUT = 60
 DEFAULT_MAX_RETRIES = 3
+# Accounts scanned at the same time in an organization scan (each one runs
+# max_workers threads): a conservative default against API throttling.
+DEFAULT_MAX_ACCOUNTS = 4
+MAX_ACCOUNTS_LIMIT = 50
 
 # Hardcoded defaults
 DEFAULT_CONFIG = {
@@ -109,6 +115,7 @@ DEFAULT_CONFIG = {
     'connect_timeout': DEFAULT_CONNECT_TIMEOUT,
     'read_timeout': DEFAULT_READ_TIMEOUT,
     'max_retries': DEFAULT_MAX_RETRIES,
+    'max_accounts': None,  # None: min(max_workers, DEFAULT_MAX_ACCOUNTS)
 }
 
 DEFAULT_THRESHOLDS = {
@@ -143,7 +150,11 @@ def resolve_threshold(kwargs: Dict[str, Any], kwarg_name: str, canonical_key: st
     return default
 
 
-def build_boto_config(config_manager: Optional["ConfigManager"] = None) -> "Config":
+_RETRY_MODES = ('legacy', 'standard', 'adaptive')
+
+
+def build_boto_config(config_manager: Optional["ConfigManager"] = None,
+                      retry_mode: Optional[str] = None) -> "Config":
     """Build a botocore Config with the configured socket timeouts and retries.
 
     Reads connect_timeout, read_timeout, and max_retries from the given
@@ -151,6 +162,8 @@ def build_boto_config(config_manager: Optional["ConfigManager"] = None) -> "Conf
     supplied or a key is unset). The result is passed as `config=` when a
     service client is constructed so slow or degraded accounts can be tuned
     through kosty.yaml instead of only the AWS_DEFAULT_SOCKET_TIMEOUT env var.
+
+    retry_mode is the ``retry_mode`` of the AWS profile in use, if any.
     """
     from botocore.config import Config
 
@@ -163,10 +176,16 @@ def build_boto_config(config_manager: Optional["ConfigManager"] = None) -> "Conf
         read_timeout = DEFAULT_READ_TIMEOUT
         max_retries = DEFAULT_MAX_RETRIES
 
+    # max_retries counts the retries after the first attempt, hence +1.
+    # Mode, as botocore resolves it: AWS_RETRY_MODE, then the profile's
+    # retry_mode; when neither is set, 'standard' (retries every throttling /
+    # transient error code with backoff and a retry quota) instead of
+    # botocore's own older 'legacy' default.
+    mode = os.environ.get('AWS_RETRY_MODE') or (retry_mode if retry_mode in _RETRY_MODES else None) or 'standard'
     return Config(
         connect_timeout=connect_timeout,
         read_timeout=read_timeout,
-        retries={'max_attempts': max_retries},
+        retries={'total_max_attempts': max_retries + 1, 'mode': mode},
     )
 
 
@@ -212,7 +231,8 @@ def resolve_run_settings(config_manager: Optional["ConfigManager"],
     ``['us-east-1']``.
 
     Returns a dict with: regions, max_workers, organization, cross_account_role,
-    org_admin_account_id, save_to.
+    org_admin_account_id, save_to, max_accounts (None when unset: EngineScanner
+    then uses min(max_workers, DEFAULT_MAX_ACCOUNTS)).
     """
     cli_args = cli_args or {}
     group_args = group_args or {}
@@ -259,6 +279,7 @@ def resolve_run_settings(config_manager: Optional["ConfigManager"],
         'cross_account_role': pick('cross_account_role') or DEFAULT_CONFIG['cross_account_role'],
         'org_admin_account_id': pick('org_admin_account_id'),
         'save_to': pick('save_to'),
+        'max_accounts': pick('max_accounts'),
     }
 
 
@@ -476,6 +497,12 @@ class ConfigManager:
             value = self.config['max_retries']
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 errors.append("'max_retries' must be a non-negative integer")
+
+        if self.config.get('max_accounts') is not None:
+            value = self.config['max_accounts']
+            if (not isinstance(value, int) or isinstance(value, bool)
+                    or not 1 <= value <= MAX_ACCOUNTS_LIMIT):
+                errors.append(f"'max_accounts' must be an integer between 1 and {MAX_ACCOUNTS_LIMIT}")
         
         thresholds = self.get_thresholds()
         for key, value in thresholds.items():

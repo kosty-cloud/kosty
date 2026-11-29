@@ -1,5 +1,77 @@
 # Kosty Release Notes
 
+## Version 3.9.0 — Fewer API calls, tests that cover every check (2026)
+
+Minor release with no check ID, finding field or exit code change. A full audit makes
+far fewer AWS API calls. On the synthetic inventory of the test suite (every listing
+returns 5 resources, 1 region), the count drops from 2,416 to about 730; with
+10 resources and 2 regions, from 13,798 to 2,135. Findings stay the same.
+
+### Upgrade notes
+- **New IAM permission `cloudwatch:GetMetricData`** in the documented policy. Without it
+  the CloudWatch-based checks fall back to one `GetMetricStatistics` per resource, as
+  before (slower, same results), so roles built from the 3.8 policy keep working.
+  `iam:GetAccountAuthorizationDetails` is already covered by `iam:Get*`; without it the
+  IAM checks use their per-resource calls.
+- **Retries use botocore's `standard` mode** (botocore's own default is `legacy`):
+  throttling and transient errors are retried with backoff and a retry quota.
+  `max_retries` still counts the retries after the first attempt. A mode you set
+  yourself still wins: `AWS_RETRY_MODE`, then `retry_mode` in the AWS profile.
+- **Organization scans run at most `max_accounts` accounts at once** (new `kosty.yaml`
+  key and `kosty audit --max-accounts`, 1-50, default `min(max_workers, 4)`) on an
+  executor of their own. Before, up to `max_workers` accounts ran at once, each with
+  `max_workers` threads, on asyncio's shared default executor.
+
+### Fewer API calls
+- **IAM**: one `GetAccountAuthorizationDetails` per account is shared by iam-008, iam-009,
+  iam-013, iam-014/015, iam-018 and bedrock-004. Each of these checks used to walk every
+  user, group and role and fetch every policy itself (thousands of calls on a large
+  account; iam-018 alone set the length of a full audit).
+- **CloudWatch**: the 14 metric-based checks (EC2 idle/oversized/IMDSv1, RDS idle/oversized/
+  replicas, Lambda unused/memory, NAT, load balancers, DynamoDB, EBS I/O, API Gateway,
+  SageMaker) read every resource of a region in one `GetMetricData` call per 500 metrics,
+  instead of one or two calls per resource. A metric CloudWatch could not answer
+  (`InternalError` / `Forbidden`) is unknown, never "no traffic": the resource is skipped
+  and the error reported. A failed batch is retried one query at a time, as before.
+- **Security groups** are described in batches of 200 (public exposure, rds-011, eip-003,
+  ec2-008); eip-003 reads its instances in batches of 500. A group or instance deleted
+  meanwhile is retried one at a time; any other failure is reported and the resources are
+  still checked (public exposure lists them without SG details, ec2-008 skips an instance
+  whose groups are unknown), as with the per-resource calls.
+- **S3**: the bucket region is looked up once per bucket and account, not once per bucket
+  per check (12 checks).
+- **Listing filters** instead of one attribute call per resource: public EBS snapshots
+  (`RestorableByUserIds=['all']`, ebs-005 and public exposure), unencrypted volumes
+  (ec2-011, `encrypted=false` filter), API Gateway methods
+  (`get_resources(embed=['methods'])`, apigateway-003 and public exposure). Public RDS
+  snapshots keep one attribute call per manual snapshot: `SnapshotType='public'` would list
+  the public snapshots of every AWS account in the region.
+- **Scheduling**: one thread pool for every (check, region) pair, with global checks (IAM,
+  S3) queued first. Before, each region waited for the slowest check of the previous one.
+  Ctrl-C cancels the queued checks at once; with every region excluded nothing runs.
+
+### Fixed
+- `scripts/check_iam_policy.py` now also reads the shared helpers under
+  `kosty/providers/aws/`, so a call made there cannot escape the policy check. It is how
+  the missing `cloudwatch:GetMetricData` was found.
+- lb-003 no longer queries CloudWatch with an empty `LoadBalancer` dimension when an ARN
+  has no `:loadbalancer/` part.
+- Logs Insights polling (bedrock-011/012) resolves `time.sleep` at call time (tests and
+  embedders can stub it).
+
+### Tests
+- **Contract test for all 151 checks** (`tests/test_contract_all_checks.py`): real boto3
+  clients whose responses are generated from the botocore models validate every request
+  parameter and run each check with empty and populated inventories, offline.
+- Positive and negative cases for the 23 CRITICAL/HIGH checks; reporter and progress bars.
+- `test_regress_lot12_performance.py` and `test_regress_lot13_review.py`: every call
+  reduction, and the error handling of every batch (a failed batch neither drops nor
+  invents findings).
+- **API call budget** (`tests/test_perf_budget.py`): a full audit of the synthetic
+  inventory must stay under 850 calls, and per-resource calls (GetMetricStatistics,
+  GetPolicyVersion, DescribeSnapshotAttribute, GetMethod ...) must not come back.
+- Coverage gate in CI (`--cov-fail-under=82`, 83 % today).
+
 ## Version 3.8.0 — CLI/config precedence, accurate checks, full pagination (2026)
 
 Minor release fixing the bugs found by a full code and documentation audit. No check ID or

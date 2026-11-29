@@ -6,6 +6,7 @@ from kosty.providers.aws.services._pricing import ec2_monthly
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List
 
 
@@ -19,33 +20,33 @@ def check_idle_instances(session: 'boto3.Session', region: str, days=7, cpu_thre
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=[{'Name': 'instance-state-name', 'Values': ['running']}]):
-            for inst in res['Instances']:
-                if excluded_by_tags(inst, kwargs):
-                    continue
-                try:
-                    metrics = cw.get_metric_statistics(
-                        Namespace='AWS/EC2', MetricName='CPUUtilization',
-                        Dimensions=[{'Name': 'InstanceId', 'Value': inst['InstanceId']}],
-                        StartTime=start, EndTime=end, Period=3600, Statistics=['Average']
-                    )
-                    if metrics['Datapoints']:
-                        avg = sum(dp['Average'] for dp in metrics['Datapoints']) / len(metrics['Datapoints'])
-                        if avg < cpu_threshold:
-                            instance_type = inst['InstanceType']
-                            # Idle instances are candidates for termination — full cost is the saving
-                            findings.append(Finding(
-                                check_id="aws-ec2-002", service="EC2",
-                                resource_id=inst['InstanceId'], region=region, account_id=account_id,
-                                issue=f"Idle ({round(avg, 1)}% CPU over {days} days, {instance_type})",
-                                severity=Severity.HIGH, finding_type=FindingType.COST,
-                                risk="80-95% of instance cost wasted",
-                                monthly_savings=ec2_monthly(instance_type),
-                                details={'instance_type': instance_type, 'avg_cpu': round(avg, 1)},
-                            ))
-                except Exception as _exc:
-                    handle_check_error(_exc)
-                    continue
+        instances = [inst for res in iter_items(ec2, 'describe_instances', 'Reservations',
+                                                Filters=[{'Name': 'instance-state-name', 'Values': ['running']}])
+                     for inst in res['Instances'] if not excluded_by_tags(inst, kwargs)]
+        # One GetMetricData call per 500 instances instead of one call per instance.
+        cpu = metric_values(cw, [(i['InstanceId'], 'AWS/EC2', 'CPUUtilization',
+                                  [{'Name': 'InstanceId', 'Value': i['InstanceId']}]) for i in instances],
+                            start, end, 3600, 'Average')
+        for inst in instances:
+            try:
+                values = cpu.get(inst['InstanceId'], [])
+                if values:
+                    avg = sum(values) / len(values)
+                    if avg < cpu_threshold:
+                        instance_type = inst['InstanceType']
+                        # Idle instances are candidates for termination — full cost is the saving
+                        findings.append(Finding(
+                            check_id="aws-ec2-002", service="EC2",
+                            resource_id=inst['InstanceId'], region=region, account_id=account_id,
+                            issue=f"Idle ({round(avg, 1)}% CPU over {days} days, {instance_type})",
+                            severity=Severity.HIGH, finding_type=FindingType.COST,
+                            risk="80-95% of instance cost wasted",
+                            monthly_savings=ec2_monthly(instance_type),
+                            details={'instance_type': instance_type, 'avg_cpu': round(avg, 1)},
+                        ))
+            except Exception as _exc:
+                handle_check_error(_exc)
+                continue
     except Exception as _exc:
         handle_check_error(_exc)
     return findings

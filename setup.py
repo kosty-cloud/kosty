@@ -5,7 +5,7 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setup(
     name='kosty',
-    version='3.8.0',
+    version='3.9.0',
     author='Yassir Kachri',
     author_email='yassir@kosty.cloud',
     description='AWS Cost Optimization & Security Audit CLI Tool - Identify cost waste, security vulnerabilities, and compliance issues across 32 AWS services',
@@ -44,7 +44,7 @@ setup(
         ],
     },
     extras_require={
-        'dev': ['pytest>=7.0', 'pyflakes>=3.0', 'setuptools>=61', 'wheel'],
+        'dev': ['pytest>=7.0', 'pytest-cov>=4.0', 'pyflakes>=3.0', 'setuptools>=61', 'wheel'],
     },
     python_requires='>=3.10',
     include_package_data=True,

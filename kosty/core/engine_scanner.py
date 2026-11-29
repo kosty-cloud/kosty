@@ -6,10 +6,10 @@ This is the only scanner in v3.0.0 — the legacy ComprehensiveScanner
 has been removed.
 
 Notes on boto3 timeouts:
-    Individual check functions call boto3 without explicit socket timeouts.
-    boto3 defaults to a 60-second connect timeout and a 60-second read
-    timeout, with up to 3 retry attempts — so a single stuck API call can
-    hold a thread for up to ~3 minutes before giving up.
+    The engine gives every client a botocore Config (config.build_boto_config):
+    60-second connect and read timeouts and 3 retries after the first attempt
+    ('standard' retry mode) by default — so a single stuck API call can hold
+    a thread for several minutes before giving up.
 
     In practice this is rarely a problem: AWS endpoints are fast and the
     ThreadPoolExecutor keeps other checks running in parallel. If you hit
@@ -37,6 +37,7 @@ import os
 import re
 import sys
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from typing import List
 
 import boto3
@@ -67,6 +68,7 @@ class EngineScanner:
         session=None,
         debug: bool = False,
         deep: bool = False,
+        max_accounts: int = None,
     ):
         """Set up the scanner, reporter, and engine, then load plugins.
 
@@ -83,6 +85,11 @@ class EngineScanner:
             regions = [r for r in regions if not config_manager.should_exclude_region(r)]
         self.regions = regions
         self.max_workers = max_workers
+        # Organization scans: accounts at once (each with max_workers threads),
+        # on an executor of their own instead of asyncio's shared default one.
+        from .config import DEFAULT_MAX_ACCOUNTS
+        configured = config_manager.get('max_accounts') if config_manager else None
+        self.max_accounts = max_accounts or configured or min(max_workers, DEFAULT_MAX_ACCOUNTS)
         self.cross_account_role = cross_account_role
         self.org_admin_account_id = org_admin_account_id
         self.config_manager = config_manager
@@ -151,6 +158,8 @@ class EngineScanner:
         print(f"🌍 Regions: {', '.join(self.regions)}")
         print(f"🏢 Scope: {'Organization-wide' if self.organization else 'Single account'}")
         print(f"⚡ Parallel workers: {self.max_workers}")
+        if self.organization:
+            print(f"🏢 Accounts in parallel: {self.max_accounts}")
         print("=" * 60)
 
         if self.organization:
@@ -228,7 +237,8 @@ class EngineScanner:
         print(f"\n📋 Scanning {len(accounts)} accounts...\n")
         progress = MultiAccountProgress(accounts, total_checks, debug=self.debug)
 
-        semaphore = asyncio.Semaphore(self.max_workers)
+        semaphore = asyncio.Semaphore(self.max_accounts)
+        executor = ThreadPoolExecutor(max_workers=self.max_accounts, thread_name_prefix='kosty-account')
         all_findings: List[Finding] = []
         caller_account = await self._caller_account(session)
 
@@ -239,7 +249,7 @@ class EngineScanner:
                     assumed_session = await self._session_for(session, account_id, caller_account)
                     loop = asyncio.get_running_loop()
                     result = await loop.run_in_executor(
-                        None,
+                        executor,
                         lambda s=assumed_session, a=account_id: self._engine.run(
                             session=s,
                             regions=self.regions,
@@ -265,7 +275,10 @@ class EngineScanner:
 
         self.errors.extend(self._engine.loader_errors)  # once, not once per account
         tasks = [scan_account(acc) for acc in accounts]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+        finally:
+            executor.shutdown(wait=False)
 
         progress.finish()
 
@@ -335,7 +348,8 @@ class EngineScanner:
             return result
 
         print(f"\n📋 Scanning {len(accounts)} accounts...", file=sys.stderr)
-        semaphore = asyncio.Semaphore(self.max_workers)
+        semaphore = asyncio.Semaphore(self.max_accounts)
+        executor = ThreadPoolExecutor(max_workers=self.max_accounts, thread_name_prefix='kosty-account')
         caller_account = await self._caller_account(session)
 
         async def scan_account(account_id: str):
@@ -345,7 +359,7 @@ class EngineScanner:
                     assumed_session = await self._session_for(session, account_id, caller_account)
                     loop = asyncio.get_running_loop()
                     account_result = await loop.run_in_executor(
-                        None,
+                        executor,
                         lambda s=assumed_session: self._engine.run_service(
                             s, self.regions,
                             service=service,
@@ -364,7 +378,11 @@ class EngineScanner:
                     return account_id, failed
 
         result.errors.extend(self._engine.loader_errors)
-        for account_id, account_result in await asyncio.gather(*(scan_account(a) for a in accounts)):
+        try:
+            account_results = await asyncio.gather(*(scan_account(a) for a in accounts))
+        finally:
+            executor.shutdown(wait=False)
+        for account_id, account_result in account_results:
             result.findings.extend(account_result.findings)
             for error in account_result.errors:
                 message = f"{account_id}: {error}"

@@ -7,6 +7,7 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List
 
 
@@ -23,6 +24,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
+        candidates = []
         for db in iter_items(rds, 'describe_db_instances', 'DBInstances'):
             if excluded_by_tags(db, kwargs):
                 continue
@@ -47,14 +49,16 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                     min_cache[cache_key] = None
             if min_cache[cache_key] and instance_class == min_cache[cache_key]:
                 continue
+            candidates.append(db)
+        cpu = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'CPUUtilization',
+                                  [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
+                                 for db in candidates], start, end, 3600, 'Average') if candidates else {}
+        for db in candidates:
+            instance_class = db['DBInstanceClass']
             try:
-                metrics = cw.get_metric_statistics(
-                    Namespace='AWS/RDS', MetricName='CPUUtilization',
-                    Dimensions=[{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}],
-                    StartTime=start, EndTime=end, Period=3600, Statistics=['Average']
-                )
-                if metrics['Datapoints']:
-                    avg = sum(dp['Average'] for dp in metrics['Datapoints']) / len(metrics['Datapoints'])
+                values = cpu.get(db['DBInstanceIdentifier'], [])
+                if values:
+                    avg = sum(values) / len(values)
                     if avg < cpu_threshold:
                         # Downsizing one class saves roughly 50% — conservative estimate
                         savings = round(rds_monthly(instance_class) * 0.5, 2)

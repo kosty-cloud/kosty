@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.services.iam import _authz as authz
 from kosty.providers.aws.services.iam._permissions import _Permissions, _extract
 from typing import List
 
@@ -16,22 +17,33 @@ def _policies_granting(session, region, action, check_id, issue, risk):
     iam = session.client('iam')
     account_id = get_account_id(session)
     findings = []
+
+    def evaluate(name, arn, doc):
+        perms = _Permissions()
+        _extract(doc, perms)
+        if perms.allows(action):
+            findings.append(Finding(
+                check_id=check_id, service="IAM",
+                resource_id=name, region=region, account_id=account_id,
+                issue=issue, severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                risk=risk, arn=arn,
+            ))
+
+    snap = authz.snapshot(session, iam)
+    if snap is not None:
+        for arn, policy in snap.policies.items():
+            try:  # one unexpected policy must not abort the whole account
+                evaluate(policy['PolicyName'], arn, snap.policy_document(arn))
+            except Exception as _exc:
+                handle_check_error(_exc)
+        return findings
     try:
         for page in iam.get_paginator('list_policies').paginate(Scope='Local'):
             for policy in page['Policies']:
                 try:
                     doc = iam.get_policy_version(PolicyArn=policy['Arn'],
                                                  VersionId=policy['DefaultVersionId'])['PolicyVersion']['Document']
-                    perms = _Permissions()
-                    _extract(doc, perms)
-                    if perms.allows(action):
-                        findings.append(Finding(
-                            check_id=check_id, service="IAM",
-                            resource_id=policy['PolicyName'], region=region, account_id=account_id,
-                            issue=issue,
-                            severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                            risk=risk, arn=policy['Arn'],
-                        ))
+                    evaluate(policy['PolicyName'], policy['Arn'], doc)
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue

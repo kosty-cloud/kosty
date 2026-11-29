@@ -4,6 +4,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List
 
 
@@ -28,16 +29,15 @@ def check_unused_nat_gateways(session: 'boto3.Session', region: str, days=7, **k
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
 
+        gateways = [gw for gw in gateways if not excluded_by_tags(gw, kwargs)]
+        traffic = metric_values(cw, [(gw['NatGatewayId'], 'AWS/NATGateway', 'BytesOutToDestination',
+                                      [{'Name': 'NatGatewayId', 'Value': gw['NatGatewayId']}]) for gw in gateways],
+                                start, end, 86400, 'Sum') if gateways else {}
         for gw in gateways:
-            if excluded_by_tags(gw, kwargs):
-                continue
             try:
-                metrics = cw.get_metric_statistics(
-                    Namespace='AWS/NATGateway', MetricName='BytesOutToDestination',
-                    Dimensions=[{'Name': 'NatGatewayId', 'Value': gw['NatGatewayId']}],
-                    StartTime=start, EndTime=end, Period=86400, Statistics=['Sum']
-                )
-                total = sum(dp['Sum'] for dp in metrics['Datapoints']) if metrics['Datapoints'] else 0
+                if gw['NatGatewayId'] not in traffic:
+                    continue  # metric unknown (error recorded), not zero traffic
+                total = sum(traffic[gw['NatGatewayId']])
                 if total == 0:
                     findings.append(Finding(
                         check_id="aws-nat-001", service="NAT",
