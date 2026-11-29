@@ -224,16 +224,17 @@ class EngineScanner:
         session = self.session or boto3.Session()
 
         accounts = await self._list_org_accounts(session)
-        if not accounts:
-            print("❌ No accounts found in organization")
-            self.errors.append("organization: no account to scan")
-            return
-
         if self.config_manager:
             accounts = [
                 a for a in accounts
                 if not self.config_manager.should_exclude_account(a)
             ]
+        if not accounts:
+            # No account, or every account excluded: an error (exit 1), as on
+            # the per-service path.
+            print("❌ No account to scan in the organization (none found, or all excluded)", file=sys.stderr)
+            self.errors.append("organization: no account to scan")
+            return
 
         checks = ScanEngine.select_checks('aws', exclude_services=excluded_services)
         total_checks = self._count_check_runs(checks)
@@ -482,22 +483,21 @@ class EngineScanner:
         loop = asyncio.get_running_loop()
         partition = await loop.run_in_executor(None, get_partition, session)
         region = self.regions[0] if self.regions else None
-        sts = session.client('sts', region_name=region) if region else session.client('sts')
         # account_id from Organizations is always 12 digits, but sanitise
         # anyway to match the same pattern used for profile names in config.py.
         from .config import role_session_name
-        assumed = await loop.run_in_executor(
+        from kosty.providers.aws.assume import assumed_session
+        config = self.config_manager
+        # A role assumed from a role session is capped at one hour by AWS
+        # (role chaining); the credentials refresh themselves past that.
+        duration = min(int(config.get('duration_seconds', 3600) if config else 3600), 3600)
+        external_id = config.get('external_id') if config else None
+        return await loop.run_in_executor(
             None,
-            lambda: sts.assume_role(
-                RoleArn=f'arn:{partition}:iam::{account_id}:role/{self.cross_account_role}',
-                RoleSessionName=role_session_name(account_id)
+            lambda: assumed_session(
+                session, f'arn:{partition}:iam::{account_id}:role/{self.cross_account_role}',
+                role_session_name(account_id), region, duration, external_id=external_id,
             )
-        )
-        return boto3.Session(
-            aws_access_key_id=assumed['Credentials']['AccessKeyId'],
-            aws_secret_access_key=assumed['Credentials']['SecretAccessKey'],
-            aws_session_token=assumed['Credentials']['SessionToken'],
-            region_name=region,  # STS / global calls stay in the caller's partition
         )
 
     async def _session_for(self, session, account_id: str, caller_account: str):

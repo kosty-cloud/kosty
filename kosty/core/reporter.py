@@ -42,7 +42,7 @@ from .models import deduplicated_savings, total_savings_of
 
 # Characters that trigger formula evaluation when a cell is opened in a
 # spreadsheet. A value starting with one of these is a CSV-injection vector.
-_CSV_FORMULA_PREFIXES = ('=', '+', '-', '@')
+_CSV_FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r', '\n')  # leading whitespace too (OWASP)
 
 
 def sanitize_csv_field(value: Any) -> str:

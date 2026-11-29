@@ -156,7 +156,7 @@ _RETRY_MODES = ('legacy', 'standard', 'adaptive')
 
 
 def build_boto_config(config_manager: Optional["ConfigManager"] = None,
-                      retry_mode: Optional[str] = None) -> "Config":
+                      retry_mode: Optional[str] = None, aws_max_attempts: bool = False) -> "Config":
     """Build a botocore Config with the configured socket timeouts and retries.
 
     Reads connect_timeout, read_timeout, and max_retries from the given
@@ -166,6 +166,8 @@ def build_boto_config(config_manager: Optional["ConfigManager"] = None,
     through kosty.yaml instead of only the AWS_DEFAULT_SOCKET_TIMEOUT env var.
 
     retry_mode is the ``retry_mode`` of the AWS profile in use, if any.
+    aws_max_attempts: AWS_MAX_ATTEMPTS or the profile's max_attempts is set;
+    it then applies unless kosty.yaml sets max_retries explicitly.
     """
     from botocore.config import Config
 
@@ -184,10 +186,14 @@ def build_boto_config(config_manager: Optional["ConfigManager"] = None,
     # transient error code with backoff and a retry quota) instead of
     # botocore's own older 'legacy' default.
     mode = os.environ.get('AWS_RETRY_MODE') or (retry_mode if retry_mode in _RETRY_MODES else None) or 'standard'
+    retries = {'mode': mode}
+    explicit = config_manager is not None and 'max_retries' in getattr(config_manager, 'file_config', {})
+    if explicit or not aws_max_attempts:
+        retries['total_max_attempts'] = max_retries + 1
     return Config(
         connect_timeout=connect_timeout,
         read_timeout=read_timeout,
-        retries={'total_max_attempts': max_retries + 1, 'mode': mode},
+        retries=retries,
     )
 
 
@@ -287,6 +293,27 @@ def resolve_run_settings(config_manager: Optional["ConfigManager"],
 
 _MFA_PROMPT_LOCK = threading.Lock()
 
+_OUTPUT_FORMATS = ('console', 'json', 'csv', 'all')
+_TOP_LEVEL_KEYS = {'default', 'profiles', 'exclude', 'thresholds'}
+_BLOCK_KEYS = set(DEFAULT_CONFIG) | {'region', 'exclude', 'thresholds', 'external_id'}
+
+
+def _account_id(value: Any, where: str) -> str:
+    """An AWS account id as a 12-digit string, or ConfigValidationError.
+
+    YAML reads an unquoted id as a number, and one with a leading 0 that has
+    only octal digits (012345670123) as an *octal* number (1402433619): the
+    account no longer matches. Such values are refused with a hint.
+    """
+    text = str(value)
+    if isinstance(value, int) and not isinstance(value, bool) and len(text) < 12:
+        raise ConfigValidationError(
+            f"{where}: {value} is not a 12-digit account id; YAML reads unquoted ids with a leading 0 "
+            f"as numbers: quote it ('0...')")
+    if not (len(text) == 12 and text.isdigit()):
+        raise ConfigValidationError(f"{where}: {value!r} is not a 12-digit AWS account id (quote it in kosty.yaml)")
+    return text
+
 
 class ConfigManager:
     """Loads, merges, and validates Kosty configuration.
@@ -345,7 +372,7 @@ class ConfigManager:
             return
         
         try:
-            with open(config_path, 'r') as f:
+            with open(config_path, 'r', encoding='utf-8') as f:
                 self.raw_config = yaml.safe_load(f) or {}
         except yaml.YAMLError as e:
             raise ConfigValidationError(f"Invalid YAML syntax in {config_path}: {e}")
@@ -354,6 +381,8 @@ class ConfigManager:
 
         if not isinstance(self.raw_config, dict):
             raise ConfigValidationError(f"{config_path}: top level must be a mapping")
+        self._hoist_default_sections(config_path)
+        self._warn_unknown_keys(config_path)
         # An empty block (`default:` / `exclude:` / a profile with no body) is
         # YAML null; treat it as an empty mapping instead of crashing later.
         for key in ('default', 'profiles', 'exclude', 'thresholds'):
@@ -397,6 +426,46 @@ class ConfigManager:
             else:
                 self._raise_unknown_profile(config_path)
     
+    def _hoist_default_sections(self, config_path: str) -> None:
+        """Honour `exclude:` / `thresholds:` written inside `default:`.
+
+        Every other setting lives under `default:`, so users put these two
+        there as well; they were silently ignored. They are merged with the
+        top-level sections (top level wins for thresholds; exclusions add up).
+        """
+        default = self.raw_config.get('default')
+        if not isinstance(default, dict):
+            return
+        for key in ('exclude', 'thresholds'):
+            if key not in default:
+                continue
+            nested = default.pop(key) or {}
+            if not isinstance(nested, dict):
+                raise ConfigValidationError(f"{config_path}: 'default.{key}' must be a mapping")
+            top = self.raw_config.get(key) or {}
+            if not isinstance(top, dict):
+                continue  # reported by the mapping check below
+            if key == 'thresholds':
+                self.raw_config[key] = {**nested, **top}
+            else:
+                merged = {k: list(v) if isinstance(v, list) else ([] if v is None else [v])
+                          for k, v in nested.items()}
+                for k, v in top.items():
+                    merged.setdefault(k, []).extend(v if isinstance(v, list) else ([] if v is None else [v]))
+                self.raw_config[key] = merged
+
+    def _warn_unknown_keys(self, config_path: str) -> None:
+        """Warn about keys kosty does not know (a typo such as max_worker is ignored)."""
+        unknown = [f"'{k}'" for k in self.raw_config if k not in _TOP_LEVEL_KEYS]
+        blocks = [('default', self.raw_config.get('default'))]
+        blocks += [(f"profile '{name}'", body) for name, body in (self.raw_config.get('profiles') or {}).items()
+                   if isinstance(self.raw_config.get('profiles'), dict)]
+        for where, block in blocks:
+            if isinstance(block, dict):
+                unknown += [f"'{k}' in {where}" for k in block if k not in _BLOCK_KEYS]
+        if unknown:
+            print(f"⚠️  {config_path}: unknown key(s) ignored: {', '.join(unknown)}", file=sys.stderr)
+
     @staticmethod
     def _normalize_exclusions(block: Dict[str, Any]) -> Dict[str, Any]:
         """Accept a single value where a list is expected; account ids as strings.
@@ -412,7 +481,7 @@ class ConfigManager:
             elif not isinstance(value, list):
                 value = [value]
             if key == 'accounts':
-                value = [str(v) for v in value]
+                value = [_account_id(v, 'exclude.accounts') for v in value]
             normalized[key] = value
         return normalized
 
@@ -484,7 +553,8 @@ class ConfigManager:
                 errors.append("'max_workers' must be <= 200 (AWS API rate limits)")
         
         if 'duration_seconds' in self.config:
-            if not isinstance(self.config['duration_seconds'], int) or self.config['duration_seconds'] <= 0:
+            if (not isinstance(self.config['duration_seconds'], int) or isinstance(self.config['duration_seconds'], bool)
+                    or self.config['duration_seconds'] <= 0):
                 errors.append("'duration_seconds' must be positive integer")
             elif self.config['duration_seconds'] > 43200:
                 errors.append("'duration_seconds' must be <= 43200 (12h AWS maximum)")
@@ -506,9 +576,26 @@ class ConfigManager:
                     or not 1 <= value <= MAX_ACCOUNTS_LIMIT):
                 errors.append(f"'max_accounts' must be an integer between 1 and {MAX_ACCOUNTS_LIMIT}")
         
+        save_to = self.config.get('save_to')
+        if save_to is not None and not isinstance(save_to, str):
+            errors.append("'save_to' must be a path or s3:// URL (quote it in kosty.yaml)")
+        output = self.config.get('output')
+        if output is not None and output not in _OUTPUT_FORMATS:
+            errors.append(f"'output' must be one of {', '.join(_OUTPUT_FORMATS)} (got {output!r})")
+        for key in ('external_id', 'cross_account_role', 'role_arn', 'aws_profile', 'mfa_serial'):
+            value = self.config.get(key)
+            if value is not None and not isinstance(value, str):
+                errors.append(f"'{key}' must be a string (quote it in kosty.yaml)")
+        if self.config.get('org_admin_account_id') is not None:
+            try:
+                self.config['org_admin_account_id'] = _account_id(self.config['org_admin_account_id'],
+                                                                  'org_admin_account_id')
+            except ConfigValidationError as exc:
+                errors.append(str(exc))
+
         thresholds = self.get_thresholds()
         for key, value in thresholds.items():
-            if not isinstance(value, (int, float)) or value <= 0:
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
                 errors.append(f"Invalid threshold '{key}': {value}")
         
         if errors:
@@ -657,55 +744,61 @@ class ConfigManager:
             profiles.extend(self.raw_config['profiles'].keys())
         return profiles
     
-    def get_aws_session(self) -> boto3.Session:
+    def configured_region(self) -> Optional[str]:
+        """First region of the selected profile, then of default: (None when unset)."""
+        for block in (getattr(self, 'profile_block', {}), getattr(self, 'default_block', {})):
+            if block.get('region'):
+                return block['region']
+            regions = block.get('regions')
+            if isinstance(regions, str) and regions:
+                return regions.split(',')[0].strip()
+            if isinstance(regions, list) and regions:
+                return regions[0]
+        return None
+
+    def get_aws_session(self, region: Optional[str] = None) -> boto3.Session:
         """Build a boto3 Session from the profile's auth configuration.
 
         Priority: role_arn (AssumeRole) > aws_profile > default credential chain.
         MFA is prompted interactively when mfa_serial is set — this is intentional,
         Kosty is a CLI tool not a daemon.
+
+        *region* is the first region of the scan (the CLI passes it); STS and
+        the session use it, so GovCloud / China credentials and roles work.
+        Without one, the profile's region: / regions: is used.
         """
         role_arn = self.get('role_arn')
         aws_profile = self.get('aws_profile')
         mfa_serial = self.get('mfa_serial')
         duration = self.get('duration_seconds', 3600)
-        
+        region = region or self.configured_region()
+
         if role_arn:
             mfa_token = None
             if mfa_serial:
                 # Profiles authenticate in parallel threads (`--profiles`);
                 # serialise prompts so tokens cannot be typed into the wrong one.
                 with _MFA_PROMPT_LOCK:
-                    mfa_token = input(f"🔐 Enter MFA token for {mfa_serial} (profile {self.profile}): ")
+                    try:
+                        mfa_token = input(f"🔐 Enter MFA token for {mfa_serial} (profile {self.profile}): ")
+                    except EOFError:
+                        # No terminal (CI): a credentials error (exit 3), not a traceback.
+                        raise AuthenticationError(
+                            f"profile '{self.profile}': MFA token required for {mfa_serial} but no terminal "
+                            f"is available") from None
 
             # aws_profile, when set, supplies the credentials used to assume
-            # the role (it used to be ignored). STS is called in the first
-            # configured region so GovCloud / China endpoints resolve.
+            # the role (it used to be ignored).
             base = boto3.Session(profile_name=aws_profile) if aws_profile else boto3.Session()
-            regions = self.config.get('regions') or []
-            sts_region = regions[0] if isinstance(regions, list) and regions else None
-            sts = base.client('sts', region_name=sts_region) if sts_region else base.client('sts')
-
-            assume_role_params = {
-                'RoleArn': role_arn,
-                'RoleSessionName': role_session_name(self.profile),
-                'DurationSeconds': duration
-            }
-
-            if mfa_serial and mfa_token:
-                assume_role_params['SerialNumber'] = mfa_serial
-                assume_role_params['TokenCode'] = mfa_token
-
+            from kosty.providers.aws.assume import assumed_session
             try:
-                response = sts.assume_role(**assume_role_params)
+                session = assumed_session(
+                    base, role_arn, role_session_name(self.profile), region, duration,
+                    external_id=self.get('external_id'), serial_number=mfa_serial, token_code=mfa_token)
                 config_file = self._find_config_file() or 'no config file'
                 print(f"🔑 Auth: AssumeRole → {role_arn}", file=sys.stderr)
                 print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
-                return boto3.Session(
-                    aws_access_key_id=response['Credentials']['AccessKeyId'],
-                    aws_secret_access_key=response['Credentials']['SecretAccessKey'],
-                    aws_session_token=response['Credentials']['SessionToken'],
-                    region_name=sts_region,
-                )
+                return session
             except Exception as e:
                 config_file = self._find_config_file() or 'No config file'
                 print(f"\nError: Failed to assume role", file=sys.stderr)
@@ -719,7 +812,8 @@ class ConfigManager:
         
         elif aws_profile:
             try:
-                session = boto3.Session(profile_name=aws_profile)
+                session = boto3.Session(profile_name=aws_profile, region_name=region) if region \
+                    else boto3.Session(profile_name=aws_profile)
                 config_file = self._find_config_file() or 'no config file'
                 print(f"🔑 Auth: AWS profile '{aws_profile}'", file=sys.stderr)
                 print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
@@ -739,4 +833,4 @@ class ConfigManager:
             config_file = self._find_config_file() or 'no config file'
             print(f"🔑 Auth: default credential chain", file=sys.stderr)
             print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
-            return boto3.Session()
+            return boto3.Session(region_name=region) if region else boto3.Session()

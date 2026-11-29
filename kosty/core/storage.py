@@ -44,6 +44,15 @@ def confine_local_path(file_path: str, allow_outside_cwd: bool = False) -> Path:
     return resolved
 
 
+def _s3_directory(key_prefix: str) -> str:
+    """The "directory" part of an s3:// key prefix (an object name is dropped)."""
+    prefix = key_prefix.rstrip('/')
+    last = prefix.rsplit('/', 1)[-1]
+    if prefix and not key_prefix.endswith('/') and '.' in last:
+        return prefix.rsplit('/', 1)[0] if '/' in prefix else ''
+    return prefix
+
+
 class StorageManager:
     """Writes report files to local disk, network shares, or S3.
 
@@ -92,7 +101,8 @@ class StorageManager:
         try:
             bucket, key_prefix = self._parse_s3_path(s3_path)
             s3_client = self._get_s3_client()
-            test_key = f"{key_prefix}/kosty_access_test.txt" if key_prefix else "kosty_access_test.txt"
+            directory = _s3_directory(key_prefix)
+            test_key = f"{directory}/kosty_access_test.txt" if directory else "kosty_access_test.txt"
 
             loop = asyncio.get_running_loop()
             with ThreadPoolExecutor() as executor:
@@ -143,10 +153,12 @@ class StorageManager:
 
             if file_path.endswith('/') or file_path.endswith('\\'):
                 directory = path
-                test_file = directory / "kosty_access_test.txt"
             else:
                 directory = path.parent
-                test_file = path.with_suffix('.test')
+            # A unique name: path.with_suffix('.test') overwrote and then
+            # deleted a user's file of that name.
+            import uuid
+            test_file = directory / f".kosty_write_test_{uuid.uuid4().hex}"
 
             if is_network:
                 await self._create_directory_with_timeout(directory)
@@ -256,11 +268,15 @@ class StorageManager:
     async def _save_to_s3(self, content: str, filename: str, s3_path: str, file_format: str) -> str:
         """Upload content to S3 with AES256 SSE and return the s3:// URL."""
         bucket, key_prefix = self._parse_s3_path(s3_path)
-
-        if key_prefix:
-            s3_key = f"{key_prefix}/{filename}" if not key_prefix.endswith('/') else f"{key_prefix}{filename}"
+        last = key_prefix.rstrip('/').rsplit('/', 1)[-1]
+        if key_prefix and not key_prefix.endswith('/') and '.' in last:
+            # An explicit object name, as with a local path: report.json, with
+            # the extension of each requested format (report.csv for CSV).
+            stem = key_prefix.rsplit('.', 1)[0]
+            s3_key = f"{stem}.{file_format}" if file_format else key_prefix
         else:
-            s3_key = filename
+            directory = key_prefix.rstrip('/')
+            s3_key = f"{directory}/{filename}" if directory else filename
 
         content_type = 'application/json' if file_format == 'json' else 'text/csv'
         s3_client = self._get_s3_client()
