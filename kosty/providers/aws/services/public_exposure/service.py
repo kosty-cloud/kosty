@@ -4,8 +4,8 @@ from kosty.providers.aws.pagination import iter_items, iter_pages
 from typing import List, Dict, Any
 import json
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.policy_utils import is_public_allow_statement, is_public_statement
+from kosty.providers.aws.error_utils import handle_check_error, is_permission_error, record_check_error
+from kosty.providers.aws.policy_utils import is_public_allow_statement, is_public_statement, statements
 from kosty.providers.aws.sg_utils import format_ranges, ranges_within, world_open_ranges
 
 
@@ -20,23 +20,39 @@ class PublicExposureService:
         engine's primary region (each bucket is reported once, under its own
         location). Called without primary_region, every call scans S3.
         """
-        results = []
-        results.extend(self._check_load_balancers(session, region))
-        results.extend(self._check_ec2_public_ips(session, region))
+        sections = [
+            lambda: self._check_load_balancers(session, region),
+            lambda: self._check_ec2_public_ips(session, region),
+        ]
         if primary_region is None or region == primary_region:
-            results.extend(self._check_s3_public(session, region))
-        results.extend(self._check_rds_public(session, region))
-        results.extend(self._check_rds_snapshots_public(session, region))
-        results.extend(self._check_ebs_snapshots_public(session, region))
-        results.extend(self._check_apigateway(session, region))
-        results.extend(self._check_lambda_urls(session, region))
-        results.extend(self._check_cloudfront(session, region, primary_region))
-        results.extend(self._check_opensearch(session, region))
-        results.extend(self._check_redshift(session, region))
-        results.extend(self._check_eks(session, region))
-        results.extend(self._check_ecr_public(session, region, primary_region))
-        results.extend(self._check_sns_public(session, region))
-        results.extend(self._check_sqs_public(session, region))
+            sections.append(lambda: self._check_s3_public(session, region))
+        sections += [
+            lambda: self._check_rds_public(session, region),
+            lambda: self._check_rds_snapshots_public(session, region),
+            lambda: self._check_ebs_snapshots_public(session, region),
+            lambda: self._check_apigateway(session, region),
+            lambda: self._check_lambda_urls(session, region),
+            lambda: self._check_cloudfront(session, region, primary_region),
+            lambda: self._check_opensearch(session, region),
+            lambda: self._check_redshift(session, region),
+            lambda: self._check_eks(session, region),
+            lambda: self._check_ecr_public(session, region, primary_region),
+            lambda: self._check_sns_public(session, region),
+            lambda: self._check_sqs_public(session, region),
+        ]
+        # Each section is independent: a permission error in one (e.g. no
+        # es:ListDomainNames) is recorded as a check error without discarding
+        # what the other sections found.
+        results = []
+        unrecorded = []
+        for section in sections:
+            try:
+                results.extend(section())
+            except Exception as exc:
+                if not record_check_error(exc):
+                    unrecorded.append(exc)
+        if unrecorded and is_permission_error(unrecorded[0]):
+            raise unrecorded[0]  # called outside the engine: keep surfacing it
         return results
 
     def _get_account_id(self, session: boto3.Session) -> str:
@@ -253,7 +269,7 @@ class PublicExposureService:
                     if not is_public and not restrict_policy:
                         try:
                             policy = json.loads(s3.get_bucket_policy(Bucket=bucket_name)['Policy'])
-                            for stmt in policy.get('Statement', []):
+                            for stmt in statements(policy):
                                 if is_public_statement(stmt):
                                     is_public = True
                                     break
@@ -530,10 +546,8 @@ class PublicExposureService:
                 if access_policy:
                     try:
                         policy = json.loads(access_policy)
-                        has_wildcard = any(
-                            is_public_allow_statement(stmt)
-                            for stmt in policy.get('Statement', [])
-                        )
+                        # A wildcard pinned by aws:SourceIp / aws:SourceVpce ... is not open.
+                        has_wildcard = any(is_public_statement(stmt) for stmt in statements(policy))
                         protections.append('Access Policy ✗ (wildcard)' if has_wildcard else 'Access Policy ✓')
                     except Exception as _exc:
                         handle_check_error(_exc)
@@ -659,17 +673,16 @@ class PublicExposureService:
             for topic in iter_items(sns, 'list_topics', 'Topics'):
                 try:
                     attrs = sns.get_topic_attributes(TopicArn=topic['TopicArn'])
-                    policy = json.loads(attrs['Attributes'].get('Policy', '{}'))
-
-                    for stmt in policy.get('Statement', []):
-                        if is_public_allow_statement(stmt):
-                            if not stmt.get('Condition', {}):
-                                topic_name = topic['TopicArn'].split(':')[-1]
-                                results.append(self._build_finding(
-                                    account_id, region, topic_name, 'SNS Topic', [],
-                                    {'TopicArn': topic['TopicArn']}
-                                ))
-                            break
+                    policy = attrs['Attributes'].get('Policy', '{}')
+                    # Every statement counts: AWS's own default statement
+                    # (AWS:* limited by AWS:SourceOwner) comes first on every
+                    # topic, so stopping at the first wildcard hid open ones.
+                    if any(is_public_statement(stmt) for stmt in statements(policy)):
+                        topic_name = topic['TopicArn'].split(':')[-1]
+                        results.append(self._build_finding(
+                            account_id, region, topic_name, 'SNS Topic', [],
+                            {'TopicArn': topic['TopicArn']}
+                        ))
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue
@@ -685,21 +698,19 @@ class PublicExposureService:
             sqs = session.client('sqs', region_name=region)
             account_id = self._get_account_id(session)
 
-            queues = list(iter_items(sqs, 'list_queues', 'QueueUrls'))
+            # MaxResults is required for ListQueues to return a NextToken
+            # (without it the API stops at 1000 queues).
+            queues = list(iter_items(sqs, 'list_queues', 'QueueUrls', MaxResults=1000))
             for queue_url in queues:
                 try:
                     attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=['Policy'])
-                    policy = json.loads(attrs.get('Attributes', {}).get('Policy', '{}'))
-
-                    for stmt in policy.get('Statement', []):
-                        if is_public_allow_statement(stmt):
-                            if not stmt.get('Condition', {}):
-                                queue_name = queue_url.split('/')[-1]
-                                results.append(self._build_finding(
-                                    account_id, region, queue_name, 'SQS Queue', [],
-                                    {'QueueUrl': queue_url}
-                                ))
-                            break
+                    policy = attrs.get('Attributes', {}).get('Policy', '{}')
+                    if any(is_public_statement(stmt) for stmt in statements(policy)):
+                        queue_name = queue_url.split('/')[-1]
+                        results.append(self._build_finding(
+                            account_id, region, queue_name, 'SQS Queue', [],
+                            {'QueueUrl': queue_url}
+                        ))
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue

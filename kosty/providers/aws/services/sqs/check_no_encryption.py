@@ -20,7 +20,7 @@ def check_no_encryption(session: 'boto3.Session', region: str, **kwargs) -> List
     findings = []
 
     try:
-        for queue_url in iter_items(sqs, 'list_queues', 'QueueUrls'):
+        for queue_url in iter_items(sqs, 'list_queues', 'QueueUrls', MaxResults=1000):
             try:
                 attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=['KmsMasterKeyId', 'SqsManagedSseEnabled'])
                 kms = attrs.get('Attributes', {}).get('KmsMasterKeyId', '')

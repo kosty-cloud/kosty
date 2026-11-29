@@ -16,6 +16,8 @@ from .utils import (
     _empty_findings_csv,
     exit_with_status,
     resolve_output,
+    validate_save_or_exit,
+    _save_errors,
 )
 
 
@@ -39,6 +41,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         reg_list = [r for r in reg_list if not config_manager.should_exclude_region(r)]
 
     strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
+    validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=session)
     plugin_errors = _ensure_plugins_loaded(strict=strict_plugins, debug=debug)
 
     finding_type_filter = None
@@ -110,10 +113,10 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
                   'results': by_account or {account_id: []}}
         content = json.dumps(report, indent=2, default=str)
         try:
-            dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd)
+            dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
             print(f"\n📄 AI audit JSON report saved: {dest}")
-        except SaveLocationError as e:
-            print(f"\n❌ {e}", file=sys.stderr)
+        except _save_errors() as e:
+            print(f"\n❌ JSON report not saved: {e}", file=sys.stderr)
             saved = False
 
     if output in ['csv', 'all']:
@@ -123,10 +126,10 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         filename = f"kosty_ai_{account_id}_{timestamp}.csv"
         content = _serialize_findings_csv(items) if items else _empty_findings_csv()
         try:
-            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd)
+            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd, session=session)
             print(f"📊 AI audit CSV report saved: {dest}")
-        except SaveLocationError as e:
-            print(f"\n❌ {e}", file=sys.stderr)
+        except _save_errors() as e:
+            print(f"\n❌ CSV report not saved: {e}", file=sys.stderr)
             saved = False
 
     print(f"\n🎯 AI Audit Total: {total} issues (Bedrock + SageMaker)")

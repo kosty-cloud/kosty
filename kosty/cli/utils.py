@@ -256,6 +256,8 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
     if config_manager:
         reg_list = [r for r in reg_list if not config_manager.should_exclude_region(r)]
 
+    validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=session)
+
     strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
     plugin_errors = _ensure_plugins_loaded(strict=strict_plugins, debug=debug)
 
@@ -304,7 +306,8 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
         ]
 
     saved = _output_findings(findings, service_name, output, save_to, verbose=verbose,
-                             allow_outside_cwd=allow_outside_cwd, errors=result.errors)
+                             allow_outside_cwd=allow_outside_cwd, errors=result.errors,
+                             session=session)
     exit_with_status(ctx, result.errors, plugin_errors=plugin_errors, saved=saved)
 
 
@@ -423,7 +426,7 @@ def _serialize_findings_csv(items):
     return buf.getvalue()
 
 
-def _persist_report(content, filename, save_to, file_format, allow_outside_cwd):
+def _persist_report(content, filename, save_to, file_format, allow_outside_cwd, session=None):
     """Write a serialized report through StorageManager and return the path/URL.
 
     StorageManager handles s3:// uploads, network-share timeouts, and local-cwd
@@ -434,15 +437,41 @@ def _persist_report(content, filename, save_to, file_format, allow_outside_cwd):
     import asyncio
     from ..core.storage import StorageManager
     return asyncio.run(
-        StorageManager().save_file(
+        StorageManager(session=session).save_file(
             content, filename, save_to or '', file_format,
             allow_outside_cwd=allow_outside_cwd,
         )
     )
 
 
+# Everything a report write can raise once the scan is done: a refused path,
+# an S3 error, a read-only or unreachable directory, a share timeout.
+def _save_errors():
+    from botocore.exceptions import BotoCoreError, ClientError
+    from ..core.exceptions import SaveLocationError
+    return (SaveLocationError, ClientError, BotoCoreError, OSError)
+
+
+def validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=None):
+    """Probe --save-to before scanning (exit 1 when unusable), as `kosty audit` does."""
+    import asyncio
+    import sys
+    if not save_to or output not in ('json', 'csv', 'all'):
+        return
+    from ..core.storage import StorageManager
+    try:
+        ok = asyncio.run(StorageManager(session=session).validate_save_location(
+            save_to, allow_outside_cwd=allow_outside_cwd))
+    except _save_errors() as e:
+        print(f"\n❌ Save location unusable: {e}", file=sys.stderr)
+        ok = False
+    if not ok:
+        print("\n🛑 Save location validation failed. Aborting before the scan.", file=sys.stderr)
+        ctx.exit(1)
+
+
 def _output_findings(findings, service_name, output, save_to=None, verbose=False,
-                     allow_outside_cwd=False, errors=None):
+                     allow_outside_cwd=False, errors=None, session=None):
     """Display findings in the requested format.
 
     File writes go through StorageManager so --save-to accepts both s3://
@@ -476,11 +505,11 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.json"
         content = _serialize_findings_json(items, service_name, total)
         try:
-            dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd)
+            dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
             print(f"\n📄 JSON report saved: {dest}")
-        except SaveLocationError as e:
+        except _save_errors() as e:
             # Keep going: the CSV may still be wanted, and the exit code says it failed.
-            print(f"\n❌ {e}", file=sys.stderr)
+            print(f"\n❌ JSON report not saved: {e}", file=sys.stderr)
             saved = False
 
     if output in ['csv', 'all']:
@@ -491,10 +520,10 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
         # expect one do not break.
         content = _serialize_findings_csv(items) if items else _empty_findings_csv()
         try:
-            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd)
+            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd, session=session)
             print(f"📊 CSV report saved: {dest}" + ("" if items else " (0 findings)"))
-        except SaveLocationError as e:
-            print(f"\n❌ {e}", file=sys.stderr)
+        except _save_errors() as e:
+            print(f"\n❌ CSV report not saved: {e}", file=sys.stderr)
             saved = False
     return saved
 

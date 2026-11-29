@@ -3,6 +3,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.policy_utils import statements
 from typing import List
 
 
@@ -29,7 +30,7 @@ def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Fin
                             doc = iam.get_role_policy(RoleName=role['RoleName'], PolicyName=pname)['PolicyDocument']
                             if isinstance(doc, str):
                                 doc = json.loads(doc)
-                            for stmt in doc.get('Statement', []):
+                            for stmt in statements(doc):
                                 actions = stmt.get('Action', [])
                                 if not isinstance(actions, list):
                                     actions = [actions]
