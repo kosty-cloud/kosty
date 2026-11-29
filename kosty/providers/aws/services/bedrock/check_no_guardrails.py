@@ -3,6 +3,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List, Optional, Tuple
 
 # Organizations errors meaning "no organization-level enforcement applies".
@@ -27,7 +28,7 @@ def check_no_guardrails(session: 'boto3.Session', region: str, **kwargs) -> List
     account_id = get_account_id(session)
     findings = []
     try:
-        guardrails = bedrock.list_guardrails().get('guardrails', [])
+        guardrails = list(iter_items(bedrock, 'list_guardrails', 'guardrails'))
         account_configs = _account_enforced_configs(bedrock)
         org_identifiers, org_note = _organization_enforced_identifiers(session, account_id, region)
 

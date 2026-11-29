@@ -3,6 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -14,8 +15,7 @@ def check_previous_generation(session: 'boto3.Session', region: str, **kwargs) -
     findings = []
     previous_gen = ['t2', 'm4', 'c4', 'r4', 'm3', 'c3', 'r3', 't1', 'm1', 'c1']
     try:
-        instances = ec2.describe_instances(Filters=[{'Name': 'instance-state-name', 'Values': ['running', 'stopped']}])
-        for res in instances['Reservations']:
+        for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=[{'Name': 'instance-state-name', 'Values': ['running', 'stopped']}]):
             for inst in res['Instances']:
                 if excluded_by_tags(inst, kwargs):
                     continue

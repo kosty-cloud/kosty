@@ -4,6 +4,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -15,14 +16,14 @@ def check_no_recent_snapshot(session: 'boto3.Session', region: str, days=7, **kw
     findings = []
     try:
         cutoff = datetime.now() - timedelta(days=days)
-        volumes = ec2.describe_volumes(Filters=[{'Name': 'status', 'Values': ['in-use']}])
-        for vol in volumes['Volumes']:
+        for vol in iter_items(ec2, 'describe_volumes', 'Volumes', Filters=[{'Name': 'status', 'Values': ['in-use']}]):
             if excluded_by_tags(vol, kwargs):
                 continue
-            snaps = ec2.describe_snapshots(
+            snaps = {'Snapshots': list(iter_items(
+                ec2, 'describe_snapshots', 'Snapshots',
                 OwnerIds=[account_id],
                 Filters=[{'Name': 'volume-id', 'Values': [vol['VolumeId']]}]
-            )
+            ))}
             has_recent = any(
                 s['StartTime'].replace(tzinfo=None) > cutoff
                 for s in snaps['Snapshots']

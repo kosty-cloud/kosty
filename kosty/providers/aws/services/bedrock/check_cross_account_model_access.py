@@ -4,6 +4,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import is_public_allow_statement
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -16,7 +17,7 @@ def check_cross_account_model_access(session: 'boto3.Session', region: str, **kw
     findings = []
     try:
         checked = set()
-        for model in bedrock.list_custom_models().get('modelSummaries', []):
+        for model in iter_items(bedrock, 'list_custom_models', 'modelSummaries'):
             try:
                 detail = bedrock.get_custom_model(modelIdentifier=model['modelName'])
                 uri = detail.get('trainingDataConfig', {}).get('s3Uri', '')

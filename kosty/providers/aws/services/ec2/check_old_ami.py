@@ -5,6 +5,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -17,8 +18,7 @@ def check_old_ami(session: 'boto3.Session', region: str, **kwargs) -> List[Findi
     findings = []
     try:
         cutoff = datetime.now() - timedelta(days=days)
-        instances = ec2.describe_instances()
-        for res in instances['Reservations']:
+        for res in iter_items(ec2, 'describe_instances', 'Reservations'):
             for inst in res['Instances']:
                 if excluded_by_tags(inst, kwargs):
                     continue

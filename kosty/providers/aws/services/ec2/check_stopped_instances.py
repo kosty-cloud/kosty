@@ -7,6 +7,7 @@ from kosty.providers.aws.services._pricing import ebs_monthly
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -19,8 +20,7 @@ def check_stopped_instances(session: 'boto3.Session', region: str, **kwargs) -> 
     findings = []
     try:
         cutoff = datetime.now() - timedelta(days=days)
-        instances = ec2.describe_instances(Filters=[{'Name': 'instance-state-name', 'Values': ['stopped']}])
-        for res in instances['Reservations']:
+        for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=[{'Name': 'instance-state-name', 'Values': ['stopped']}]):
             for inst in res['Instances']:
                 if excluded_by_tags(inst, kwargs):
                     continue
@@ -64,7 +64,7 @@ def _attached_ebs_gb(ec2, instance) -> int:
     if not volume_ids:
         return 0
     try:
-        volumes = ec2.describe_volumes(VolumeIds=volume_ids).get('Volumes', [])
+        volumes = list(iter_items(ec2, 'describe_volumes', 'Volumes', VolumeIds=volume_ids))
     except Exception as _exc:
         handle_check_error(_exc)
         return 0

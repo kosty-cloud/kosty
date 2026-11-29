@@ -1,9 +1,13 @@
+import itertools
 from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
+
+MAX_TRAINING_JOBS = 200
 
 
 @register_check(check_id="aws-sagemaker-003", service="SageMaker", provider="aws", finding_type=FindingType.COST, description="Find training jobs not using Spot instances")
@@ -14,8 +18,12 @@ def check_no_spot_training(session: 'boto3.Session', region: str, **kwargs) -> L
     findings = []
     try:
         cutoff = datetime.now(timezone.utc) - timedelta(days=30)
-        jobs = sm.list_training_jobs(CreationTimeAfter=cutoff, StatusEquals='Completed', SortBy='CreationTime', SortOrder='Descending', MaxResults=20)
-        for job in jobs.get('TrainingJobSummaries', []):
+        # Every completed job of the window, newest first, capped so an
+        # account with thousands of jobs does not issue thousands of
+        # describe calls (was a hard-coded first page of 20).
+        jobs = iter_items(sm, 'list_training_jobs', 'TrainingJobSummaries', CreationTimeAfter=cutoff,
+                          StatusEquals='Completed', SortBy='CreationTime', SortOrder='Descending')
+        for job in itertools.islice(jobs, MAX_TRAINING_JOBS):
             try:
                 detail = sm.describe_training_job(TrainingJobName=job['TrainingJobName'])
                 duration = detail.get('TrainingTimeInSeconds', 0)

@@ -17,7 +17,9 @@ def iter_pages(client: Any, operation: str, token_out: Optional[str] = None,
     the next token (default ``NextToken``) and ``token_in`` the request
     parameter that takes it (default: same name as ``token_out``).
     """
-    if token_out is None and client.can_paginate(operation):
+    # `is True`: botocore returns a real bool; a test double (MagicMock)
+    # returns a truthy mock and is served by the plain call below instead.
+    if token_out is None and client.can_paginate(operation) is True:
         yield from client.get_paginator(operation).paginate(**kwargs)
         return
     token_out = token_out or 'NextToken'

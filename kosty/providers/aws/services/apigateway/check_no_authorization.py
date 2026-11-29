@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -12,10 +13,9 @@ def check_no_authorization(session: 'boto3.Session', region: str, **kwargs) -> L
     account_id = get_account_id(session)
     findings = []
     try:
-        for api in apigw.get_rest_apis().get('items', []):
+        for api in iter_items(apigw, 'get_rest_apis', 'items'):
             try:
-                resources = apigw.get_resources(restApiId=api['id'])
-                for res in resources.get('items', []):
+                for res in iter_items(apigw, 'get_resources', 'items', restApiId=api['id']):
                     for method_name in res.get('resourceMethods', {}):
                         if method_name.upper() == 'OPTIONS':
                             continue  # CORS preflight must be unauthenticated

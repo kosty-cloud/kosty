@@ -4,6 +4,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -17,8 +18,7 @@ def check_low_io_volumes(session: 'boto3.Session', region: str, days=7, iops_thr
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        volumes = ec2.describe_volumes(Filters=[{'Name': 'status', 'Values': ['in-use']}])
-        for vol in volumes['Volumes']:
+        for vol in iter_items(ec2, 'describe_volumes', 'Volumes', Filters=[{'Name': 'status', 'Values': ['in-use']}]):
             if excluded_by_tags(vol, kwargs):
                 continue
             try:
