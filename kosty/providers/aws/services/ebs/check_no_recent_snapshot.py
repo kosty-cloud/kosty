@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
@@ -15,7 +15,7 @@ def check_no_recent_snapshot(session: 'boto3.Session', region: str, days=7, **kw
     account_id = get_account_id(session)
     findings = []
     try:
-        cutoff = datetime.now() - timedelta(days=days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
         for vol in iter_items(ec2, 'describe_volumes', 'Volumes', Filters=[{'Name': 'status', 'Values': ['in-use']}]):
             if excluded_by_tags(vol, kwargs):
                 continue
@@ -25,7 +25,7 @@ def check_no_recent_snapshot(session: 'boto3.Session', region: str, days=7, **kw
                 Filters=[{'Name': 'volume-id', 'Values': [vol['VolumeId']]}]
             ))}
             has_recent = any(
-                s['StartTime'].replace(tzinfo=None) > cutoff
+                _utc(s['StartTime']) > cutoff
                 for s in snaps['Snapshots']
             )
             if not has_recent:
@@ -39,3 +39,7 @@ def check_no_recent_snapshot(session: 'boto3.Session', region: str, days=7, **kw
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+def _utc(value):
+    """Return *value* as an aware UTC datetime (botocore dates are aware)."""
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)

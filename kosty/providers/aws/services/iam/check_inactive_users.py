@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
@@ -13,7 +13,7 @@ def check_inactive_users(session: 'boto3.Session', region: str, days=90, **kwarg
     account_id = get_account_id(session)
     findings = []
     try:
-        cutoff = datetime.now() - timedelta(days=days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
         paginator = iam.get_paginator('list_users')
         for page in paginator.paginate():
             for user in page['Users']:
@@ -32,7 +32,10 @@ def check_inactive_users(session: 'boto3.Session', region: str, days=90, **kwarg
                             handle_check_error(_exc)
                             continue
                     activity = max(filter(None, [last, key_last]), default=None)
-                    if not activity or activity.replace(tzinfo=None) < cutoff:
+                    # Never used at all: judge by account age, so a user created
+                    # yesterday is not "inactive for 90+ days".
+                    activity = activity or user.get('CreateDate')
+                    if not activity or _utc(activity) < cutoff:
                         findings.append(Finding(
                             check_id="aws-iam-007", service="IAM",
                             resource_id=user['UserName'], region=region, account_id=account_id,
@@ -46,3 +49,7 @@ def check_inactive_users(session: 'boto3.Session', region: str, days=90, **kwarg
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+def _utc(value):
+    """Return *value* as an aware UTC datetime (botocore dates are aware)."""
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)

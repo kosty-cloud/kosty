@@ -384,7 +384,8 @@ class ConfigManager:
         
         excluded_arns = self.get_exclusions().get('arns', [])
         for arn in excluded_arns:
-            if not arn.startswith('arn:aws:'):
+            # Any partition: arn:aws:, arn:aws-us-gov:, arn:aws-cn:, arn:aws-iso-b: ...
+            if not isinstance(arn, str) or not re.match(r'^arn:aws(-[a-z]+)*:', arn):
                 errors.append(f"Invalid ARN: {arn}")
         
         excluded_tags = self.get_exclusions().get('tags', [])
@@ -601,7 +602,13 @@ class ConfigManager:
                 with _MFA_PROMPT_LOCK:
                     mfa_token = input(f"🔐 Enter MFA token for {mfa_serial} (profile {self.profile}): ")
 
-            sts = boto3.client('sts')
+            # aws_profile, when set, supplies the credentials used to assume
+            # the role (it used to be ignored). STS is called in the first
+            # configured region so GovCloud / China endpoints resolve.
+            base = boto3.Session(profile_name=aws_profile) if aws_profile else boto3.Session()
+            regions = self.config.get('regions') or []
+            sts_region = regions[0] if isinstance(regions, list) and regions else None
+            sts = base.client('sts', region_name=sts_region) if sts_region else base.client('sts')
 
             # RoleSessionName only allows [\w+=,.@-] — sanitise before the STS call
             safe_profile = re.sub(r'[^\w+=,.@-]', '-', self.profile)
