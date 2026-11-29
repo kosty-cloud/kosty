@@ -27,7 +27,10 @@ def check_unused_hosted_zones(session: 'boto3.Session', region: str, **kwargs) -
                 records = route53.list_resource_record_sets(
                     HostedZoneId=zone['Id'], MaxItems='10'
                 )
-                non_default = [r for r in records['ResourceRecordSets'] if r['Type'] not in ['NS', 'SOA']]
+                apex = zone['Name']
+                # NS records below the apex delegate a subdomain: the zone is in use.
+                non_default = [r for r in records['ResourceRecordSets']
+                               if r['Type'] not in ('NS', 'SOA') or (r['Type'] == 'NS' and r['Name'] != apex)]
                 if not non_default:
                     findings.append(Finding(
                         check_id="aws-route53-001", service="Route53",

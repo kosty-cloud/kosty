@@ -52,7 +52,10 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                         for p in aws_p:
                             trusted_account = _principal_account_id(p)
                             if trusted_account and trusted_account != account_id:
-                                if not any('ExternalId' in str(c) for c in condition.values()):
+                                # ExternalId, or a condition pinning the caller
+                                # (aws:PrincipalOrgID within your organization ...).
+                                if (not any('ExternalId' in str(c) for c in condition.values())
+                                        and not restricts_caller(condition)):
                                     findings.append(Finding(
                                         check_id="aws-iam-012", service="IAM",
                                         resource_id=role['RoleName'], region=region, account_id=account_id,

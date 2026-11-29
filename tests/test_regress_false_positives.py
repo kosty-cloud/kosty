@@ -113,7 +113,7 @@ def test_sagemaker_idle_queries_variant_dimension():
     sm = aws.stub("sagemaker")
     arn = f"arn:aws:sagemaker:us-east-1:{ACCOUNT_ID}:endpoint/ep"
     sm.add_response("list_endpoints", {"Endpoints": [{
-        "EndpointName": "ep", "EndpointArn": arn, "CreationTime": NOW,
+        "EndpointName": "ep", "EndpointArn": arn, "CreationTime": OLD,
         "LastModifiedTime": NOW, "EndpointStatus": "InService"}]}, {"StatusEquals": "InService"})
     sm.add_response("describe_endpoint", {
         "EndpointName": "ep", "EndpointArn": arn, "EndpointConfigName": "cfg",
