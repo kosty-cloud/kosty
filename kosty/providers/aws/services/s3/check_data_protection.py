@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import error_code, handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -12,7 +13,7 @@ def check_no_mfa_delete(session: 'boto3.Session', region: str, **kwargs) -> List
     account_id = get_account_id(session)
     findings = []
     try:
-        for bucket in s3.list_buckets()['Buckets']:
+        for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
                 v = s3.get_bucket_versioning(Bucket=bucket['Name'])
                 if v.get('MfaDelete') != 'Enabled':
@@ -40,7 +41,7 @@ def check_no_object_lock(session: 'boto3.Session', region: str, **kwargs) -> Lis
     account_id = get_account_id(session)
     findings = []
     try:
-        for bucket in s3.list_buckets()['Buckets']:
+        for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
                 loc = s3.get_bucket_location(Bucket=bucket['Name'])
                 bucket_region = loc['LocationConstraint'] or 'us-east-1'
@@ -74,7 +75,7 @@ def check_no_cross_region_replication(session: 'boto3.Session', region: str, **k
     account_id = get_account_id(session)
     findings = []
     try:
-        for bucket in s3.list_buckets()['Buckets']:
+        for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
                 loc = s3.get_bucket_location(Bucket=bucket['Name'])
                 bucket_region = loc['LocationConstraint'] or 'us-east-1'

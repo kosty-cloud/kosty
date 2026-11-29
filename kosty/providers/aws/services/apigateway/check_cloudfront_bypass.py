@@ -3,6 +3,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_pages, iter_items
 from typing import List
 
 
@@ -16,21 +17,21 @@ def check_cloudfront_bypass(session: 'boto3.Session', region: str, **kwargs) -> 
     cf_api_origins = set()
     try:
         cf = session.client('cloudfront')
-        dists = cf.list_distributions()
-        if 'DistributionList' in dists and 'Items' in dists['DistributionList']:
-            for dist in dists['DistributionList']['Items']:
+        for page in iter_pages(cf, 'list_distributions'):
+            for dist in (page.get('DistributionList') or {}).get('Items', []) or []:
                 for origin in dist.get('Origins', {}).get('Items', []):
                     domain = origin.get('DomainName', '')
                     if '.execute-api.' in domain:
                         cf_api_origins.add(domain.split('.')[0])
-    except Exception:
+    except Exception as _exc:
+        handle_check_error(_exc)
         return findings
 
     if not cf_api_origins:
         return findings
 
     try:
-        for api in apigw.get_rest_apis().get('items', []):
+        for api in iter_items(apigw, 'get_rest_apis', 'items'):
             if api['id'] not in cf_api_origins:
                 continue
             policy_str = api.get('policy', '')

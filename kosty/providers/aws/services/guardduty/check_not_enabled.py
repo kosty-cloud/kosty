@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -19,7 +20,7 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
     findings = []
 
     try:
-        detectors = gd.list_detectors()['DetectorIds']
+        detectors = list(iter_items(gd, 'list_detectors', 'DetectorIds'))
         if not detectors:
             findings.append(Finding(
                 check_id="aws-guardduty-001", service="GuardDuty",

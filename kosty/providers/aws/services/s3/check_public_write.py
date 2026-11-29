@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 PUBLIC_GRANTEES = (
@@ -17,7 +18,7 @@ def check_public_write(session: 'boto3.Session', region: str, **kwargs) -> List[
     account_id = get_account_id(session)
     findings = []
     try:
-        for bucket in s3.list_buckets()['Buckets']:
+        for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
                 acl = s3.get_bucket_acl(Bucket=bucket['Name'])
                 for grant in acl['Grants']:

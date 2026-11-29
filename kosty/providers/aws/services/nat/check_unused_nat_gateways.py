@@ -3,6 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -22,9 +23,8 @@ def check_unused_nat_gateways(session: 'boto3.Session', region: str, days=7, **k
     findings = []
 
     try:
-        gateways = ec2.describe_nat_gateways(
-            Filters=[{'Name': 'state', 'Values': ['available']}]
-        )['NatGateways']
+        gateways = list(iter_items(ec2, 'describe_nat_gateways', 'NatGateways',
+                                   Filters=[{'Name': 'state', 'Values': ['available']}]))
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
 

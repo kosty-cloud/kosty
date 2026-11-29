@@ -55,3 +55,14 @@ def test_is_covered_uses_iam_wildcards(policy_check):
     assert policy_check.is_covered("ec2:DescribeVolumes", ["ec2:Describe*"])
     assert policy_check.is_covered("EC2:describevolumes", ["ec2:Describe*"])
     assert not policy_check.is_covered("ec2:RunInstances", ["ec2:Describe*"])
+
+
+def test_scanner_sees_calls_made_through_pagination_helpers(policy_check):
+    """Regression: calls made through iter_items / iter_pages / iter_instances
+    (kosty/providers/aws/pagination.py) must still be checked against the
+    documented policy, or a new API call could slip through unnoticed."""
+    required = policy_check.required_actions()
+    assert "rds:DescribeDBInstances" in required       # iter_items(rds, 'describe_db_instances', ...)
+    assert "cloudfront:ListDistributions" in required  # iter_pages(cf, 'list_distributions')
+    assert "ec2:DescribeInstances" in required         # iter_instances(ec2)
+    assert "rds:DescribeDBParameters" in required      # rds-016 parameter groups

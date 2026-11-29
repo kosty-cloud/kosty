@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -12,7 +13,7 @@ def check_http_api_no_jwt(session: 'boto3.Session', region: str, **kwargs) -> Li
     account_id = get_account_id(session)
     findings = []
     try:
-        for api in apigwv2.get_apis().get('Items', []):
+        for api in iter_items(apigwv2, 'get_apis', 'Items'):
             if api.get('ProtocolType') != 'HTTP':
                 continue
             try:

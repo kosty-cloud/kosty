@@ -109,7 +109,7 @@ def check_no_access_logs(session: 'boto3.Session', region: str, **kwargs) -> Lis
     account_id = get_account_id(session)
     findings = []
     try:
-        for lb in elb.describe_load_balancers()['LoadBalancers']:
+        for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers'):
             try:
                 attrs = elb.describe_load_balancer_attributes(LoadBalancerArn=lb['LoadBalancerArn'])
                 access_logs = next((a for a in attrs['Attributes'] if a['Key'] == 'access_logs.s3.enabled'), None)
@@ -137,7 +137,7 @@ def check_classic_lbs(session: 'boto3.Session', region: str, **kwargs) -> List[F
     account_id = get_account_id(session)
     findings = []
     try:
-        for lb in elb_classic.describe_load_balancers().get('LoadBalancerDescriptions', []):
+        for lb in iter_items(elb_classic, 'describe_load_balancers', 'LoadBalancerDescriptions'):
             findings.append(Finding(
                 check_id="aws-lb-006", service="LB",
                 resource_id=lb['LoadBalancerName'], region=region, account_id=account_id,
