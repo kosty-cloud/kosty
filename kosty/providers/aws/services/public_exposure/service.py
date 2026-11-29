@@ -5,6 +5,7 @@ import json
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import is_public_allow_statement
+from kosty.providers.aws.sg_utils import format_ranges, ranges_within, world_open_ranges
 
 
 class PublicExposureService:
@@ -67,6 +68,19 @@ class PublicExposureService:
         if all_good:
             return {'level': 'info', 'label': 'Exposed & Protected', 'emoji': '🟢'}
         return {'level': 'high', 'label': 'Exposed & Partially Protected', 'emoji': '🟡'}
+
+    @staticmethod
+    def _sg_protection(group_id, group, label=True):
+        """One protection entry per security group (not one per rule).
+
+        A group is 'open' when any inbound rule admits 0.0.0.0/0 or ::/0 on a
+        port (all-traffic and range rules included, ICMP-only ignored).
+        """
+        ranges = world_open_ranges(group.get('IpPermissions', []))
+        prefix = f'SG {group_id}' if label else 'SG'
+        if ranges:
+            return f'{prefix} open to internet (ports {format_ranges(ranges)}) ✗'
+        return f'{prefix} restricted ✓'
 
     def _build_finding(self, account_id, region, resource_id, resource_type, protections, details=None):
         classification = self._classify(protections)
@@ -144,25 +158,21 @@ class PublicExposureService:
                         continue
 
                     protections = []
-                    open_ports = set()
+                    open_ranges = []
                     for sg in inst.get('SecurityGroups', []):
                         try:
                             sg_detail = ec2.describe_security_groups(GroupIds=[sg['GroupId']])
-                            for rule in sg_detail['SecurityGroups'][0].get('IpPermissions', []):
-                                if any(ip.get('CidrIp') == '0.0.0.0/0' for ip in rule.get('IpRanges', [])):
-                                    from_port = rule.get('FromPort', 0)
-                                    to_port = rule.get('ToPort', 0)
-                                    if from_port and to_port:
-                                        open_ports.update(range(from_port, to_port + 1))
+                            # IPv4 + IPv6, port ranges and all-traffic rules.
+                            open_ranges.extend(world_open_ranges(
+                                sg_detail['SecurityGroups'][0].get('IpPermissions', [])))
                         except Exception as _exc:
                             handle_check_error(_exc)
                             continue
 
-                    only_web = open_ports.issubset({80, 443, 8080, 8443})
-                    if only_web and open_ports:
+                    if open_ranges and ranges_within(open_ranges, {80, 443, 8080, 8443}):
                         protections.append('SG web-only ✓')
-                    elif open_ports:
-                        protections.append(f'SG open ports: {sorted(open_ports)[:5]} ✗')
+                    elif open_ranges:
+                        protections.append(f'SG open ports: {format_ranges(open_ranges)} ✗')
 
                     imds = inst.get('MetadataOptions', {}).get('HttpTokens', 'optional')
                     protections.append('IMDSv2 ✓' if imds == 'required' else 'IMDSv2 ✗')
@@ -291,11 +301,8 @@ class PublicExposureService:
                 for sg in db.get('VpcSecurityGroups', []):
                     try:
                         sg_detail = ec2.describe_security_groups(GroupIds=[sg['VpcSecurityGroupId']])
-                        for rule in sg_detail['SecurityGroups'][0].get('IpPermissions', []):
-                            if any(ip.get('CidrIp') == '0.0.0.0/0' for ip in rule.get('IpRanges', [])):
-                                protections.append(f'SG {sg["VpcSecurityGroupId"]} open to 0.0.0.0/0 ✗')
-                            else:
-                                protections.append(f'SG {sg["VpcSecurityGroupId"]} restricted ✓')
+                        protections.append(self._sg_protection(
+                            sg['VpcSecurityGroupId'], sg_detail['SecurityGroups'][0], label=True))
                     except Exception as _exc:
                         handle_check_error(_exc)
                         continue
@@ -454,7 +461,6 @@ class PublicExposureService:
         results = []
         try:
             cf = session.client('cloudfront')
-            waf = session.client('wafv2', region_name='us-east-1')
             account_id = self._get_account_id(session)
 
             dists = cf.list_distributions()
@@ -549,11 +555,8 @@ class PublicExposureService:
                 for sg in cluster.get('VpcSecurityGroups', []):
                     try:
                         sg_detail = ec2.describe_security_groups(GroupIds=[sg['VpcSecurityGroupId']])
-                        for rule in sg_detail['SecurityGroups'][0].get('IpPermissions', []):
-                            if any(ip.get('CidrIp') == '0.0.0.0/0' for ip in rule.get('IpRanges', [])):
-                                protections.append('SG open to 0.0.0.0/0 ✗')
-                            else:
-                                protections.append('SG restricted ✓')
+                        protections.append(self._sg_protection(
+                            sg['VpcSecurityGroupId'], sg_detail['SecurityGroups'][0], label=False))
                     except Exception as _exc:
                         handle_check_error(_exc)
                         continue

@@ -1,3 +1,4 @@
+import fnmatch
 import json
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
@@ -80,84 +81,131 @@ def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False
     return findings
 
 
-def _get_actions(iam, ptype, name):
-    """Collect the effective IAM actions a principal has on wildcard resources.
+class _Permissions:
+    """Allow-grants a principal holds on broad resources.
 
-    Only looks at inline policies and customer-managed attached policies.
-    AWS-managed policies (arn:aws:iam::aws:policy/*) are skipped — they're
-    well-known and rarely the escalation vector in practice.
+    ``patterns`` holds lower-cased Action patterns (may contain * and ?), and
+    ``not_action_sets`` one entry per ``Allow`` + ``NotAction`` statement: such a
+    statement grants every action *except* the listed patterns.
     """
-    actions = set()
+
+    def __init__(self):
+        self.patterns = set()
+        self.not_action_sets = []
+
+    def __bool__(self):
+        return bool(self.patterns or self.not_action_sets)
+
+    def allows(self, action: str) -> bool:
+        action = action.lower()
+        if any(fnmatch.fnmatchcase(action, p) for p in self.patterns):
+            return True
+        return any(not any(fnmatch.fnmatchcase(action, p) for p in excluded)
+                   for excluded in self.not_action_sets)
+
+
+def _get_actions(iam, ptype, name):
+    """Collect what a principal may do on broad resources.
+
+    Reads inline policies, customer-managed attached policies and, for users,
+    the inline and attached policies of every group they belong to (users
+    inherit them). AWS-managed policies (arn:aws:iam::aws:policy/*) are
+    skipped — they're well-known and rarely the escalation vector in practice.
+    """
+    perms = _Permissions()
     try:
         if ptype == 'User':
             for pn in iam.list_user_policies(UserName=name).get('PolicyNames', []):
-                _extract(iam.get_user_policy(UserName=name, PolicyName=pn)['PolicyDocument'], actions)
+                _extract(iam.get_user_policy(UserName=name, PolicyName=pn)['PolicyDocument'], perms)
             for p in iam.list_attached_user_policies(UserName=name).get('AttachedPolicies', []):
-                if not p['PolicyArn'].startswith('arn:aws:iam::aws:'):
-                    _extract_managed(iam, p['PolicyArn'], actions)
+                if not _is_aws_managed(p['PolicyArn']):
+                    _extract_managed(iam, p['PolicyArn'], perms)
+            for group in iam.list_groups_for_user(UserName=name).get('Groups', []):
+                gname = group['GroupName']
+                for pn in iam.list_group_policies(GroupName=gname).get('PolicyNames', []):
+                    _extract(iam.get_group_policy(GroupName=gname, PolicyName=pn)['PolicyDocument'], perms)
+                for p in iam.list_attached_group_policies(GroupName=gname).get('AttachedPolicies', []):
+                    if not _is_aws_managed(p['PolicyArn']):
+                        _extract_managed(iam, p['PolicyArn'], perms)
         else:
             for pn in iam.list_role_policies(RoleName=name).get('PolicyNames', []):
-                _extract(iam.get_role_policy(RoleName=name, PolicyName=pn)['PolicyDocument'], actions)
+                _extract(iam.get_role_policy(RoleName=name, PolicyName=pn)['PolicyDocument'], perms)
             for p in iam.list_attached_role_policies(RoleName=name).get('AttachedPolicies', []):
-                if not p['PolicyArn'].startswith('arn:aws:iam::aws:'):
-                    _extract_managed(iam, p['PolicyArn'], actions)
+                if not _is_aws_managed(p['PolicyArn']):
+                    _extract_managed(iam, p['PolicyArn'], perms)
     except Exception as _exc:
         handle_check_error(_exc)
-    return actions
+    return perms
 
 
-def _extract(doc, actions):
-    """Pull Allow actions on '*' resources out of a policy document.
+def _is_aws_managed(arn: str) -> bool:
+    """True for AWS-managed policies in any partition (arn:<partition>:iam::aws:policy/...)."""
+    parts = str(arn).split(':')
+    return len(parts) > 4 and parts[2] == 'iam' and parts[4] == 'aws'
 
-    We only care about wildcard resources because escalation patterns
-    require broad permissions, not resource-scoped ones.
+
+def _as_list(value):
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def _is_broad_resource(resource) -> bool:
+    """True for '*' and for resource patterns containing a wildcard.
+
+    Escalation needs broad permissions; 'arn:aws:iam::*:role/*' or
+    'arn:aws:iam::123456789012:user/*' are as dangerous as '*' for these
+    patterns. A fully specified ARN is not counted.
+    """
+    return isinstance(resource, str) and '*' in resource
+
+
+def _extract(doc, perms):
+    """Add the Allow grants on broad resources of a policy document to *perms*.
+
+    Handles Action given as a string or list, partial wildcards (iam:Put*),
+    and Allow + NotAction statements. Statements limited to specific resources
+    are ignored because escalation patterns require broad permissions.
     """
     if isinstance(doc, str):
         doc = json.loads(doc)
-    for stmt in doc.get('Statement', []):
-        if stmt.get('Effect') != 'Allow':
+    for stmt in _as_list(doc.get('Statement', [])):
+        if not isinstance(stmt, dict) or stmt.get('Effect') != 'Allow':
             continue
-        a = stmt.get('Action', [])
-        if not isinstance(a, list):
-            a = [a]
-        resources = stmt.get('Resource', [])
-        if not isinstance(resources, list):
-            resources = [resources]
-        if '*' in resources:
-            actions.update(x.lower() for x in a)
+        resources = _as_list(stmt.get('Resource', stmt.get('NotResource', [])))
+        if 'NotResource' in stmt:
+            broad = True  # Allow on everything except the listed resources
+        else:
+            broad = any(_is_broad_resource(r) for r in resources)
+        if not broad:
+            continue
+        if 'NotAction' in stmt:
+            perms.not_action_sets.append({str(a).lower() for a in _as_list(stmt['NotAction'])})
+        else:
+            perms.patterns.update(str(a).lower() for a in _as_list(stmt.get('Action', [])))
 
 
-def _extract_managed(iam, arn, actions):
-    """Fetch the active version of a managed policy and extract its actions."""
+def _extract_managed(iam, arn, perms):
+    """Fetch the active version of a managed policy and extract its grants."""
     try:
         pv = iam.get_policy(PolicyArn=arn)
         doc = iam.get_policy_version(PolicyArn=arn, VersionId=pv['Policy']['DefaultVersionId'])['PolicyVersion']['Document']
-        _extract(doc, actions)
+        _extract(doc, perms)
     except Exception as _exc:
         handle_check_error(_exc)
 
 
-def _matches(actions, pattern):
-    """Return True if the principal's action set satisfies all groups in the pattern.
+def _matches(perms, pattern):
+    """Return True if the principal's grants satisfy all groups in the pattern.
 
     Each pattern is a list of action groups. All groups must match (AND logic).
     Within a group, all actions must be present (also AND). This models
     multi-step escalation paths like PassRole + CreateFunction + InvokeFunction.
     """
     for group in pattern['actions']:
-        if not all(_action_match(actions, a) for a in group):
+        if not all(perms.allows(a) for a in group):
             return False
     return True
-
-
-def _action_match(actions, required):
-    """Return True if the required action is covered by the principal's action set.
-
-    Handles wildcards at both the service level (iam:*) and global level (*).
-    """
-    req = required.lower()
-    svc = req.split(':')[0]
-    return req in actions or '*' in actions or f'{svc}:*' in actions
 
 
 def _simulate(iam, arn, pattern):
