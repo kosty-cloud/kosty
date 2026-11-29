@@ -27,6 +27,20 @@ def check_inline_policies(session: 'boto3.Session', region: str, **kwargs) -> Li
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue
+        for page in iam.get_paginator('list_groups').paginate():
+            for group in page['Groups']:
+                try:
+                    for pname in iam.list_group_policies(GroupName=group['GroupName']).get('PolicyNames', []):
+                        findings.append(Finding(
+                            check_id="aws-iam-013", service="IAM",
+                            resource_id=group['GroupName'], region=region, account_id=account_id,
+                            issue=f'Inline policy "{pname}" on group',
+                            severity=Severity.MEDIUM, finding_type=FindingType.SECURITY,
+                            risk="Inline policies are harder to audit and reuse", arn=group['Arn'],
+                        ))
+                except Exception as _exc:
+                    handle_check_error(_exc)
+                    continue
         paginator_roles = iam.get_paginator('list_roles')
         for page in paginator_roles.paginate():
             for role in page['Roles']:

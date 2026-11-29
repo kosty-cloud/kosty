@@ -6,6 +6,7 @@ from kosty.providers.aws.services._pricing import ec2_monthly
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -20,8 +21,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        instances = ec2.describe_instances(Filters=[{'Name': 'instance-state-name', 'Values': ['running']}])
-        for res in instances['Reservations']:
+        for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=[{'Name': 'instance-state-name', 'Values': ['running']}]):
             for inst in res['Instances']:
                 if excluded_by_tags(inst, kwargs):
                     continue

@@ -58,11 +58,24 @@ def test_sanitize_csv_field_stringifies_non_str():
 def test_add_results_aggregates_savings():
     """add_results stores items and sums monthly_savings for the group."""
     reporter = CostOptimizationReporter()
-    data = [_finding(savings=10.0).to_dict(), _finding(savings=5.0).to_dict()]
+    data = [_finding(resource_id="i-1", savings=10.0).to_dict(),
+            _finding(resource_id="i-2", savings=5.0).to_dict()]
     reporter.add_results("ec2", "idle", data, account_id="123456789012")
     group = reporter.results["123456789012"]["ec2"]["idle"]
     assert group['count'] == 2
     assert group['monthly_savings'] == 15.0
+
+
+def test_add_results_counts_each_resource_once():
+    """Two checks pricing the same instance (idle + oversized) are not summed:
+    the larger saving is kept, so savings never exceed the resource's cost."""
+    reporter = CostOptimizationReporter()
+    data = [_finding(resource_id="i-1", savings=100.0).to_dict(),
+            _finding(resource_id="i-1", savings=50.0).to_dict()]
+    reporter.add_results("ec2", "audit", data, account_id="123456789012")
+    group = reporter.results["123456789012"]["ec2"]["audit"]
+    assert group['count'] == 2
+    assert group['monthly_savings'] == 100.0
 
 
 def test_save_json_report_writes_valid_json_and_sidecar(tmp_path, monkeypatch):

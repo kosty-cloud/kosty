@@ -52,6 +52,26 @@ Representative check samples (one per pattern), in `test_checks_stubber.py`:
 - **Permission denied** — a Bedrock `AccessDeniedException` is re-raised by
   `handle_check_error` and lands in `ScanResult.errors` (not swallowed).
 
+Regression tests added in 3.8.0 (every fixed bug has a test that fails on 3.7.0):
+
+- `test_regress_cli_resolution.py` — CLI / group / kosty.yaml precedence, `--region`,
+  exit on invalid config, scoped `--days` / `--cpu-threshold`.
+- `test_regress_exclusions_multiprofile.py` — `exclude.services`, multi-profile isolation,
+  `--save-to` with `--profiles`, report filename collisions.
+- `test_regress_sg_rules.py`, `test_regress_iam.py`, `test_regress_s3_waf_acm_ssm.py` —
+  security false negatives.
+- `test_regress_false_positives.py` — false positives, scopes and savings figures.
+- `test_regress_pagination.py` — every page of list/describe calls is read.
+- `test_regress_engine_robustness.py` — loader, storage timeouts, sidecars, exit codes,
+  partitions.
+- `test_docs_cli_consistency.py` — every documented `kosty ...` command exists; generated
+  doc sections are up to date.
+- `test_packaging.py` — wheel / Docker image contents, `python -m kosty`.
+- `test_regress_lot8.py`, `test_regress_lot9.py`, `test_regress_lot10_*.py` — findings of
+  the second audit: account-id cache, fail-fast credentials, exit codes, report saving, public
+  exposure isolation, remaining false positives / negatives, figures, CLI / config edge cases,
+  Windows / GovCloud.
+
 Regression tests added in 3.7.0, one file per fix:
 
 - `test_privilege_escalation_deep.py` — `aws-iam-018` runs without `--deep`; `--deep` confirms or
@@ -91,11 +111,51 @@ Regression tests added in 3.7.0, one file per fix:
 From the repository root:
 
 ```bash
+pip install -e '.[dev]'     # installs kosty + pytest + pyflakes
 pytest                      # full suite
 pytest tests/<file> -q      # a single file, e.g. pytest tests/test_boto_session.py -q
+pytest -k regress -q        # only the regression tests (tests/test_regress_*.py)
 ```
 
-No credentials or network access are required.
+No credentials or network access are required. CI (`.github/workflows/tests.yml`)
+runs the same suite on Python 3.10 → 3.13 for every push and pull request, and
+fails if `plugins.sha256` is out of date.
+
+## Writing a check test with `tests/aws_stubs.py`
+
+`StubbedAWS` builds real boto3 clients wrapped in `botocore.stub.Stubber` behind
+one fake session, stubs STS `get_caller_identity` for you, and asserts on exit
+that every queued response was consumed:
+
+```python
+from tests.aws_stubs import StubbedAWS
+from kosty.providers.aws.services.sg.check_security_groups import check_ssh_rdp_open
+
+def test_ssh_open_via_ipv6_is_flagged():
+    aws = StubbedAWS()
+    aws.stub('ec2').add_response('describe_security_groups', {'SecurityGroups': [{
+        'GroupId': 'sg-1', 'GroupName': 'web', 'Description': 'd',
+        'IpPermissions': [{'IpProtocol': 'tcp', 'FromPort': 22, 'ToPort': 22,
+                           'Ipv6Ranges': [{'CidrIpv6': '::/0'}]}],
+    }]})
+    with aws:
+        findings = check_ssh_rdp_open(session=aws.session, region=aws.region)
+    assert [f.resource_id for f in findings] == ['sg-1']
+```
+
+Because Stubber validates against the real API model, a check that calls an
+operation without a required parameter, or a test payload using a wrong key,
+fails the test. Pass `expected_params` to `add_response` to pin the exact
+request (e.g. that a paginated call sends the `NextToken` of page 1).
+
+`aws.stub_regional(service, region)` serves a client only for one `region_name`
+(e.g. `wafv2` in `us-east-1` for CloudFront scope).
+
+## Regression tests (`tests/test_regress_*.py`)
+
+Every bug fix ships with a regression test, written **before** the fix and
+confirmed to fail on the unfixed code. Each test docstring states the bug and
+the expected behaviour (`Bug: … / Expected: …`), so a failure explains itself.
 
 ## The offline rule for new tests
 

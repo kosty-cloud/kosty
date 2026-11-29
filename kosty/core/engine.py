@@ -61,6 +61,8 @@ class ScanEngine:
         config_manager: Any = None,
         on_check_complete=None,
         debug: bool = False,
+        exclude_services: Optional[List[str]] = None,
+        include_loader_errors: bool = True,
         **kwargs,
     ) -> ScanResult:
         """Execute all registered checks and return aggregated results.
@@ -74,16 +76,15 @@ class ScanEngine:
             config_manager: Optional config manager for thresholds/exclusions.
             on_check_complete: Optional callback(service: str) called after
                                each check completes. Used for progress display.
+            exclude_services: Optional list of services whose checks must not
+                               run at all (kosty.yaml ``exclude.services``).
+                               Compared case/separator-insensitively.
 
         Returns:
             ScanResult with all findings and any errors.
         """
         result = ScanResult()
-        checks = registry.get_checks_by_provider(provider)
-
-        if services:
-            services_lower = [s.lower() for s in services]
-            checks = [c for c in checks if c['metadata'].service.lower() in services_lower]
+        checks = self.select_checks(provider, services, exclude_services)
 
         if not deep:
             checks = [c for c in checks if not c['metadata'].requires_deep]
@@ -100,8 +101,24 @@ class ScanEngine:
         result.findings.extend(findings)
         result.errors.extend(errors)
 
-        result.errors.extend(self._loader.errors)
+        if include_loader_errors:
+            result.errors.extend(self._loader.errors)
         return result
+
+    @staticmethod
+    def select_checks(provider: str = "aws", services: Optional[List[str]] = None,
+                      exclude_services: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+        """Return the registered checks for *provider* after service filters."""
+        from .config import normalize_service_name
+        checks = registry.get_checks_by_provider(provider)
+        if services:
+            wanted = {normalize_service_name(s) for s in services}
+            checks = [c for c in checks if normalize_service_name(c['metadata'].service) in wanted]
+        if exclude_services:
+            excluded = {normalize_service_name(s) for s in exclude_services}
+            checks = [c for c in checks
+                      if normalize_service_name(c['metadata'].service) not in excluded]
+        return checks
 
     def run_service(
         self,
@@ -115,6 +132,7 @@ class ScanEngine:
         config_manager: Any = None,
         on_check_complete=None,
         debug: bool = False,
+        include_loader_errors: bool = True,
         **kwargs,
     ) -> ScanResult:
         """Run a filtered subset of checks and return a ScanResult.
@@ -168,7 +186,8 @@ class ScanEngine:
         result.findings.extend(findings)
         result.errors.extend(errors)
 
-        result.errors.extend(self._loader.errors)
+        if include_loader_errors:
+            result.errors.extend(self._loader.errors)
         return result
 
     def _run_over_regions(
@@ -252,7 +271,7 @@ class ScanEngine:
             futures = {}
             for check in checks:
                 future = executor.submit(
-                    self._execute_check, check, session, region, **kwargs
+                    self._timed_check, check, session, region, **kwargs
                 )
                 futures[future] = check['metadata']
 
@@ -260,8 +279,7 @@ class ScanEngine:
                 metadata = futures[future]
                 t0 = time.monotonic()
                 try:
-                    check_findings, contained_errors = future.result()
-                    elapsed = time.monotonic() - t0
+                    check_findings, contained_errors, elapsed = future.result()
                     findings.extend(check_findings)
                     errors.extend(contained_errors)
                     if debug:
@@ -271,7 +289,7 @@ class ScanEngine:
                             file=sys.stderr,
                         )
                 except Exception as e:
-                    elapsed = time.monotonic() - t0
+                    elapsed = getattr(e, '_kosty_elapsed', time.monotonic() - t0)
                     errors.append(f"{metadata.check_id} [{region}]: {type(e).__name__}: {e}")
                     if debug:
                         print(
@@ -284,6 +302,21 @@ class ScanEngine:
                         on_check_complete(metadata.service)
 
         return findings, errors
+
+    def _timed_check(self, check, session, region, **kwargs):
+        """Run _execute_check and return (findings, contained_errors, seconds).
+
+        Timing is measured around the check itself; measuring after
+        future.result() (as before) always printed ~0.00s.
+        """
+        import time
+        start = time.monotonic()
+        try:
+            findings, contained = self._execute_check(check, session, region, **kwargs)
+        except Exception as exc:
+            exc._kosty_elapsed = time.monotonic() - start
+            raise
+        return findings, contained, time.monotonic() - start
 
     def _execute_check(
         self,
@@ -306,8 +339,14 @@ class ScanEngine:
         from kosty.providers.aws.boto_session import wrap_session
         from kosty.providers.aws.error_utils import collect_contained_errors
         session = wrap_session(session, kwargs.get('config_manager'))
+        # check_overrides maps check_id -> extra kwargs for that check only, so
+        # a service-level flag (`kosty ec2 audit --days 10`) reaches the checks
+        # it is meant for instead of every check of the service.
+        overrides = kwargs.get('check_overrides') or {}
+        call_kwargs = {k: v for k, v in kwargs.items() if k != 'check_overrides'}
+        call_kwargs.update(overrides.get(metadata.check_id, {}))
         with collect_contained_errors(metadata.check_id, region) as contained:
-            result = func(session=session, region=region, **kwargs)
+            result = func(session=session, region=region, **call_kwargs)
         if isinstance(result, list):
             if metadata.compliance_ids:
                 for f in result:

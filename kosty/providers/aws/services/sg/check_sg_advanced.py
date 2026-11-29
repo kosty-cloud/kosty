@@ -3,6 +3,8 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.sg_utils import covered_ports, describe_sources, format_ranges, is_world_open, rule_port_range
 from typing import List
 
 
@@ -14,23 +16,21 @@ def check_database_ports_open(session: 'boto3.Session', region: str, **kwargs) -
     findings = []
     db_ports = [3306, 5432, 1433, 27017]
     try:
-        for sg in ec2.describe_security_groups()['SecurityGroups']:
+        for sg in iter_items(ec2, 'describe_security_groups', 'SecurityGroups'):
             if excluded_by_tags(sg, kwargs):
                 continue
             for rule in sg.get('IpPermissions', []):
-                from_port = rule.get('FromPort', 0)
-                to_port = rule.get('ToPort', 0)
-                if any(from_port <= p <= to_port for p in db_ports):
-                    if any(ip.get('CidrIp') == '0.0.0.0/0' for ip in rule.get('IpRanges', [])):
-                        findings.append(Finding(
-                            check_id="aws-sg-004", service="SG",
-                            resource_id=sg['GroupId'], region=region, account_id=account_id,
-                            issue=f"Database ports open to 0.0.0.0/0 (ports {from_port}-{to_port})",
-                            severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                            risk="Direct database access from the internet",
-                            resource_name=sg.get('GroupName', ''),
-                        ))
-                        break
+                if covered_ports(rule, db_ports) and is_world_open(rule):
+                    findings.append(Finding(
+                        check_id="aws-sg-004", service="SG",
+                        resource_id=sg['GroupId'], region=region, account_id=account_id,
+                        issue=(f"Database ports open to {describe_sources(rule)}"
+                               f" (ports {format_ranges([rule_port_range(rule)])})"),
+                        severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                        risk="Direct database access from the internet",
+                        resource_name=sg.get('GroupName', ''),
+                    ))
+                    break
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
@@ -43,7 +43,7 @@ def check_wide_cidr_rules(session: 'boto3.Session', region: str, **kwargs) -> Li
     account_id = get_account_id(session)
     findings = []
     try:
-        for sg in ec2.describe_security_groups()['SecurityGroups']:
+        for sg in iter_items(ec2, 'describe_security_groups', 'SecurityGroups'):
             if excluded_by_tags(sg, kwargs):
                 continue
             for rule in sg.get('IpPermissions', []):
@@ -73,7 +73,7 @@ def check_complex_security_groups(session: 'boto3.Session', region: str, rule_th
     account_id = get_account_id(session)
     findings = []
     try:
-        for sg in ec2.describe_security_groups()['SecurityGroups']:
+        for sg in iter_items(ec2, 'describe_security_groups', 'SecurityGroups'):
             if excluded_by_tags(sg, kwargs):
                 continue
             total_rules = len(sg.get('IpPermissions', [])) + len(sg.get('IpPermissionsEgress', []))

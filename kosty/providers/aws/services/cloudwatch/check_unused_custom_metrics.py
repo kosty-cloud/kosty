@@ -3,6 +3,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.core.config import resolve_threshold
 from typing import List
 
 
@@ -13,51 +14,59 @@ from typing import List
     finding_type=FindingType.COST,
     description="Find unused custom metrics (no data in 30 days)",
 )
-def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, max_metrics=50, **kwargs) -> List[Finding]:
-    """Flag custom metrics with no datapoints — billed at $0.30/mo each."""
+def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, **kwargs) -> List[Finding]:
+    """Flag billed custom metrics that no alarm uses.
+
+    ListMetrics only returns metrics that received data in the last two weeks,
+    so the previous "no datapoints in 30 days" test could never fire. A listed
+    custom metric is being published (and billed); the actionable question is
+    whether anything consumes it. Metrics referenced by an alarm are kept;
+    the rest are reported, capped at ``max_metrics`` findings. Dashboards
+    are not inspected, so the risk text asks to check them before deleting.
+    """
     cw = session.client('cloudwatch', region_name=region)
     account_id = get_account_id(session)
     findings = []
 
-    config_manager = kwargs.get('config_manager')
-    if config_manager:
-        max_metrics = config_manager.get_threshold('max_metrics', max_metrics)
+    # --max-metrics > kosty.yaml thresholds.max_metrics > 50 (the yaml value
+    # used to override an explicit flag).
+    max_metrics = resolve_threshold(kwargs, 'max_metrics', 'max_metrics', 50)
 
-    checked = 0
     try:
-        end = datetime.now(timezone.utc)
-        start = end - timedelta(days=days)
-        paginator = cw.get_paginator('list_metrics')
+        alarmed = set()
+        for page in cw.get_paginator('describe_alarms').paginate():
+            for alarm in page.get('MetricAlarms', []):
+                alarmed.add(_metric_key(alarm))
+                for query in alarm.get('Metrics', []) or []:
+                    metric = (query.get('MetricStat') or {}).get('Metric') or {}
+                    alarmed.add(_metric_key(metric))
 
-        for page in paginator.paginate():
+        for page in cw.get_paginator('list_metrics').paginate():
             for metric in page['Metrics']:
-                if checked >= max_metrics:
-                    break
+                if len(findings) >= max_metrics:
+                    return findings
                 if metric['Namespace'].startswith('AWS/'):
                     continue
-                checked += 1
-                try:
-                    stats = cw.get_metric_statistics(
-                        Namespace=metric['Namespace'], MetricName=metric['MetricName'],
-                        Dimensions=metric.get('Dimensions', []),
-                        StartTime=start, EndTime=end, Period=86400, Statistics=['SampleCount']
-                    )
-                    if not stats['Datapoints']:
-                        findings.append(Finding(
-                            check_id="aws-cloudwatch-003", service="CloudWatch",
-                            resource_id=f"{metric['Namespace']}/{metric['MetricName']}",
-                            region=region, account_id=account_id,
-                            issue=f"Custom metric with no data in {days} days",
-                            severity=Severity.LOW, finding_type=FindingType.COST,
-                            risk="$0.30/mo per unused custom metric",
-                            monthly_savings=0.30,
-                        ))
-                except Exception as _exc:
-                    handle_check_error(_exc)
-                    continue
-            if checked >= max_metrics:
-                break
+                if _metric_key(metric) in alarmed:
+                    continue  # each dimension combination is a separate billed metric
+                dims = ','.join(f"{d['Name']}={d['Value']}" for d in metric.get('Dimensions', []))
+                findings.append(Finding(
+                    check_id="aws-cloudwatch-003", service="CloudWatch",
+                    resource_id=f"{metric['Namespace']}/{metric['MetricName']}" + (f"[{dims}]" if dims else ''),
+                    region=region, account_id=account_id,
+                    issue="Custom metric published but not used by any alarm",
+                    severity=Severity.LOW, finding_type=FindingType.COST,
+                    risk="$0.30/mo per custom metric — check dashboards before you stop publishing it",
+                    monthly_savings=0.30,
+                    details={'dimensions': metric.get('Dimensions', [])},
+                ))
     except Exception as _exc:
         handle_check_error(_exc)
 
     return findings
+
+
+def _metric_key(metric):
+    """(namespace, name, dimensions) identifying one billed custom metric."""
+    dims = frozenset((d.get('Name'), d.get('Value')) for d in metric.get('Dimensions', []) or [])
+    return (metric.get('Namespace'), metric.get('MetricName'), dims)

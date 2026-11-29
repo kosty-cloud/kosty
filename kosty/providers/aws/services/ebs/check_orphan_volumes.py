@@ -3,6 +3,8 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.services._pricing import ebs_volume_monthly
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -13,19 +15,19 @@ def check_orphan_volumes(session: 'boto3.Session', region: str, **kwargs) -> Lis
     account_id = get_account_id(session)
     findings = []
     try:
-        volumes = ec2.describe_volumes(Filters=[{'Name': 'status', 'Values': ['available']}])
-        for vol in volumes['Volumes']:
+        for vol in iter_items(ec2, 'describe_volumes', 'Volumes', Filters=[{'Name': 'status', 'Values': ['available']}]):
             if excluded_by_tags(vol, kwargs):
                 continue
             name = next((t['Value'] for t in vol.get('Tags', []) if t['Key'] == 'Name'), vol['VolumeId'])
+            monthly = ebs_volume_monthly(vol)
             findings.append(Finding(
                 check_id="aws-ebs-001", service="EBS",
                 resource_id=vol['VolumeId'], resource_name=name,
                 region=region, account_id=account_id,
                 issue=f"Orphaned volume ({vol['Size']}GB {vol['VolumeType']})",
                 severity=Severity.HIGH, finding_type=FindingType.COST,
-                risk=f"~${vol['Size'] * 0.10:.2f}/mo wasted",
-                monthly_savings=vol['Size'] * 0.10,
+                risk=f"~${monthly:.2f}/mo wasted",
+                monthly_savings=monthly,
             ))
     except Exception as _exc:
         handle_check_error(_exc)

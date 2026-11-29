@@ -7,7 +7,7 @@
 [![AWS](https://img.shields.io/badge/AWS-Compatible-orange?style=flat-square&logo=amazon-aws)](https://aws.amazon.com)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
-> 🧩 **v3.7.0 — Modular Platform** — Plugin-based engine. 151 checks, 32 services, fully extensible. Every command — full audit and per-service — runs through one scan engine. [Architecture guide →](docs/ARCHITECTURE_V3.md)
+> 🧩 **v3.8.0 — Modular Platform** — Plugin-based engine. 151 checks, 32 services, fully extensible. Every command — full audit and per-service — runs through one scan engine. [Architecture guide →](docs/ARCHITECTURE_V3.md)
 
 **Scan 32 AWS services. Find cost waste. Detect security gaps. Audit GenAI workloads. One command.**
 
@@ -29,7 +29,7 @@
 
 🛡️ **151 Security & Cost Checks** — WAF hardening, API Gateway auth/throttling/TLS, CloudTrail, GuardDuty, VPC Flow Logs, KMS rotation
 
-💰 **Real Dollar Savings** — not just recommendations, actual monthly amounts for 11 services ($700/mo per oversized db.r5.4xlarge, $33/mo per unused NAT Gateway)
+💰 **Real Dollar Savings** — not just recommendations, actual monthly amounts for 10 services ($700/mo per oversized db.r5.4xlarge, $33/mo per unused NAT Gateway)
 
 ---
 
@@ -130,7 +130,7 @@ kosty ai sagemaker check-idle-endpoints     # endpoints billed with zero invocat
 
 ### 💰 Cost Optimization
 
-Real dollar savings for 11 services — not just recommendations, actual monthly amounts:
+Real dollar savings for 10 services — not just recommendations, actual monthly amounts:
 
 | Finding | Typical Savings |
 |---------|----------------|

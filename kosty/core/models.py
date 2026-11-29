@@ -110,6 +110,20 @@ class CheckMetadata:
     region_scope: str = 'regional'  # 'regional' | 'global' — global checks run once per scan
 
 
+def deduplicated_savings(keyed_savings) -> float:
+    """Sum savings keeping only the largest value per key.
+
+    *keyed_savings* is an iterable of ``(key, savings)``; findings without a
+    resource id should pass a unique key so they are not merged.
+    """
+    best = {}
+    for key, savings in keyed_savings:
+        savings = savings or 0
+        if savings > best.get(key, 0):
+            best[key] = savings
+    return round(sum(best.values()), 2)
+
+
 @dataclass
 class ScanResult:
     """Aggregated results from a scan run."""
@@ -125,8 +139,17 @@ class ScanResult:
 
     @property
     def total_savings(self) -> float:
-        """Sum of monthly_savings across all cost findings."""
-        return sum(f.monthly_savings for f in self.findings)
+        """Monthly savings across all findings, each resource counted once.
+
+        Several checks can price the same resource (an idle instance is also
+        oversized; an LB with no targets is also underutilised). Summing them
+        reported more than 100% of the resource's cost, so the largest saving
+        per (account, region, service, resource) is kept.
+        """
+        return deduplicated_savings(
+            ((f.account_id, f.region, f.service.lower(), f.resource_id), f.monthly_savings or 0)
+            for f in self.findings
+        )
 
     @property
     def security_findings(self) -> List[Finding]:

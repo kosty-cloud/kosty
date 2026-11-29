@@ -1,9 +1,24 @@
+import json
 from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.policy_utils import is_public_statement
 from typing import List
+
+# Lambda runtimes past their AWS deprecation date (AWS Lambda "Runtime
+# deprecation policy" page, reviewed 2026-11). Update when AWS deprecates more.
+DEPRECATED_RUNTIMES = {
+    'python2.7', 'python3.6', 'python3.7', 'python3.8', 'python3.9', 'python3.10',
+    'nodejs', 'nodejs4.3', 'nodejs4.3-edge', 'nodejs6.10', 'nodejs8.10', 'nodejs10.x',
+    'nodejs12.x', 'nodejs14.x', 'nodejs16.x', 'nodejs18.x', 'nodejs20.x',
+    'java8',
+    'dotnetcore1.0', 'dotnetcore2.0', 'dotnetcore2.1', 'dotnetcore3.1',
+    'dotnet5.0', 'dotnet6', 'dotnet7', 'dotnet8',
+    'go1.x', 'provided',
+    'ruby2.5', 'ruby2.7', 'ruby3.2',
+}
 
 
 @register_check(check_id="aws-lambda-001", service="Lambda", provider="aws", finding_type=FindingType.COST, description="Find Lambda functions with 0 invocations")
@@ -19,6 +34,8 @@ def check_unused_functions(session: 'boto3.Session', region: str, days=30, **kwa
         paginator = lam.get_paginator('list_functions')
         for page in paginator.paginate():
             for func in page['Functions']:
+                if _changed_since(func.get('LastModified'), start):
+                    continue  # created / redeployed inside the window: too new to call unused
                 try:
                     metrics = cw.get_metric_statistics(
                         Namespace='AWS/Lambda', MetricName='Invocations',
@@ -53,8 +70,15 @@ def check_public_functions(session: 'boto3.Session', region: str, **kwargs) -> L
         for page in paginator.paginate():
             for func in page['Functions']:
                 try:
-                    policy = lam.get_policy(FunctionName=func['FunctionName']).get('Policy', '{}')
-                    if '"*"' in policy:
+                    policy = json.loads(lam.get_policy(FunctionName=func['FunctionName']).get('Policy') or '{}')
+                    statements = policy.get('Statement', [])
+                    if isinstance(statements, dict):
+                        statements = [statements]
+                    # Public = Allow + Principal "*" without a condition pinning
+                    # the caller (SourceAccount/SourceArn/PrincipalOrgID...).
+                    # A substring match on '"*"' also hit Deny statements and
+                    # wildcards inside conditions.
+                    if any(is_public_statement(st) for st in statements):
                         findings.append(Finding(
                             check_id="aws-lambda-002", service="Lambda",
                             resource_id=func['FunctionName'], region=region, account_id=account_id,
@@ -79,7 +103,7 @@ def check_outdated_runtime(session: 'boto3.Session', region: str, **kwargs) -> L
     lam = session.client('lambda', region_name=region)
     account_id = get_account_id(session)
     findings = []
-    outdated = ['python2.7', 'python3.6', 'python3.7', 'nodejs8.10', 'nodejs10.x', 'nodejs12.x', 'dotnetcore2.1', 'dotnetcore3.1', 'go1.x', 'ruby2.5', 'ruby2.7']
+    outdated = DEPRECATED_RUNTIMES
     try:
         paginator = lam.get_paginator('list_functions')
         for page in paginator.paginate():
@@ -96,3 +120,13 @@ def check_outdated_runtime(session: 'boto3.Session', region: str, **kwargs) -> L
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _changed_since(last_modified, start):
+    """True when Lambda's LastModified ('2025-01-02T03:04:05.000+0000') is after *start*."""
+    if not last_modified:
+        return False
+    try:
+        return datetime.strptime(last_modified, '%Y-%m-%dT%H:%M:%S.%f%z') > start
+    except ValueError:
+        return False

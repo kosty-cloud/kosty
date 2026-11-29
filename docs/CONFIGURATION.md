@@ -36,7 +36,7 @@ kosty audit
 kosty audit --profile customer01
 
 # Use custom config file
-kosty audit --config-file /path/to/config.yaml
+kosty --config-file /path/to/config.yaml audit
 
 # Override config with CLI args
 kosty audit --profile customer01 --regions eu-west-1 --max-workers 30
@@ -48,7 +48,7 @@ Kosty searches for configuration files in this order:
 
 1. **Explicit path** (highest priority)
    ```bash
-   kosty audit --config-file /etc/kosty/prod.yaml
+   kosty --config-file /etc/kosty/prod.yaml audit
    ```
 
 2. **Current directory**
@@ -673,8 +673,14 @@ kosty audit --profile production
 ### Configuration Not Found
 
 ```
-⚠️  Profile 'customer01' not found, using 'default'
+❌ Configuration validation failed:
+
+  • Profile 'customer01' not found (kosty.yaml). Known profiles: default, production, staging
+
+🛑 Fix errors before running Kosty.
 ```
+
+Kosty stops with exit code 1 instead of scanning with another profile.
 
 **Solution:** Check profile name spelling in `kosty.yaml`
 
@@ -682,18 +688,23 @@ kosty audit --profile production
 
 ```
 ❌ Configuration validation failed:
-  • Invalid region: 'us-east-99'
-  • Unknown service: 'bedrock'
+  • Invalid region: us-east-x
+  • Unknown service: bedrok
 ```
 
-**Solution:** Fix invalid values in config file
+**Solution:** Fix invalid values in config file. Kosty exits with code 1 and
+scans nothing. Regions are validated by format (`<area>-<direction>-<n>`, e.g.
+`eu-south-1`, `us-gov-west-1`), so new AWS regions are accepted.
 
 ### AssumeRole Failed
 
 ```
-❌ Failed to assume role: AccessDenied
-💡 Using default credentials instead
+Error: Failed to assume role
+  Reason: ClientError: An error occurred (AccessDenied) when calling the AssumeRole operation
+Cannot proceed without valid role access. Aborting.
 ```
+
+Kosty exits with code 3 and never falls back to the default credentials.
 
 **Solutions:**
 - Check role ARN is correct

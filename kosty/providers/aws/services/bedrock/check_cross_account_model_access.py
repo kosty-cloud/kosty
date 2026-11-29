@@ -3,7 +3,9 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.policy_utils import is_public_allow_statement
+from kosty.providers.aws.policy_utils import is_public_statement
+from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.policy_utils import statements
 from typing import List
 
 
@@ -16,7 +18,7 @@ def check_cross_account_model_access(session: 'boto3.Session', region: str, **kw
     findings = []
     try:
         checked = set()
-        for model in bedrock.list_custom_models().get('modelSummaries', []):
+        for model in iter_items(bedrock, 'list_custom_models', 'modelSummaries'):
             try:
                 detail = bedrock.get_custom_model(modelIdentifier=model['modelName'])
                 uri = detail.get('trainingDataConfig', {}).get('s3Uri', '')
@@ -28,8 +30,8 @@ def check_cross_account_model_access(session: 'boto3.Session', region: str, **kw
                 checked.add(bucket)
                 try:
                     policy = json.loads(s3.get_bucket_policy(Bucket=bucket)['Policy'])
-                    for stmt in policy.get('Statement', []):
-                        if is_public_allow_statement(stmt):
+                    for stmt in statements(policy):
+                        if is_public_statement(stmt):
                             findings.append(Finding(
                                 check_id="aws-bedrock-010", service="Bedrock",
                                 resource_id=bucket, region=region, account_id=account_id,

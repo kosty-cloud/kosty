@@ -1,7 +1,8 @@
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.error_utils import error_code, handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -12,7 +13,7 @@ def check_no_mfa_delete(session: 'boto3.Session', region: str, **kwargs) -> List
     account_id = get_account_id(session)
     findings = []
     try:
-        for bucket in s3.list_buckets()['Buckets']:
+        for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
                 v = s3.get_bucket_versioning(Bucket=bucket['Name'])
                 if v.get('MfaDelete') != 'Enabled':
@@ -40,15 +41,18 @@ def check_no_object_lock(session: 'boto3.Session', region: str, **kwargs) -> Lis
     account_id = get_account_id(session)
     findings = []
     try:
-        for bucket in s3.list_buckets()['Buckets']:
+        for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
                 loc = s3.get_bucket_location(Bucket=bucket['Name'])
                 bucket_region = loc['LocationConstraint'] or 'us-east-1'
+                enabled = False
                 try:
                     lock = s3.get_object_lock_configuration(Bucket=bucket['Name'])
-                    if lock.get('ObjectLockConfiguration', {}).get('ObjectLockEnabled') != 'Enabled':
-                        raise Exception()
-                except Exception:
+                    enabled = lock.get('ObjectLockConfiguration', {}).get('ObjectLockEnabled') == 'Enabled'
+                except Exception as lock_exc:
+                    if error_code(lock_exc) != 'ObjectLockConfigurationNotFoundError':
+                        raise
+                if not enabled:
                     findings.append(Finding(
                         check_id="aws-s3-011", service="S3",
                         resource_id=bucket['Name'], region=bucket_region, account_id=account_id,
@@ -71,13 +75,15 @@ def check_no_cross_region_replication(session: 'boto3.Session', region: str, **k
     account_id = get_account_id(session)
     findings = []
     try:
-        for bucket in s3.list_buckets()['Buckets']:
+        for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
                 loc = s3.get_bucket_location(Bucket=bucket['Name'])
                 bucket_region = loc['LocationConstraint'] or 'us-east-1'
                 try:
                     s3.get_bucket_replication(Bucket=bucket['Name'])
-                except s3.exceptions.ClientError:
+                except Exception as repl_exc:
+                    if error_code(repl_exc) != 'ReplicationConfigurationNotFoundError':
+                        raise
                     findings.append(Finding(
                         check_id="aws-s3-012", service="S3",
                         resource_id=bucket['Name'], region=bucket_region, account_id=account_id,
@@ -120,4 +126,6 @@ def check_no_account_public_access_block(session: 'boto3.Session', region: str, 
                 severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
                 risk="No guardrail against public bucket creation",
             ))
+        else:
+            handle_check_error(e)
     return findings

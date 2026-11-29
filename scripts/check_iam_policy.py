@@ -36,6 +36,13 @@ DOC_PATH = os.path.join(ROOT, 'docs', 'DOCUMENTATION.md')
 # Client methods that are not API operations.
 NON_API_METHODS = {'get_paginator', 'get_waiter', 'can_paginate', 'close', 'generate_presigned_url'}
 
+# Helpers that call an API operation named by their second argument.
+PAGINATION_HELPERS = {'iter_items', 'iter_pages', 'iter_instances'}
+
+# Helper calls whose client could not be mapped to a service: their API calls
+# would escape the coverage check, so main() reports them as a failure.
+UNRESOLVED: List[str] = []
+
 # IAM service prefix when it differs from the botocore signing name.
 PREFIX_OVERRIDES = {
     'cloudwatch': 'cloudwatch',   # signing name is "monitoring"
@@ -145,23 +152,40 @@ def find_calls(services_dir: str = SERVICES_DIR) -> List[Tuple[str, str, str, in
         for name, service in module_names[path].items():
             global_names.setdefault(name, set()).add(service)
 
+    def resolve(receiver, path):
+        if isinstance(receiver, ast.Call):
+            return _client_service(receiver)          # session.client('x').call()
+        name = _receiver_name(receiver)
+        if name in module_names[path]:
+            return module_names[path][name]
+        if name in global_names and len(global_names[name]) == 1:
+            return next(iter(global_names[name]))
+        return None
+
     calls = []
     for path, tree in trees.items():
         rel = os.path.relpath(path, ROOT)
         for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            if not isinstance(node, ast.Call):
+                continue
+            # Pagination helpers (kosty/providers/aws/pagination.py):
+            # iter_items(client, 'op', ...), iter_pages(client, 'op', ...),
+            # iter_instances(ec2, ...) -> describe_instances.
+            helper = _receiver_name(node.func)
+            if helper in PAGINATION_HELPERS and node.args:
+                service = resolve(node.args[0], path)
+                if not service:
+                    UNRESOLVED.append(f"{rel}:{node.lineno}: {helper}(...) client not resolved")
+                    continue
+                if helper == 'iter_instances':
+                    calls.append((service, 'describe_instances', rel, node.lineno))
+                elif len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
+                    calls.append((service, node.args[1].value, rel, node.lineno))
+                continue
+            if not isinstance(node.func, ast.Attribute):
                 continue
             method = node.func.attr
-            receiver = node.func.value
-            service = None
-            if isinstance(receiver, ast.Call):
-                service = _client_service(receiver)          # session.client('x').call()
-            else:
-                name = _receiver_name(receiver)
-                if name in module_names[path]:
-                    service = module_names[path][name]
-                elif name in global_names and len(global_names[name]) == 1:
-                    service = next(iter(global_names[name]))
+            service = resolve(node.func.value, path)
             if not service:
                 continue
             if method == 'get_paginator' and node.args and isinstance(node.args[0], ast.Constant):
@@ -197,6 +221,8 @@ def documented_actions(doc_path: str = DOC_PATH) -> List[str]:
     policy = json.loads(block)
     actions: List[str] = []
     for statement in policy['Statement']:
+        if statement.get('Effect', 'Allow') != 'Allow':
+            continue  # a Deny grants nothing
         value = statement.get('Action', [])
         actions.extend([value] if isinstance(value, str) else value)
     return actions
@@ -224,6 +250,12 @@ def main() -> int:
             print(f"{action:55} {places[0]}")
         return 0
     missing = missing_actions()
+    if UNRESOLVED:
+        print("Calls whose AWS client could not be resolved (not checked against the policy):",
+              file=sys.stderr)
+        for line in UNRESOLVED:
+            print(f"  {line}", file=sys.stderr)
+        return 1
     if not missing:
         print("Documented IAM policy covers every API call made by the checks.")
         return 0

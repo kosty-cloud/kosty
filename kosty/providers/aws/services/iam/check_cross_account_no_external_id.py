@@ -4,6 +4,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.policy_utils import is_wildcard_principal, restricts_caller
 from typing import List
 
 
@@ -21,18 +22,40 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                     doc = role['AssumeRolePolicyDocument']
                     if isinstance(doc, str):
                         doc = json.loads(doc)
-                    for stmt in doc.get('Statement', []):
+                    statements = doc.get('Statement', [])
+                    if isinstance(statements, dict):
+                        statements = [statements]
+                    for stmt in statements:
+                        if not isinstance(stmt, dict) or stmt.get('Effect') != 'Allow':
+                            continue
                         principal = stmt.get('Principal', {})
+                        condition = stmt.get('Condition', {}) or {}
+                        if is_wildcard_principal(principal):
+                            # Anyone in any AWS account can assume this role
+                            # unless a condition pins the caller down.
+                            if not restricts_caller(condition):
+                                findings.append(Finding(
+                                    check_id="aws-iam-012", service="IAM",
+                                    resource_id=role['RoleName'], region=region, account_id=account_id,
+                                    issue="Role trust policy allows any AWS principal (Principal: *)",
+                                    severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                                    risk="Any AWS account can assume this role", arn=role['Arn'],
+                                ))
+                                break
+                            continue
                         if not isinstance(principal, dict) or 'AWS' not in principal:
                             continue
                         aws_p = principal['AWS']
                         if not isinstance(aws_p, list):
                             aws_p = [aws_p]
+                        flagged = False
                         for p in aws_p:
                             trusted_account = _principal_account_id(p)
                             if trusted_account and trusted_account != account_id:
-                                condition = stmt.get('Condition', {})
-                                if not any('ExternalId' in str(c) for c in condition.values()):
+                                # ExternalId, or a condition pinning the caller
+                                # (aws:PrincipalOrgID within your organization ...).
+                                if (not any('ExternalId' in str(c) for c in condition.values())
+                                        and not restricts_caller(condition)):
                                     findings.append(Finding(
                                         check_id="aws-iam-012", service="IAM",
                                         resource_id=role['RoleName'], region=region, account_id=account_id,
@@ -40,7 +63,10 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                                         severity=Severity.HIGH, finding_type=FindingType.SECURITY,
                                         risk="Confused deputy attack vector", arn=role['Arn'],
                                     ))
+                                    flagged = True
                                 break
+                        if flagged:
+                            break
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue

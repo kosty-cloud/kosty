@@ -38,9 +38,57 @@ import os
 import sys
 import hashlib
 import importlib
+import importlib.abc
 import importlib.util
-from typing import List, Dict, Optional
+import threading
+from typing import List, Dict, Optional, Set
 from dataclasses import dataclass, field
+
+# One plugin load at a time, process-wide. In `--profiles` mode every profile
+# thread builds its own EngineScanner; without this lock a second thread saw a
+# module already in sys.modules (inserted before exec_module finished) and
+# started scanning with a partially populated registry.
+_LOAD_LOCK = threading.RLock()
+
+
+class _RefusedPluginBlocker(importlib.abc.MetaPathFinder):
+    """Refuse native imports of plugin files that failed the integrity check.
+
+    Without it, a refused helper (e.g. a tampered sagemaker/_endpoints.py) was
+    still executed as soon as a sibling check did
+    ``from ...sagemaker._endpoints import ...`` through the normal import
+    system, bypassing the manifest entirely.
+    """
+
+    def __init__(self):
+        # module name -> real paths of the refused files. Keyed by path too so
+        # a refusal in one plugin directory never blocks a same-named module
+        # elsewhere.
+        self.refused: Dict[str, Set[str]] = {}
+
+    def refuse(self, module_name: str, filepath: str) -> None:
+        self.refused.setdefault(module_name, set()).add(os.path.realpath(filepath))
+
+    def allow(self, module_name: str, filepath: str) -> None:
+        paths = self.refused.get(module_name)
+        if paths:
+            paths.discard(os.path.realpath(filepath))
+            if not paths:
+                del self.refused[module_name]
+
+    def find_spec(self, fullname, path=None, target=None):
+        paths = self.refused.get(fullname)
+        if not paths:
+            return None
+        from importlib.machinery import PathFinder
+        spec = PathFinder.find_spec(fullname, path)
+        if spec is not None and spec.origin and os.path.realpath(spec.origin) in paths:
+            raise ImportError(f"plugin module {fullname} refused by the integrity check")
+        return None
+
+
+_BLOCKER = _RefusedPluginBlocker()
+sys.meta_path.insert(0, _BLOCKER)
 
 
 @dataclass
@@ -91,7 +139,10 @@ class PluginLoader:
         Returns:
             Number of modules successfully loaded.
         """
-        import sys
+        with _LOAD_LOCK:
+            return self._load_directory_locked(path, package_prefix, debug, strict)
+
+    def _load_directory_locked(self, path, package_prefix, debug, strict) -> int:
         path = os.path.abspath(path)
         if not os.path.isdir(path):
             self._errors.append(f"Directory not found: {path}")
@@ -123,24 +174,33 @@ class PluginLoader:
             else:
                 print(f"[DEBUG] loader: no manifest found in {path}", file=sys.stderr)
 
-        from .registry import registry
-        loaded = 0
-        for root, _dirs, files in os.walk(path):
+        # Pass 1: verify every file before executing any of them, so a refused
+        # helper module can be blocked before a sibling imports it natively.
+        # Directories are walked in sorted order so which file wins a
+        # duplicate check_id does not depend on the filesystem.
+        candidates = []
+        for root, dirs, files in os.walk(path):
+            dirs.sort()
             for filename in sorted(files):
                 if not filename.endswith('.py') or filename.startswith('__'):
                     continue
-
                 filepath = os.path.join(root, filename)
-                rel_path = os.path.relpath(filepath, path)
                 module_name = self._derive_module_name(filepath, path, package_prefix)
+                if self._verify_plugin(filepath):
+                    _BLOCKER.allow(module_name, filepath)  # e.g. fixed since a previous load
+                    candidates.append((filepath, module_name))
+                else:
+                    self._refuse(module_name, filepath)
 
-                if self._import_module(filepath, module_name, debug=debug):
-                    loaded += 1
-                    if debug:
-                        print(f"[DEBUG] loader: loaded {rel_path}", file=sys.stderr)
+        # Pass 2: import the verified files.
+        loaded = 0
+        for filepath, module_name in candidates:
+            if self._import_module(filepath, module_name, debug=debug):
+                loaded += 1
+                if debug:
+                    print(f"[DEBUG] loader: loaded {os.path.relpath(filepath, path)}", file=sys.stderr)
 
         self._loaded_paths.append(path)
-        self._detect_duplicates(registry)
 
         if debug:
             print(
@@ -237,7 +297,8 @@ class PluginLoader:
         if self._manifest is None or self._manifest_root is None:
             return True
 
-        rel_path = os.path.relpath(filepath, self._manifest_root)
+        # The manifest uses '/' (scripts/generate_manifest.py) on every OS.
+        rel_path = os.path.relpath(filepath, self._manifest_root).replace(os.sep, '/')
         expected = self._manifest.get(rel_path)
 
         if expected is None:
@@ -271,6 +332,18 @@ class PluginLoader:
             return False
 
         return True
+
+    def _refuse(self, module_name: str, filepath: str) -> None:
+        """Block this file's module for the rest of the process and drop what it registered."""
+        _BLOCKER.refuse(module_name, filepath)
+        if module_name in sys.modules:
+            # Imported before this load (e.g. a native import): its checks are
+            # already registered, so remove them along with the module.
+            from .registry import registry
+            for check_id, entry in list(registry._checks.items()):
+                if getattr(entry['func'], '__module__', None) == module_name:
+                    del registry._checks[check_id]
+            del sys.modules[module_name]
 
     def _import_module(self, filepath: str, module_name: str, debug: bool = False) -> bool:
         """Import a single module by file path with isolation.
@@ -315,11 +388,8 @@ class PluginLoader:
         except OSError:
             return False
 
-        # Verify integrity against manifest before executing any code.
-        # rel_path is resolved against the manifest root recorded in
-        # load_directory, so we don't walk the tree to re-discover it.
-        if not self._verify_plugin(filepath):
-            return False
+        # Integrity was verified in load_directory's first pass, before any
+        # plugin code ran.
 
         try:
             spec = importlib.util.spec_from_file_location(module_name, filepath)
@@ -345,19 +415,6 @@ class PluginLoader:
         except Exception as e:
             self._errors.append(f"Failed to load {os.path.basename(filepath)}: {type(e).__name__}: {e}")
             return False
-
-    def _detect_duplicates(self, registry):
-        """Check for duplicate check_ids in the registry."""
-        seen = {}
-        for check in registry.get_all_checks():
-            cid = check['metadata'].check_id
-            func_module = getattr(check['func'], '__module__', 'unknown')
-            if cid in seen and seen[cid] != func_module:
-                self._errors.append(
-                    f"Duplicate check_id '{cid}' in {func_module} (first seen in {seen[cid]})"
-                )
-            else:
-                seen[cid] = func_module
 
     def get_load_summary(self) -> LoadResult:
         """Return structured summary of loading operations."""

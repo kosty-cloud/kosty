@@ -3,6 +3,9 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.services.iam._permissions import (  # noqa: F401  (re-exported)
+    _Permissions, _as_list, _extract, _extract_managed, _get_actions, _is_aws_managed, _is_broad_resource,
+)
 from typing import List
 
 
@@ -80,84 +83,17 @@ def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False
     return findings
 
 
-def _get_actions(iam, ptype, name):
-    """Collect the effective IAM actions a principal has on wildcard resources.
-
-    Only looks at inline policies and customer-managed attached policies.
-    AWS-managed policies (arn:aws:iam::aws:policy/*) are skipped — they're
-    well-known and rarely the escalation vector in practice.
-    """
-    actions = set()
-    try:
-        if ptype == 'User':
-            for pn in iam.list_user_policies(UserName=name).get('PolicyNames', []):
-                _extract(iam.get_user_policy(UserName=name, PolicyName=pn)['PolicyDocument'], actions)
-            for p in iam.list_attached_user_policies(UserName=name).get('AttachedPolicies', []):
-                if not p['PolicyArn'].startswith('arn:aws:iam::aws:'):
-                    _extract_managed(iam, p['PolicyArn'], actions)
-        else:
-            for pn in iam.list_role_policies(RoleName=name).get('PolicyNames', []):
-                _extract(iam.get_role_policy(RoleName=name, PolicyName=pn)['PolicyDocument'], actions)
-            for p in iam.list_attached_role_policies(RoleName=name).get('AttachedPolicies', []):
-                if not p['PolicyArn'].startswith('arn:aws:iam::aws:'):
-                    _extract_managed(iam, p['PolicyArn'], actions)
-    except Exception as _exc:
-        handle_check_error(_exc)
-    return actions
-
-
-def _extract(doc, actions):
-    """Pull Allow actions on '*' resources out of a policy document.
-
-    We only care about wildcard resources because escalation patterns
-    require broad permissions, not resource-scoped ones.
-    """
-    if isinstance(doc, str):
-        doc = json.loads(doc)
-    for stmt in doc.get('Statement', []):
-        if stmt.get('Effect') != 'Allow':
-            continue
-        a = stmt.get('Action', [])
-        if not isinstance(a, list):
-            a = [a]
-        resources = stmt.get('Resource', [])
-        if not isinstance(resources, list):
-            resources = [resources]
-        if '*' in resources:
-            actions.update(x.lower() for x in a)
-
-
-def _extract_managed(iam, arn, actions):
-    """Fetch the active version of a managed policy and extract its actions."""
-    try:
-        pv = iam.get_policy(PolicyArn=arn)
-        doc = iam.get_policy_version(PolicyArn=arn, VersionId=pv['Policy']['DefaultVersionId'])['PolicyVersion']['Document']
-        _extract(doc, actions)
-    except Exception as _exc:
-        handle_check_error(_exc)
-
-
-def _matches(actions, pattern):
-    """Return True if the principal's action set satisfies all groups in the pattern.
+def _matches(perms, pattern):
+    """Return True if the principal's grants satisfy all groups in the pattern.
 
     Each pattern is a list of action groups. All groups must match (AND logic).
     Within a group, all actions must be present (also AND). This models
     multi-step escalation paths like PassRole + CreateFunction + InvokeFunction.
     """
     for group in pattern['actions']:
-        if not all(_action_match(actions, a) for a in group):
+        if not all(perms.allows(a) for a in group):
             return False
     return True
-
-
-def _action_match(actions, required):
-    """Return True if the required action is covered by the principal's action set.
-
-    Handles wildcards at both the service level (iam:*) and global level (*).
-    """
-    req = required.lower()
-    svc = req.split(':')[0]
-    return req in actions or '*' in actions or f'{svc}:*' in actions
 
 
 def _simulate(iam, arn, pattern):

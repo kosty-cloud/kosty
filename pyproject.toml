@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=45", "wheel"]
+requires = ["setuptools>=61", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -33,6 +33,14 @@ dependencies = [
     "PyYAML>=6.0",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pyflakes>=3.0",
+    "setuptools>=61",
+    "wheel",
+]
+
 [project.urls]
 Homepage = "https://github.com/kosty-cloud/kosty"
 Documentation = "https://github.com/kosty-cloud/kosty/blob/main/docs/DOCUMENTATION.md"
@@ -45,4 +53,5 @@ kosty = "kosty.cli:cli"
 [tool.setuptools.dynamic]
 version = {attr = "kosty.__version__"}
 
-
+[tool.pytest.ini_options]
+testpaths = ["tests"]

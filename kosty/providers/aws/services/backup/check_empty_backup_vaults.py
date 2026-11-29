@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -19,7 +20,7 @@ def check_empty_backup_vaults(session: 'boto3.Session', region: str, **kwargs) -
     findings = []
 
     try:
-        vaults = backup.list_backup_vaults().get('BackupVaultList', [])
+        vaults = list(iter_items(backup, 'list_backup_vaults', 'BackupVaultList'))
         for vault in vaults:
             if vault.get('NumberOfRecoveryPoints', 0) == 0:
                 findings.append(Finding(

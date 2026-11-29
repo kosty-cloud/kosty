@@ -1,7 +1,8 @@
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.error_utils import error_code, handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -12,7 +13,7 @@ def check_empty_buckets(session: 'boto3.Session', region: str, **kwargs) -> List
     account_id = get_account_id(session)
     findings = []
     try:
-        for bucket in s3.list_buckets()['Buckets']:
+        for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
                 objects = s3.list_objects_v2(Bucket=bucket['Name'], MaxKeys=1)
                 if 'Contents' not in objects:
@@ -40,7 +41,7 @@ def check_incomplete_uploads(session: 'boto3.Session', region: str, **kwargs) ->
     account_id = get_account_id(session)
     findings = []
     try:
-        for bucket in s3.list_buckets()['Buckets']:
+        for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
                 uploads = s3.list_multipart_uploads(Bucket=bucket['Name'])
                 if uploads.get('Uploads'):
@@ -68,13 +69,18 @@ def check_no_lifecycle(session: 'boto3.Session', region: str, **kwargs) -> List[
     account_id = get_account_id(session)
     findings = []
     try:
-        for bucket in s3.list_buckets()['Buckets']:
+        for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
                 loc = s3.get_bucket_location(Bucket=bucket['Name'])
                 bucket_region = loc['LocationConstraint'] or 'us-east-1'
                 try:
                     s3.get_bucket_lifecycle_configuration(Bucket=bucket['Name'])
-                except s3.exceptions.ClientError:
+                except Exception as lc_exc:
+                    # Only "no configuration" is a finding; AccessDenied and
+                    # other errors are reported as check errors, not as a
+                    # HIGH finding on every bucket.
+                    if error_code(lc_exc) != 'NoSuchLifecycleConfiguration':
+                        raise
                     objects = s3.list_objects_v2(Bucket=bucket['Name'], MaxKeys=1)
                     if 'Contents' in objects:
                         findings.append(Finding(

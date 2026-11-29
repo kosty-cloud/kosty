@@ -3,6 +3,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -16,7 +17,7 @@ def check_unused_apis(session: 'boto3.Session', region: str, days=30, **kwargs) 
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        for api in apigw.get_rest_apis().get('items', []):
+        for api in iter_items(apigw, 'get_rest_apis', 'items'):
             try:
                 metrics = cw.get_metric_statistics(
                     Namespace='AWS/ApiGateway', MetricName='Count',
@@ -30,7 +31,7 @@ def check_unused_apis(session: 'boto3.Session', region: str, days=30, **kwargs) 
                         resource_id=api['name'], region=region, account_id=account_id,
                         issue=f"API unused (0 requests in {days} days)",
                         severity=Severity.LOW, finding_type=FindingType.COST,
-                        risk="$3.50/mo per idle API",
+                        risk="Unused API surface (REST APIs have no fixed monthly charge)",
                     ))
             except Exception as _exc:
                 handle_check_error(_exc)

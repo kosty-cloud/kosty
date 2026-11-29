@@ -84,21 +84,72 @@ def ec2_monthly(instance_type: str) -> float:
     if hourly:
         return round(hourly * HOURS_PER_MONTH, 2)
 
-    # Family-based fallback: strip the size suffix and use a known sibling
+    # Family-based fallback: scale a known sibling by relative size. On-demand
+    # prices are linear in size within a family (xlarge = 2x large, 4xlarge =
+    # 8x large ...), so c5.24xlarge is no longer priced as a c5.large.
     parts = instance_type.split('.')
     if len(parts) == 2:
-        family = parts[0]
-        for known_type, known_price in EC2_HOURLY.items():
-            if known_type.startswith(family + '.'):
-                # Scale by vCPU count heuristic — rough but directionally correct
-                return round(known_price * HOURS_PER_MONTH, 2)
+        family, size = parts
+        target = _size_units(size)
+        siblings = [(t, p) for t, p in EC2_HOURLY.items() if t.split('.')[0] == family]
+        if target is not None:
+            for known_type, known_price in siblings:
+                known_units = _size_units(known_type.split('.')[1])
+                if known_units:
+                    return round(known_price / known_units * target * HOURS_PER_MONTH, 2)
+        elif siblings:
+            # metal / unknown size: at least as expensive as the largest known size
+            return round(max(p for _, p in siblings) * HOURS_PER_MONTH, 2)
 
     return 0.0
+
+
+_NAMED_SIZES = {'nano': 1 / 16, 'micro': 1 / 8, 'small': 1 / 4, 'medium': 1 / 2,
+                'large': 1, 'xlarge': 2}
+
+
+def _size_units(size: str):
+    """Size in 'large' units (xlarge=2, 4xlarge=8), or None if unknown (metal...)."""
+    if size in _NAMED_SIZES:
+        return _NAMED_SIZES[size]
+    if size.endswith('xlarge') and size[:-6].isdigit():
+        return int(size[:-6]) * 2
+    return None
+
+
+# EBS $/GB-month by volume type (us-east-1 list prices). Provisioned IOPS and
+# throughput on gp3/io1/io2 are billed on top and added by ebs_volume_monthly.
+EBS_GB_MONTHLY_BY_TYPE = {
+    'gp2': 0.10, 'gp3': 0.08, 'io1': 0.125, 'io2': 0.125,
+    'st1': 0.045, 'sc1': 0.015, 'standard': 0.05,
+}
+EBS_PIOPS_MONTHLY = 0.065          # io1/io2 $/provisioned IOPS-month (first tier)
+GP3_IOPS_MONTHLY = 0.005           # above the 3000 free baseline
+GP3_THROUGHPUT_MONTHLY = 0.040     # $/MBps-month above the 125 MBps baseline
+SNAPSHOT_GB_MONTHLY = 0.05
 
 
 def ebs_monthly(size_gb: float) -> float:
     """Return the monthly storage cost of an EBS volume of size_gb."""
     return round(size_gb * EBS_GB_MONTHLY, 2)
+
+
+def ebs_volume_monthly(volume: dict) -> float:
+    """Monthly cost of an EBS volume from its describe_volumes entry.
+
+    Uses the per-type storage price plus provisioned IOPS (io1/io2) or the
+    IOPS/throughput above the gp3 baseline. Unknown types fall back to gp2.
+    """
+    vtype = volume.get('VolumeType', 'gp2')
+    size = volume.get('Size', 0) or 0
+    cost = size * EBS_GB_MONTHLY_BY_TYPE.get(vtype, EBS_GB_MONTHLY)
+    iops = volume.get('Iops') or 0
+    if vtype in ('io1', 'io2'):
+        cost += iops * EBS_PIOPS_MONTHLY
+    elif vtype == 'gp3':
+        cost += max(iops - 3000, 0) * GP3_IOPS_MONTHLY
+        cost += max((volume.get('Throughput') or 125) - 125, 0) * GP3_THROUGHPUT_MONTHLY
+    return round(cost, 2)
 
 
 def rds_monthly(instance_class: str) -> float:

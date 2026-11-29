@@ -14,6 +14,7 @@ to avoid hanging indefinitely on unreachable mounts.
 """
 
 import asyncio
+import threading
 import sys
 import boto3
 from pathlib import Path
@@ -50,7 +51,10 @@ class StorageManager:
     we want to keep the CLI responsive during large org-wide scans.
     """
 
-    def __init__(self):
+    def __init__(self, session=None):
+        # The scan's boto3 session (role_arn / aws_profile): reports go to the
+        # account being audited, not to whatever the ambient credentials are.
+        self.session = session
         self.s3_client = None
 
     def _get_s3_client(self):
@@ -62,7 +66,7 @@ class StorageManager:
         paths build it the same way here.
         """
         if self.s3_client is None:
-            self.s3_client = boto3.client('s3')
+            self.s3_client = (self.session or boto3).client('s3')
         return self.s3_client
 
     async def validate_save_location(self, save_to: str, allow_outside_cwd: bool = False) -> bool:
@@ -167,7 +171,8 @@ class StorageManager:
             else:
                 print("   • Check file system permissions", file=sys.stderr)
             return False
-        except TimeoutError:
+        except (TimeoutError, asyncio.TimeoutError):
+            # asyncio.TimeoutError is not the builtin TimeoutError before 3.11.
             print(f"\n❌ Network path access timeout:", file=sys.stderr)
             print(f"   • Network path '{file_path}' is not accessible", file=sys.stderr)
             print("   • Check network connectivity and share availability", file=sys.stderr)
@@ -185,25 +190,49 @@ class StorageManager:
             return True
         return any(file_path.startswith(p) for p in ('/mnt/', '/media/', '/net/', '/Volumes/'))
 
-    async def _create_directory_with_timeout(self, directory: Path, timeout: int = 10):
-        loop = asyncio.get_running_loop()
-        with ThreadPoolExecutor() as executor:
-            await asyncio.wait_for(
-                loop.run_in_executor(executor, lambda: directory.mkdir(parents=True, exist_ok=True)),
-                timeout=timeout
-            )
+    @staticmethod
+    async def _run_with_timeout(func, timeout: float):
+        """Run blocking *func* in a daemon thread and give up after *timeout* seconds.
 
-    async def _write_test_file_with_timeout(self, test_file: Path, timeout: int = 10):
+        A hung network mount (NFS, SMB, /Volumes) blocks the syscall forever.
+        With ``with ThreadPoolExecutor()`` the exit of the block waited for the
+        hung thread (shutdown(wait=True)), so the timeout never returned; a
+        non-daemon worker would also block interpreter exit. A daemon thread is
+        abandoned instead. Raises TimeoutError on expiry.
+        """
         loop = asyncio.get_running_loop()
-        with ThreadPoolExecutor() as executor:
-            await asyncio.wait_for(
-                loop.run_in_executor(executor, lambda: test_file.write_text('test')),
-                timeout=timeout
-            )
-            await asyncio.wait_for(
-                loop.run_in_executor(executor, lambda: test_file.unlink()),
-                timeout=timeout
-            )
+        future = loop.create_future()
+
+        def _set(setter, value):
+            if not future.done():
+                setter(value)
+
+        def deliver(setter, value):
+            try:
+                loop.call_soon_threadsafe(_set, setter, value)
+            except RuntimeError:
+                pass  # timed out earlier and the event loop is gone: nobody waits
+
+        def runner():
+            try:
+                value = func()
+            except BaseException as exc:  # forwarded to the awaiting coroutine
+                deliver(future.set_exception, exc)
+            else:
+                deliver(future.set_result, value)
+
+        threading.Thread(target=runner, name='kosty-io', daemon=True).start()
+        try:
+            return await asyncio.wait_for(future, timeout=timeout)
+        except asyncio.TimeoutError as exc:
+            raise TimeoutError(f"operation timed out after {timeout}s") from exc
+
+    async def _create_directory_with_timeout(self, directory: Path, timeout: float = 10):
+        await self._run_with_timeout(lambda: directory.mkdir(parents=True, exist_ok=True), timeout)
+
+    async def _write_test_file_with_timeout(self, test_file: Path, timeout: float = 10):
+        await self._run_with_timeout(lambda: test_file.write_text('test'), timeout)
+        await self._run_with_timeout(lambda: test_file.unlink(), timeout)
 
     async def save_file(self, content: str, filename: str, save_to: str,
                         file_format: str, allow_outside_cwd: bool = False) -> str:
@@ -263,17 +292,15 @@ class StorageManager:
         if path.is_dir() or file_path.endswith('/') or file_path.endswith('\\') or not path.suffix:
             final_path = path / filename
         else:
-            final_path = path
+            # An explicit file name serves every requested format: the JSON
+            # and the CSV of `--output all --save-to out/report.json` used to
+            # land on the same file, the CSV overwriting the JSON.
+            final_path = path.with_suffix(f'.{file_format}') if file_format else path
 
         from .reporter import _write_with_hash
         if is_network:
             await self._create_directory_with_timeout(final_path.parent)
-            loop = asyncio.get_running_loop()
-            with ThreadPoolExecutor() as executor:
-                await asyncio.wait_for(
-                    loop.run_in_executor(executor, lambda: _write_with_hash(content, str(final_path))),
-                    timeout=30
-                )
+            await self._run_with_timeout(lambda: _write_with_hash(content, str(final_path)), 30)
         else:
             final_path.parent.mkdir(parents=True, exist_ok=True)
             _write_with_hash(content, str(final_path))

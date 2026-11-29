@@ -4,7 +4,18 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_instances, iter_items
 from typing import List
+
+
+def _parse_ami_date(value):
+    """Parse an AMI CreationDate ('2025-01-02T03:04:05.000Z') as an aware datetime."""
+    for fmt in ('%Y-%m-%dT%H:%M:%S.%fZ', '%Y-%m-%dT%H:%M:%SZ'):
+        try:
+            return datetime.strptime(value, fmt).replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            continue
+    return None
 
 
 @register_check(check_id="aws-ec2-010", service="EC2", provider="aws", finding_type=FindingType.SECURITY, description="Find instances using IMDSv1")
@@ -14,12 +25,15 @@ def check_imdsv1(session: 'boto3.Session', region: str, **kwargs) -> List[Findin
     account_id = get_account_id(session)
     findings = []
     try:
-        instances = ec2.describe_instances()
-        for res in instances['Reservations']:
+        live = [{'Name': 'instance-state-name', 'Values': ['pending', 'running', 'stopping', 'stopped']}]
+        for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=live):
             for inst in res['Instances']:
                 if excluded_by_tags(inst, kwargs):
                     continue
-                tokens = inst.get('MetadataOptions', {}).get('HttpTokens', 'optional')
+                options = inst.get('MetadataOptions', {})
+                if options.get('HttpEndpoint') == 'disabled':
+                    continue  # no metadata service at all: nothing to steal
+                tokens = options.get('HttpTokens', 'optional')
                 if tokens == 'optional':
                     findings.append(Finding(
                         check_id="aws-ec2-010", service="EC2",
@@ -40,8 +54,7 @@ def check_unencrypted_ebs(session: 'boto3.Session', region: str, **kwargs) -> Li
     account_id = get_account_id(session)
     findings = []
     try:
-        instances = ec2.describe_instances()
-        for res in instances['Reservations']:
+        for res in iter_items(ec2, 'describe_instances', 'Reservations'):
             for inst in res['Instances']:
                 if excluded_by_tags(inst, kwargs):
                     continue
@@ -74,37 +87,35 @@ def check_no_recent_backup(session: 'boto3.Session', region: str, days=30, **kwa
     account_id = get_account_id(session)
     findings = []
     try:
-        cutoff = datetime.now() - timedelta(days=days)
-        # Fetch all account AMIs once, build a set of source instance IDs
-        images = ec2.describe_images(Owners=[account_id])
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+        # Fetch all account AMIs once, build a set of source instance IDs.
+        # CreateImage records the source in the image's SourceInstanceId
+        # field (not a tag); AWS Backup / DLM tag it, so both are read.
         recent_instance_ids = set()
-        for img in images['Images']:
-            try:
-                created = datetime.strptime(img['CreationDate'], '%Y-%m-%dT%H:%M:%S.%fZ')
-            except ValueError:
-                created = datetime.strptime(img['CreationDate'], '%Y-%m-%dT%H:%M:%SZ')
-            if created > cutoff:
-                # Tag 'SourceInstanceId' is set by create-image; also check Name tag
-                for tag in img.get('Tags', []):
-                    if tag['Key'] == 'SourceInstanceId':
-                        recent_instance_ids.add(tag['Value'])
-                # Also check image name pattern i-xxxxxxxxxxxxxxxxx
-                name = img.get('Name', '')
-                if name.startswith('i-') and len(name.split('-')) >= 2:
-                    recent_instance_ids.add(name.split()[0])
-        instances = ec2.describe_instances()
-        for res in instances['Reservations']:
-            for inst in res['Instances']:
-                if excluded_by_tags(inst, kwargs):
-                    continue
-                if inst['InstanceId'] not in recent_instance_ids:
-                    findings.append(Finding(
-                        check_id="aws-ec2-012", service="EC2",
-                        resource_id=inst['InstanceId'], region=region, account_id=account_id,
-                        issue=f"No AMI backup in {days}+ days",
-                        severity=Severity.MEDIUM, finding_type=FindingType.SECURITY,
-                        risk="No recovery point available",
-                    ))
+        for img in iter_items(ec2, 'describe_images', 'Images', Owners=['self']):
+            created = _parse_ami_date(img.get('CreationDate', ''))
+            if created is None or created <= cutoff:
+                continue
+            if img.get('SourceInstanceId'):
+                recent_instance_ids.add(img['SourceInstanceId'])
+            for tag in img.get('Tags', []):
+                if tag['Key'] in ('SourceInstanceId', 'aws:backup:source-resource', 'instance-id'):
+                    recent_instance_ids.add(tag['Value'].split('/')[-1])
+            name = img.get('Name', '')
+            if name.startswith('i-'):
+                recent_instance_ids.add(name.split()[0])
+        live = [{'Name': 'instance-state-name', 'Values': ['pending', 'running', 'stopping', 'stopped']}]
+        for inst in iter_instances(ec2, Filters=live):
+            if excluded_by_tags(inst, kwargs):
+                continue
+            if inst['InstanceId'] not in recent_instance_ids:
+                findings.append(Finding(
+                    check_id="aws-ec2-012", service="EC2",
+                    resource_id=inst['InstanceId'], region=region, account_id=account_id,
+                    issue=f"No AMI backup in {days}+ days",
+                    severity=Severity.MEDIUM, finding_type=FindingType.SECURITY,
+                    risk="No recovery point available",
+                ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
@@ -120,8 +131,7 @@ def check_imdsv1_oversized(session: 'boto3.Session', region: str, days=14, cpu_t
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        instances = ec2.describe_instances(Filters=[{'Name': 'instance-state-name', 'Values': ['running']}])
-        for res in instances['Reservations']:
+        for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=[{'Name': 'instance-state-name', 'Values': ['running']}]):
             for inst in res['Instances']:
                 if excluded_by_tags(inst, kwargs):
                     continue

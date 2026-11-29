@@ -58,7 +58,7 @@ default:
     - us-east-1
     - eu-west-1
   max_workers: 20
-  output: console
+  output: console          # used by `kosty audit` and `kosty --all`; --output overrides it
 
 # Profile definitions
 profiles:

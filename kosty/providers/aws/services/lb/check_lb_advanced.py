@@ -3,12 +3,37 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
+
+# Load balancer type -> (namespace, metric, unit label) used to measure traffic.
+_TRAFFIC_METRICS = {
+    'application': ('AWS/ApplicationELB', 'RequestCount', 'requests'),
+    'network': ('AWS/NetworkELB', 'NewFlowCount', 'new flows'),
+}
+
+# ELB security policies that still accept TLS 1.0 or 1.1 (AWS ELB docs,
+# "Security policies for your Application Load Balancer").
+DEPRECATED_TLS_POLICIES = {
+    'ELBSecurityPolicy-2016-08',
+    'ELBSecurityPolicy-2015-05',
+    'ELBSecurityPolicy-TLS-1-0-2015-04',
+    'ELBSecurityPolicy-TLS-1-1-2017-01',
+    'ELBSecurityPolicy-FS-2018-06',
+    'ELBSecurityPolicy-FS-1-1-2019-08',
+    'ELBSecurityPolicy-TLS13-1-0-2021-06',
+    'ELBSecurityPolicy-TLS13-1-1-2021-06',
+}
 
 
 @register_check(check_id="aws-lb-003", service="LB", provider="aws", finding_type=FindingType.COST, description="Find underutilized load balancers")
 def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwargs) -> List[Finding]:
-    """Flag ALBs with very low request count — possibly unnecessary."""
+    """Flag ALBs/NLBs with very low traffic — possibly unnecessary.
+
+    ALBs are measured with AWS/ApplicationELB RequestCount and NLBs with
+    AWS/NetworkELB NewFlowCount. Gateway Load Balancers are skipped: they
+    publish neither metric, so they always looked like "0 requests".
+    """
     elb = session.client('elbv2', region_name=region)
     cw = session.client('cloudwatch', region_name=region)
     account_id = get_account_id(session)
@@ -16,21 +41,25 @@ def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwa
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        for lb in elb.describe_load_balancers()['LoadBalancers']:
+        for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers'):
+            metric = _TRAFFIC_METRICS.get(lb.get('Type', 'application'))
+            if metric is None:
+                continue
+            namespace, metric_name, unit = metric
             try:
-                # Extract ALB dimension from ARN
+                # Dimension value is the ARN suffix: app/<name>/<id> or net/<name>/<id>
                 arn_suffix = '/'.join(lb['LoadBalancerArn'].split(':loadbalancer/')[1:])
                 metrics = cw.get_metric_statistics(
-                    Namespace='AWS/ApplicationELB', MetricName='RequestCount',
+                    Namespace=namespace, MetricName=metric_name,
                     Dimensions=[{'Name': 'LoadBalancer', 'Value': arn_suffix}],
                     StartTime=start, EndTime=end, Period=86400, Statistics=['Sum']
                 )
-                total = sum(dp['Sum'] for dp in metrics['Datapoints']) if metrics['Datapoints'] else 0
+                total = sum(dp['Sum'] for dp in metrics.get('Datapoints', []))
                 if total < 100:
                     findings.append(Finding(
                         check_id="aws-lb-003", service="LB",
                         resource_id=lb['LoadBalancerName'], region=region, account_id=account_id,
-                        issue=f"Underutilized ({int(total)} requests in {days} days)",
+                        issue=f"Underutilized ({int(total)} {unit} in {days} days)",
                         severity=Severity.MEDIUM, finding_type=FindingType.COST,
                         risk="$16.43/mo for near-zero traffic",
                         arn=lb['LoadBalancerArn'], monthly_savings=16.43,
@@ -49,9 +78,9 @@ def check_deprecated_tls(session: 'boto3.Session', region: str, **kwargs) -> Lis
     elb = session.client('elbv2', region_name=region)
     account_id = get_account_id(session)
     findings = []
-    deprecated_policies = ['ELBSecurityPolicy-2016-08', 'ELBSecurityPolicy-TLS-1-0-2015-04', 'ELBSecurityPolicy-TLS-1-1-2017-01']
+    deprecated_policies = DEPRECATED_TLS_POLICIES
     try:
-        for lb in elb.describe_load_balancers()['LoadBalancers']:
+        for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers'):
             try:
                 listeners = elb.describe_listeners(LoadBalancerArn=lb['LoadBalancerArn'])
                 for listener in listeners['Listeners']:
@@ -80,8 +109,16 @@ def check_no_access_logs(session: 'boto3.Session', region: str, **kwargs) -> Lis
     account_id = get_account_id(session)
     findings = []
     try:
-        for lb in elb.describe_load_balancers()['LoadBalancers']:
+        for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers'):
+            lb_type = lb.get('Type', 'application')
+            if lb_type == 'gateway':
+                continue  # Gateway Load Balancers have no access logs
             try:
+                if lb_type == 'network':
+                    # NLB access logs only exist for TLS listeners.
+                    listeners = elb.describe_listeners(LoadBalancerArn=lb['LoadBalancerArn']).get('Listeners', [])
+                    if not any(l.get('Protocol') == 'TLS' for l in listeners):
+                        continue
                 attrs = elb.describe_load_balancer_attributes(LoadBalancerArn=lb['LoadBalancerArn'])
                 access_logs = next((a for a in attrs['Attributes'] if a['Key'] == 'access_logs.s3.enabled'), None)
                 if not access_logs or access_logs['Value'] != 'true':
@@ -108,7 +145,7 @@ def check_classic_lbs(session: 'boto3.Session', region: str, **kwargs) -> List[F
     account_id = get_account_id(session)
     findings = []
     try:
-        for lb in elb_classic.describe_load_balancers().get('LoadBalancerDescriptions', []):
+        for lb in iter_items(elb_classic, 'describe_load_balancers', 'LoadBalancerDescriptions'):
             findings.append(Finding(
                 check_id="aws-lb-006", service="LB",
                 resource_id=lb['LoadBalancerName'], region=region, account_id=account_id,

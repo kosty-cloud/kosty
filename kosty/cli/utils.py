@@ -9,7 +9,10 @@ import click
 import json
 import os
 from datetime import datetime
-from ..core.config import ConfigManager, DEFAULT_MAX_WORKERS
+from ..core.config import ConfigManager, DEFAULT_MAX_WORKERS, resolve_run_settings
+
+# Bounds shared by every --max-workers option (kosty.yaml enforces the same).
+MAX_WORKERS_RANGE = click.IntRange(1, 200)
 
 
 def _debug_callback(ctx, param, value):
@@ -49,16 +52,20 @@ def common_options(f):
     across all 30+ commands without repeating the definitions.
     """
     f = click.option('--profile', help='Configuration profile to use')(f)
-    f = click.option('--output', default='console', type=click.Choice(['console', 'json', 'csv']), help='Output format')(f)
+    f = click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv']),
+                     help='Output format (default: output in kosty.yaml, else console)')(f)
     f = click.option('--save-to', help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')(f)
     f = click.option('--allow-outside-cwd', is_flag=True, expose_value=False,
                      callback=_allow_outside_cwd_callback, is_eager=False,
                      help='Permit --save-to local paths outside the current working directory')(f)
     f = click.option('--regions', help='Comma-separated list of regions (e.g., us-east-1,eu-west-1)')(f)
-    f = click.option('--max-workers', default=DEFAULT_MAX_WORKERS, help='Maximum number of worker threads')(f)
-    f = click.option('--region', help='AWS region to scan')(f)
-    f = click.option('--organization', is_flag=True, help='Scan entire AWS organization')(f)
-    f = click.option('--cross-account-role', default='OrganizationAccountAccessRole', help='Role name for cross-account access')(f)
+    f = click.option('--max-workers', type=MAX_WORKERS_RANGE, default=None,
+                     help=f'Maximum number of worker threads, 1-200 (default: max_workers in kosty.yaml, else {DEFAULT_MAX_WORKERS})')(f)
+    f = click.option('--region', help='AWS region to scan (overrides regions in kosty.yaml)')(f)
+    f = click.option('--organization/--no-organization', default=False,
+                     help='Scan the entire AWS organization (default: organization in kosty.yaml)')(f)
+    f = click.option('--cross-account-role', default=None,
+                     help='Role name for cross-account access (default: cross_account_role in kosty.yaml, else OrganizationAccountAccessRole)')(f)
     f = click.option('--org-admin-account-id', help='Organization admin account ID (if different from current account)')(f)
     f = click.option('--verbose', is_flag=True, expose_value=False, callback=_verbose_callback, is_eager=False,
                      help='Show full finding details (ARN, risk, savings, check ID)')(f)
@@ -66,57 +73,162 @@ def common_options(f):
                      help='Print check execution details, errors, and timing to stderr')(f)
     return f
 
-def _resolve_scan_params(ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id):
-    """Resolve session, region list, worker count and org settings from CLI args + config.
+def explicit_option(ctx, name, value):
+    """Return *value* only when the user actually passed option *name*.
 
-    Config file values are the baseline; CLI args take priority.
-    Falls back to a plain boto3.Session() with the CLI-provided region
-    if config loading fails (e.g. malformed kosty.yaml).
+    Flags such as --organization always have a value (False when absent), so
+    "not given" must be read from click's parameter source. A default value is
+    reported as None so it never overrides kosty.yaml.
+    """
+    from click.core import ParameterSource
+    try:
+        source = ctx.get_parameter_source(name)
+    except Exception:
+        return value
+    if source is None or source in (ParameterSource.DEFAULT, ParameterSource.DEFAULT_MAP):
+        return None
+    return value
+
+
+def load_config_or_exit(ctx, profile_name, config_file=None):
+    """Build the ConfigManager, or print the problem and exit with code 1.
+
+    There is deliberately no fallback to a bare boto3.Session(): scanning the
+    caller's default account after a config error (and printing "No issues
+    found") hides the error and audits the wrong account.
+    """
+    import sys
+    from ..core.exceptions import ConfigValidationError, ConfigNotFoundError
+    if config_file is None and ctx.obj:
+        config_file = ctx.obj.get('config_file')
+    try:
+        return ConfigManager(config_file=config_file, profile=profile_name)
+    except (ConfigValidationError, ConfigNotFoundError) as e:
+        print_config_error(e)
+        ctx.exit(1)
+
+
+def print_config_error(error):
+    """Print a configuration error once, one bullet per problem."""
+    import sys
+    from ..core.exceptions import ConfigValidationError
+    problems = [line for line in str(error).splitlines() if line.strip()]
+    if isinstance(error, ConfigValidationError):
+        print("\n❌ Configuration validation failed:\n", file=sys.stderr)
+        for problem in problems:
+            print(f"  • {problem}", file=sys.stderr)
+        print("\n🛑 Fix errors before running Kosty.\n", file=sys.stderr)
+    else:
+        print(f"\n❌ Configuration error: {error}", file=sys.stderr)
+
+
+def settings_or_exit(ctx, config_manager, cli_args, group):
+    """resolve_run_settings, turning an invalid --region / --regions into exit 2."""
+    from ..core.exceptions import ConfigValidationError
+    try:
+        return resolve_run_settings(config_manager, cli_args, group)
+    except ConfigValidationError as e:
+        raise click.BadParameter(str(e), param_hint="'--region' / '--regions'")
+
+
+def scanned_regions_or_exit(ctx, config_manager, regions):
+    """Regions left after kosty.yaml exclusions; exit 1 when none is left."""
+    import sys
+    if config_manager:
+        regions = [r for r in regions if not config_manager.should_exclude_region(r)]
+    if not regions:
+        print("\n❌ Every requested region is excluded by kosty.yaml (exclude.regions): nothing to scan.",
+              file=sys.stderr)
+        ctx.exit(1)
+    return regions
+
+
+def session_or_exit(ctx, config_manager):
+    """Return the configured AWS session, or exit with code 3 (credentials error)."""
+    import sys
+    from ..core.exceptions import AuthenticationError
+    try:
+        session = config_manager.get_aws_session()
+    except AuthenticationError:
+        ctx.exit(3)
+    if not has_credentials(session):
+        # Checked once here: otherwise every check probes the credential chain
+        # (instance metadata, ~6 s) on its own before failing.
+        print("\n❌ No AWS credentials found (environment, ~/.aws, SSO or instance role)."
+              " Configure credentials or set aws_profile / role_arn in kosty.yaml.", file=sys.stderr)
+        ctx.exit(3)
+    return session
+
+
+def has_credentials(session):
+    """True when the session resolves credentials (test doubles count as having them)."""
+    try:
+        return session.get_credentials() is not None
+    except Exception:
+        return False
+
+
+def group_args(ctx):
+    """Options given on the `kosty` group itself (None = not given)."""
+    root = ctx.find_root()
+    obj = root.obj or {}
+    return obj.get('group_args', {})
+
+
+def _resolve_scan_params(ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id):
+    """Resolve session, region list, worker count and org settings.
+
+    Precedence is defined once, in config.resolve_run_settings: command option >
+    `kosty` group option > profile block > default block > built-in default.
+    A config or credentials problem stops the command (exit 1 / 3).
 
     Returns:
         (session, regions, max_workers, config_manager, org) where org is a
         dict with organization, cross_account_role and org_admin_account_id.
     """
-    import boto3
-    profile_name = profile or ctx.obj.get('profile', 'default')
-    try:
-        config_manager = ConfigManager(
-            config_file=ctx.obj.get('config_file'),
-            profile=profile_name
-        )
-        session = config_manager.get_aws_session()
-        final = config_manager.merge_with_cli_args({
-            'organization': organization, 'region': region, 'regions': regions,
-            'max_workers': max_workers, 'cross_account_role': cross_account_role,
-            'org_admin_account_id': org_admin_account_id
-        })
-        if final.get('regions'):
-            reg_list = [r.strip() for r in final['regions'].split(',')] if isinstance(final['regions'], str) else final['regions']
-        elif final.get('region'):
-            reg_list = [final['region']]
-        else:
-            reg_list = ['us-east-1']
-        org = {
-            'organization': bool(final.get('organization', False)),
-            'cross_account_role': final.get('cross_account_role') or 'OrganizationAccountAccessRole',
-            'org_admin_account_id': final.get('org_admin_account_id'),
-        }
-        return session, reg_list, final.get('max_workers', DEFAULT_MAX_WORKERS), config_manager, org
-    except Exception:
-        if regions:
-            reg_list = [r.strip() for r in regions.split(',')]
-        elif region:
-            reg_list = [region]
-        elif ctx.obj.get('region'):
-            reg_list = [ctx.obj['region']]
-        else:
-            reg_list = ['us-east-1']
-        org = {
-            'organization': bool(organization),
-            'cross_account_role': cross_account_role or 'OrganizationAccountAccessRole',
-            'org_admin_account_id': org_admin_account_id,
-        }
-        return boto3.Session(), reg_list, max_workers or ctx.obj.get('max_workers', DEFAULT_MAX_WORKERS), None, org
+    obj = ctx.find_root().obj or {}
+    profile_name = profile or obj.get('profile') or 'default'
+    config_manager = load_config_or_exit(ctx, profile_name, obj.get('config_file'))
+    settings = settings_or_exit(ctx, config_manager, {
+        'organization': explicit_option(ctx, 'organization', organization),
+        'region': region, 'regions': regions,
+        'max_workers': max_workers, 'cross_account_role': cross_account_role,
+        'org_admin_account_id': org_admin_account_id,
+    }, group_args(ctx))
+    session = session_or_exit(ctx, config_manager)
+    org = {
+        'organization': settings['organization'],
+        'cross_account_role': settings['cross_account_role'],
+        'org_admin_account_id': settings['org_admin_account_id'],
+    }
+    return session, settings['regions'], settings['max_workers'], config_manager, org
+
+
+def resolve_output(ctx, config_manager, output, save_to):
+    """--output / --save-to, falling back to `output:` / `save_to:` in kosty.yaml."""
+    import sys
+    output = (output or group_args(ctx).get('output')
+              or (config_manager.get('output') if config_manager else None) or 'console')
+    if output not in ('console', 'json', 'csv', 'all'):
+        print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
+              file=sys.stderr)
+        ctx.exit(1)
+    save_to = save_to or (config_manager.get('save_to') if config_manager else None)
+    return output, save_to
+
+
+def check_overrides(mapping):
+    """Build the engine's per-check kwargs, dropping options the user did not set.
+
+    ``{'aws-ec2-001': {'days': None}, 'aws-ec2-003': {'cpu_threshold': 30}}``
+    becomes ``{'aws-ec2-003': {'cpu_threshold': 30}}``.
+    """
+    result = {}
+    for check_id, params in mapping.items():
+        given = {k: v for k, v in params.items() if v is not None}
+        if given:
+            result[check_id] = given
+    return result
 
 
 def _run_scan(session, reg_list, workers, config_manager, org, debug=False, **run_kwargs):
@@ -168,16 +280,29 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
         ctx, profile, organization, region, max_workers, regions,
         cross_account_role, org_admin_account_id
     )
+    # Unset threshold flags arrive as None: drop them so each check falls back
+    # to kosty.yaml `thresholds:` and then to its own default.
+    kwargs = {k: v for k, v in kwargs.items() if v is not None and v != {}}
+    output, save_to = resolve_output(ctx, config_manager, output, save_to)
 
     # The opt-out is enabled by either the CLI flag or the config key.
     if config_manager and config_manager.get('save_to_allow_outside', False):
         allow_outside_cwd = True
 
-    if config_manager:
-        reg_list = [r for r in reg_list if not config_manager.should_exclude_region(r)]
+    reg_list = scanned_regions_or_exit(ctx, config_manager, reg_list)
+
+    validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=session)
 
     strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
-    _ensure_plugins_loaded(strict=strict_plugins, debug=debug)
+    plugin_errors = _ensure_plugins_loaded(strict=strict_plugins, debug=debug)
+
+    if check_id:
+        from ..core.registry import registry
+        entry = registry.get_check(check_id)
+        if entry and entry['metadata'].requires_deep and not kwargs.get('deep'):
+            # Otherwise the engine filters the only check out and prints a
+            # clean "No issues found".
+            raise click.UsageError(f"{check_id} only runs with --deep (it queries CloudWatch Logs Insights)")
 
     finding_type = None
     if method == 'cost_audit':
@@ -200,6 +325,11 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
         finding_type=finding_type,
         **kwargs,
     )
+    # Plugins refused by the loader (strict mode, integrity failure) are
+    # errors of this run too; they used to be dropped silently.
+    for err in plugin_errors:
+        if err not in result.errors:
+            result.errors.insert(0, f"plugin loader: {err}")
 
     if result.errors:
         print(
@@ -218,8 +348,25 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
             if not (f.arn and config_manager.should_exclude_arn(f.arn))
         ]
 
-    _output_findings(findings, service_name, output, save_to, verbose=verbose,
-                     allow_outside_cwd=allow_outside_cwd)
+    saved = _output_findings(findings, service_name, output, save_to, verbose=verbose,
+                             allow_outside_cwd=allow_outside_cwd, errors=result.errors,
+                             session=session)
+    exit_with_status(ctx, result.errors, plugin_errors=plugin_errors, saved=saved)
+
+
+def exit_with_status(ctx, errors, plugin_errors=(), saved=True):
+    """Exit with the documented code (docs/CLI_REFERENCE.md, "Exit Codes").
+
+    Credentials (3) > permission denied (4) > service unavailable (5) >
+    general error (1: refused plugins, report not saved). Findings alone
+    never change the exit code.
+    """
+    from ..core.exit_codes import GENERAL_ERROR, exit_code_for_errors
+    code = exit_code_for_errors(errors)
+    if not code and (plugin_errors or saved is False):
+        code = GENERAL_ERROR
+    if code:
+        ctx.exit(code)
 
 
 def _ensure_plugins_loaded(strict: bool = False, debug: bool = False):
@@ -234,8 +381,9 @@ def _ensure_plugins_loaded(strict: bool = False, debug: bool = False):
     """
     import sys
     from ..core.registry import registry
-    if registry.count > 0:
-        return
+    global _PLUGIN_LOAD_ERRORS
+    if registry.count > 0 and _PLUGIN_LOAD_ERRORS is not None and not strict:
+        return list(_PLUGIN_LOAD_ERRORS)
     from ..core.loader import PluginLoader
     loader = PluginLoader()
     plugins_dir = os.path.join(os.path.dirname(__file__), '..', 'providers', 'aws', 'services')
@@ -244,8 +392,16 @@ def _ensure_plugins_loaded(strict: bool = False, debug: bool = False):
         loader.load_directory(plugins_dir, strict=strict, debug=debug)
         for warning in loader.warnings:
             print(f"⚠️  plugin loader: {warning}", file=sys.stderr)
+        for error in loader.errors:
+            print(f"❌ plugin loader: {error}", file=sys.stderr)
         for warning in registry.warnings:
             print(f"⚠️  registry: {warning}", file=sys.stderr)
+    _PLUGIN_LOAD_ERRORS = list(loader.errors)
+    return list(_PLUGIN_LOAD_ERRORS)
+
+
+# Errors of the first plugin load in this process (None = not loaded yet).
+_PLUGIN_LOAD_ERRORS = None
 
 
 _SEVERITY_ICONS = {'critical': '🔴', 'high': '🟠', 'medium': '🟡', 'low': '🔵'}
@@ -313,7 +469,7 @@ def _serialize_findings_csv(items):
     return buf.getvalue()
 
 
-def _persist_report(content, filename, save_to, file_format, allow_outside_cwd):
+def _persist_report(content, filename, save_to, file_format, allow_outside_cwd, session=None):
     """Write a serialized report through StorageManager and return the path/URL.
 
     StorageManager handles s3:// uploads, network-share timeouts, and local-cwd
@@ -324,15 +480,41 @@ def _persist_report(content, filename, save_to, file_format, allow_outside_cwd):
     import asyncio
     from ..core.storage import StorageManager
     return asyncio.run(
-        StorageManager().save_file(
+        StorageManager(session=session).save_file(
             content, filename, save_to or '', file_format,
             allow_outside_cwd=allow_outside_cwd,
         )
     )
 
 
+# Everything a report write can raise once the scan is done: a refused path,
+# an S3 error, a read-only or unreachable directory, a share timeout.
+def _save_errors():
+    from botocore.exceptions import BotoCoreError, ClientError
+    from ..core.exceptions import SaveLocationError
+    return (SaveLocationError, ClientError, BotoCoreError, OSError)
+
+
+def validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=None):
+    """Probe --save-to before scanning (exit 1 when unusable), as `kosty audit` does."""
+    import asyncio
+    import sys
+    if not save_to or output not in ('json', 'csv', 'all'):
+        return
+    from ..core.storage import StorageManager
+    try:
+        ok = asyncio.run(StorageManager(session=session).validate_save_location(
+            save_to, allow_outside_cwd=allow_outside_cwd))
+    except _save_errors() as e:
+        print(f"\n❌ Save location unusable: {e}", file=sys.stderr)
+        ok = False
+    if not ok:
+        print("\n🛑 Save location validation failed. Aborting before the scan.", file=sys.stderr)
+        ctx.exit(1)
+
+
 def _output_findings(findings, service_name, output, save_to=None, verbose=False,
-                     allow_outside_cwd=False):
+                     allow_outside_cwd=False, errors=None, session=None):
     """Display findings in the requested format.
 
     File writes go through StorageManager so --save-to accepts both s3://
@@ -344,9 +526,14 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
     from ..core.exceptions import SaveLocationError
     items = [f.to_dict() for f in findings]
     total = len(items)
+    saved = True
 
     if output == 'console' or output == 'all':
-        if total == 0:
+        if total == 0 and errors:
+            # Not a clean bill of health: some checks could not run.
+            print(f"\n⚠️  {service_name.upper()}: no issues found by the checks that completed;"
+                  f" {len(errors)} check(s) could not run (see warnings above)")
+        elif total == 0:
             print(f"\n✅ {service_name.upper()}: No issues found")
         else:
             print(f"\n🔍 {service_name.upper()}: {total} issues found")
@@ -361,21 +548,32 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.json"
         content = _serialize_findings_json(items, service_name, total)
         try:
-            dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd)
-        except SaveLocationError as e:
-            print(f"\n❌ {e}", file=sys.stderr)
-            return
-        print(f"\n📄 JSON report saved: {dest}")
+            dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
+            print(f"\n📄 JSON report saved: {dest}")
+        except _save_errors() as e:
+            # Keep going: the CSV may still be wanted, and the exit code says it failed.
+            print(f"\n❌ JSON report not saved: {e}", file=sys.stderr)
+            saved = False
 
     if output in ['csv', 'all']:
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.csv"
-        if items:
-            content = _serialize_findings_csv(items)
-            try:
-                dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd)
-            except SaveLocationError as e:
-                print(f"\n❌ {e}", file=sys.stderr)
-                return
-            print(f"📊 CSV report saved: {dest}")
+        # Zero findings still produce a (header-only) file so scripts that
+        # expect one do not break.
+        content = _serialize_findings_csv(items) if items else _empty_findings_csv()
+        try:
+            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd, session=session)
+            print(f"📊 CSV report saved: {dest}" + ("" if items else " (0 findings)"))
+        except _save_errors() as e:
+            print(f"\n❌ CSV report not saved: {e}", file=sys.stderr)
+            saved = False
+    return saved
+
+
+def _empty_findings_csv():
+    """Header-only CSV with the columns of a finding row."""
+    from ..core.models import Finding, FindingType, Severity
+    sample = Finding(check_id='', service='', resource_id='', region='', account_id='',
+                     issue='', severity=Severity.LOW, finding_type=FindingType.COST).to_dict()
+    return ','.join(sorted(sample.keys())) + '\r\n'

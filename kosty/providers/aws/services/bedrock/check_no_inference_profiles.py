@@ -12,7 +12,9 @@ def check_no_inference_profiles(session: 'boto3.Session', region: str, **kwargs)
     account_id = get_account_id(session)
     findings = []
     try:
-        profiles = bedrock.list_inference_profiles()
+        # Without typeEquals the built-in cross-region profiles (us.anthropic...)
+        # are listed too, so the list was never empty.
+        profiles = bedrock.list_inference_profiles(typeEquals='APPLICATION', maxResults=1)
         if not profiles.get('inferenceProfileSummaries', []):
             findings.append(Finding(
                 check_id="aws-bedrock-008", service="Bedrock",
