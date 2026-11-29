@@ -102,7 +102,7 @@ def test_build_boto_config_defaults_without_manager():
     cfg = build_boto_config()
     assert cfg.connect_timeout == DEFAULT_CONNECT_TIMEOUT
     assert cfg.read_timeout == DEFAULT_READ_TIMEOUT
-    assert cfg.retries['max_attempts'] == DEFAULT_MAX_RETRIES
+    assert cfg.retries['total_max_attempts'] == DEFAULT_MAX_RETRIES + 1
 
 
 def test_build_boto_config_reads_from_manager(tmp_path):
@@ -116,7 +116,7 @@ def test_build_boto_config_reads_from_manager(tmp_path):
     cfg = build_boto_config(cm)
     assert cfg.connect_timeout == 5
     assert cfg.read_timeout == 10
-    assert cfg.retries['max_attempts'] == 1
+    assert cfg.retries['total_max_attempts'] == 2
 
 
 def test_invalid_timeout_rejected(tmp_path):

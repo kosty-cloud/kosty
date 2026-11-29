@@ -218,7 +218,11 @@ class ScanEngine:
         """
         global_checks = [c for c in checks if c['metadata'].region_scope == 'global']
         regional_checks = [c for c in checks if c['metadata'].region_scope != 'global']
-        first_region = regions[0] if regions else None
+        if not regions:
+            # Every region excluded (e.g. one profile of --profiles): nothing
+            # to scan; global checks must not run with region=None.
+            return [], []
+        first_region = regions[0]
 
         if debug:
             import sys
@@ -229,54 +233,42 @@ class ScanEngine:
                 file=sys.stderr,
             )
 
-        all_findings: List[Finding] = []
-        all_errors: List[str] = []
-        for region in regions:
-            # Global checks only on the first region.
-            checks_for_region = regional_checks + (global_checks if region == first_region else [])
-            region_findings, region_errors = self._run_checks_for_region(
-                checks_for_region, session, region,
-                deep=deep,
-                config_manager=config_manager,
-                on_check_complete=on_check_complete,
-                debug=debug,
-                primary_region=first_region,
-                **kwargs
-            )
-            all_findings.extend(region_findings)
-            all_errors.extend(region_errors)
+        # One pool for every (check, region) pair instead of one pool per
+        # region: a region no longer waits for its slowest check before the
+        # next region starts. Global checks (IAM, S3 ... usually the longest)
+        # are queued first so they do not end up last on the critical path.
+        tasks = [(check, first_region) for check in global_checks]
+        tasks += [(check, region) for region in regions for check in regional_checks]
+        findings, errors = self._run_tasks(
+            tasks, session,
+            deep=deep,
+            config_manager=config_manager,
+            on_check_complete=on_check_complete,
+            debug=debug,
+            primary_region=first_region,
+            **kwargs
+        )
+        return findings, errors
 
-        return all_findings, all_errors
-
-    def _run_checks_for_region(
-        self,
-        checks: List[Dict[str, Any]],
-        session: Any,
-        region: str,
-        on_check_complete=None,
-        debug: bool = False,
-        **kwargs,
-    ) -> tuple:
-        """Run all checks for a single region with thread pool.
-
-        Returns:
-            Tuple of (findings, errors).
-        """
+    def _run_tasks(self, tasks, session, on_check_complete=None, debug: bool = False, **kwargs) -> tuple:
+        """Run (check, region) pairs in one thread pool; return (findings, errors)."""
         import sys
         import time
         findings = []
         errors = []
-
-        with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
+        if not tasks:
+            return findings, errors
+        # Not a `with` block: its exit waits for every queued (check, region)
+        # pair, so Ctrl-C would only stop once the whole scan had run.
+        executor = ThreadPoolExecutor(max_workers=self._max_workers)
+        try:
             futures = {}
-            for check in checks:
-                future = executor.submit(
-                    self._timed_check, check, session, region, **kwargs
-                )
-                futures[future] = check['metadata']
+            for check, region in tasks:
+                future = executor.submit(self._timed_check, check, session, region, **kwargs)
+                futures[future] = (check['metadata'], region)
 
             for future in as_completed(futures):
-                metadata = futures[future]
+                metadata, region = futures[future]
                 t0 = time.monotonic()
                 try:
                     check_findings, contained_errors, elapsed = future.result()
@@ -300,7 +292,12 @@ class ScanEngine:
                 finally:
                     if on_check_complete:
                         on_check_complete(metadata.service)
-
+        except BaseException:
+            # KeyboardInterrupt / SystemExit: drop the queued checks (running
+            # ones finish in the background) and stop now.
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
+        executor.shutdown(wait=True)
         return findings, errors
 
     def _timed_check(self, check, session, region, **kwargs):
@@ -327,7 +324,7 @@ class ScanEngine:
     ) -> List[Finding]:
         """Execute a single check function.
 
-        Exceptions are intentionally re-raised so _run_checks_for_region
+        Exceptions are intentionally re-raised so _run_tasks
         can capture them with timing and route them to ScanResult.errors.
 
         Returns:

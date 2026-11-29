@@ -5,6 +5,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List
 
 
@@ -18,23 +19,20 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        for db in iter_items(rds, 'describe_db_instances', 'DBInstances'):
-            if excluded_by_tags(db, kwargs):
-                continue
-            source = db.get('ReadReplicaSourceDBInstanceIdentifier')
-            if not source:
-                continue
-            if source.startswith('arn:'):
-                continue  # cross-region replica: usually kept for disaster recovery
+        # cross-region replicas (source is an ARN) are usually kept for disaster recovery
+        replicas = [db for db in iter_items(rds, 'describe_db_instances', 'DBInstances')
+                    if not excluded_by_tags(db, kwargs) and db.get('ReadReplicaSourceDBInstanceIdentifier')
+                    and not db['ReadReplicaSourceDBInstanceIdentifier'].startswith('arn:')]
+        # ReadIOPS is disk I/O (a replica served from cache looks idle);
+        # connections say whether any client uses the replica.
+        connections = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'DatabaseConnections',
+                                          [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
+                                         for db in replicas], start, end, 86400, 'Maximum') if replicas else {}
+        for db in replicas:
             try:
-                # ReadIOPS is disk I/O (a replica served from cache looks idle);
-                # connections say whether any client uses the replica.
-                metrics = cw.get_metric_statistics(
-                    Namespace='AWS/RDS', MetricName='DatabaseConnections',
-                    Dimensions=[{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}],
-                    StartTime=start, EndTime=end, Period=86400, Statistics=['Maximum']
-                )
-                peak = max((dp['Maximum'] for dp in metrics.get('Datapoints', [])), default=0)
+                if db['DBInstanceIdentifier'] not in connections:
+                    continue  # metric unknown (error recorded), not unused
+                peak = max(connections[db['DBInstanceIdentifier']], default=0)
                 if peak == 0:
                     findings.append(Finding(
                         check_id="aws-rds-003", service="RDS",

@@ -7,7 +7,8 @@ Run it before a release, or after adding a check:
     python scripts/check_iam_policy.py --list    # print every IAM action the checks need
 
 How it works (offline, no AWS call):
-1. Parse every module under kosty/providers/aws/services/ with ast and find
+1. Parse every module under kosty/providers/aws/services/, and the shared
+   helpers directly under kosty/providers/aws/, with ast and find
    boto3 clients (``x = session.client('svc', ...)``) and the calls made on
    them (``x.describe_things(...)``, ``x.get_paginator('list_things')``).
 2. Map each call to its API operation through the botocore service model, and
@@ -31,6 +32,9 @@ from botocore import xform_name
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 SERVICES_DIR = os.path.join(ROOT, 'kosty', 'providers', 'aws', 'services')
+# Shared helpers that receive a client and call AWS for the checks
+# (cloudwatch_utils.metric_values, sg_utils.security_groups_by_id ...).
+HELPERS_DIR = os.path.join(ROOT, 'kosty', 'providers', 'aws')
 DOC_PATH = os.path.join(ROOT, 'docs', 'DOCUMENTATION.md')
 
 # Client methods that are not API operations.
@@ -129,7 +133,7 @@ def _receiver_name(node: ast.AST):
     return None
 
 
-def find_calls(services_dir: str = SERVICES_DIR) -> List[Tuple[str, str, str, int]]:
+def find_calls(services_dir: str = SERVICES_DIR, helpers_dir: str = HELPERS_DIR) -> List[Tuple[str, str, str, int]]:
     """Return (service, method, file, line) for every client call in the plugins.
 
     Client variables are resolved per module first, then through the names
@@ -142,6 +146,13 @@ def find_calls(services_dir: str = SERVICES_DIR) -> List[Tuple[str, str, str, in
         for filename in files:
             if filename.endswith('.py'):
                 path = os.path.join(root, filename)
+                with open(path) as f:
+                    trees[path] = ast.parse(f.read(), filename=path)
+    if helpers_dir and os.path.isdir(helpers_dir):
+        for filename in sorted(os.listdir(helpers_dir)):
+            path = os.path.join(helpers_dir, filename)
+            # pagination.py is the generic helper: its operation is a parameter.
+            if filename.endswith('.py') and filename != 'pagination.py' and os.path.isfile(path):
                 with open(path) as f:
                     trees[path] = ast.parse(f.read(), filename=path)
 

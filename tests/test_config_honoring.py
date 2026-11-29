@@ -115,7 +115,8 @@ def _ec2_oversized_session(cpu_avg: float):
         }]}]
     }
     cw = MagicMock()
-    cw.get_metric_statistics.return_value = {'Datapoints': [{'Average': cpu_avg}]}
+    cw.can_paginate.return_value = False
+    cw.get_metric_data.return_value = {'MetricDataResults': [{'Id': 'q0', 'Values': [cpu_avg]}]}
 
     def client(name, **kwargs):
         if name == 'ec2':

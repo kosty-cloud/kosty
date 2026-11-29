@@ -5,6 +5,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_instances, iter_items
+from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List
 
 
@@ -54,27 +55,33 @@ def check_unencrypted_ebs(session: 'boto3.Session', region: str, **kwargs) -> Li
     account_id = get_account_id(session)
     findings = []
     try:
-        for res in iter_items(ec2, 'describe_instances', 'Reservations'):
-            for inst in res['Instances']:
-                if excluded_by_tags(inst, kwargs):
-                    continue
-                for bdm in inst.get('BlockDeviceMappings', []):
-                    vol_id = bdm.get('Ebs', {}).get('VolumeId')
-                    if vol_id:
-                        try:
-                            vol = ec2.describe_volumes(VolumeIds=[vol_id])['Volumes'][0]
-                            if not vol.get('Encrypted', False):
-                                findings.append(Finding(
-                                    check_id="aws-ec2-011", service="EC2",
-                                    resource_id=inst['InstanceId'], region=region, account_id=account_id,
-                                    issue="Unencrypted EBS volume attached",
-                                    severity=Severity.MEDIUM, finding_type=FindingType.SECURITY,
-                                    risk="Data exposure if storage compromised",
-                                ))
-                                break
-                        except Exception as _exc:
-                            handle_check_error(_exc)
-                            continue
+        instances = [inst for res in iter_items(ec2, 'describe_instances', 'Reservations')
+                     for inst in res['Instances'] if not excluded_by_tags(inst, kwargs)]
+        # One listing of the unencrypted attached volumes instead of one
+        # DescribeVolumes per attached volume. A filter, not VolumeIds: a
+        # volume deleted meanwhile would fail a call listing it by id.
+        volumes = {vol['VolumeId']: vol for vol in iter_items(
+            ec2, 'describe_volumes', 'Volumes',
+            Filters=[{'Name': 'encrypted', 'Values': ['false']},
+                     {'Name': 'status', 'Values': ['in-use']}])} if instances else {}
+        for inst in instances:
+            for bdm in inst.get('BlockDeviceMappings', []):
+                vol_id = bdm.get('Ebs', {}).get('VolumeId')
+                if vol_id in volumes:
+                    try:
+                        vol = volumes[vol_id]
+                        if not vol.get('Encrypted', False):
+                            findings.append(Finding(
+                                check_id="aws-ec2-011", service="EC2",
+                                resource_id=inst['InstanceId'], region=region, account_id=account_id,
+                                issue="Unencrypted EBS volume attached",
+                                severity=Severity.MEDIUM, finding_type=FindingType.SECURITY,
+                                risk="Data exposure if storage compromised",
+                            ))
+                            break
+                    except Exception as _exc:
+                        handle_check_error(_exc)
+                        continue
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
@@ -131,31 +138,34 @@ def check_imdsv1_oversized(session: 'boto3.Session', region: str, days=14, cpu_t
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
+        candidates = []
         for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=[{'Name': 'instance-state-name', 'Values': ['running']}]):
             for inst in res['Instances']:
                 if excluded_by_tags(inst, kwargs):
                     continue
-                if inst.get('MetadataOptions', {}).get('HttpTokens', 'optional') != 'optional':
+                options = inst.get('MetadataOptions', {})
+                if options.get('HttpEndpoint') == 'disabled' or options.get('HttpTokens', 'optional') != 'optional':
                     continue
-                try:
-                    metrics = cw.get_metric_statistics(
-                        Namespace='AWS/EC2', MetricName='CPUUtilization',
-                        Dimensions=[{'Name': 'InstanceId', 'Value': inst['InstanceId']}],
-                        StartTime=start, EndTime=end, Period=3600, Statistics=['Average']
-                    )
-                    if metrics['Datapoints']:
-                        avg = sum(dp['Average'] for dp in metrics['Datapoints']) / len(metrics['Datapoints'])
-                        if avg < cpu_threshold:
-                            findings.append(Finding(
-                                check_id="aws-ec2-013", service="EC2",
-                                resource_id=inst['InstanceId'], region=region, account_id=account_id,
-                                issue=f"IMDSv1 + Oversized ({round(avg, 1)}% CPU) — remediate first",
-                                severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                                risk="SSRF-vulnerable instance wasting money — highest priority",
-                            ))
-                except Exception as _exc:
-                    handle_check_error(_exc)
-                    continue
+                candidates.append(inst)
+        cpu = metric_values(cw, [(i['InstanceId'], 'AWS/EC2', 'CPUUtilization',
+                                  [{'Name': 'InstanceId', 'Value': i['InstanceId']}]) for i in candidates],
+                            start, end, 3600, 'Average') if candidates else {}
+        for inst in candidates:
+            try:
+                values = cpu.get(inst['InstanceId'], [])
+                if values:
+                    avg = sum(values) / len(values)
+                    if avg < cpu_threshold:
+                        findings.append(Finding(
+                            check_id="aws-ec2-013", service="EC2",
+                            resource_id=inst['InstanceId'], region=region, account_id=account_id,
+                            issue=f"IMDSv1 + Oversized ({round(avg, 1)}% CPU) — remediate first",
+                            severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                            risk="SSRF-vulnerable instance wasting money — highest priority",
+                        ))
+            except Exception as _exc:
+                handle_check_error(_exc)
+                continue
     except Exception as _exc:
         handle_check_error(_exc)
     return findings

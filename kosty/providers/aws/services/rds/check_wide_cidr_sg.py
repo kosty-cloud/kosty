@@ -4,6 +4,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.sg_utils import security_groups_contained
 from typing import List
 
 
@@ -15,13 +16,16 @@ def check_wide_cidr_sg(session: 'boto3.Session', region: str, **kwargs) -> List[
     account_id = get_account_id(session)
     findings = []
     try:
-        for db in iter_items(rds, 'describe_db_instances', 'DBInstances'):
-            if excluded_by_tags(db, kwargs):
-                continue
+        dbs = [db for db in iter_items(rds, 'describe_db_instances', 'DBInstances') if not excluded_by_tags(db, kwargs)]
+        groups = security_groups_contained(ec2, [sg['VpcSecurityGroupId'] for db in dbs
+                                             for sg in db.get('VpcSecurityGroups', [])])
+        for db in dbs:
             wide = []  # one finding per database, listing every wide source
             for sg in db.get('VpcSecurityGroups', []):
                 try:
-                    detail = ec2.describe_security_groups(GroupIds=[sg['VpcSecurityGroupId']])['SecurityGroups'][0]
+                    detail = groups.get(sg['VpcSecurityGroupId'])
+                    if detail is None:
+                        continue
                     for rule in detail.get('IpPermissions', []):
                         for ip in rule.get('IpRanges', []):
                             cidr = ip.get('CidrIp', '')

@@ -34,6 +34,7 @@ kosty audit [OPTIONS]
 - `--org-admin-account-id TEXT` - Organization admin account ID
 - `--profiles` - Run all profiles from kosty.yaml in parallel
 - `--max-parallel-profiles INTEGER` - Max concurrent profiles (default: 3)
+- `--max-accounts INTEGER` - Organization scans: accounts scanned at once, 1–50 (default: `max_accounts` in kosty.yaml, else min(max-workers, 4))
 - `--verbose` - Show full finding details (ARN, risk, savings, check ID) after the summary
 - `--debug` - Print check execution details, errors, and timing to stderr
 - `--allow-outside-cwd` - Allow a local `--save-to` path outside the current directory
@@ -44,6 +45,7 @@ kosty audit [OPTIONS]
 kosty audit
 kosty audit --deep
 kosty audit --organization --max-workers 20
+kosty audit --organization --max-workers 10 --max-accounts 6
 kosty audit --output json --regions us-east-1,eu-west-1
 kosty audit --output all --save-to ./reports
 kosty audit --profiles --max-parallel-profiles 5

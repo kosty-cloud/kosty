@@ -4,6 +4,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.s3._pab import account_pab, acls_ignored, bucket_pab
+from kosty.providers.aws.services.s3._regions import bucket_location
 from typing import List
 
 PUBLIC_GRANTEES = (
@@ -31,7 +32,7 @@ def check_public_write(session: 'boto3.Session', region: str, **kwargs) -> List[
                     uri = grant.get('Grantee', {}).get('URI', '')
                     # FULL_CONTROL implies WRITE; AuthenticatedUsers means any AWS account.
                     if uri in PUBLIC_GRANTEES and grant.get('Permission') in ('WRITE', 'FULL_CONTROL'):
-                        loc = s3.get_bucket_location(Bucket=bucket['Name'])
+                        loc = bucket_location(session, s3, bucket)
                         findings.append(Finding(
                             check_id="aws-s3-005", service="S3",
                             resource_id=bucket['Name'], region=loc['LocationConstraint'] or 'us-east-1',

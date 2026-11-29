@@ -4,6 +4,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import statements
+from kosty.providers.aws.services.iam import _authz as authz
 from typing import List
 
 
@@ -28,6 +29,32 @@ def check_wildcard_policies(session: 'boto3.Session', region: str, **kwargs) -> 
             severity=Severity.LOW if read_only else Severity.HIGH, finding_type=FindingType.SECURITY,
             risk="Broad read access" if read_only else "Privilege escalation risk", arn=arn,
         ))
+
+    snap = authz.snapshot(session, iam)
+    if snap is not None:
+        # Everything is in the account snapshot: no per-principal call.
+        for kind, items, name_key, inline_key in (
+                ('user', snap.users, 'UserName', 'UserPolicyList'),
+                ('role', snap.roles, 'RoleName', 'RolePolicyList'),
+                ('group', list(snap.groups.values()), 'GroupName', 'GroupPolicyList')):
+            for principal in items:
+                try:  # one unexpected entry must not abort the whole account
+                    for policy in principal.get(inline_key, []) or []:
+                        level = _wildcard_level(policy.get('PolicyDocument'))
+                        if level:
+                            flag(principal[name_key], principal['Arn'], f"Policy '{policy.get('PolicyName')}'", level)
+                except Exception as _exc:
+                    handle_check_error(_exc)
+        for arn, policy in snap.policies.items():
+            try:
+                if not policy.get('AttachmentCount'):
+                    continue
+                level = _wildcard_level(snap.policy_document(arn))
+                if level:
+                    flag(policy['PolicyName'], arn, f"Managed policy '{policy['PolicyName']}'", level)
+            except Exception as _exc:
+                handle_check_error(_exc)
+        return findings
 
     inline_sources = (
         ('list_users', 'Users', 'UserName', 'list_user_policies', 'get_user_policy'),
