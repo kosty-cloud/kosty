@@ -78,7 +78,8 @@ def test_ebs_orphan_volume_cost_finding():
     finding = findings[0]
     assert finding.finding_type == FindingType.COST
     assert finding.resource_id == "vol-0abc"
-    assert finding.monthly_savings == pytest.approx(100 * 0.10)
+    # gp3 storage is $0.08/GB-month (per-type pricing; was a flat gp2 $0.10).
+    assert finding.monthly_savings == pytest.approx(100 * 0.08)
     assert finding.monthly_savings > 0
 
 

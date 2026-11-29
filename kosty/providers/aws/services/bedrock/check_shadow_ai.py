@@ -41,7 +41,12 @@ def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Fin
                     continue
                 if not has_ai:
                     continue
-                tags = {t['Key']: t['Value'] for t in iam.list_role_tags(RoleName=role['RoleName']).get('Tags', [])}
+                try:
+                    tags = {t['Key']: t['Value'] for t in iam.list_role_tags(RoleName=role['RoleName']).get('Tags', [])}
+                except Exception as _exc:
+                    # e.g. the role was deleted mid-scan: skip it, keep scanning.
+                    handle_check_error(_exc)
+                    continue
                 if not any(k.lower() in ['ai-project', 'ai_project', 'ml-project', 'ml_project', 'genai'] for k in tags):
                     findings.append(Finding(
                         check_id="aws-bedrock-004", service="Bedrock",

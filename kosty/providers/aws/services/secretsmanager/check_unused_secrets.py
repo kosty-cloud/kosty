@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
@@ -20,12 +20,16 @@ def check_unused_secrets(session: 'boto3.Session', region: str, days=90, **kwarg
     findings = []
 
     try:
-        cutoff = datetime.now() - timedelta(days=days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
         paginator = sm.get_paginator('list_secrets')
         for page in paginator.paginate():
             for secret in page['SecretList']:
-                last = secret.get('LastAccessedDate')
-                if not last or last.replace(tzinfo=None) < cutoff:
+                # Never accessed: judge by age, so a secret created yesterday is
+                # not reported as "unused for 90+ days".
+                last = secret.get('LastAccessedDate') or secret.get('CreatedDate')
+                if last is not None and last.tzinfo is None:
+                    last = last.replace(tzinfo=timezone.utc)
+                if last is None or last < cutoff:
                     findings.append(Finding(
                         check_id="aws-secretsmanager-001", service="SecretsManager",
                         resource_id=secret['Name'], region=region, account_id=account_id,

@@ -12,10 +12,13 @@ def check_custom_model_no_kms(session: 'boto3.Session', region: str, **kwargs) -
     account_id = get_account_id(session)
     findings = []
     try:
-        for model in bedrock.list_custom_models().get('modelSummaries', []):
+        models = (m for page in bedrock.get_paginator('list_custom_models').paginate()
+                  for m in page.get('modelSummaries', []))
+        for model in models:
             try:
                 detail = bedrock.get_custom_model(modelIdentifier=model['modelName'])
-                if not detail.get('customModelKmsKeyId', ''):
+                # GetCustomModel returns the key as modelKmsKeyArn.
+                if not detail.get('modelKmsKeyArn'):
                     findings.append(Finding(
                         check_id="aws-bedrock-006", service="Bedrock",
                         resource_id=model['modelName'], region=region, account_id=account_id,
