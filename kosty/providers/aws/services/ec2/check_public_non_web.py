@@ -3,6 +3,8 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items, iter_instances
+from kosty.providers.aws.sg_utils import covered_ports, rule_is_all_ports
 from typing import List
 
 
@@ -12,37 +14,36 @@ def check_public_non_web(session: 'boto3.Session', region: str, **kwargs) -> Lis
     ec2 = session.client('ec2', region_name=region)
     account_id = get_account_id(session)
     findings = []
-    web_ports = {80, 443, 8080, 8443}
+    web_ports = (80, 443, 8080, 8443)
     try:
-        instances = ec2.describe_instances()
-        for res in instances['Reservations']:
-            for inst in res['Instances']:
-                if excluded_by_tags(inst, kwargs):
+        for inst in iter_instances(ec2):
+            if excluded_by_tags(inst, kwargs):
+                continue
+            if not inst.get('PublicIpAddress'):
+                continue
+            # A "web" instance has a rule opening a web port. An all-ports
+            # rule (protocol -1 / 0-65535) technically covers 80/443 but is not
+            # evidence of a web server — it is the exposure this check reports.
+            has_web = False
+            group_ids = [sg['GroupId'] for sg in inst.get('SecurityGroups', [])]
+            if group_ids:
+                try:
+                    groups = list(iter_items(ec2, 'describe_security_groups', 'SecurityGroups', GroupIds=group_ids))
+                except Exception as _exc:
+                    handle_check_error(_exc)
                     continue
-                if not inst.get('PublicIpAddress'):
-                    continue
-                has_web = False
-                for sg in inst.get('SecurityGroups', []):
-                    try:
-                        detail = ec2.describe_security_groups(GroupIds=[sg['GroupId']])['SecurityGroups'][0]
-                        for rule in detail.get('IpPermissions', []):
-                            fp, tp = rule.get('FromPort', 0), rule.get('ToPort', 0)
-                            if any(fp <= p <= tp for p in web_ports):
-                                has_web = True
-                                break
-                    except Exception as _exc:
-                        handle_check_error(_exc)
-                        continue
-                    if has_web:
-                        break
-                if not has_web:
-                    findings.append(Finding(
-                        check_id="aws-ec2-008", service="EC2",
-                        resource_id=inst['InstanceId'], region=region, account_id=account_id,
-                        issue=f"Public IP ({inst['PublicIpAddress']}) on non-web instance",
-                        severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                        risk="Unnecessary attack surface",
-                    ))
+                has_web = any(
+                    covered_ports(rule, web_ports) and not rule_is_all_ports(rule)
+                    for detail in groups for rule in detail.get('IpPermissions', [])
+                )
+            if not has_web:
+                findings.append(Finding(
+                    check_id="aws-ec2-008", service="EC2",
+                    resource_id=inst['InstanceId'], region=region, account_id=account_id,
+                    issue=f"Public IP ({inst['PublicIpAddress']}) on non-web instance",
+                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                    risk="Unnecessary attack surface",
+                ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings

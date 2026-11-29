@@ -16,10 +16,14 @@ def check_all_users_mfa(session: 'boto3.Session', region: str, **kwargs) -> List
         for page in paginator.paginate():
             for user in page['Users']:
                 try:
-                    iam.get_login_profile(UserName=user['UserName'])
-                except iam.exceptions.NoSuchEntityException:
+                    try:
+                        iam.get_login_profile(UserName=user['UserName'])
+                    except iam.exceptions.NoSuchEntityException:
+                        continue  # no console password
+                    mfa = iam.list_mfa_devices(UserName=user['UserName'])
+                except Exception as _exc:
+                    handle_check_error(_exc)  # one throttled user must not stop the others
                     continue
-                mfa = iam.list_mfa_devices(UserName=user['UserName'])
                 if not mfa['MFADevices']:
                     findings.append(Finding(
                         check_id="aws-iam-004", service="IAM",

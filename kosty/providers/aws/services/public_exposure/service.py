@@ -1,10 +1,12 @@
 import sys
 import boto3
+from kosty.providers.aws.pagination import iter_items, iter_pages
 from typing import List, Dict, Any
 import json
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.policy_utils import is_public_allow_statement
+from kosty.providers.aws.error_utils import handle_check_error, is_permission_error, record_check_error
+from kosty.providers.aws.policy_utils import is_public_allow_statement, is_public_statement, statements
+from kosty.providers.aws.sg_utils import format_ranges, ranges_within, world_open_ranges
 
 
 class PublicExposureService:
@@ -18,23 +20,39 @@ class PublicExposureService:
         engine's primary region (each bucket is reported once, under its own
         location). Called without primary_region, every call scans S3.
         """
-        results = []
-        results.extend(self._check_load_balancers(session, region))
-        results.extend(self._check_ec2_public_ips(session, region))
+        sections = [
+            lambda: self._check_load_balancers(session, region),
+            lambda: self._check_ec2_public_ips(session, region),
+        ]
         if primary_region is None or region == primary_region:
-            results.extend(self._check_s3_public(session, region))
-        results.extend(self._check_rds_public(session, region))
-        results.extend(self._check_rds_snapshots_public(session, region))
-        results.extend(self._check_ebs_snapshots_public(session, region))
-        results.extend(self._check_apigateway(session, region))
-        results.extend(self._check_lambda_urls(session, region))
-        results.extend(self._check_cloudfront(session, region))
-        results.extend(self._check_opensearch(session, region))
-        results.extend(self._check_redshift(session, region))
-        results.extend(self._check_eks(session, region))
-        results.extend(self._check_ecr_public(session, region))
-        results.extend(self._check_sns_public(session, region))
-        results.extend(self._check_sqs_public(session, region))
+            sections.append(lambda: self._check_s3_public(session, region))
+        sections += [
+            lambda: self._check_rds_public(session, region),
+            lambda: self._check_rds_snapshots_public(session, region),
+            lambda: self._check_ebs_snapshots_public(session, region),
+            lambda: self._check_apigateway(session, region),
+            lambda: self._check_lambda_urls(session, region),
+            lambda: self._check_cloudfront(session, region, primary_region),
+            lambda: self._check_opensearch(session, region),
+            lambda: self._check_redshift(session, region),
+            lambda: self._check_eks(session, region),
+            lambda: self._check_ecr_public(session, region, primary_region),
+            lambda: self._check_sns_public(session, region),
+            lambda: self._check_sqs_public(session, region),
+        ]
+        # Each section is independent: a permission error in one (e.g. no
+        # es:ListDomainNames) is recorded as a check error without discarding
+        # what the other sections found.
+        results = []
+        unrecorded = []
+        for section in sections:
+            try:
+                results.extend(section())
+            except Exception as exc:
+                if not record_check_error(exc):
+                    unrecorded.append(exc)
+        if unrecorded and is_permission_error(unrecorded[0]):
+            raise unrecorded[0]  # called outside the engine: keep surfacing it
         return results
 
     def _get_account_id(self, session: boto3.Session) -> str:
@@ -46,8 +64,9 @@ class PublicExposureService:
         try:
             waf = session.client('wafv2', region_name=region)
             for scope in ['REGIONAL']:
-                acls = waf.list_web_acls(Scope=scope)
-                for acl in acls.get('WebACLs', []):
+                acls = [a for page in iter_pages(waf, 'list_web_acls', token_out='NextMarker', Scope=scope)
+                        for a in page.get('WebACLs', [])]
+                for acl in acls:
                     for res_type in ['APPLICATION_LOAD_BALANCER', 'API_GATEWAY']:
                         try:
                             resp = waf.list_resources_for_web_acl(WebACLArn=acl['ARN'], ResourceType=res_type)
@@ -67,6 +86,19 @@ class PublicExposureService:
         if all_good:
             return {'level': 'info', 'label': 'Exposed & Protected', 'emoji': '🟢'}
         return {'level': 'high', 'label': 'Exposed & Partially Protected', 'emoji': '🟡'}
+
+    @staticmethod
+    def _sg_protection(group_id, group, label=True):
+        """One protection entry per security group (not one per rule).
+
+        A group is 'open' when any inbound rule admits 0.0.0.0/0 or ::/0 on a
+        port (all-traffic and range rules included, ICMP-only ignored).
+        """
+        ranges = world_open_ranges(group.get('IpPermissions', []))
+        prefix = f'SG {group_id}' if label else 'SG'
+        if ranges:
+            return f'{prefix} open to internet (ports {format_ranges(ranges)}) ✗'
+        return f'{prefix} restricted ✓'
 
     def _build_finding(self, account_id, region, resource_id, resource_type, protections, details=None):
         classification = self._classify(protections)
@@ -105,19 +137,17 @@ class PublicExposureService:
             account_id = self._get_account_id(session)
             waf_protected = self._get_waf_acl_resource_arns(session, region)
 
-            for lb in elb.describe_load_balancers()['LoadBalancers']:
+            for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers'):
                 if lb.get('Scheme') != 'internet-facing':
                     continue
 
                 protections = []
-                if lb['LoadBalancerArn'] in waf_protected:
-                    protections.append('WAF ✓')
-                else:
-                    protections.append('WAF ✗')
+                if lb.get('Type', 'application') == 'application':  # NLB/GWLB cannot use WAF
+                    protections.append('WAF ✓' if lb['LoadBalancerArn'] in waf_protected else 'WAF ✗')
 
-                # Check listeners for HTTPS
+                # Check listeners for HTTPS (TLS on an NLB)
                 listeners = elb.describe_listeners(LoadBalancerArn=lb['LoadBalancerArn'])
-                has_https = any(l.get('Protocol') == 'HTTPS' for l in listeners['Listeners'])
+                has_https = any(l.get('Protocol') in ('HTTPS', 'TLS') for l in listeners['Listeners'])
                 protections.append('HTTPS ✓' if has_https else 'HTTPS ✗')
 
                 results.append(self._build_finding(
@@ -136,33 +166,28 @@ class PublicExposureService:
             ec2 = session.client('ec2', region_name=region)
             account_id = self._get_account_id(session)
 
-            instances = ec2.describe_instances(Filters=[{'Name': 'instance-state-name', 'Values': ['running']}])
-            for res in instances['Reservations']:
+            for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=[{'Name': 'instance-state-name', 'Values': ['running']}]):
                 for inst in res['Instances']:
                     public_ip = inst.get('PublicIpAddress')
                     if not public_ip:
                         continue
 
                     protections = []
-                    open_ports = set()
+                    open_ranges = []
                     for sg in inst.get('SecurityGroups', []):
                         try:
                             sg_detail = ec2.describe_security_groups(GroupIds=[sg['GroupId']])
-                            for rule in sg_detail['SecurityGroups'][0].get('IpPermissions', []):
-                                if any(ip.get('CidrIp') == '0.0.0.0/0' for ip in rule.get('IpRanges', [])):
-                                    from_port = rule.get('FromPort', 0)
-                                    to_port = rule.get('ToPort', 0)
-                                    if from_port and to_port:
-                                        open_ports.update(range(from_port, to_port + 1))
+                            # IPv4 + IPv6, port ranges and all-traffic rules.
+                            open_ranges.extend(world_open_ranges(
+                                sg_detail['SecurityGroups'][0].get('IpPermissions', [])))
                         except Exception as _exc:
                             handle_check_error(_exc)
                             continue
 
-                    only_web = open_ports.issubset({80, 443, 8080, 8443})
-                    if only_web and open_ports:
+                    if open_ranges and ranges_within(open_ranges, {80, 443, 8080, 8443}):
                         protections.append('SG web-only ✓')
-                    elif open_ports:
-                        protections.append(f'SG open ports: {sorted(open_ports)[:5]} ✗')
+                    elif open_ranges:
+                        protections.append(f'SG open ports: {format_ranges(open_ranges)} ✗')
 
                     imds = inst.get('MetadataOptions', {}).get('HttpTokens', 'optional')
                     protections.append('IMDSv2 ✓' if imds == 'required' else 'IMDSv2 ✗')
@@ -186,25 +211,34 @@ class PublicExposureService:
 
             # Check account-level public access block
             account_block = True
+            account_pab = {}
             try:
                 pab = s3control.get_public_access_block(AccountId=account_id)
-                config = pab['PublicAccessBlockConfiguration']
+                account_pab = pab['PublicAccessBlockConfiguration']
                 account_block = all([
-                    config.get('BlockPublicAcls', False),
-                    config.get('IgnorePublicAcls', False),
-                    config.get('BlockPublicPolicy', False),
-                    config.get('RestrictPublicBuckets', False)
+                    account_pab.get('BlockPublicAcls', False),
+                    account_pab.get('IgnorePublicAcls', False),
+                    account_pab.get('BlockPublicPolicy', False),
+                    account_pab.get('RestrictPublicBuckets', False)
                 ])
-            except Exception:
-                account_block = False
+            except Exception as pab_exc:
+                # Not configured -> not blocked. Not readable (AccessDenied ...)
+                # -> unknown: recorded as a check error, not reported as "✗".
+                if 'NoSuchPublicAccessBlockConfiguration' in str(pab_exc):
+                    account_block = False
+                else:
+                    account_block = None
+                    record_check_error(pab_exc)
+            cf_origins = None  # CloudFront origin domains, listed once per scan
 
-            for bucket in s3.list_buckets()['Buckets']:
+            for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
                 bucket_name = bucket['Name']
                 is_public = False
                 protections = []
 
                 try:
                     # Check bucket-level public access block
+                    config = {}
                     try:
                         bpab = s3.get_public_access_block(Bucket=bucket_name)
                         config = bpab['PublicAccessBlockConfiguration']
@@ -219,20 +253,28 @@ class PublicExposureService:
                     except Exception as _exc:
                         handle_check_error(_exc)
 
-                    # Check ACL
-                    acl = s3.get_bucket_acl(Bucket=bucket_name)
-                    for grant in acl['Grants']:
-                        uri = grant.get('Grantee', {}).get('URI', '')
-                        if 'AllUsers' in uri or 'AuthenticatedUsers' in uri:
-                            is_public = True
-                            break
+                    # IgnorePublicAcls / RestrictPublicBuckets (account OR bucket
+                    # level) neutralise public ACLs / public policies, so such a
+                    # grant does not make the bucket reachable.
+                    ignore_acls = account_pab.get('IgnorePublicAcls') or config.get('IgnorePublicAcls')
+                    restrict_policy = (account_pab.get('RestrictPublicBuckets')
+                                       or config.get('RestrictPublicBuckets'))
 
-                    # Check policy
-                    if not is_public:
+                    # Check ACL
+                    if not ignore_acls:
+                        acl = s3.get_bucket_acl(Bucket=bucket_name)
+                        for grant in acl['Grants']:
+                            uri = grant.get('Grantee', {}).get('URI', '')
+                            if 'AllUsers' in uri or 'AuthenticatedUsers' in uri:
+                                is_public = True
+                                break
+
+                    # Check policy (a Condition pinning the caller is not public)
+                    if not is_public and not restrict_policy:
                         try:
                             policy = json.loads(s3.get_bucket_policy(Bucket=bucket_name)['Policy'])
-                            for stmt in policy.get('Statement', []):
-                                if is_public_allow_statement(stmt):
+                            for stmt in statements(policy):
+                                if is_public_statement(stmt):
                                     is_public = True
                                     break
                         except Exception as _exc:
@@ -243,20 +285,19 @@ class PublicExposureService:
 
                     if account_block:
                         protections.append('Account PublicAccessBlock ✓')
-                    else:
+                    elif account_block is False:
                         protections.append('Account PublicAccessBlock ✗')
 
                     # Check if CloudFront is in front
                     try:
-                        cf = session.client('cloudfront')
-                        dists = cf.list_distributions()
-                        has_cf = False
-                        if 'DistributionList' in dists and 'Items' in dists['DistributionList']:
-                            for dist in dists['DistributionList']['Items']:
-                                for origin in dist.get('Origins', {}).get('Items', []):
-                                    if bucket_name in origin.get('DomainName', ''):
-                                        has_cf = True
-                                        break
+                        if cf_origins is None:
+                            cf_origins = []
+                            cf = session.client('cloudfront')
+                            for page in cf.get_paginator('list_distributions').paginate():
+                                for dist in (page.get('DistributionList') or {}).get('Items', []) or []:
+                                    for origin in dist.get('Origins', {}).get('Items', []):
+                                        cf_origins.append(origin.get('DomainName', ''))
+                        has_cf = any(bucket_name in domain for domain in cf_origins)
                         protections.append('CloudFront ✓' if has_cf else 'CloudFront ✗')
                     except Exception as _exc:
                         handle_check_error(_exc)
@@ -283,7 +324,7 @@ class PublicExposureService:
             ec2 = session.client('ec2', region_name=region)
             account_id = self._get_account_id(session)
 
-            for db in rds.describe_db_instances()['DBInstances']:
+            for db in iter_items(rds, 'describe_db_instances', 'DBInstances'):
                 if not db.get('PubliclyAccessible', False):
                     continue
 
@@ -291,11 +332,8 @@ class PublicExposureService:
                 for sg in db.get('VpcSecurityGroups', []):
                     try:
                         sg_detail = ec2.describe_security_groups(GroupIds=[sg['VpcSecurityGroupId']])
-                        for rule in sg_detail['SecurityGroups'][0].get('IpPermissions', []):
-                            if any(ip.get('CidrIp') == '0.0.0.0/0' for ip in rule.get('IpRanges', [])):
-                                protections.append(f'SG {sg["VpcSecurityGroupId"]} open to 0.0.0.0/0 ✗')
-                            else:
-                                protections.append(f'SG {sg["VpcSecurityGroupId"]} restricted ✓')
+                        protections.append(self._sg_protection(
+                            sg['VpcSecurityGroupId'], sg_detail['SecurityGroups'][0], label=True))
                     except Exception as _exc:
                         handle_check_error(_exc)
                         continue
@@ -318,7 +356,7 @@ class PublicExposureService:
             rds = session.client('rds', region_name=region)
             account_id = self._get_account_id(session)
 
-            for snap in rds.describe_db_snapshots(SnapshotType='manual')['DBSnapshots']:
+            for snap in iter_items(rds, 'describe_db_snapshots', 'DBSnapshots', SnapshotType='manual'):
                 try:
                     attrs = rds.describe_db_snapshot_attributes(DBSnapshotIdentifier=snap['DBSnapshotIdentifier'])
                     for attr in attrs['DBSnapshotAttributesResult'].get('DBSnapshotAttributes', []):
@@ -343,7 +381,7 @@ class PublicExposureService:
             ec2 = session.client('ec2', region_name=region)
             account_id = self._get_account_id(session)
 
-            for snap in ec2.describe_snapshots(OwnerIds=[account_id])['Snapshots']:
+            for snap in iter_items(ec2, 'describe_snapshots', 'Snapshots', OwnerIds=[account_id]):
                 try:
                     attrs = ec2.describe_snapshot_attribute(SnapshotId=snap['SnapshotId'], Attribute='createVolumePermission')
                     if any(p.get('Group') == 'all' for p in attrs.get('CreateVolumePermissions', [])):
@@ -367,13 +405,17 @@ class PublicExposureService:
             account_id = self._get_account_id(session)
             waf_protected = self._get_waf_acl_resource_arns(session, region)
 
-            for api in apigw.get_rest_apis().get('items', []):
+            for api in iter_items(apigw, 'get_rest_apis', 'items'):
                 endpoint_types = api.get('endpointConfiguration', {}).get('types', [])
                 if 'PRIVATE' in endpoint_types:
                     continue
 
                 protections = []
-                stages = apigw.get_stages(restApiId=api['id'])
+                try:
+                    stages = apigw.get_stages(restApiId=api['id'])
+                except Exception as _exc:
+                    handle_check_error(_exc)  # one API failing must not stop the others
+                    continue
                 for stage in stages.get('item', []):
                     stage_arn = f"arn:aws:apigateway:{region}::/restapis/{api['id']}/stages/{stage['stageName']}"
                     has_waf = stage.get('webAclArn', '') or stage_arn in waf_protected
@@ -386,9 +428,10 @@ class PublicExposureService:
                 # Check auth on methods
                 has_unauth = False
                 try:
-                    resources = apigw.get_resources(restApiId=api['id'])
-                    for res in resources.get('items', []):
+                    for res in iter_items(apigw, 'get_resources', 'items', restApiId=api['id']):
                         for method_name in res.get('resourceMethods', {}):
+                            if method_name.upper() == 'OPTIONS':
+                                continue  # CORS preflight must be unauthenticated
                             try:
                                 method = apigw.get_method(restApiId=api['id'], resourceId=res['id'], httpMethod=method_name)
                                 if method.get('authorizationType') == 'NONE':
@@ -419,7 +462,7 @@ class PublicExposureService:
             lam = session.client('lambda', region_name=region)
             account_id = self._get_account_id(session)
 
-            for func in lam.list_functions()['Functions']:
+            for func in iter_items(lam, 'list_functions', 'Functions'):
                 try:
                     url_config = lam.get_function_url_config(FunctionName=func['FunctionName'])
                     protections = []
@@ -448,20 +491,20 @@ class PublicExposureService:
         return results
 
     # --- CloudFront ---
-    def _check_cloudfront(self, session: boto3.Session, region: str) -> List[Dict[str, Any]]:
-        if region != 'us-east-1':
+    def _check_cloudfront(self, session: boto3.Session, region: str,
+                          primary_region: str = None) -> List[Dict[str, Any]]:
+        # Global service: scanned once, on the primary region (it used to run
+        # only when us-east-1 happened to be among the scanned regions).
+        if region != (primary_region or 'us-east-1'):
             return []
         results = []
         try:
             cf = session.client('cloudfront')
-            waf = session.client('wafv2', region_name='us-east-1')
             account_id = self._get_account_id(session)
 
-            dists = cf.list_distributions()
-            if 'DistributionList' not in dists or 'Items' not in dists['DistributionList']:
-                return results
-
-            for dist in dists['DistributionList']['Items']:
+            dists = [d for page in iter_pages(cf, 'list_distributions')
+                     for d in (page.get('DistributionList') or {}).get('Items', []) or []]
+            for dist in dists:
                 if not dist.get('Enabled', False):
                     continue
 
@@ -472,7 +515,7 @@ class PublicExposureService:
                 protections.append('HTTPS ✓' if viewer_protocol in ['https-only', 'redirect-to-https'] else 'HTTPS ✗')
 
                 tls_version = dist.get('ViewerCertificate', {}).get('MinimumProtocolVersion', '')
-                protections.append('TLS 1.2 ✓' if 'TLSv1.2' in tls_version else 'TLS 1.2 ✗')
+                protections.append('TLS 1.2 ✓' if tls_version.startswith(('TLSv1.2', 'TLSv1.3')) else 'TLS 1.2 ✗')
 
                 results.append(self._build_finding(
                     account_id, 'global', dist['Id'], 'CloudFront', protections,
@@ -494,9 +537,13 @@ class PublicExposureService:
             if not domain_names:
                 return results
 
-            domains = os_client.describe_domains(
-                DomainNames=[d['DomainName'] for d in domain_names]
-            )['DomainStatusList']
+            # DescribeDomains accepts at most 5 names per call; one call with
+            # every name failed the whole region beyond 5 domains.
+            names = [d['DomainName'] for d in domain_names]
+            domains = []
+            for start in range(0, len(names), 5):
+                domains.extend(os_client.describe_domains(
+                    DomainNames=names[start:start + 5])['DomainStatusList'])
 
             for domain in domains:
                 if domain.get('VPCOptions', {}).get('VPCId'):
@@ -509,10 +556,8 @@ class PublicExposureService:
                 if access_policy:
                     try:
                         policy = json.loads(access_policy)
-                        has_wildcard = any(
-                            is_public_allow_statement(stmt)
-                            for stmt in policy.get('Statement', [])
-                        )
+                        # A wildcard pinned by aws:SourceIp / aws:SourceVpce ... is not open.
+                        has_wildcard = any(is_public_statement(stmt) for stmt in statements(policy))
                         protections.append('Access Policy ✗ (wildcard)' if has_wildcard else 'Access Policy ✓')
                     except Exception as _exc:
                         handle_check_error(_exc)
@@ -541,7 +586,7 @@ class PublicExposureService:
             ec2 = session.client('ec2', region_name=region)
             account_id = self._get_account_id(session)
 
-            for cluster in redshift.describe_clusters()['Clusters']:
+            for cluster in iter_items(redshift, 'describe_clusters', 'Clusters'):
                 if not cluster.get('PubliclyAccessible', False):
                     continue
 
@@ -549,11 +594,8 @@ class PublicExposureService:
                 for sg in cluster.get('VpcSecurityGroups', []):
                     try:
                         sg_detail = ec2.describe_security_groups(GroupIds=[sg['VpcSecurityGroupId']])
-                        for rule in sg_detail['SecurityGroups'][0].get('IpPermissions', []):
-                            if any(ip.get('CidrIp') == '0.0.0.0/0' for ip in rule.get('IpRanges', [])):
-                                protections.append('SG open to 0.0.0.0/0 ✗')
-                            else:
-                                protections.append('SG restricted ✓')
+                        protections.append(self._sg_protection(
+                            sg['VpcSecurityGroupId'], sg_detail['SecurityGroups'][0], label=False))
                     except Exception as _exc:
                         handle_check_error(_exc)
                         continue
@@ -576,7 +618,7 @@ class PublicExposureService:
             eks = session.client('eks', region_name=region)
             account_id = self._get_account_id(session)
 
-            for cluster_name in eks.list_clusters().get('clusters', []):
+            for cluster_name in iter_items(eks, 'list_clusters', 'clusters'):
                 try:
                     cluster = eks.describe_cluster(name=cluster_name)['cluster']
                     vpc_config = cluster.get('resourcesVpcConfig', {})
@@ -588,7 +630,8 @@ class PublicExposureService:
                     protections.append('Private endpoint ✓' if vpc_config.get('endpointPrivateAccess') else 'Private endpoint ✗')
 
                     public_cidrs = vpc_config.get('publicAccessCidrs', ['0.0.0.0/0'])
-                    if public_cidrs == ['0.0.0.0/0']:
+                    # Any world-wide entry opens the endpoint, even next to others.
+                    if any(c in ('0.0.0.0/0', '::/0') for c in public_cidrs):
                         protections.append('Public CIDR 0.0.0.0/0 ✗')
                     else:
                         protections.append('Public CIDR restricted ✓')
@@ -612,15 +655,16 @@ class PublicExposureService:
         return results
 
     # --- ECR Public ---
-    def _check_ecr_public(self, session: boto3.Session, region: str) -> List[Dict[str, Any]]:
-        if region != 'us-east-1':
+    def _check_ecr_public(self, session: boto3.Session, region: str,
+                          primary_region: str = None) -> List[Dict[str, Any]]:
+        if region != (primary_region or 'us-east-1'):
             return []
         results = []
         try:
             ecr_public = session.client('ecr-public', region_name='us-east-1')
             account_id = self._get_account_id(session)
 
-            for repo in ecr_public.describe_repositories().get('repositories', []):
+            for repo in iter_items(ecr_public, 'describe_repositories', 'repositories'):
                 results.append(self._build_finding(
                     account_id, 'global', repo['repositoryName'], 'ECR Public', [],
                     {'RepositoryUri': repo.get('repositoryUri', '')}
@@ -636,20 +680,19 @@ class PublicExposureService:
             sns = session.client('sns', region_name=region)
             account_id = self._get_account_id(session)
 
-            for topic in sns.list_topics().get('Topics', []):
+            for topic in iter_items(sns, 'list_topics', 'Topics'):
                 try:
                     attrs = sns.get_topic_attributes(TopicArn=topic['TopicArn'])
-                    policy = json.loads(attrs['Attributes'].get('Policy', '{}'))
-
-                    for stmt in policy.get('Statement', []):
-                        if is_public_allow_statement(stmt):
-                            if not stmt.get('Condition', {}):
-                                topic_name = topic['TopicArn'].split(':')[-1]
-                                results.append(self._build_finding(
-                                    account_id, region, topic_name, 'SNS Topic', [],
-                                    {'TopicArn': topic['TopicArn']}
-                                ))
-                            break
+                    policy = attrs['Attributes'].get('Policy', '{}')
+                    # Every statement counts: AWS's own default statement
+                    # (AWS:* limited by AWS:SourceOwner) comes first on every
+                    # topic, so stopping at the first wildcard hid open ones.
+                    if any(is_public_statement(stmt) for stmt in statements(policy)):
+                        topic_name = topic['TopicArn'].split(':')[-1]
+                        results.append(self._build_finding(
+                            account_id, region, topic_name, 'SNS Topic', [],
+                            {'TopicArn': topic['TopicArn']}
+                        ))
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue
@@ -665,21 +708,19 @@ class PublicExposureService:
             sqs = session.client('sqs', region_name=region)
             account_id = self._get_account_id(session)
 
-            queues = sqs.list_queues().get('QueueUrls', [])
+            # MaxResults is required for ListQueues to return a NextToken
+            # (without it the API stops at 1000 queues).
+            queues = list(iter_items(sqs, 'list_queues', 'QueueUrls', MaxResults=1000))
             for queue_url in queues:
                 try:
                     attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=['Policy'])
-                    policy = json.loads(attrs.get('Attributes', {}).get('Policy', '{}'))
-
-                    for stmt in policy.get('Statement', []):
-                        if is_public_allow_statement(stmt):
-                            if not stmt.get('Condition', {}):
-                                queue_name = queue_url.split('/')[-1]
-                                results.append(self._build_finding(
-                                    account_id, region, queue_name, 'SQS Queue', [],
-                                    {'QueueUrl': queue_url}
-                                ))
-                            break
+                    policy = attrs.get('Attributes', {}).get('Policy', '{}')
+                    if any(is_public_statement(stmt) for stmt in statements(policy)):
+                        queue_name = queue_url.split('/')[-1]
+                        results.append(self._build_finding(
+                            account_id, region, queue_name, 'SQS Queue', [],
+                            {'QueueUrl': queue_url}
+                        ))
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue

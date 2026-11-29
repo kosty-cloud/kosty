@@ -10,6 +10,7 @@ profiles are fully isolated, so a failure in one doesn't affect the others.
 """
 
 import asyncio
+import hashlib
 import json
 import re
 import sys
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from .config import ConfigManager
+from .config import ConfigManager, resolve_run_settings
 from .engine_scanner import EngineScanner
 from .reporter import sanitize_csv_field, _write_with_hash
 
@@ -36,11 +37,17 @@ class MultiProfileRunner:
         self.results: Dict[str, Any] = {}
         self.errors: Dict[str, Any] = {}
 
+        self.base_config = ConfigManager(config_file=config_file, profile='default')
         if profiles:
             self.profiles = profiles
         else:
-            base_config = ConfigManager(config_file=config_file, profile='default')
-            self.profiles = base_config.get_all_profiles()
+            self.profiles = self.base_config.get_all_profiles()
+            raw = self.base_config.raw_config
+            # A config that only defines named profiles does not want an extra
+            # run of the empty 'default' block with the ambient credentials.
+            if raw.get('profiles') and 'default' not in raw:
+                self.profiles = [p for p in self.profiles if p != 'default']
+        self._group_args: Dict[str, Any] = {}
 
     def _run_profile_audit(self, profile: str, cli_args: Dict[str, Any]) -> Dict[str, Any]:
         """Run a full audit for one profile and return a result dict.
@@ -54,26 +61,18 @@ class MultiProfileRunner:
             print(f"\n[{profile}] Starting audit...", file=sys.stderr)
 
             config_manager = ConfigManager(config_file=self.config_file, profile=profile)
-            final_config = config_manager.merge_with_cli_args(cli_args)
-
-            if final_config.get('regions'):
-                reg_list = (
-                    [r.strip() for r in final_config['regions'].split(',')]
-                    if isinstance(final_config['regions'], str)
-                    else final_config['regions']
-                )
-            elif final_config.get('region'):
-                reg_list = [final_config['region']]
-            else:
-                reg_list = ['us-east-1']
+            settings = resolve_run_settings(config_manager, cli_args, self._group_args)
 
             session = config_manager.get_aws_session()
+            if session.get_credentials() is None:
+                from .exceptions import AuthenticationError
+                raise AuthenticationError(f"profile '{profile}': no AWS credentials found")
             scanner = EngineScanner(
-                final_config.get('organization', False),
-                reg_list,
-                final_config.get('max_workers', 5),
-                final_config.get('cross_account_role', 'OrganizationAccountAccessRole'),
-                final_config.get('org_admin_account_id'),
+                settings['organization'],
+                settings['regions'],
+                settings['max_workers'],
+                settings['cross_account_role'],
+                settings['org_admin_account_id'],
                 config_manager=config_manager,
                 session=session,
                 debug=cli_args.get('debug', False),
@@ -99,13 +98,16 @@ class MultiProfileRunner:
                 'profile': profile,
                 'status': 'success',
                 'reporter': reporter,
+                'errors': list(getattr(scanner, 'errors', []) or []),
                 'total_issues': total_issues,
                 'total_savings': total_savings,
                 'timestamp': datetime.now(timezone.utc).isoformat(),
             }
 
-        except Exception as e:
-            print(f"[{profile}] ✗ Failed: {e}", file=sys.stderr)
+        except (Exception, SystemExit) as e:
+            # SystemExit too: a credentials failure must fail this profile only,
+            # never the whole multi-profile run.
+            print(f"[{profile}] ✗ Failed: {e or type(e).__name__}", file=sys.stderr)
             return {
                 'profile': profile,
                 'status': 'error',
@@ -113,12 +115,16 @@ class MultiProfileRunner:
                 'timestamp': datetime.now(timezone.utc).isoformat(),
             }
 
-    def run_parallel(self, cli_args: Dict[str, Any], max_parallel: int = 3) -> Dict[str, Any]:
+    def run_parallel(self, cli_args: Dict[str, Any], max_parallel: int = 3,
+                     group_args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Kick off all profile audits concurrently and wait for completion.
 
         max_parallel controls how many profiles run simultaneously. Keep it
         low (3-5) to avoid hitting AWS API rate limits across accounts.
+        cli_args/group_args use the resolve_run_settings convention: None
+        means "not given" and leaves each profile's kosty.yaml value in place.
         """
+        self._group_args = group_args or {}
         print(f"\n🚀 Running audits for {len(self.profiles)} profiles in parallel (max {max_parallel} concurrent)", file=sys.stderr)
         print(f"📋 Profiles: {', '.join(self.profiles)}\n", file=sys.stderr)
 
@@ -135,7 +141,7 @@ class MultiProfileRunner:
                         self.results[profile] = result
                     else:
                         self.errors[profile] = result
-                except Exception as e:
+                except (Exception, SystemExit) as e:
                     self.errors[profile] = {
                         'profile': profile,
                         'status': 'error',
@@ -188,7 +194,7 @@ class MultiProfileRunner:
             reporter = result['reporter']
             # Sanitise profile name for use in filenames — profiles can contain
             # arbitrary characters from kosty.yaml including path separators.
-            safe_profile = re.sub(r'[^\w-]', '_', profile)
+            safe_profile = self._safe_filename(profile)
 
             if output_format in ('json', 'all'):
                 filename = f"{output_dir}/kosty_audit_{safe_profile}_{timestamp}.json"
@@ -217,31 +223,48 @@ class MultiProfileRunner:
 
         return saved_files
 
+    @staticmethod
+    def _safe_filename(profile: str) -> str:
+        """Filesystem-safe, collision-free form of a profile name.
+
+        Characters outside [\\w-] become '_'. When that changes the name, a short
+        hash of the original is appended, so 'a.b' and 'a_b' never write to the
+        same report file.
+        """
+        safe = re.sub(r'[^\w-]', '_', profile)
+        if safe != profile:
+            safe = f"{safe}_{hashlib.sha256(profile.encode('utf-8')).hexdigest()[:8]}"
+        return safe
+
     def _generate_csv_for_profile(self, reporter, profile: str) -> str:
         """Build a CSV string from a reporter's results for one profile.
 
         One row per service/command pair. Resource IDs are the first 5
         findings for that group — enough for a quick spreadsheet review.
+        Written with the csv module so commas / quotes in profile or
+        resource names cannot shift the columns.
         """
-        lines = ['Profile,Account,Service,Command,Count,Monthly Savings,Annual Savings,Resource IDs']
-
+        import csv
+        import io
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(['Profile', 'Account', 'Service', 'Command', 'Count', 'Monthly Savings',
+                         'Annual Savings', 'Resource IDs'])
         for account_id, services in reporter.results.items():
             for service, checks in services.items():
                 for check_name, check_data in checks.items():
-                    count = check_data.get('count', 0)
                     monthly = check_data.get('monthly_savings', 0)
-                    annual = monthly * 12
                     resource_ids = '; '.join(
-                        item.get('ResourceId') or item.get('resource_id', 'unknown')
+                        str(item.get('ResourceId') or item.get('resource_id', 'unknown'))
                         for item in check_data.get('items', [])[:5]
                     )
-                    lines.append(
-                        f'{sanitize_csv_field(profile)},{sanitize_csv_field(account_id)},'
-                        f'{sanitize_csv_field(service)},{sanitize_csv_field(check_name)},'
-                        f'{count},${monthly:.2f},${annual:.2f},"{sanitize_csv_field(resource_ids)}"'
-                    )
-
-        return '\n'.join(lines)
+                    writer.writerow([
+                        sanitize_csv_field(profile), sanitize_csv_field(account_id),
+                        sanitize_csv_field(service), sanitize_csv_field(check_name),
+                        check_data.get('count', 0), f'${monthly:.2f}', f'${monthly * 12:.2f}',
+                        sanitize_csv_field(resource_ids),
+                    ])
+        return buf.getvalue()
 
     def print_summary(self) -> None:
         """Print a formatted cross-profile summary table to stdout."""

@@ -4,6 +4,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -17,23 +18,28 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        for db in rds.describe_db_instances()['DBInstances']:
+        for db in iter_items(rds, 'describe_db_instances', 'DBInstances'):
             if excluded_by_tags(db, kwargs):
                 continue
-            if not db.get('ReadReplicaSourceDBInstanceIdentifier'):
+            source = db.get('ReadReplicaSourceDBInstanceIdentifier')
+            if not source:
                 continue
+            if source.startswith('arn:'):
+                continue  # cross-region replica: usually kept for disaster recovery
             try:
+                # ReadIOPS is disk I/O (a replica served from cache looks idle);
+                # connections say whether any client uses the replica.
                 metrics = cw.get_metric_statistics(
-                    Namespace='AWS/RDS', MetricName='ReadIOPS',
+                    Namespace='AWS/RDS', MetricName='DatabaseConnections',
                     Dimensions=[{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}],
-                    StartTime=start, EndTime=end, Period=86400, Statistics=['Sum']
+                    StartTime=start, EndTime=end, Period=86400, Statistics=['Maximum']
                 )
-                total = sum(dp['Sum'] for dp in metrics['Datapoints']) if metrics['Datapoints'] else 0
-                if total / max(days, 1) < 100:
+                peak = max((dp['Maximum'] for dp in metrics.get('Datapoints', [])), default=0)
+                if peak == 0:
                     findings.append(Finding(
                         check_id="aws-rds-003", service="RDS",
                         resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
-                        issue="Unused read replica (<100 reads/day)",
+                        issue=f"Unused read replica (no connection in {days} days)",
                         severity=Severity.HIGH, finding_type=FindingType.COST,
                         risk="$100-500/mo for a replica nobody reads from", arn=db['DBInstanceArn'],
                     ))

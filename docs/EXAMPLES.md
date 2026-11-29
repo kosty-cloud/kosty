@@ -19,7 +19,7 @@ kosty audit --region eu-west-3 --output console
 ```bash
 kosty public-exposure --output console
 kosty public-exposure --organization --output json
-kosty public-exposure --regions us-east-1,eu-west-1 --output all
+kosty public-exposure --regions us-east-1,eu-west-1 --output json
 ```
 
 ## Security
@@ -38,8 +38,8 @@ kosty apigateway security-audit
 # Foundational
 kosty cloudtrail audit
 kosty vpc check-no-flow-logs
-kosty guardduty check-not-enabled
-kosty config check-not-enabled
+kosty guardduty check-enabled
+kosty awsconfig check-enabled
 ```
 
 ## Cost
@@ -47,17 +47,17 @@ kosty config check-not-enabled
 ```bash
 # Oversized
 kosty ec2 check-oversized-instances --cpu-threshold 20
-kosty rds check-oversized-instances --cpu-threshold 20
+kosty rds check-oversized-instances --days 14
 
 # Unused
-kosty ebs check-orphan-volumes
-kosty eip check-unattached-eips
-kosty nat check-unused-gateways
-kosty lb check-no-healthy-targets
-kosty secretsmanager check-unused-secrets
+kosty ebs check-detached
+kosty eip check-unattached
+kosty nat check-zero-traffic
+kosty lb check-no-targets
+kosty secretsmanager check-unused
 
 # Over-provisioned
-kosty lambda check-over-provisioned-memory
+kosty lambda check-over-provisioned
 ```
 
 ## Per-Service
@@ -65,7 +65,7 @@ kosty lambda check-over-provisioned-memory
 ```bash
 kosty s3 audit
 kosty ebs audit
-kosty rds audit --cpu-threshold 20
+kosty rds audit
 kosty iam audit --deep
 kosty waf audit
 kosty kms audit
@@ -112,7 +112,7 @@ kosty audit --organization --regions us-east-1,eu-west-1 --max-workers 20
 ```bash
 kosty audit --profiles --output all
 kosty audit --profiles --max-parallel-profiles 5
-kosty audit --config-file /path/to/config.yaml --profiles
+kosty --config-file /path/to/config.yaml audit --profiles
 ```
 
 ## Output
@@ -199,20 +199,20 @@ integrity at the transport and storage layer.
 # IAM
 kosty iam check-root-access-keys
 kosty iam check-root-mfa
-kosty iam check-all-users-mfa
-kosty iam check-old-access-keys --days 90
-kosty iam check-unused-access-keys --days 90
+kosty iam check-no-mfa
+kosty iam check-old-access-keys
+kosty iam check-unused-access-keys
 kosty iam check-wildcard-policies
-kosty iam check-passrole-permissions
+kosty iam check-passrole-wildcard
 kosty iam check-inline-policies
 kosty iam check-shared-lambda-roles
 kosty iam check-privilege-escalation --deep
 
 # S3
-kosty s3 check-public-read-access
-kosty s3 check-encryption-at-rest
+kosty s3 check-public-read
+kosty s3 check-no-encryption
 kosty s3 check-no-object-lock
-kosty s3 check-no-account-public-access-block
+kosty s3 check-account-public-access
 
 # EC2
 kosty ec2 check-ssh-open
@@ -221,14 +221,14 @@ kosty ec2 check-oversized-instances --cpu-threshold 20
 kosty ec2 check-stopped-instances --days 7
 
 # WAF
-kosty waf check-no-rate-based-rule
-kosty waf check-missing-managed-rules
-kosty waf check-no-logging
-kosty waf check-no-bot-control
+kosty waf check-rate-limiting
+kosty waf check-managed-rules
+kosty waf check-logging
+kosty waf check-bot-control
 
 # API Gateway
 kosty apigateway check-no-waf
-kosty apigateway check-no-authorization
+kosty apigateway check-no-auth
 kosty apigateway check-no-throttling
 kosty apigateway check-cloudfront-bypass
 ```

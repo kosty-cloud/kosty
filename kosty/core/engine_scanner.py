@@ -122,14 +122,15 @@ class EngineScanner:
 
         if self.organization and not await self._validate_organization_access():
             print("\n🛑 Scan aborted due to access validation failure")
+            self.errors.append("organization: access validation failed")
             return self.reporter
 
         excluded = []
         if self.config_manager:
-            all_services = set(
-                c['metadata'].service.lower()
+            all_services = sorted(set(
+                c['metadata'].service
                 for c in registry.get_checks_by_provider('aws')
-            )
+            ))
             excluded = [
                 s for s in all_services
                 if self.config_manager.should_exclude_service(s)
@@ -137,11 +138,10 @@ class EngineScanner:
             if excluded:
                 print(f"⚠️  {', '.join(s.upper() for s in excluded)} service(s) excluded by config")
 
-        active_checks = registry.get_checks_by_provider('aws')
-        active_services = set(c['metadata'].service for c in active_checks)
-        if excluded:
-            active_services -= set(s.upper() for s in excluded)
-            active_services -= set(s for s in excluded)
+        active_services = set(
+            c['metadata'].service
+            for c in ScanEngine.select_checks('aws', exclude_services=excluded)
+        )
 
         print("🔍 What will be scanned:")
         print("  • Cost optimization opportunities across all services")
@@ -164,11 +164,7 @@ class EngineScanner:
         """Run engine against a single account."""
         session = self.session or boto3.Session()
 
-        checks = registry.get_checks_by_provider('aws')
-        if excluded_services:
-            excl_lower = set(s.lower() for s in excluded_services)
-            checks = [c for c in checks if c['metadata'].service.lower() not in excl_lower]
-
+        checks = ScanEngine.select_checks('aws', exclude_services=excluded_services)
         total_checks = self._count_check_runs(checks)
 
         progress = SingleAccountProgress(total_checks, debug=self.debug)
@@ -179,7 +175,7 @@ class EngineScanner:
             lambda: self._engine.run(
                 session=session,
                 regions=self.regions,
-                services=None,
+                exclude_services=excluded_services,
                 deep=self.deep,
                 config_manager=self.config_manager,
                 on_check_complete=progress.update,
@@ -217,6 +213,7 @@ class EngineScanner:
         accounts = await self._list_org_accounts(session)
         if not accounts:
             print("❌ No accounts found in organization")
+            self.errors.append("organization: no account to scan")
             return
 
         if self.config_manager:
@@ -225,10 +222,7 @@ class EngineScanner:
                 if not self.config_manager.should_exclude_account(a)
             ]
 
-        checks = registry.get_checks_by_provider('aws')
-        if excluded_services:
-            excl_lower = set(s.lower() for s in excluded_services)
-            checks = [c for c in checks if c['metadata'].service.lower() not in excl_lower]
+        checks = ScanEngine.select_checks('aws', exclude_services=excluded_services)
         total_checks = self._count_check_runs(checks)
 
         print(f"\n📋 Scanning {len(accounts)} accounts...\n")
@@ -236,18 +230,21 @@ class EngineScanner:
 
         semaphore = asyncio.Semaphore(self.max_workers)
         all_findings: List[Finding] = []
+        caller_account = await self._caller_account(session)
 
         async def scan_account(account_id: str):
             """Scan one account under the org semaphore and return its findings."""
             async with semaphore:
                 try:
-                    assumed_session = await self._assume_role(session, account_id)
+                    assumed_session = await self._session_for(session, account_id, caller_account)
                     loop = asyncio.get_running_loop()
                     result = await loop.run_in_executor(
                         None,
                         lambda s=assumed_session, a=account_id: self._engine.run(
                             session=s,
                             regions=self.regions,
+                            exclude_services=excluded_services,
+                            include_loader_errors=False,
                             deep=self.deep,
                             config_manager=self.config_manager,
                             on_check_complete=lambda svc, aid=a: progress.update(aid),
@@ -260,9 +257,13 @@ class EngineScanner:
                             print(f"[DEBUG]   ✗ {account_id}: {err}", file=sys.stderr)
                     return result.findings
                 except Exception as e:
+                    # e.g. AssumeRole denied: the account was not scanned at all,
+                    # which must count as an error, not as "0 issues".
                     print(f"  ✗ {account_id}: {e}", file=sys.stderr)
+                    self.errors.append(f"{account_id}: account not scanned: {type(e).__name__}: {e}")
                     return []
 
+        self.errors.extend(self._engine.loader_errors)  # once, not once per account
         tasks = [scan_account(acc) for acc in accounts]
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -271,10 +272,6 @@ class EngineScanner:
         for r in results:
             if isinstance(r, list):
                 all_findings.extend(r)
-
-        if excluded_services:
-            excluded_lower = set(s.lower() for s in excluded_services)
-            all_findings = [f for f in all_findings if f.service.lower() not in excluded_lower]
 
         self._feed_reporter(all_findings)
 
@@ -290,6 +287,11 @@ class EngineScanner:
         print("✅ Organization scan completed!")
         print(f"📊 Total issues found: {total}")
         print("=" * 60)
+
+    @property
+    def loader_errors(self) -> List[str]:
+        """Plugin loading errors (strict mode refusals, integrity failures)."""
+        return list(self._engine.loader_errors)
 
     def _count_check_runs(self, checks: list) -> int:
         """Return how many check executions the progress bar should expect.
@@ -334,12 +336,13 @@ class EngineScanner:
 
         print(f"\n📋 Scanning {len(accounts)} accounts...", file=sys.stderr)
         semaphore = asyncio.Semaphore(self.max_workers)
+        caller_account = await self._caller_account(session)
 
         async def scan_account(account_id: str):
             """Scan one member account under the org semaphore."""
             async with semaphore:
                 try:
-                    assumed_session = await self._assume_role(session, account_id)
+                    assumed_session = await self._session_for(session, account_id, caller_account)
                     loop = asyncio.get_running_loop()
                     account_result = await loop.run_in_executor(
                         None,
@@ -350,6 +353,7 @@ class EngineScanner:
                             finding_type=finding_type,
                             config_manager=self.config_manager,
                             debug=self.debug,
+                            include_loader_errors=False,
                             **kwargs,
                         )
                     )
@@ -359,6 +363,7 @@ class EngineScanner:
                     failed.errors.append(f"{type(e).__name__}: {e}")
                     return account_id, failed
 
+        result.errors.extend(self._engine.loader_errors)
         for account_id, account_result in await asyncio.gather(*(scan_account(a) for a in accounts)):
             result.findings.extend(account_result.findings)
             for error in account_result.errors:
@@ -438,21 +443,46 @@ class EngineScanner:
             return []
 
     async def _assume_role(self, session, account_id: str):
-        """Assume cross-account role and return new session."""
-        sts = session.client('sts')
+        """Assume cross-account role and return new session.
+
+        The role ARN uses the caller's partition (aws, aws-us-gov, aws-cn), so
+        organization scans work outside the commercial partition.
+        """
+        from kosty.providers.aws.session_utils import get_partition
         loop = asyncio.get_running_loop()
+        partition = await loop.run_in_executor(None, get_partition, session)
+        region = self.regions[0] if self.regions else None
+        sts = session.client('sts', region_name=region) if region else session.client('sts')
         # account_id from Organizations is always 12 digits, but sanitise
         # anyway to match the same pattern used for profile names in config.py.
-        safe_account_id = re.sub(r'[^\w+=,.@-]', '-', account_id)
+        from .config import role_session_name
         assumed = await loop.run_in_executor(
             None,
             lambda: sts.assume_role(
-                RoleArn=f'arn:aws:iam::{account_id}:role/{self.cross_account_role}',
-                RoleSessionName=f'kosty-{safe_account_id}'
+                RoleArn=f'arn:{partition}:iam::{account_id}:role/{self.cross_account_role}',
+                RoleSessionName=role_session_name(account_id)
             )
         )
         return boto3.Session(
             aws_access_key_id=assumed['Credentials']['AccessKeyId'],
             aws_secret_access_key=assumed['Credentials']['SecretAccessKey'],
             aws_session_token=assumed['Credentials']['SessionToken'],
+            region_name=region,  # STS / global calls stay in the caller's partition
         )
+
+    async def _session_for(self, session, account_id: str, caller_account: str):
+        """The current session for the caller's own account, an assumed one otherwise.
+
+        The management account has no OrganizationAccountAccessRole by default,
+        so assuming it failed and the account was reported "not scanned".
+        """
+        if caller_account and account_id == caller_account:
+            return session
+        return await self._assume_role(session, account_id)
+
+    async def _caller_account(self, session) -> str:
+        from kosty.providers.aws.session_utils import get_account_id
+        try:
+            return await asyncio.get_running_loop().run_in_executor(None, get_account_id, session)
+        except Exception:
+            return ''

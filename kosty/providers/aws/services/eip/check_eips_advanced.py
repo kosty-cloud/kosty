@@ -3,6 +3,8 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.sg_utils import covered_ports, is_world_open
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -55,23 +57,27 @@ def check_eips_with_dangerous_sg(session: 'boto3.Session', region: str, **kwargs
             if not instance_id:
                 continue
             try:
-                instances = ec2.describe_instances(InstanceIds=[instance_id])
-                for res in instances['Reservations']:
+                for res in iter_items(ec2, 'describe_instances', 'Reservations', InstanceIds=[instance_id]):
                     for inst in res['Instances']:
-                        for sg in inst.get('SecurityGroups', []):
-                            sg_detail = ec2.describe_security_groups(GroupIds=[sg['GroupId']])['SecurityGroups'][0]
+                        group_ids = [sg['GroupId'] for sg in inst.get('SecurityGroups', [])]
+                        if not group_ids:
+                            continue
+                        open_ports = []
+                        for sg_detail in ec2.describe_security_groups(GroupIds=group_ids)['SecurityGroups']:
                             for rule in sg_detail.get('IpPermissions', []):
-                                port = rule.get('FromPort', 0)
-                                if port in [22, 3389] and any(ip.get('CidrIp') == '0.0.0.0/0' for ip in rule.get('IpRanges', [])):
-                                    findings.append(Finding(
-                                        check_id="aws-eip-003", service="EIP",
-                                        resource_id=addr.get('PublicIp', ''),
-                                        region=region, account_id=account_id,
-                                        issue=f"EIP {addr.get('PublicIp')} on instance with port {port} open to internet",
-                                        severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                                        risk="Public IP + open admin port = brute force target",
-                                    ))
-                                    break
+                                if is_world_open(rule):
+                                    open_ports.extend(p for p in covered_ports(rule, (22, 3389))
+                                                      if p not in open_ports)
+                        if open_ports:
+                            port = '/'.join(str(p) for p in sorted(open_ports))
+                            findings.append(Finding(
+                                check_id="aws-eip-003", service="EIP",
+                                resource_id=addr.get('PublicIp', ''),
+                                region=region, account_id=account_id,
+                                issue=f"EIP {addr.get('PublicIp')} on instance with port {port} open to internet",
+                                severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                                risk="Public IP + open admin port = brute force target",
+                            ))
             except Exception as _exc:
                 handle_check_error(_exc)
                 continue

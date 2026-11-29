@@ -92,6 +92,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "logs:DescribeLogGroups",
                 "logs:StartQuery",
                 "logs:GetQueryResults",
+                "logs:StopQuery",
                 "backup:List*",
                 "backup:GetBackupPlan",
                 "budgets:ViewBudget",
@@ -531,7 +532,7 @@ kosty s3 check-empty-buckets --organization --save-to /Volumes/shared/s3-audit/
 
 # Security audit checks
 kosty iam check-root-access-keys --organization --save-to \\\\security\\iam\\
-kosty s3 check-public-read-access --regions us-east-1,eu-west-1 --save-to /mnt/reports/
+kosty s3 check-public-read --regions us-east-1,eu-west-1 --save-to /mnt/reports/
 kosty ec2 check-ssh-open --organization --regions us-east-1,eu-west-1 --save-to s3://security-audits/
 ```
 

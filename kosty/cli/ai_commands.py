@@ -1,5 +1,4 @@
 import json
-import json
 import sys
 from datetime import datetime
 
@@ -11,8 +10,15 @@ from .utils import (
     _ensure_plugins_loaded,
     _resolve_scan_params,
     _run_scan,
+    check_overrides,
     _serialize_findings_csv,
     _persist_report,
+    _empty_findings_csv,
+    exit_with_status,
+    resolve_output,
+    validate_save_or_exit,
+    scanned_regions_or_exit,
+    _save_errors,
 )
 
 
@@ -23,6 +29,8 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
     session, reg_list, workers, config_manager, org = _resolve_scan_params(
         ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id
     )
+    kwargs = {k: v for k, v in kwargs.items() if v is not None and v != {}}
+    output, save_to = resolve_output(ctx, config_manager, output, save_to)
 
     debug = ctx.obj.get('debug', False) if ctx.obj else False
     verbose = ctx.obj.get('verbose', False) if ctx.obj else False
@@ -30,11 +38,11 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
     if config_manager and config_manager.get('save_to_allow_outside', False):
         allow_outside_cwd = True
 
-    if config_manager:
-        reg_list = [r for r in reg_list if not config_manager.should_exclude_region(r)]
+    reg_list = scanned_regions_or_exit(ctx, config_manager, reg_list)
 
     strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
-    _ensure_plugins_loaded(strict=strict_plugins, debug=debug)
+    validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=session)
+    plugin_errors = _ensure_plugins_loaded(strict=strict_plugins, debug=debug)
 
     finding_type_filter = None
     if method == 'cost_audit':
@@ -43,7 +51,8 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         finding_type_filter = FindingType.SECURITY
 
     all_findings = []
-    all_errors = []
+    all_errors = [f"plugin loader: {e}" for e in plugin_errors]
+    saved = True
     for service_name in ['Bedrock', 'SageMaker']:
         result = _run_scan(
             session, reg_list, workers, config_manager, org, debug=debug,
@@ -90,35 +99,39 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
                         print(f"     Check: {item['check']}")
 
     if output in ['json', 'all']:
-        from ..core.exceptions import SaveLocationError
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_ai_{account_id}_{timestamp}.json"
-        # AI report shape is preserved (method + results keyed by account).
-        report = {'scan_timestamp': datetime.now().isoformat(), 'method': f'ai_{method}', 'total_issues': total, 'results': {account_id: items}}
+        # AI report shape is preserved (method + results keyed by account);
+        # each finding goes under its own account (org scans used to file
+        # everything under the first finding's account).
+        by_account = {}
+        for item in items:
+            by_account.setdefault(item.get('AccountId') or 'unknown', []).append(item)
+        report = {'scan_timestamp': datetime.now().isoformat(), 'method': f'ai_{method}', 'total_issues': total,
+                  'results': by_account or {account_id: []}}
         content = json.dumps(report, indent=2, default=str)
         try:
-            dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd)
-        except SaveLocationError as e:
-            print(f"\n❌ {e}", file=sys.stderr)
-            return
-        print(f"\n📄 AI audit JSON report saved: {dest}")
+            dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
+            print(f"\n📄 AI audit JSON report saved: {dest}")
+        except _save_errors() as e:
+            print(f"\n❌ JSON report not saved: {e}", file=sys.stderr)
+            saved = False
 
     if output in ['csv', 'all']:
-        from ..core.exceptions import SaveLocationError
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_ai_{account_id}_{timestamp}.csv"
-        if items:
-            content = _serialize_findings_csv(items)
-            try:
-                dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd)
-            except SaveLocationError as e:
-                print(f"\n❌ {e}", file=sys.stderr)
-                return
+        content = _serialize_findings_csv(items) if items else _empty_findings_csv()
+        try:
+            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd, session=session)
             print(f"📊 AI audit CSV report saved: {dest}")
+        except _save_errors() as e:
+            print(f"\n❌ CSV report not saved: {e}", file=sys.stderr)
+            saved = False
 
     print(f"\n🎯 AI Audit Total: {total} issues (Bedrock + SageMaker)")
+    exit_with_status(ctx, all_errors, plugin_errors=plugin_errors, saved=saved)
 
 
 @click.group(name='ai')
@@ -131,21 +144,23 @@ def ai_audit(ctx):
 # --- Top-level ai commands (runs both services) ---
 
 @ai_audit.command('audit')
-@click.option('--days', default=7, type=int, help='Days threshold for idle endpoints (default: 7)')
+@click.option('--days', default=None, type=int, help='Days threshold for idle SageMaker endpoints (default: 7)')
 @common_options
 @click.pass_context
 def ai_full_audit(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
     """Run full AI audit (Bedrock + SageMaker)"""
-    _run_combined_ai_audit(ctx, 'audit', output, save_to, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, days=days)
+    _run_combined_ai_audit(ctx, 'audit', output, save_to, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id,
+                           check_overrides=check_overrides({'aws-sagemaker-001': {'days': days}}))
 
 
 @ai_audit.command('cost-audit')
-@click.option('--days', default=7, type=int, help='Days threshold for idle endpoints (default: 7)')
+@click.option('--days', default=None, type=int, help='Days threshold for idle SageMaker endpoints (default: 7)')
 @common_options
 @click.pass_context
 def ai_cost_audit(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
     """Run AI cost audit (Bedrock + SageMaker)"""
-    _run_combined_ai_audit(ctx, 'cost_audit', output, save_to, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, days=days)
+    _run_combined_ai_audit(ctx, 'cost_audit', output, save_to, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id,
+                           check_overrides=check_overrides({'aws-sagemaker-001': {'days': days}}))
 
 
 @ai_audit.command('security-audit')
@@ -271,7 +286,7 @@ def bedrock_check_cross_account(ctx, profile, organization, region, max_workers,
 
 @bedrock.command('check-model-sizing')
 @click.option('--deep', is_flag=True, help='Analyze CloudWatch Logs to detect premium models used for simple tasks')
-@click.option('--days', default=7, type=int, help='Days of logs to analyze (default: 7)')
+@click.option('--days', default=None, type=int, help='Days of logs to analyze (default: 7)')
 @common_options
 @click.pass_context
 def bedrock_check_model_sizing(ctx, deep, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -281,7 +296,7 @@ def bedrock_check_model_sizing(ctx, deep, days, profile, organization, region, m
 
 @bedrock.command('check-batch-eligible')
 @click.option('--deep', is_flag=True, help='Analyze CloudWatch Logs to detect batch-eligible workloads')
-@click.option('--days', default=7, type=int, help='Days of logs to analyze (default: 7)')
+@click.option('--days', default=None, type=int, help='Days of logs to analyze (default: 7)')
 @common_options
 @click.pass_context
 def bedrock_check_batch(ctx, deep, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -299,21 +314,23 @@ def sagemaker(ctx):
 
 
 @sagemaker.command('audit')
-@click.option('--days', default=7, type=int, help='Days threshold for idle endpoints (default: 7)')
+@click.option('--days', default=None, type=int, help='Days threshold for idle SageMaker endpoints (default: 7)')
 @common_options
 @click.pass_context
 def sagemaker_audit(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
     """Run full SageMaker audit"""
-    execute_engine_command(ctx, 'SageMaker', 'audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, days=days)
+    execute_engine_command(ctx, 'SageMaker', 'audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile,
+                           check_overrides=check_overrides({'aws-sagemaker-001': {'days': days}}))
 
 
 @sagemaker.command('cost-audit')
-@click.option('--days', default=7, type=int, help='Days threshold for idle endpoints (default: 7)')
+@click.option('--days', default=None, type=int, help='Days threshold for idle SageMaker endpoints (default: 7)')
 @common_options
 @click.pass_context
 def sagemaker_cost(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
     """Run SageMaker cost audit"""
-    execute_engine_command(ctx, 'SageMaker', 'cost_audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, days=days)
+    execute_engine_command(ctx, 'SageMaker', 'cost_audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile,
+                           check_overrides=check_overrides({'aws-sagemaker-001': {'days': days}}))
 
 
 @sagemaker.command('security-audit')
@@ -325,7 +342,7 @@ def sagemaker_security(ctx, profile, organization, region, max_workers, regions,
 
 
 @sagemaker.command('check-idle-endpoints')
-@click.option('--days', default=7, type=int, help='Days threshold for idle endpoints (default: 7)')
+@click.option('--days', default=None, type=int, help='Days threshold for idle SageMaker endpoints (default: 7)')
 @common_options
 @click.pass_context
 def sagemaker_check_idle(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):

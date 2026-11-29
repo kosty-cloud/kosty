@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -11,6 +12,7 @@ from typing import List
     provider="aws",
     finding_type=FindingType.COST,
     description="Find hosted zones with no record sets beyond NS/SOA",
+    region_scope="global",
 )
 def check_unused_hosted_zones(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag hosted zones that contain only the default NS and SOA records."""
@@ -19,13 +21,16 @@ def check_unused_hosted_zones(session: 'boto3.Session', region: str, **kwargs) -
     findings = []
 
     try:
-        zones = route53.list_hosted_zones().get('HostedZones', [])
+        zones = list(iter_items(route53, 'list_hosted_zones', 'HostedZones'))
         for zone in zones:
             try:
                 records = route53.list_resource_record_sets(
                     HostedZoneId=zone['Id'], MaxItems='10'
                 )
-                non_default = [r for r in records['ResourceRecordSets'] if r['Type'] not in ['NS', 'SOA']]
+                apex = zone['Name']
+                # NS records below the apex delegate a subdomain: the zone is in use.
+                non_default = [r for r in records['ResourceRecordSets']
+                               if r['Type'] not in ('NS', 'SOA') or (r['Type'] == 'NS' and r['Name'] != apex)]
                 if not non_default:
                     findings.append(Finding(
                         check_id="aws-route53-001", service="Route53",

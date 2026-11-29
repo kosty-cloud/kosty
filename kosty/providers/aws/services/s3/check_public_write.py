@@ -2,7 +2,14 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.services.s3._pab import account_pab, acls_ignored, bucket_pab
 from typing import List
+
+PUBLIC_GRANTEES = (
+    'http://acs.amazonaws.com/groups/global/AllUsers',
+    'http://acs.amazonaws.com/groups/global/AuthenticatedUsers',
+)
 
 
 @register_check(check_id="aws-s3-005", service="S3", provider="aws", finding_type=FindingType.SECURITY, description="Find buckets with public write access", region_scope="global")
@@ -12,12 +19,18 @@ def check_public_write(session: 'boto3.Session', region: str, **kwargs) -> List[
     account_id = get_account_id(session)
     findings = []
     try:
-        for bucket in s3.list_buckets()['Buckets']:
+        account_block = account_pab(session, account_id, region)
+        for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
+                if account_block.get('IgnorePublicAcls'):
+                    break  # account-wide: no ACL grant is honoured
+                if acls_ignored(account_block, bucket_pab(s3, bucket['Name'])):
+                    continue  # Block Public Access neutralises the ACL
                 acl = s3.get_bucket_acl(Bucket=bucket['Name'])
                 for grant in acl['Grants']:
                     uri = grant.get('Grantee', {}).get('URI', '')
-                    if 'AllUsers' in uri and 'WRITE' in grant['Permission']:
+                    # FULL_CONTROL implies WRITE; AuthenticatedUsers means any AWS account.
+                    if uri in PUBLIC_GRANTEES and grant.get('Permission') in ('WRITE', 'FULL_CONTROL'):
                         loc = s3.get_bucket_location(Bucket=bucket['Name'])
                         findings.append(Finding(
                             check_id="aws-s3-005", service="S3",

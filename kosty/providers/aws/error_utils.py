@@ -66,6 +66,34 @@ PERMISSION_ERROR_CODES = frozenset({
     "AccessDeniedException",
     "UnauthorizedOperation",
     "AuthFailure",
+    "AuthorizationError",            # SNS
+    "AuthorizationErrorException",
+    "InvalidClientTokenId",          # also: region not enabled (opt-in regions)
+    "UnrecognizedClientException",
+    "SignatureDoesNotMatch",
+})
+
+# Codes/exception names meaning the credentials themselves are missing or
+# expired: no check can succeed, so they surface like permission errors.
+CREDENTIAL_ERROR_CODES = frozenset({
+    "ExpiredToken",
+    "ExpiredTokenException",
+    "RequestExpired",
+    "NoCredentialsError",
+    "PartialCredentialsError",
+    "CredentialRetrievalError",
+    "TokenRetrievalError",
+})
+
+# The service could not be reached or is failing (exit code 5).
+UNAVAILABLE_ERROR_CODES = frozenset({
+    "EndpointConnectionError",
+    "ConnectTimeoutError",
+    "ConnectionClosedError",
+    "ServiceUnavailable",
+    "ServiceUnavailableException",
+    "InternalFailure",
+    "InternalError",
 })
 
 
@@ -85,10 +113,12 @@ def is_permission_error(exc: BaseException) -> bool:
     response = getattr(exc, "response", None)
     if isinstance(response, dict):
         code = response.get("Error", {}).get("Code")
-        if code in PERMISSION_ERROR_CODES:
+        if code in PERMISSION_ERROR_CODES or code in CREDENTIAL_ERROR_CODES:
             return True
+    if type(exc).__name__ in CREDENTIAL_ERROR_CODES:
+        return True
     text = str(exc)
-    return any(code in text for code in PERMISSION_ERROR_CODES)
+    return any(code in text for code in PERMISSION_ERROR_CODES | CREDENTIAL_ERROR_CODES)
 
 
 def handle_check_error(exc: Exception) -> None:
@@ -175,3 +205,24 @@ def _record_contained_error(exc: BaseException) -> None:
     if collector is None or is_absent_resource_error(exc):
         return
     collector.add(exc)
+
+
+def error_code(exc: BaseException) -> str:
+    """Public alias: the AWS error code of a botocore ClientError ('' otherwise)."""
+    return _error_code(exc)
+
+
+def record_check_error(exc: BaseException) -> bool:
+    """Record *exc* on the running check without raising, even a permission error.
+
+    For checks made of independent sections (public exposure): one denied
+    section must not discard what the other sections found. Returns False when
+    no engine collector is active (check called directly), so the caller can
+    still raise.
+    """
+    collector = _current_check.get()
+    if collector is None:
+        return False
+    if not is_absent_resource_error(exc):
+        collector.add(exc)
+    return True

@@ -38,6 +38,8 @@ from datetime import datetime
 from io import StringIO
 from typing import Dict, List, Any
 
+from .models import deduplicated_savings
+
 # Characters that trigger formula evaluation when a cell is opened in a
 # spreadsheet. A value starting with one of these is a CSV-injection vector.
 _CSV_FORMULA_PREFIXES = ('=', '+', '-', '@')
@@ -67,9 +69,13 @@ def _write_with_hash(content: str, filename: str) -> None:
     works when run from the report directory regardless of where the report
     was written.
     """
-    with open(filename, 'w') as f:
-        f.write(content)
-    digest = hashlib.sha256(content.encode('utf-8')).hexdigest()
+    # Write the exact bytes that are hashed. Text mode used the locale
+    # encoding and translated '\n' to '\r\n' on Windows, so the sidecar
+    # never matched the file there (and CSV rows became '\r\r\n').
+    data = content.encode('utf-8')
+    with open(filename, 'wb') as f:
+        f.write(data)
+    digest = hashlib.sha256(data).hexdigest()
     with open(f'{filename}.sha256', 'w') as f:
         f.write(f'{digest}  {os.path.basename(filename)}\n')
 
@@ -104,7 +110,11 @@ class CostOptimizationReporter:
         if service not in self.results[account_id]:
             self.results[account_id][service] = {}
 
-        monthly_savings = sum(item.get('monthly_savings', 0) for item in data)
+        # One resource priced by several checks is counted once (max saving).
+        monthly_savings = deduplicated_savings(
+            ((item.get('Region'), item.get('ResourceId') or f'#{i}'), item.get('monthly_savings', 0))
+            for i, item in enumerate(data)
+        )
 
         self.results[account_id][service][command] = {
             'count': len(data),
@@ -245,7 +255,7 @@ class CostOptimizationReporter:
 
     def save_json_report(self, filename: str = None, organization: bool = False,
                          org_admin_account_id: str = None, save_to: str = None,
-                         allow_outside_cwd: bool = False) -> str:
+                         allow_outside_cwd: bool = False, session=None) -> str:
         """Write findings to a JSON file consumable by the web dashboard.
 
         The dashboard expects a flat list of finding dicts per account, so we
@@ -294,7 +304,7 @@ class CostOptimizationReporter:
         content = json.dumps(report_data, indent=2, default=str)
 
         if save_to:
-            return asyncio.run(StorageManager().save_file(
+            return asyncio.run(StorageManager(session=session).save_file(
                 content, filename, save_to, 'json', allow_outside_cwd=allow_outside_cwd))
 
         _write_with_hash(content, filename)
@@ -302,7 +312,7 @@ class CostOptimizationReporter:
 
     def save_csv_report(self, filename: str = None, organization: bool = False,
                         org_admin_account_id: str = None, save_to: str = None,
-                        allow_outside_cwd: bool = False) -> str:
+                        allow_outside_cwd: bool = False, session=None) -> str:
         """Write a summary CSV — one row per service/command, not per finding.
 
         Intentionally coarse-grained: the CSV is meant for a quick spreadsheet
@@ -349,7 +359,7 @@ class CostOptimizationReporter:
         output.close()
 
         if save_to:
-            return asyncio.run(StorageManager().save_file(
+            return asyncio.run(StorageManager(session=session).save_file(
                 csv_content, filename, save_to, 'csv', allow_outside_cwd=allow_outside_cwd))
 
         _write_with_hash(csv_content, filename)

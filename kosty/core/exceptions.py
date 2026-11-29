@@ -23,3 +23,12 @@ class SaveLocationError(Exception):
     By default a destination that resolves outside the current working
     directory is refused; the opt-out (--allow-outside-cwd) lifts the check.
     """
+
+
+class AuthenticationError(Exception):
+    """Raised when the configured credentials cannot produce an AWS session.
+
+    Covers a failed AssumeRole (role_arn) and an unusable aws_profile. It used to
+    be a bare SystemExit, which escaped `except Exception` in the multi-profile
+    worker threads and aborted every other profile.
+    """

@@ -7,7 +7,7 @@ parallel, the naive approach would fire 151 identical STS calls.
 
 import hashlib
 import threading
-from typing import Any
+from typing import Any, Optional
 
 _lock = threading.Lock()
 
@@ -16,29 +16,34 @@ _lock = threading.Lock()
 # in memory for the entire process lifetime — a risk if the process is
 # dumped. Account IDs are non-sensitive 12-digit strings.
 _cache: dict = {}
+_partition_cache: dict = {}
 
 
-def _session_key(session: Any) -> str:
-    """Derive a cache key from the session's resolved credentials.
+def _session_key(session: Any) -> Optional[str]:
+    """Return a cache key derived from the session's credentials, or None.
 
-    We call get_caller_identity once to get the account ID, then use
-    that as the key. This avoids storing access keys in the cache dict
-    while still correctly distinguishing sessions across different accounts.
-    Falls back to a credential-based key if STS is not yet reachable.
+    The key is a truncated SHA-256 of the access key id (never the key itself),
+    so two sessions of the same credentials share it and sessions of different
+    accounts never do. It does not depend on the session object: the engine
+    wraps the session in a new TimeoutClientSession for every check, and keying
+    on id() both defeated the cache and, once a wrapper was garbage collected,
+    let a wrapper of another account reuse the same id and inherit the wrong
+    account id. Without credentials there is no key and nothing is cached.
     """
     try:
         creds = session.get_credentials()
-        if creds:
-            resolved = creds.resolve()
-            # Hash the access key (truncated digest) + token presence as a
-            # lightweight discriminator. Hashing avoids holding a raw AKIA/ASIA
-            # prefix in memory as a dict key while still distinguishing sessions.
-            digest = hashlib.sha256(resolved.access_key.encode()).hexdigest()[:12]
-            token_flag = '1' if resolved.token else '0'
-            return f"{digest}:{token_flag}"
     except Exception:
-        pass
-    return str(id(session))
+        return None
+    if not creds:
+        return None
+    try:
+        frozen = creds.get_frozen_credentials()
+        access_key = frozen.access_key
+    except Exception:
+        access_key = getattr(creds, 'access_key', None)
+    if not access_key:
+        return None
+    return hashlib.sha256(str(access_key).encode('utf-8')).hexdigest()[:16]
 
 
 def get_account_id(session: Any) -> str:
@@ -54,10 +59,46 @@ def get_account_id(session: Any) -> str:
         12-digit AWS account ID string.
     """
     key = _session_key(session)
+    if key is None:
+        return _sts(session).get_caller_identity()['Account']
     if key in _cache:
         return _cache[key]
 
     with _lock:
         if key not in _cache:
-            _cache[key] = session.client('sts').get_caller_identity()['Account']
+            identity = _sts(session).get_caller_identity()
+            _cache[key] = identity['Account']
+            _partition_cache[key] = _arn_partition(identity.get('Arn', ''))
     return _cache[key]
+
+
+def _arn_partition(arn: str) -> str:
+    parts = str(arn).split(':')
+    return parts[1] if len(parts) > 1 and parts[0] == 'arn' and parts[1] else 'aws'
+
+
+def get_partition(session: Any) -> str:
+    """Return the caller's AWS partition ('aws', 'aws-us-gov', 'aws-cn'), cached."""
+    key = _session_key(session)
+    if key is None:
+        return _arn_partition(_sts(session).get_caller_identity().get('Arn', ''))
+    if key in _partition_cache:
+        return _partition_cache[key]
+    with _lock:
+        if key not in _partition_cache:
+            identity = _sts(session).get_caller_identity()
+            _cache.setdefault(key, identity['Account'])
+            _partition_cache[key] = _arn_partition(identity.get('Arn', ''))
+    return _partition_cache[key]
+
+
+def _sts(session: Any):
+    """STS client in the session's region when it has one.
+
+    Without a region boto3 uses the global endpoint (sts.amazonaws.com), which
+    rejects GovCloud and China credentials (InvalidClientTokenId).
+    """
+    region = getattr(session, 'region_name', None)
+    if isinstance(region, str) and region:
+        return session.client('sts', region_name=region)
+    return session.client('sts')

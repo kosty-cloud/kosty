@@ -1,5 +1,149 @@
 # Kosty Release Notes
 
+## Version 3.8.0 — CLI/config precedence, accurate checks, full pagination (2026)
+
+Minor release fixing the bugs found by a full code and documentation audit. No check ID or
+finding field changed, but several **behaviours change on purpose** (see Upgrade notes), and
+many findings change: false negatives are now reported, false positives disappear, and savings
+totals drop where they were double counted. Expect totals to differ from 3.7.0.
+
+### Upgrade notes (behaviour changes)
+- **`--region` is honoured** by `kosty audit`, every service command and `--profiles`. It used to
+  be ignored in favour of `regions` (or the built-in us-east-1).
+- **kosty.yaml values are no longer overridden by CLI defaults**: `organization`, `max_workers`,
+  `cross_account_role`, `output`, `save_to` and `thresholds:` now apply when the flag is not
+  given. `--organization` gained `--no-organization` to turn a yaml `organization: true` off.
+- **Group options reach subcommands**: `kosty --region X --max-workers N ec2 audit`.
+  `kosty --all <subcommand>` is now a usage error (exit 2).
+- **No more silent fallback**: an invalid kosty.yaml, a missing `--config-file` or an unknown
+  `--profile` stops with exit 1 instead of scanning the default account; a failed
+  `role_arn` / `aws_profile` exits 3.
+- **Exit codes follow the documentation**: 0 success, 1 config / save / plugin / failed
+  profile, 2 usage, 3 credentials, 4 permission denied (some checks were refused), 5 service
+  unreachable. CI jobs that relied on "always 0" with partial permissions will now see 4.
+- `exclude.services` really stops the excluded checks (single account and organization).
+- `kosty ec2 audit --days/--cpu-threshold` only target the stopped/idle/oversized checks;
+  `ec2 security-audit --days` only the AMI age. Standalone defaults match the audit
+  (snapshots 30 days, RDS idle 7 days, EC2 idle 7 days).
+- Region names are validated by format, so recent regions (eu-south-1, il-central-1,
+  ap-southeast-5, GovCloud, China) are accepted.
+- IAM: the documented policy already covers every new call (checked by
+  `scripts/check_iam_policy.py`); roles built from it need no change.
+
+### Security checks: missed findings now reported
+- Security groups (sg-001/002/004, ec2-005/006/007/008, eip-003, public exposure): port
+  ranges, all-traffic (`-1`) rules and IPv6 `::/0` are evaluated. An instance open to the
+  world on every port is no longer classified "Exposed & Protected".
+- `aws-iam-018` matches partial wildcards (`iam:Put*`), `NotAction`, broad resource patterns
+  and group policies; `aws-iam-012` reports trust policies open to `Principal: *` (CRITICAL);
+  `aws-iam-009` also covers roles, groups and customer-managed policies.
+- S3 ACLs: `FULL_CONTROL` and `AuthenticatedUsers` count as public.
+- WAF: CloudFront-scope Web ACLs are audited (once per scan); association checks cover
+  AppSync, Cognito, App Runner, Verified Access and CloudFront distributions; Firewall Manager
+  groups and per-rule Count overrides are read.
+- ACM lists ECDSA and RSA-3072/4096 certificates; SSM patch compliance works (it failed with
+  a missing `InstanceIds` in every region).
+- CloudTrail reports stopped trails; EKS endpoints with `0.0.0.0/0` among other CIDRs are
+  not "restricted".
+
+### False positives removed
+- CloudTrail multi-region / organization trails homed elsewhere; Bedrock custom models with a
+  CMK (wrong response key); SageMaker endpoints with traffic (missing `VariantName`
+  dimension); NLB/GWLB "0 requests"; every RDS instance "SSL not verified" (now reads
+  `rds.force_ssl` / `require_secure_transport`); KMS keys that cannot auto-rotate; write-heavy
+  DynamoDB tables; CORS `OPTIONS` methods; HTTP APIs using Lambda or IAM auth; Lambda policies
+  with caller conditions or `Deny`; S3 policies pinned by `aws:SourceVpce` /
+  `aws:PrincipalOrgID` and buckets neutralised by Block Public Access; AccessDenied reported as
+  "no lifecycle / object lock / replication"; brand-new secrets, keys and users reported as
+  unused; inactive keys as CRITICAL; same-region backup copies; EC2 instances with a recent AMI
+  ("No AMI backup").
+- Outdated engines are compared by major version per exact engine (MySQL < 8.4,
+  PostgreSQL < 14, MariaDB < 10.6, Aurora MySQL 2, Aurora PostgreSQL < 14); Lambda runtime
+  and ELB TLS policy lists are up to date (reviewed 2026-11).
+- `aws-cloudwatch-003` could never fire; it now reports published custom metrics that no
+  alarm uses. `aws-bedrock-007` is a single INFO advisory per scan.
+
+### Savings
+- Totals count each resource once (an idle + oversized instance reported 150%).
+- Unknown EC2 sizes scale from a sibling (c5.24xlarge was priced as c5.large).
+- EBS priced per volume type incl. provisioned IOPS; snapshot savings attributed once per
+  source volume and AMI-backed snapshots skipped (30 daily snapshots of 1 TB claimed
+  ~$1,500/mo).
+
+### Coverage
+- ~85 list/describe calls are paginated (RDS > 100 instances, API Gateway > 25 APIs,
+  Lambda > 50 functions, SNS, Route53, DynamoDB, S3, EC2, EBS, Backup, CloudFront ...).
+  OpenSearch domains are described in batches of 5.
+- Global checks (Route53, Bedrock budgets) run once per scan; the Lambda shared-role check
+  runs in every region; CloudFront / ECR Public exposure run on the primary region.
+
+### Engine and robustness
+- Plugin loading is serialised across threads (`--profiles`), every file is verified before
+  any runs, refused files cannot be imported by a sibling, and already-imported tampered
+  modules are unregistered. Per-service commands report loader errors.
+- Network-share timeouts return (they hung forever); `.sha256` sidecars match the bytes on
+  disk on every OS; a failed JSON save no longer skips the CSV; `--output csv` with no
+  finding writes a header-only file; AI JSON reports group findings by account.
+- Expired / missing credentials and SNS `AuthorizationError` are reported as errors, and
+  "No issues found" is not printed when checks failed. Organization accounts that could not be
+  assumed are counted as errors; loader errors are reported once per scan.
+- Organization scans work in GovCloud / China (partition-aware role ARNs, regional STS);
+  `role_arn` is assumed from `aws_profile` when both are set; `--max-workers` is range-checked.
+
+### Packaging and documentation
+- The Docker image ships `plugins.sha256` (missing before, so `strict_plugins` refused all
+  checks); the wheel no longer installs a `tests` package; `python -m kosty` works.
+- The service-command list of `CLI_REFERENCE.md` and the check catalogue of `SERVICES.md`
+  are generated from the code (`scripts/generate_cli_reference.py`). Every `kosty ...`
+  example in the docs and `install.sh` now exists (99 did not).
+
+### Fixed before publication (second audit)
+A second full audit (code, docs, Docker image) found more issues; all are fixed in 3.8.0.
+- **Critical:** the account-id cache keyed sessions on `id()` (`creds.resolve()` does not exist),
+  so in organization scans a finding could carry another account's id and the cache never hit
+  (one STS call per check). It is now keyed on the credentials.
+- **Fail fast without credentials:** checked once before any scan (exit 3 in seconds instead of
+  every check probing the credential chain for ~6 s).
+- **Exit codes:** contained endpoint errors (Bedrock in a region without it) no longer give 5;
+  an organization scan that cannot start exits 1; `kosty audit` exits 1 on refused plugins;
+  `--profiles` keeps each profile's errors (AccessDenied -> 4).
+- **Reports:** save errors (S3 `ClientError`, read-only directory, share timeout) are reported
+  with exit 1 instead of a traceback; `--save-to` is validated before scanning on every command;
+  `--save-to out/report.json --output all` writes `report.json` and `report.csv` (the CSV used to
+  overwrite the JSON); S3 uploads use the scan's session (role_arn / aws_profile).
+- **Public exposure:** one denied section no longer discards the others; public SNS topics and
+  SQS queues are detected again (the scan stopped at AWS's default statement); OpenSearch honours
+  conditions; NLBs are not "WAF ✗", TLS listeners count as HTTPS, TLS 1.3 CloudFront passes.
+- **Policies:** a single-object `Statement` is read everywhere; iam-014/015 and iam-008 use the
+  same permission logic as iam-018 (wildcards, NotAction, admin by content, not by name).
+- **False positives removed:** Lambda targets / redirect-only ALBs, TLS 1.3 API Gateway domains,
+  S3 grants neutralised by Block Public Access, new roles / Lambda functions / SageMaker endpoints,
+  read replicas without backups, `db.serverless`, cross-account trust inside the organization,
+  CloudFront-bypass with VPC endpoint conditions, read-only `Resource: *` (now LOW), IMDS disabled,
+  GWLB / NLB access logs, delegation-only hosted zones.
+- **False negatives removed:** standalone ElastiCache clusters, accounts with no budget at all,
+  wide IPv6 ranges on RDS, redundant NAT gateways in one AZ, group inline policies, Claude 4.x
+  premium models, more deprecated Lambda runtimes.
+- **Numbers:** EBS low-I/O uses real IOPS/GB (was 3600x off); stopped-instance and NAT savings are
+  per type and no longer double counted; read replicas use connections; TPM quotas are per minute.
+- **WAF / snapshots:** unsupported resource types no longer hide unassociated ACLs; newer
+  association types are checked; disabled AMIs protect their snapshots; snapshot copies are not
+  grouped by their placeholder volume.
+- **CLI / config:** service commands honour `output:` / `save_to:`; `--region` values validated
+  and de-duplicated; every region excluded is an error; group `--output` applies; `--deep`-only
+  checks require `--deep`; scalar YAML exclusions accepted; profile `region:` wins; config errors
+  printed once; ASCII RoleSessionName <= 64.
+- **Platform:** Windows manifest paths; regional STS for GovCloud / China; the management account
+  is scanned with the current session; Logs Insights queries are stopped on timeout
+  (`logs:StopQuery` added to the documented policy).
+
+### Tests
+- 356 new offline tests (531 in total) in `tests/test_regress_*.py`, `test_docs_cli_consistency.py`
+  and `test_packaging.py`. Every fixed bug has at least one test that fails on 3.7.0 (run
+  before each fix); the remaining tests pin behaviour that must not regress.
+- Shared Stubber helpers in `tests/aws_stubs.py`; `pip install -e '.[dev]'`; a GitHub Actions
+  workflow runs the suite on Python 3.10–3.13, pyflakes and the manifest check.
+
 ## Version 3.7.0 — `--deep` and `--organization` restored, scan accuracy fixes (2026)
 
 Minor release. Two documented features work again: privilege escalation detection without

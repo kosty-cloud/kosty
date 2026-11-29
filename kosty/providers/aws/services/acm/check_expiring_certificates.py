@@ -1,9 +1,12 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from typing import List
+
+ALL_KEY_TYPES = ['RSA_1024', 'RSA_2048', 'RSA_3072', 'RSA_4096',
+                 'EC_prime256v1', 'EC_secp384r1', 'EC_secp521r1']
 
 
 @register_check(
@@ -21,15 +24,21 @@ def check_expiring_certificates(session: 'boto3.Session', region: str, days=30, 
 
     try:
         paginator = acm.get_paginator('list_certificates')
-        cutoff = datetime.now() + timedelta(days=days)
+        now = datetime.now(timezone.utc)
+        cutoff = now + timedelta(days=days)
 
-        for page in paginator.paginate(CertificateStatuses=['ISSUED']):
+        # Without Includes.keyTypes, ListCertificates returns RSA_1024/RSA_2048
+        # certificates only, so ECDSA and RSA-3072/4096 expiries were missed.
+        for page in paginator.paginate(CertificateStatuses=['ISSUED'],
+                                       Includes={'keyTypes': ALL_KEY_TYPES}):
             for cert in page['CertificateSummaryList']:
                 not_after = cert.get('NotAfter')
                 if not not_after:
                     continue
-                if not_after.replace(tzinfo=None) < cutoff:
-                    days_left = (not_after.replace(tzinfo=None) - datetime.now()).days
+                if not_after.tzinfo is None:
+                    not_after = not_after.replace(tzinfo=timezone.utc)
+                if not_after < cutoff:
+                    days_left = (not_after - now).days
                     sev = Severity.CRITICAL if days_left < 7 else Severity.HIGH if days_left < 14 else Severity.MEDIUM
                     findings.append(Finding(
                         check_id="aws-acm-001", service="ACM",

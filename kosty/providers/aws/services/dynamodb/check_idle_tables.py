@@ -21,7 +21,8 @@ def check_idle_tables(session: 'boto3.Session', region: str, days=7, **kwargs) -
     findings = []
 
     try:
-        tables = dynamodb.list_tables().get('TableNames', [])
+        tables = [t for page in dynamodb.get_paginator('list_tables').paginate()
+                  for t in page.get('TableNames', [])]
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
 
@@ -31,18 +32,25 @@ def check_idle_tables(session: 'boto3.Session', region: str, days=7, **kwargs) -
                 if table.get('BillingModeSummary', {}).get('BillingMode') == 'PAY_PER_REQUEST':
                     continue
 
-                metrics = cw.get_metric_statistics(
-                    Namespace='AWS/DynamoDB', MetricName='ConsumedReadCapacityUnits',
-                    Dimensions=[{'Name': 'TableName', 'Value': table_name}],
-                    StartTime=start, EndTime=end, Period=86400, Statistics=['Sum']
-                )
-                total_rcu = sum(dp['Sum'] for dp in metrics['Datapoints']) if metrics['Datapoints'] else 0
+                # Reads and writes: a write-heavy table (logs, ingest) with few
+                # reads is not idle.
+                consumed = {}
+                for metric_name in ('ConsumedReadCapacityUnits', 'ConsumedWriteCapacityUnits'):
+                    metrics = cw.get_metric_statistics(
+                        Namespace='AWS/DynamoDB', MetricName=metric_name,
+                        Dimensions=[{'Name': 'TableName', 'Value': table_name}],
+                        StartTime=start, EndTime=end, Period=86400, Statistics=['Sum']
+                    )
+                    consumed[metric_name] = sum(dp['Sum'] for dp in metrics.get('Datapoints', []))
+                total_rcu = consumed['ConsumedReadCapacityUnits']
+                total_wcu = consumed['ConsumedWriteCapacityUnits']
 
-                if total_rcu < 100:
+                if total_rcu < 100 and total_wcu < 100:
                     findings.append(Finding(
                         check_id="aws-dynamodb-001", service="DynamoDB",
                         resource_id=table_name, region=region, account_id=account_id,
-                        issue=f"Idle provisioned table ({int(total_rcu)} RCU consumed in {days} days)",
+                        issue=(f"Idle provisioned table ({int(total_rcu)} RCU / {int(total_wcu)} WCU"
+                               f" consumed in {days} days)"),
                         severity=Severity.MEDIUM, finding_type=FindingType.COST,
                         risk="Consider switching to on-demand billing",
                         arn=table.get('TableArn', ''),

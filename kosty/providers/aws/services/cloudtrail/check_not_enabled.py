@@ -19,10 +19,15 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
     findings = []
 
     try:
-        trails = ct.describe_trails(includeShadowTrails=False)['trailList']
-        multi_region = any(t.get('IsMultiRegionTrail') for t in trails)
+        # Shadow trails included: a multi-region trail homed in another region,
+        # or an organization trail owned by the management account, still
+        # covers this region and must count.
+        trails = ct.describe_trails(includeShadowTrails=True)['trailList']
+        covering = [t for t in trails
+                    if t.get('IsMultiRegionTrail') or t.get('HomeRegion') == region]
+        multi_region = any(t.get('IsMultiRegionTrail') for t in covering)
 
-        if not trails:
+        if not covering:
             findings.append(Finding(
                 check_id="aws-cloudtrail-001", service="CloudTrail",
                 resource_id="cloudtrail", region=region, account_id=account_id,
@@ -30,15 +35,42 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
                 severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
                 risk="Zero audit trail — blind to all API activity",
             ))
-        elif not multi_region:
-            findings.append(Finding(
-                check_id="aws-cloudtrail-001", service="CloudTrail",
-                resource_id="cloudtrail", region=region, account_id=account_id,
-                issue="No multi-region CloudTrail trail",
-                severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                risk="Activity in other regions goes unlogged",
-            ))
+        else:
+            logging = [t for t in covering if _is_logging(ct, t)]
+            if not logging:
+                findings.append(Finding(
+                    check_id="aws-cloudtrail-001", service="CloudTrail",
+                    resource_id=covering[0].get('Name', 'cloudtrail'), region=region,
+                    account_id=account_id,
+                    issue="CloudTrail trail(s) exist but logging is stopped",
+                    severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                    risk="No API activity is being recorded",
+                    arn=covering[0].get('TrailARN', ''),
+                ))
+            elif not multi_region:
+                findings.append(Finding(
+                    check_id="aws-cloudtrail-001", service="CloudTrail",
+                    resource_id="cloudtrail", region=region, account_id=account_id,
+                    issue="No multi-region CloudTrail trail",
+                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                    risk="Activity in other regions goes unlogged",
+                ))
     except Exception as _exc:
         handle_check_error(_exc)
 
     return findings
+
+
+def _is_logging(ct, trail) -> bool:
+    """True unless GetTrailStatus says the trail is not logging.
+
+    A status that cannot be read for a non-permission reason (e.g. an
+    organization trail seen from a member account) is treated as logging so
+    the check does not report on a guess.
+    """
+    try:
+        status = ct.get_trail_status(Name=trail.get('TrailARN') or trail['Name'])
+    except Exception as exc:
+        handle_check_error(exc)
+        return True
+    return bool(status.get('IsLogging', True))
