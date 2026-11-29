@@ -1,4 +1,7 @@
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity

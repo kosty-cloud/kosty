@@ -7,7 +7,10 @@ from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import is_public_statement, statements
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.pagination import iter_items
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 # Lambda runtimes past their AWS deprecation date (AWS Lambda "Runtime
 # deprecation policy" page, reviewed 2026-11). Update when AWS deprecates more.

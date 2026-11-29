@@ -5,7 +5,10 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_instances, iter_items
 from kosty.providers.aws.sg_utils import covered_ports, is_world_open, world_sources
-from typing import Dict, Iterable, List
+from typing import Dict, Iterable, List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 DB_PORTS = (3306, 5432, 1433, 27017)
 

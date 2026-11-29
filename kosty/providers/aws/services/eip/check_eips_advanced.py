@@ -8,7 +8,10 @@ from kosty.providers.aws.error_utils import error_code, handle_check_error
 from kosty.providers.aws.sg_utils import covered_ports, is_world_open, security_groups_contained
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services._pricing import PUBLIC_IPV4_MONTHLY
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-eip-002", service="EIP", provider="aws", finding_type=FindingType.COST, description="Find EIPs attached to stopped instances")

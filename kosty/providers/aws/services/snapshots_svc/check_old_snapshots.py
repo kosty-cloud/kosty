@@ -7,7 +7,10 @@ from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services._pricing import SNAPSHOT_ARCHIVE_GB_MONTHLY, SNAPSHOT_GB_MONTHLY
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 def _aware(value):

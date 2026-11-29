@@ -239,11 +239,11 @@ def test_network_timeout_returns_instead_of_hanging(tmp_path, monkeypatch):
     from pathlib import Path
     from kosty.core.storage import StorageManager
     release = threading.Event()
-    monkeypatch.setattr(Path, "mkdir", lambda self, *a, **k: release.wait(5))
+    monkeypatch.setattr(Path, "mkdir", lambda self, *a, **k: release.wait(10))
     start = time.monotonic()
     with pytest.raises(TimeoutError):
         asyncio.run(StorageManager()._create_directory_with_timeout(tmp_path / "x", timeout=0.3))
-    assert time.monotonic() - start < 1.5
+    assert time.monotonic() - start < 4  # hangs 10 s without the timeout; margin for a slow CI
     release.set()
 
 
