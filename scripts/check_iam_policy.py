@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Check that the documented minimum IAM policy covers every AWS call the checks make.
+
+Run it before a release, or after adding a check:
+
+    python scripts/check_iam_policy.py           # report missing actions, exit 1 if any
+    python scripts/check_iam_policy.py --list    # print every IAM action the checks need
+
+How it works (offline, no AWS call):
+1. Parse every module under kosty/providers/aws/services/ with ast and find
+   boto3 clients (``x = session.client('svc', ...)``) and the calls made on
+   them (``x.describe_things(...)``, ``x.get_paginator('list_things')``).
+2. Map each call to its API operation through the botocore service model, and
+   the operation to its IAM action (service signing name + operation name,
+   with the documented exceptions in ACTION_OVERRIDES).
+3. Compare with the "Action" list of the JSON policy under
+   "### Required Permissions" in docs/DOCUMENTATION.md (IAM wildcards and
+   case-insensitive matching, as IAM evaluates them).
+"""
+
+import ast
+import fnmatch
+import json
+import os
+import re
+import sys
+from typing import Dict, Iterable, List, Set, Tuple
+
+import botocore.session
+from botocore import xform_name
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+SERVICES_DIR = os.path.join(ROOT, 'kosty', 'providers', 'aws', 'services')
+DOC_PATH = os.path.join(ROOT, 'docs', 'DOCUMENTATION.md')
+
+# Client methods that are not API operations.
+NON_API_METHODS = {'get_paginator', 'get_waiter', 'can_paginate', 'close', 'generate_presigned_url'}
+
+# IAM service prefix when it differs from the botocore signing name.
+PREFIX_OVERRIDES = {
+    'cloudwatch': 'cloudwatch',   # signing name is "monitoring"
+}
+
+# (boto3 service, API operation) -> IAM action, where the action name differs
+# from the operation name. Source: the Service Authorization Reference page of
+# each service ("Actions, resources, and condition keys").
+ACTION_OVERRIDES = {
+    ('s3', 'ListBuckets'): 's3:ListAllMyBuckets',
+    ('s3', 'GetBucketEncryption'): 's3:GetEncryptionConfiguration',
+    ('s3', 'GetPublicAccessBlock'): 's3:GetBucketPublicAccessBlock',
+    ('s3', 'GetBucketLifecycleConfiguration'): 's3:GetLifecycleConfiguration',
+    ('s3', 'GetBucketLifecycle'): 's3:GetLifecycleConfiguration',
+    ('s3', 'GetBucketReplication'): 's3:GetReplicationConfiguration',
+    ('s3', 'GetObjectLockConfiguration'): 's3:GetBucketObjectLockConfiguration',
+    ('s3', 'GetBucketNotificationConfiguration'): 's3:GetBucketNotification',
+    ('s3', 'ListMultipartUploads'): 's3:ListBucketMultipartUploads',
+    ('s3', 'ListObjectsV2'): 's3:ListBucket',
+    ('s3', 'ListObjects'): 's3:ListBucket',
+    ('s3', 'HeadBucket'): 's3:ListBucket',
+    ('s3control', 'GetPublicAccessBlock'): 's3:GetAccountPublicAccessBlock',
+    ('budgets', 'DescribeBudgets'): 'budgets:ViewBudget',
+    ('budgets', 'DescribeBudget'): 'budgets:ViewBudget',
+}
+
+_botocore = botocore.session.get_session()
+_models: Dict[str, object] = {}
+
+
+def _service_model(service: str):
+    if service not in _models:
+        _models[service] = _botocore.get_service_model(service)
+    return _models[service]
+
+
+def iam_action(service: str, method: str) -> str:
+    """Return the IAM action for a boto3 client method, e.g. ('s3', 'list_buckets')."""
+    model = _service_model(service)
+    operations = {xform_name(op): op for op in model.operation_names}
+    if method not in operations:
+        raise KeyError(f"{service}.{method} is not an API operation")
+    operation = operations[method]
+    if (service, operation) in ACTION_OVERRIDES:
+        return ACTION_OVERRIDES[(service, operation)]
+    if service in ('apigateway', 'apigatewayv2'):
+        # API Gateway management actions are the HTTP verbs of the request.
+        return f"apigateway:{model.operation_model(operation).http['method']}"
+    prefix = PREFIX_OVERRIDES.get(service, model.signing_name)
+    return f"{prefix}:{operation}"
+
+
+def _client_service(call: ast.Call):
+    """Return 'svc' for a ``<anything>.client('svc', ...)`` call, else None."""
+    func = call.func
+    if isinstance(func, ast.Attribute) and func.attr == 'client' and call.args:
+        arg = call.args[0]
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            return arg.value
+    return None
+
+
+def _module_clients(tree: ast.AST) -> Dict[str, str]:
+    """Map variable/attribute names to the client service assigned to them."""
+    names: Dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            service = _client_service(node.value)
+            if not service:
+                continue
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    names[target.id] = service
+                elif isinstance(target, ast.Attribute):
+                    names[target.attr] = service
+    return names
+
+
+def _receiver_name(node: ast.AST):
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return None
+
+
+def find_calls(services_dir: str = SERVICES_DIR) -> List[Tuple[str, str, str, int]]:
+    """Return (service, method, file, line) for every client call in the plugins.
+
+    Client variables are resolved per module first, then through the names
+    used across all modules (helpers that receive a client as a parameter,
+    e.g. ``def _get_actions(iam, ...)``).
+    """
+    trees = {}
+    for root, dirs, files in os.walk(services_dir):
+        dirs[:] = [d for d in dirs if d != '__pycache__']
+        for filename in files:
+            if filename.endswith('.py'):
+                path = os.path.join(root, filename)
+                with open(path) as f:
+                    trees[path] = ast.parse(f.read(), filename=path)
+
+    global_names: Dict[str, Set[str]] = {}
+    module_names = {}
+    for path, tree in trees.items():
+        module_names[path] = _module_clients(tree)
+        for name, service in module_names[path].items():
+            global_names.setdefault(name, set()).add(service)
+
+    calls = []
+    for path, tree in trees.items():
+        rel = os.path.relpath(path, ROOT)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            method = node.func.attr
+            receiver = node.func.value
+            service = None
+            if isinstance(receiver, ast.Call):
+                service = _client_service(receiver)          # session.client('x').call()
+            else:
+                name = _receiver_name(receiver)
+                if name in module_names[path]:
+                    service = module_names[path][name]
+                elif name in global_names and len(global_names[name]) == 1:
+                    service = next(iter(global_names[name]))
+            if not service:
+                continue
+            if method == 'get_paginator' and node.args and isinstance(node.args[0], ast.Constant):
+                calls.append((service, node.args[0].value, rel, node.lineno))
+            elif method not in NON_API_METHODS:
+                calls.append((service, method, rel, node.lineno))
+    return calls
+
+
+def required_actions(services_dir: str = SERVICES_DIR) -> Dict[str, List[str]]:
+    """Return {iam_action: ["file:line", ...]} for every call the checks make.
+
+    A call whose method is not an operation of the resolved service is skipped:
+    the receiver is then not a client (e.g. a dict named like a client
+    variable in another module), since such a call would fail at runtime.
+    """
+    actions: Dict[str, List[str]] = {}
+    for service, method, rel, line in find_calls(services_dir):
+        try:
+            action = iam_action(service, method)
+        except KeyError:
+            continue
+        actions.setdefault(action, []).append(f"{rel}:{line}")
+    return actions
+
+
+def documented_actions(doc_path: str = DOC_PATH) -> List[str]:
+    """Return the Action list of the policy under '### Required Permissions'."""
+    with open(doc_path) as f:
+        text = f.read()
+    section = text.split('### Required Permissions', 1)[1]
+    block = re.search(r'```json\s*(\{.*?\})\s*```', section, re.S).group(1)
+    policy = json.loads(block)
+    actions: List[str] = []
+    for statement in policy['Statement']:
+        value = statement.get('Action', [])
+        actions.extend([value] if isinstance(value, str) else value)
+    return actions
+
+
+def is_covered(action: str, documented: Iterable[str]) -> bool:
+    """Return True when an IAM action matches a documented action (wildcards allowed)."""
+    action = action.lower()
+    return any(fnmatch.fnmatchcase(action, pattern.lower()) for pattern in documented)
+
+
+def missing_actions(services_dir: str = SERVICES_DIR, doc_path: str = DOC_PATH) -> Dict[str, List[str]]:
+    """Return the required actions the documented policy does not grant."""
+    documented = documented_actions(doc_path)
+    return {
+        action: places
+        for action, places in sorted(required_actions(services_dir).items())
+        if not is_covered(action, documented)
+    }
+
+
+def main() -> int:
+    if '--list' in sys.argv:
+        for action, places in sorted(required_actions().items()):
+            print(f"{action:55} {places[0]}")
+        return 0
+    missing = missing_actions()
+    if not missing:
+        print("Documented IAM policy covers every API call made by the checks.")
+        return 0
+    print("Actions used by checks but missing from docs/DOCUMENTATION.md:", file=sys.stderr)
+    for action, places in missing.items():
+        print(f"  {action:55} {places[0]}", file=sys.stderr)
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

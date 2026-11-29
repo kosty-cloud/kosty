@@ -4,17 +4,25 @@ from typing import List, Dict, Any
 import json
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.policy_utils import is_public_allow_statement
 
 
 class PublicExposureService:
     """Scans all services for public-facing resources and evaluates their protection level"""
 
-    def audit(self, session: boto3.Session, region: str, config_manager=None, **kwargs) -> List[Dict[str, Any]]:
-        """Run full public exposure audit"""
+    def audit(self, session: boto3.Session, region: str, config_manager=None,
+              primary_region: str = None, **kwargs) -> List[Dict[str, Any]]:
+        """Run full public exposure audit.
+
+        list_buckets is account-wide, so the S3 section runs only on the
+        engine's primary region (each bucket is reported once, under its own
+        location). Called without primary_region, every call scans S3.
+        """
         results = []
         results.extend(self._check_load_balancers(session, region))
         results.extend(self._check_ec2_public_ips(session, region))
-        results.extend(self._check_s3_public(session, region))
+        if primary_region is None or region == primary_region:
+            results.extend(self._check_s3_public(session, region))
         results.extend(self._check_rds_public(session, region))
         results.extend(self._check_rds_snapshots_public(session, region))
         results.extend(self._check_ebs_snapshots_public(session, region))
@@ -224,7 +232,7 @@ class PublicExposureService:
                         try:
                             policy = json.loads(s3.get_bucket_policy(Bucket=bucket_name)['Policy'])
                             for stmt in policy.get('Statement', []):
-                                if stmt.get('Effect') == 'Allow' and stmt.get('Principal') in ['*', {'AWS': '*'}]:
+                                if is_public_allow_statement(stmt):
                                     is_public = True
                                     break
                         except Exception as _exc:
@@ -502,9 +510,8 @@ class PublicExposureService:
                     try:
                         policy = json.loads(access_policy)
                         has_wildcard = any(
-                            stmt.get('Principal') in ['*', {'AWS': '*'}]
+                            is_public_allow_statement(stmt)
                             for stmt in policy.get('Statement', [])
-                            if stmt.get('Effect') == 'Allow'
                         )
                         protections.append('Access Policy ✗ (wildcard)' if has_wildcard else 'Access Policy ✓')
                     except Exception as _exc:
@@ -635,7 +642,7 @@ class PublicExposureService:
                     policy = json.loads(attrs['Attributes'].get('Policy', '{}'))
 
                     for stmt in policy.get('Statement', []):
-                        if stmt.get('Effect') == 'Allow' and stmt.get('Principal') in ['*', {'AWS': '*'}]:
+                        if is_public_allow_statement(stmt):
                             if not stmt.get('Condition', {}):
                                 topic_name = topic['TopicArn'].split(':')[-1]
                                 results.append(self._build_finding(
@@ -665,7 +672,7 @@ class PublicExposureService:
                     policy = json.loads(attrs.get('Attributes', {}).get('Policy', '{}'))
 
                     for stmt in policy.get('Statement', []):
-                        if stmt.get('Effect') == 'Allow' and stmt.get('Principal') in ['*', {'AWS': '*'}]:
+                        if is_public_allow_statement(stmt):
                             if not stmt.get('Condition', {}):
                                 queue_name = queue_url.split('/')[-1]
                                 results.append(self._build_finding(

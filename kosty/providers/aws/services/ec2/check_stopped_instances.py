@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.services._pricing import ec2_monthly
+from kosty.providers.aws.services._pricing import ebs_monthly
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
@@ -12,7 +12,7 @@ from typing import List
 
 @register_check(check_id="aws-ec2-001", service="EC2", provider="aws", finding_type=FindingType.COST, description="Find instances stopped for 7+ days")
 def check_stopped_instances(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
-    """Flag stopped instances still incurring EBS and EIP costs."""
+    """Flag stopped instances whose attached EBS volumes are still billed."""
     ec2 = session.client('ec2', region_name=region)
     account_id = get_account_id(session)
     days = resolve_threshold(kwargs, 'days', 'stopped_days', 7)
@@ -31,14 +31,15 @@ def check_stopped_instances(session: 'boto3.Session', region: str, **kwargs) -> 
                         transition = datetime.strptime(match.group(1), '%Y-%m-%d %H:%M:%S %Z')
                         if transition < cutoff:
                             instance_type = inst['InstanceType']
+                            ebs_gb = _attached_ebs_gb(ec2, inst)
                             findings.append(Finding(
                                 check_id="aws-ec2-001", service="EC2",
                                 resource_id=inst['InstanceId'], region=region, account_id=account_id,
                                 issue=f"Stopped for {(datetime.now() - transition).days} days ({instance_type})",
                                 severity=Severity.HIGH, finding_type=FindingType.COST,
                                 risk="EBS volumes still billed while instance is stopped",
-                                monthly_savings=ec2_monthly(instance_type),
-                                details={'instance_type': instance_type},
+                                monthly_savings=ebs_monthly(ebs_gb) if ebs_gb else 0.0,
+                                details={'instance_type': instance_type, 'ebs_gb': ebs_gb},
                             ))
                     except Exception as _exc:
                         handle_check_error(_exc)
@@ -46,3 +47,25 @@ def check_stopped_instances(session: 'boto3.Session', region: str, **kwargs) -> 
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _attached_ebs_gb(ec2, instance) -> int:
+    """Return the total size in GB of the EBS volumes attached to an instance.
+
+    A stopped instance is not billed for compute, only for its volumes, so this
+    is the basis of the savings estimate. Returns 0 when there is no volume or
+    the lookup fails (non-permission errors), so no figure is invented.
+    """
+    volume_ids = [
+        bdm['Ebs']['VolumeId']
+        for bdm in instance.get('BlockDeviceMappings', [])
+        if bdm.get('Ebs', {}).get('VolumeId')
+    ]
+    if not volume_ids:
+        return 0
+    try:
+        volumes = ec2.describe_volumes(VolumeIds=volume_ids).get('Volumes', [])
+    except Exception as _exc:
+        handle_check_error(_exc)
+        return 0
+    return sum(vol.get('Size', 0) for vol in volumes)

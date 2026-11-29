@@ -32,7 +32,7 @@ ESCALATION_PATTERNS = {
 }
 
 
-@register_check(check_id="aws-iam-018", service="IAM", provider="aws", finding_type=FindingType.SECURITY, description="Detect privilege escalation paths (21 patterns)", requires_deep=True, region_scope="global")
+@register_check(check_id="aws-iam-018", service="IAM", provider="aws", finding_type=FindingType.SECURITY, description="Detect privilege escalation paths (21 patterns)", region_scope="global")
 def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False, **kwargs) -> List[Finding]:
     """Scan all principals for known escalation vectors. Use --deep for SimulatePrincipalPolicy confirmation."""
     iam = session.client('iam')

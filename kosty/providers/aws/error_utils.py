@@ -18,8 +18,9 @@ calls, but instead of unconditionally swallowing, it classifies the error:
   then sees "N check(s) could not complete (e.g. missing permissions)" instead
   of a false "no issues found".
 - **Any other error** (malformed API response, unexpected shape, transient
-  glitch, a resource that vanished mid-scan): still swallowed exactly as before.
-  The check returns the findings gathered so far and the scan continues.
+  glitch, a resource that vanished mid-scan): contained. The check returns the
+  findings gathered so far and the scan continues, and the error is recorded
+  in ``ScanResult.errors`` (see below) so the partial result is visible.
 
 Usage in a check::
 
@@ -42,9 +43,22 @@ For per-resource loops where the original code did ``continue``::
 
 ``handle_check_error`` is the single choke point so the convention stays
 uniform across all ~120 check files.
+
+Contained errors are recorded, not hidden
+-----------------------------------------
+While the engine runs a check, it opens a collector (``collect_contained_errors``)
+for that check and region. ``handle_check_error`` adds every contained error to
+it, and the engine appends them to ``ScanResult.errors`` as
+``"<check_id> [<region>]: <Type>: <message> (check continued; results may be
+incomplete)"``. They never become findings. Errors that mean "this resource has
+no such configuration" (codes starting with ``NoSuch`` or containing
+``NotFound`` / ``Nonexistent``) are a normal answer and are not recorded. A
+repeated error is recorded once per check, region and error code.
 """
 
-from typing import Any
+import contextvars
+from contextlib import contextmanager
+from typing import Any, Iterator, List, Optional
 
 # botocore error codes that mean "the caller lacks permission", not "nothing found".
 PERMISSION_ERROR_CODES = frozenset({
@@ -92,3 +106,72 @@ def handle_check_error(exc: Exception) -> None:
     """
     if is_permission_error(exc):
         raise exc
+    _record_contained_error(exc)
+
+
+class _ContainedErrors:
+    """Errors contained by one check execution (one check, one region)."""
+
+    def __init__(self, check_id: str, region: str):
+        self.check_id = check_id
+        self.region = region
+        self.messages: List[str] = []
+        self._seen: set = set()
+
+    def add(self, exc: BaseException) -> None:
+        """Record exc once per (exception type, error code)."""
+        code = _error_code(exc)
+        key = (type(exc).__name__, code)
+        if key in self._seen:
+            return
+        self._seen.add(key)
+        self.messages.append(
+            f"{self.check_id} [{self.region}]: {type(exc).__name__}: {exc}"
+            f" (check continued; results may be incomplete)"
+        )
+
+
+_current_check: contextvars.ContextVar[Optional[_ContainedErrors]] = contextvars.ContextVar(
+    'kosty_contained_errors', default=None)
+
+
+@contextmanager
+def collect_contained_errors(check_id: str, region: str) -> Iterator[_ContainedErrors]:
+    """Collect the errors handle_check_error contains while a check runs.
+
+    The engine wraps each check execution with this. Outside it (a check
+    called directly), contained errors are swallowed as before.
+    """
+    collector = _ContainedErrors(check_id, region)
+    token = _current_check.set(collector)
+    try:
+        yield collector
+    finally:
+        _current_check.reset(token)
+
+
+def _error_code(exc: BaseException) -> str:
+    """Return the botocore error code of exc, or '' when it has none."""
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        return str(response.get("Error", {}).get("Code") or '')
+    return ''
+
+
+def is_absent_resource_error(exc: BaseException) -> bool:
+    """Return True when exc means "no such configuration/resource", a normal answer.
+
+    Examples: NoSuchBucketPolicy, NoSuchPublicAccessBlockConfiguration,
+    ServerSideEncryptionConfigurationNotFoundError, ResourceNotFoundException,
+    WAFNonexistentItemException.
+    """
+    code = _error_code(exc) or type(exc).__name__
+    return code.startswith('NoSuch') or 'NotFound' in code or 'Nonexistent' in code
+
+
+def _record_contained_error(exc: BaseException) -> None:
+    """Add exc to the running check's collector unless it is an absent-resource answer."""
+    collector = _current_check.get()
+    if collector is None or is_absent_resource_error(exc):
+        return
+    collector.add(exc)

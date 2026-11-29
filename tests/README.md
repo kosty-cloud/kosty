@@ -52,10 +52,34 @@ Representative check samples (one per pattern), in `test_checks_stubber.py`:
 - **Permission denied** — a Bedrock `AccessDeniedException` is re-raised by
   `handle_check_error` and lands in `ScanResult.errors` (not swallowed).
 
+Regression tests added in 3.7.0, one file per fix:
+
+- `test_privilege_escalation_deep.py` — `aws-iam-018` runs without `--deep`; `--deep` confirms or
+  drops paths; `kosty audit --deep` and `kosty iam audit|security-audit --deep` reach the engine;
+  `aws-bedrock-011`/`012` stay deep-only.
+- `test_storage_s3_save.py` — end-to-end `s3://` save through `_persist_report` and
+  `save_json_report` (S3 client mocked, `save_file` not mocked).
+- `test_stopped_instance_savings.py` — `aws-ec2-001` savings are the attached EBS cost.
+- `test_wildcard_principal.py` — `"*"`, `{"AWS": "*"}`, `{"AWS": ["*"]}`; `Deny` ignored.
+- `test_cross_account_external_id.py` — ARN and bare account-ID principals in `aws-iam-012`.
+- `test_shadow_ai_scope.py` — `aws-bedrock-004` reports each role once across regions.
+- `test_public_exposure_s3_once.py` — one finding per public bucket across regions.
+- `test_sagemaker_pagination.py` — `list_endpoints` pages are all processed.
+- `test_sagemaker_instance_types.py` — instance types from `describe_endpoint_config`; no "GPU"
+  or price in the idle text for CPU instances.
+- `test_organization_per_service.py` — `--organization` on per-service and `kosty ai` commands.
+- `test_bedrock_enforced_guardrails.py` — the three `aws-bedrock-003` states.
+- `test_contained_check_errors.py` — contained errors are recorded in `ScanResult.errors`.
+- `test_iam_policy_doc.py` — the documented IAM policy covers every API the checks call
+  (via `scripts/check_iam_policy.py`) and grants no `s3:GetObject`.
+- `test_report_sidecars.py` — sidecars for `--save-to` local paths and `--profiles` reports.
+- `test_loader_strict_manifest.py` — strict mode refuses all plugins without a readable manifest.
+
 ## What is NOT covered
 
 - **Not all 151 checks.** The suite tests the shared mechanisms plus one
-  representative sample per pattern (cost, security, permission-denied). Adding
+  representative sample per pattern (cost, security, permission-denied), plus the
+  checks touched by the 3.7.0 fixes. Adding
   a per-check Stubber test for every check is out of scope; checks share the same
   execution and error-handling paths, which the samples exercise.
 - **No live AWS.** Nothing here contacts a real account, region, or endpoint.

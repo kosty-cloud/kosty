@@ -54,6 +54,8 @@ def clean_registry():
     """
     saved_checks = dict(registry._checks)
     saved_warnings = list(registry._warnings)
+    saved_modules = {name: mod for name, mod in sys.modules.items()
+                     if name.startswith(_SERVICES_PREFIX)}
     registry._checks.clear()
     registry._warnings.clear()
     _evict_service_modules()
@@ -64,6 +66,11 @@ def clean_registry():
         registry._checks.update(saved_checks)
         registry._warnings.clear()
         registry._warnings.extend(saved_warnings)
+        # Put back the modules whose checks were restored above, so a later
+        # import reuses them instead of re-running their @register_check
+        # (which would log a spurious duplicate-check_id warning).
+        _evict_service_modules()
+        sys.modules.update(saved_modules)
 
 
 @pytest.fixture(scope="session")

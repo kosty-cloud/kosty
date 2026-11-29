@@ -7,7 +7,7 @@
 [![AWS](https://img.shields.io/badge/AWS-Compatible-orange?style=flat-square&logo=amazon-aws)](https://aws.amazon.com)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
-> 🧩 **v3.6.1 — Modular Platform** — Plugin-based engine. 151 checks, 32 services, fully extensible. Every command — full audit and per-service — runs through one scan engine. [Architecture guide →](docs/ARCHITECTURE_V3.md)
+> 🧩 **v3.7.0 — Modular Platform** — Plugin-based engine. 151 checks, 32 services, fully extensible. Every command — full audit and per-service — runs through one scan engine. [Architecture guide →](docs/ARCHITECTURE_V3.md)
 
 **Scan 32 AWS services. Find cost waste. Detect security gaps. Audit GenAI workloads. One command.**
 
@@ -23,13 +23,13 @@
 
 🔐 **IAM Privilege Escalation Detection** — 21 known escalation patterns with optional `--deep` confirmation via SimulatePrincipalPolicy
 
-🤖 **GenAI Security & Cost Audit** — Bedrock guardrails, shadow AI detection, SageMaker idle GPU endpoints, prompt caching
+🤖 **GenAI Security & Cost Audit** — Bedrock guardrails, shadow AI detection, SageMaker idle endpoints, prompt caching
 
 🏢 **Organization-Wide Scanning** — parallel audit across hundreds of AWS accounts with cross-account role assumption
 
 🛡️ **151 Security & Cost Checks** — WAF hardening, API Gateway auth/throttling/TLS, CloudTrail, GuardDuty, VPC Flow Logs, KMS rotation
 
-💰 **Real Dollar Savings** — not just recommendations, actual monthly amounts for 11 services ($280/mo per stopped m5.2xlarge, $700/mo per oversized db.r5.4xlarge)
+💰 **Real Dollar Savings** — not just recommendations, actual monthly amounts for 11 services ($700/mo per oversized db.r5.4xlarge, $33/mo per unused NAT Gateway)
 
 ---
 
@@ -121,7 +121,7 @@ Dedicated `kosty ai` command for Bedrock and SageMaker workloads. Catches the in
 kosty ai audit                              # full Bedrock + SageMaker
 kosty ai bedrock check-no-guardrails        # prompt injection protection
 kosty ai bedrock check-shadow-ai            # unapproved AI usage
-kosty ai sagemaker check-idle-endpoints     # GPU instances burning cash
+kosty ai sagemaker check-idle-endpoints     # endpoints billed with zero invocations
 ```
 
 **Bedrock** (12 checks) — guardrails, shadow AI detection, VPC endpoints, prompt caching, inference profiles, custom model encryption, logging, budget limits, TPM quota monitoring, cross-account model access, model sizing analysis, batch eligibility detection
@@ -134,7 +134,7 @@ Real dollar savings for 11 services — not just recommendations, actual monthly
 
 | Finding | Typical Savings |
 |---------|----------------|
-| Stopped EC2 instances | $280/mo per m5.2xlarge |
+| Stopped EC2 instances | $10/mo per 100 GB of attached EBS (compute is not billed while stopped) |
 | Oversized RDS instances | $700/mo per db.r5.4xlarge |
 | Unused NAT Gateways | $33/mo each |
 | Orphaned EBS volumes | $10/mo per 100GB |
@@ -216,10 +216,11 @@ kosty audit --profile production
 kosty audit --profiles --output all    # all profiles in parallel
 ```
 
-Local reports include a `.sha256` sidecar for integrity verification:
+Every report written to disk (current directory, local or network `--save-to` path, `--profiles` output) includes a `.sha256` sidecar; S3 uploads do not:
 ```bash
 sha256sum -c kosty_full_*.json.sha256
 ```
+The sidecar detects corruption. It shows tampering only if you keep the digest somewhere the report's writer cannot change, e.g. a CI log.
 
 Full configuration guide → [docs/CONFIGURATION.md](docs/CONFIGURATION.md)
 

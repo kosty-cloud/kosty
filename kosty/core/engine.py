@@ -190,6 +190,10 @@ class ScanEngine:
         Shared by run() and run_service() so the split and error routing are
         defined in exactly one place.
 
+        Every check also receives primary_region (the first region) so a
+        regional check with an account-wide part, such as the S3 section of
+        the public-exposure scan, can run that part once.
+
         Returns:
             Tuple of (findings, errors).
         """
@@ -217,6 +221,7 @@ class ScanEngine:
                 config_manager=config_manager,
                 on_check_complete=on_check_complete,
                 debug=debug,
+                primary_region=first_region,
                 **kwargs
             )
             all_findings.extend(region_findings)
@@ -255,9 +260,10 @@ class ScanEngine:
                 metadata = futures[future]
                 t0 = time.monotonic()
                 try:
-                    check_findings = future.result()
+                    check_findings, contained_errors = future.result()
                     elapsed = time.monotonic() - t0
                     findings.extend(check_findings)
+                    errors.extend(contained_errors)
                     if debug:
                         print(
                             f"[DEBUG] {metadata.check_id} [{region}]"
@@ -290,19 +296,25 @@ class ScanEngine:
 
         Exceptions are intentionally re-raised so _run_checks_for_region
         can capture them with timing and route them to ScanResult.errors.
+
+        Returns:
+            Tuple of (findings, contained_errors). contained_errors lists the
+            errors the check swallowed through handle_check_error.
         """
         func = check['func']
         metadata = check['metadata']
         from kosty.providers.aws.boto_session import wrap_session
+        from kosty.providers.aws.error_utils import collect_contained_errors
         session = wrap_session(session, kwargs.get('config_manager'))
-        result = func(session=session, region=region, **kwargs)
+        with collect_contained_errors(metadata.check_id, region) as contained:
+            result = func(session=session, region=region, **kwargs)
         if isinstance(result, list):
             if metadata.compliance_ids:
                 for f in result:
                     if hasattr(f, 'compliance_ids') and not f.compliance_ids:
                         f.compliance_ids = metadata.compliance_ids
-            return result
-        return []
+            return result, contained.messages
+        return [], contained.messages
 
     @property
     def registered_checks(self) -> int:

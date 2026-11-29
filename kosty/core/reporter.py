@@ -9,7 +9,9 @@ The reporter is intentionally dumb about how findings are produced —
 it just aggregates whatever the engine feeds it via add_results().
 
 Report integrity:
-    Every local report file is accompanied by a .sha256 sidecar, e.g.:
+    Every report written to a filesystem path is accompanied by a .sha256
+    sidecar: the current directory, a local or network-share --save-to path,
+    and the `kosty audit --profiles` reports and summary. For example:
         kosty_full_123456789012_20260504_101014.json
         kosty_full_123456789012_20260504_101014.json.sha256
 
@@ -18,9 +20,13 @@ Report integrity:
 
     Verify with:  sha256sum -c kosty_full_*.json.sha256
 
-    Reports saved to S3 or other remote destinations via --save-to do not
-    get a sidecar — S3 provides its own ETag (MD5) and you can enable
-    object integrity checks at the bucket level.
+    A sidecar stored next to its report detects corruption and accidental
+    edits. It does not prove the report was not tampered with: anyone who can
+    rewrite the report can rewrite the sidecar. To detect tampering, send the
+    digest through a separate channel (e.g. a CI log or a signed message).
+
+    Reports uploaded to S3 with --save-to s3:// get no sidecar; S3 keeps its
+    own object checksums (ETag, optional additional checksums).
 """
 
 import asyncio
