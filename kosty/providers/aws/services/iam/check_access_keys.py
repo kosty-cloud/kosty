@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
@@ -18,7 +18,9 @@ def check_old_access_keys(session: 'boto3.Session', region: str, days=90, **kwar
             for user in page['Users']:
                 try:
                     for key in iam.list_access_keys(UserName=user['UserName'])['AccessKeyMetadata']:
-                        age = (datetime.now() - key['CreateDate'].replace(tzinfo=None)).days
+                        if key.get('Status') != 'Active':
+                            continue  # an inactive key cannot be used
+                        age = (datetime.now(timezone.utc) - _aware(key['CreateDate'])).days
                         if age > days:
                             findings.append(Finding(
                                 check_id="aws-iam-005", service="IAM",
@@ -42,7 +44,7 @@ def check_unused_access_keys(session: 'boto3.Session', region: str, days=90, **k
     account_id = get_account_id(session)
     findings = []
     try:
-        cutoff = datetime.now() - timedelta(days=days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
         paginator = iam.get_paginator('list_users')
         for page in paginator.paginate():
             for user in page['Users']:
@@ -51,7 +53,9 @@ def check_unused_access_keys(session: 'boto3.Session', region: str, days=90, **k
                         if key['Status'] != 'Active':
                             continue
                         last = iam.get_access_key_last_used(AccessKeyId=key['AccessKeyId']).get('AccessKeyLastUsed', {}).get('LastUsedDate')
-                        if not last or last.replace(tzinfo=None) < cutoff:
+                        # Never used: only dormant once the key itself is old.
+                        reference = last or key.get('CreateDate')
+                        if reference is None or _aware(reference) < cutoff:
                             findings.append(Finding(
                                 check_id="aws-iam-006", service="IAM",
                                 resource_id=user['UserName'], region=region, account_id=account_id,
@@ -65,3 +69,8 @@ def check_unused_access_keys(session: 'boto3.Session', region: str, days=90, **k
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _aware(value):
+    """Treat naive datetimes as UTC (botocore returns aware ones)."""
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)

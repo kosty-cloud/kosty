@@ -215,6 +215,8 @@ def _snapshots_session(age_days: int):
     from datetime import datetime, timedelta
     session = _fake_session()
     ec2 = MagicMock()
+    ec2.can_paginate.return_value = False  # served by the plain-call fallback
+    ec2.describe_images.return_value = {'Images': []}
     ec2.describe_snapshots.return_value = {
         'Snapshots': [{
             'SnapshotId': 'snap-1', 'VolumeSize': 100, 'Tags': [],

@@ -2,7 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.services.waf._acls import iter_web_acls
+from kosty.providers.aws.services.waf._acls import iter_rules, iter_web_acls
 from typing import List
 
 
@@ -24,15 +24,23 @@ def check_default_count_action(session: 'boto3.Session', region: str, **kwargs) 
         for waf, scope, acl, acl_region in iter_web_acls(session, region, kwargs.get('primary_region')):
             try:
                 detail = waf.get_web_acl(Name=acl['Name'], Scope=scope, Id=acl['Id'])
-                for rule in detail['WebACL'].get('Rules', []):
-                    mgr = rule.get('Statement', {}).get('ManagedRuleGroupStatement', {})
+                for rule in iter_rules(detail['WebACL']):
+                    mgr = (rule.get('Statement') or {}).get('ManagedRuleGroupStatement') or {}
                     if mgr.get('Name') in critical_groups:
-                        action = rule.get('OverrideAction', {})
-                        if 'Count' in action or 'count' in action:
+                        action = rule.get('OverrideAction', {}) or {}
+                        # Count can be set on the whole group (OverrideAction)
+                        # or rule by rule (RuleActionOverrides / ExcludedRules).
+                        counted = [o.get('Name') for o in mgr.get('RuleActionOverrides', []) or []
+                                   if 'Count' in (o.get('ActionToUse') or {})]
+                        counted += [r.get('Name') for r in mgr.get('ExcludedRules', []) or []]
+                        whole_group = 'Count' in action or 'count' in action
+                        if whole_group or counted:
+                            what = ('set to Count instead of Block' if whole_group
+                                    else f"has {len(counted)} rule(s) overridden to Count")
                             findings.append(Finding(
                                 check_id="aws-waf-005", service="WAF",
                                 resource_id=acl['Name'], region=acl_region, account_id=account_id,
-                                issue=f'Rule group "{mgr["Name"]}" set to Count instead of Block',
+                                issue=f'Rule group "{mgr["Name"]}" {what}',
                                 severity=Severity.HIGH, finding_type=FindingType.SECURITY,
                                 risk="Attacks logged but not blocked — false sense of security",
                                 arn=acl['ARN'],

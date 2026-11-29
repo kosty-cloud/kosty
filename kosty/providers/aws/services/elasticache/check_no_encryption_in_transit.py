@@ -22,11 +22,15 @@ def check_no_encryption_in_transit(session: 'boto3.Session', region: str, **kwar
         paginator = ec.get_paginator('describe_replication_groups')
         for page in paginator.paginate():
             for rg in page['ReplicationGroups']:
-                if not rg.get('TransitEncryptionEnabled', False):
+                enabled = rg.get('TransitEncryptionEnabled', False)
+                # 'preferred' accepts both TLS and plaintext clients.
+                preferred = enabled and rg.get('TransitEncryptionMode') == 'preferred'
+                if not enabled or preferred:
                     findings.append(Finding(
                         check_id="aws-elasticache-002", service="ElastiCache",
                         resource_id=rg['ReplicationGroupId'], region=region, account_id=account_id,
-                        issue="Encryption in transit not enabled",
+                        issue=("Encryption in transit in 'preferred' mode (plaintext still accepted)"
+                               if preferred else "Encryption in transit not enabled"),
                         severity=Severity.HIGH, finding_type=FindingType.SECURITY,
                         risk="Data between app and cache transmitted in plaintext",
                         arn=rg.get('ARN', ''),

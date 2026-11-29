@@ -11,6 +11,7 @@ from typing import List
     provider="aws",
     finding_type=FindingType.COST,
     description="Find hosted zones with no record sets beyond NS/SOA",
+    region_scope="global",
 )
 def check_unused_hosted_zones(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag hosted zones that contain only the default NS and SOA records."""

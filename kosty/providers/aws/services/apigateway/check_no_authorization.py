@@ -17,17 +17,23 @@ def check_no_authorization(session: 'boto3.Session', region: str, **kwargs) -> L
                 resources = apigw.get_resources(restApiId=api['id'])
                 for res in resources.get('items', []):
                     for method_name in res.get('resourceMethods', {}):
+                        if method_name.upper() == 'OPTIONS':
+                            continue  # CORS preflight must be unauthenticated
                         try:
                             method = apigw.get_method(restApiId=api['id'], resourceId=res['id'], httpMethod=method_name)
                             if method.get('authorizationType') == 'NONE':
                                 path = res.get('path', '/')
+                                key_only = bool(method.get('apiKeyRequired'))
                                 findings.append(Finding(
                                     check_id="aws-apigateway-003", service="APIGateway",
                                     resource_id=f"{api['name']}:{method_name} {path}",
                                     region=region, account_id=account_id,
-                                    issue=f"No authorization on {method_name} {path}",
-                                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                                    risk="Unauthenticated access to backend",
+                                    issue=(f"Only an API key protects {method_name} {path}" if key_only
+                                           else f"No authorization on {method_name} {path}"),
+                                    severity=Severity.MEDIUM if key_only else Severity.HIGH,
+                                    finding_type=FindingType.SECURITY,
+                                    risk=("API keys identify clients but are not authentication" if key_only
+                                          else "Unauthenticated access to backend"),
                                 ))
                         except Exception as _exc:
                             handle_check_error(_exc)
