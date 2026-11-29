@@ -5,6 +5,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import is_public_allow_statement
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.policy_utils import statements
 from typing import List
 
 
@@ -29,7 +30,7 @@ def check_cross_account_model_access(session: 'boto3.Session', region: str, **kw
                 checked.add(bucket)
                 try:
                     policy = json.loads(s3.get_bucket_policy(Bucket=bucket)['Policy'])
-                    for stmt in policy.get('Statement', []):
+                    for stmt in statements(policy):
                         if is_public_allow_statement(stmt):
                             findings.append(Finding(
                                 check_id="aws-bedrock-010", service="Bedrock",

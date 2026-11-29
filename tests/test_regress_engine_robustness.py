@@ -380,7 +380,7 @@ def test_json_save_failure_still_writes_csv_and_reports_failure(tmp_path, monkey
     from kosty.core.exceptions import SaveLocationError
     calls = []
 
-    def persist(content, filename, save_to, file_format, allow_outside_cwd):
+    def persist(content, filename, save_to, file_format, allow_outside_cwd, session=None):
         calls.append(file_format)
         if file_format == "json":
             raise SaveLocationError("refused")
@@ -404,7 +404,7 @@ def test_ai_json_report_groups_findings_by_their_own_account(tmp_path, monkeypat
         return Finding(check_id="c", service="Bedrock", resource_id="r", region="us-east-1",
                        account_id=account, issue="x", severity=Severity.LOW, finding_type=FindingType.COST)
 
-    def persist(content, filename, save_to, file_format, allow_outside_cwd):
+    def persist(content, filename, save_to, file_format, allow_outside_cwd, session=None):
         saved[file_format] = content
         return filename
 

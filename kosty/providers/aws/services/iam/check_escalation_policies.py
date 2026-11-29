@@ -3,6 +3,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.policy_utils import statements
 from typing import List
 
 
@@ -19,7 +20,7 @@ def check_passrole_permissions(session: 'boto3.Session', region: str, **kwargs) 
                     doc = iam.get_policy_version(PolicyArn=policy['Arn'], VersionId=policy['DefaultVersionId'])['PolicyVersion']['Document']
                     if isinstance(doc, str):
                         doc = json.loads(doc)
-                    for stmt in doc.get('Statement', []):
+                    for stmt in statements(doc):
                         if stmt.get('Effect') != 'Allow':
                             continue
                         actions = stmt.get('Action', [])
@@ -59,7 +60,7 @@ def check_wildcard_assume_role(session: 'boto3.Session', region: str, **kwargs) 
                     doc = iam.get_policy_version(PolicyArn=policy['Arn'], VersionId=policy['DefaultVersionId'])['PolicyVersion']['Document']
                     if isinstance(doc, str):
                         doc = json.loads(doc)
-                    for stmt in doc.get('Statement', []):
+                    for stmt in statements(doc):
                         if stmt.get('Effect') != 'Allow':
                             continue
                         actions = stmt.get('Action', [])

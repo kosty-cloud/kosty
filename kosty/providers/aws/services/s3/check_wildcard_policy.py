@@ -3,7 +3,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.policy_utils import is_public_statement
+from kosty.providers.aws.policy_utils import is_public_statement, statements
 from kosty.providers.aws.pagination import iter_items
 from typing import List
 
@@ -18,7 +18,7 @@ def check_wildcard_policy(session: 'boto3.Session', region: str, **kwargs) -> Li
         for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
                 policy = json.loads(s3.get_bucket_policy(Bucket=bucket['Name'])['Policy'])
-                for stmt in policy.get('Statement', []):
+                for stmt in statements(policy):
                     # A wildcard principal pinned by a Condition (aws:SourceVpce,
                     # aws:PrincipalOrgID, ...) is not open to everyone.
                     if is_public_statement(stmt):
