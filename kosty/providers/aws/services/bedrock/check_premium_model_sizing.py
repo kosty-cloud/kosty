@@ -30,7 +30,10 @@ def check_premium_model_for_simple_tasks(session: 'boto3.Session', region: str, 
 
         end_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         start_ms = int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp() * 1000)
-        premium = ['claude-3-5-sonnet', 'claude-3-opus', 'claude-3-sonnet']
+        # Premium Anthropic models (model ids contain these, e.g.
+        # anthropic.claude-sonnet-4-5-20250929-v1:0). Reviewed 2026-11.
+        premium = ['claude-3-5-sonnet', 'claude-3-7-sonnet', 'claude-3-opus', 'claude-3-sonnet',
+                   'claude-sonnet-4', 'claude-opus-4']
 
         query = logs.start_query(
             logGroupName=log_group, startTime=start_ms, endTime=end_ms,

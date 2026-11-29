@@ -99,7 +99,6 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
                         print(f"     Check: {item['check']}")
 
     if output in ['json', 'all']:
-        from ..core.exceptions import SaveLocationError
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_ai_{account_id}_{timestamp}.json"
@@ -120,7 +119,6 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             saved = False
 
     if output in ['csv', 'all']:
-        from ..core.exceptions import SaveLocationError
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_ai_{account_id}_{timestamp}.csv"
