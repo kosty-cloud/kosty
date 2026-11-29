@@ -44,7 +44,7 @@ setup(
         ],
     },
     extras_require={
-        'dev': ['pytest>=7.0', 'pyflakes>=3.0', 'setuptools>=61', 'wheel'],
+        'dev': ['pytest>=7.0', 'pytest-cov>=4.0', 'pyflakes>=3.0', 'setuptools>=61', 'wheel'],
     },
     python_requires='>=3.10',
     include_package_data=True,

@@ -38,9 +38,16 @@ jobs:
           python scripts/generate_manifest.py
           git diff --exit-code kosty/providers/aws/services/plugins.sha256
 
-      - name: Run test suite (offline, no AWS credentials)
+      - name: Run test suite with coverage (offline, no AWS credentials)
         env:
           AWS_ACCESS_KEY_ID: ''
           AWS_SECRET_ACCESS_KEY: ''
           AWS_DEFAULT_REGION: us-east-1
-        run: python -m pytest -q
+        # The floor only goes up: raise it when coverage improves.
+        run: python -m pytest -q --cov=kosty --cov-report=term-missing:skip-covered --cov-fail-under=82
+
+      - name: IAM policy covers every API call
+        run: python scripts/check_iam_policy.py
+
+      - name: Generated docs are up to date
+        run: python scripts/generate_cli_reference.py --check
