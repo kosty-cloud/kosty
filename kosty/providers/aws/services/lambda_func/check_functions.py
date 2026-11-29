@@ -10,12 +10,12 @@ from typing import List
 # Lambda runtimes past their AWS deprecation date (AWS Lambda "Runtime
 # deprecation policy" page, reviewed 2026-11). Update when AWS deprecates more.
 DEPRECATED_RUNTIMES = {
-    'python2.7', 'python3.6', 'python3.7', 'python3.8', 'python3.9',
+    'python2.7', 'python3.6', 'python3.7', 'python3.8', 'python3.9', 'python3.10',
     'nodejs', 'nodejs4.3', 'nodejs4.3-edge', 'nodejs6.10', 'nodejs8.10', 'nodejs10.x',
-    'nodejs12.x', 'nodejs14.x', 'nodejs16.x', 'nodejs18.x',
+    'nodejs12.x', 'nodejs14.x', 'nodejs16.x', 'nodejs18.x', 'nodejs20.x',
     'java8',
     'dotnetcore1.0', 'dotnetcore2.0', 'dotnetcore2.1', 'dotnetcore3.1',
-    'dotnet5.0', 'dotnet6', 'dotnet7',
+    'dotnet5.0', 'dotnet6', 'dotnet7', 'dotnet8',
     'go1.x', 'provided',
     'ruby2.5', 'ruby2.7', 'ruby3.2',
 }
@@ -34,6 +34,8 @@ def check_unused_functions(session: 'boto3.Session', region: str, days=30, **kwa
         paginator = lam.get_paginator('list_functions')
         for page in paginator.paginate():
             for func in page['Functions']:
+                if _changed_since(func.get('LastModified'), start):
+                    continue  # created / redeployed inside the window: too new to call unused
                 try:
                     metrics = cw.get_metric_statistics(
                         Namespace='AWS/Lambda', MetricName='Invocations',
@@ -118,3 +120,13 @@ def check_outdated_runtime(session: 'boto3.Session', region: str, **kwargs) -> L
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _changed_since(last_modified, start):
+    """True when Lambda's LastModified ('2025-01-02T03:04:05.000+0000') is after *start*."""
+    if not last_modified:
+        return False
+    try:
+        return datetime.strptime(last_modified, '%Y-%m-%dT%H:%M:%S.%f%z') > start
+    except ValueError:
+        return False

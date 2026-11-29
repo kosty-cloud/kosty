@@ -5,6 +5,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import is_public_statement, statements
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.services.s3._pab import account_pab, bucket_pab, policies_restricted
 from typing import List
 
 
@@ -15,9 +16,16 @@ def check_wildcard_policy(session: 'boto3.Session', region: str, **kwargs) -> Li
     account_id = get_account_id(session)
     findings = []
     try:
+        account_block = account_pab(session, account_id, region)
         for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
+                if account_block.get('RestrictPublicBuckets'):
+                    break  # account-wide: public policies are not honoured
                 policy = json.loads(s3.get_bucket_policy(Bucket=bucket['Name'])['Policy'])
+                if not any(is_public_statement(stmt) for stmt in statements(policy)):
+                    continue
+                if policies_restricted(account_block, bucket_pab(s3, bucket['Name'])):
+                    continue  # RestrictPublicBuckets neutralises the public policy
                 for stmt in statements(policy):
                     # A wildcard principal pinned by a Condition (aws:SourceVpce,
                     # aws:PrincipalOrgID, ...) is not open to everyone.

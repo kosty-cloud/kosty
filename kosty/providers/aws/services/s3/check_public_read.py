@@ -3,6 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.services.s3._pab import account_pab, acls_ignored, bucket_pab
 from typing import List
 
 PUBLIC_GRANTEES = (
@@ -18,8 +19,13 @@ def check_public_read(session: 'boto3.Session', region: str, **kwargs) -> List[F
     account_id = get_account_id(session)
     findings = []
     try:
+        account_block = account_pab(session, account_id, region)
         for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
+                if account_block.get('IgnorePublicAcls'):
+                    break  # account-wide: no ACL grant is honoured
+                if acls_ignored(account_block, bucket_pab(s3, bucket['Name'])):
+                    continue  # Block Public Access neutralises the ACL
                 acl = s3.get_bucket_acl(Bucket=bucket['Name'])
                 for grant in acl['Grants']:
                     uri = grant.get('Grantee', {}).get('URI', '')

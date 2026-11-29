@@ -230,12 +230,13 @@ class EngineScanner:
 
         semaphore = asyncio.Semaphore(self.max_workers)
         all_findings: List[Finding] = []
+        caller_account = await self._caller_account(session)
 
         async def scan_account(account_id: str):
             """Scan one account under the org semaphore and return its findings."""
             async with semaphore:
                 try:
-                    assumed_session = await self._assume_role(session, account_id)
+                    assumed_session = await self._session_for(session, account_id, caller_account)
                     loop = asyncio.get_running_loop()
                     result = await loop.run_in_executor(
                         None,
@@ -335,12 +336,13 @@ class EngineScanner:
 
         print(f"\n📋 Scanning {len(accounts)} accounts...", file=sys.stderr)
         semaphore = asyncio.Semaphore(self.max_workers)
+        caller_account = await self._caller_account(session)
 
         async def scan_account(account_id: str):
             """Scan one member account under the org semaphore."""
             async with semaphore:
                 try:
-                    assumed_session = await self._assume_role(session, account_id)
+                    assumed_session = await self._session_for(session, account_id, caller_account)
                     loop = asyncio.get_running_loop()
                     account_result = await loop.run_in_executor(
                         None,
@@ -453,16 +455,34 @@ class EngineScanner:
         sts = session.client('sts', region_name=region) if region else session.client('sts')
         # account_id from Organizations is always 12 digits, but sanitise
         # anyway to match the same pattern used for profile names in config.py.
-        safe_account_id = re.sub(r'[^\w+=,.@-]', '-', account_id)
+        from .config import role_session_name
         assumed = await loop.run_in_executor(
             None,
             lambda: sts.assume_role(
                 RoleArn=f'arn:{partition}:iam::{account_id}:role/{self.cross_account_role}',
-                RoleSessionName=f'kosty-{safe_account_id}'
+                RoleSessionName=role_session_name(account_id)
             )
         )
         return boto3.Session(
             aws_access_key_id=assumed['Credentials']['AccessKeyId'],
             aws_secret_access_key=assumed['Credentials']['SecretAccessKey'],
             aws_session_token=assumed['Credentials']['SessionToken'],
+            region_name=region,  # STS / global calls stay in the caller's partition
         )
+
+    async def _session_for(self, session, account_id: str, caller_account: str):
+        """The current session for the caller's own account, an assumed one otherwise.
+
+        The management account has no OrganizationAccountAccessRole by default,
+        so assuming it failed and the account was reported "not scanned".
+        """
+        if caller_account and account_id == caller_account:
+            return session
+        return await self._assume_role(session, account_id)
+
+    async def _caller_account(self, session) -> str:
+        from kosty.providers.aws.session_utils import get_account_id
+        try:
+            return await asyncio.get_running_loop().run_in_executor(None, get_account_id, session)
+        except Exception:
+            return ''

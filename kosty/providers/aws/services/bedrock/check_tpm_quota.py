@@ -15,12 +15,16 @@ def check_tpm_quota_high_usage(session: 'boto3.Session', region: str, threshold=
     try:
         for page in sq.get_paginator('list_service_quotas').paginate(ServiceCode='bedrock'):
             for quota in page['Quotas']:
-                if 'token' not in quota.get('QuotaName', '').lower():
-                    continue
+                name = quota.get('QuotaName', '').lower()
+                if 'token' not in name or 'per minute' not in name:
+                    continue  # tokens-per-day quotas are a different measure
                 value = quota.get('Value', 0)
                 usage = quota.get('UsageMetric', {})
                 if not value or not usage:
                     continue
+                statistic = usage.get('MetricStatisticRecommendation') or 'Sum'
+                if statistic not in ('Sum', 'Maximum', 'Average', 'Minimum', 'SampleCount'):
+                    statistic = 'Sum'
                 try:
                     cw = session.client('cloudwatch', region_name=region)
                     metrics = cw.get_metric_statistics(
@@ -28,10 +32,11 @@ def check_tpm_quota_high_usage(session: 'boto3.Session', region: str, threshold=
                         MetricName=usage.get('MetricName', ''),
                         Dimensions=[{'Name': k, 'Value': v} for k, v in usage.get('MetricDimensions', {}).items()],
                         StartTime=datetime.now(timezone.utc) - timedelta(hours=24),
-                        EndTime=datetime.now(timezone.utc), Period=3600, Statistics=['Maximum']
+                        EndTime=datetime.now(timezone.utc), Period=60, Statistics=[statistic]
                     )
                     if metrics['Datapoints']:
-                        peak = max(dp['Maximum'] for dp in metrics['Datapoints'])
+                        # per-minute usage, aggregated as Service Quotas recommends
+                        peak = max(dp[statistic] for dp in metrics['Datapoints'])
                         pct = (peak / value) * 100
                         if pct >= threshold:
                             findings.append(Finding(

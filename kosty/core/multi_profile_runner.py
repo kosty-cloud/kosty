@@ -38,7 +38,15 @@ class MultiProfileRunner:
         self.errors: Dict[str, Any] = {}
 
         self.base_config = ConfigManager(config_file=config_file, profile='default')
-        self.profiles = profiles or self.base_config.get_all_profiles()
+        if profiles:
+            self.profiles = profiles
+        else:
+            self.profiles = self.base_config.get_all_profiles()
+            raw = self.base_config.raw_config
+            # A config that only defines named profiles does not want an extra
+            # run of the empty 'default' block with the ambient credentials.
+            if raw.get('profiles') and 'default' not in raw:
+                self.profiles = [p for p in self.profiles if p != 'default']
         self._group_args: Dict[str, Any] = {}
 
     def _run_profile_audit(self, profile: str, cli_args: Dict[str, Any]) -> Dict[str, Any]:
@@ -233,26 +241,30 @@ class MultiProfileRunner:
 
         One row per service/command pair. Resource IDs are the first 5
         findings for that group — enough for a quick spreadsheet review.
+        Written with the csv module so commas / quotes in profile or
+        resource names cannot shift the columns.
         """
-        lines = ['Profile,Account,Service,Command,Count,Monthly Savings,Annual Savings,Resource IDs']
-
+        import csv
+        import io
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(['Profile', 'Account', 'Service', 'Command', 'Count', 'Monthly Savings',
+                         'Annual Savings', 'Resource IDs'])
         for account_id, services in reporter.results.items():
             for service, checks in services.items():
                 for check_name, check_data in checks.items():
-                    count = check_data.get('count', 0)
                     monthly = check_data.get('monthly_savings', 0)
-                    annual = monthly * 12
                     resource_ids = '; '.join(
-                        item.get('ResourceId') or item.get('resource_id', 'unknown')
+                        str(item.get('ResourceId') or item.get('resource_id', 'unknown'))
                         for item in check_data.get('items', [])[:5]
                     )
-                    lines.append(
-                        f'{sanitize_csv_field(profile)},{sanitize_csv_field(account_id)},'
-                        f'{sanitize_csv_field(service)},{sanitize_csv_field(check_name)},'
-                        f'{count},${monthly:.2f},${annual:.2f},"{sanitize_csv_field(resource_ids)}"'
-                    )
-
-        return '\n'.join(lines)
+                    writer.writerow([
+                        sanitize_csv_field(profile), sanitize_csv_field(account_id),
+                        sanitize_csv_field(service), sanitize_csv_field(check_name),
+                        check_data.get('count', 0), f'${monthly:.2f}', f'${monthly * 12:.2f}',
+                        sanitize_csv_field(resource_ids),
+                    ])
+        return buf.getvalue()
 
     def print_summary(self) -> None:
         """Print a formatted cross-profile summary table to stdout."""

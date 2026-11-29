@@ -39,6 +39,10 @@ NON_API_METHODS = {'get_paginator', 'get_waiter', 'can_paginate', 'close', 'gene
 # Helpers that call an API operation named by their second argument.
 PAGINATION_HELPERS = {'iter_items', 'iter_pages', 'iter_instances'}
 
+# Helper calls whose client could not be mapped to a service: their API calls
+# would escape the coverage check, so main() reports them as a failure.
+UNRESOLVED: List[str] = []
+
 # IAM service prefix when it differs from the botocore signing name.
 PREFIX_OVERRIDES = {
     'cloudwatch': 'cloudwatch',   # signing name is "monitoring"
@@ -171,6 +175,7 @@ def find_calls(services_dir: str = SERVICES_DIR) -> List[Tuple[str, str, str, in
             if helper in PAGINATION_HELPERS and node.args:
                 service = resolve(node.args[0], path)
                 if not service:
+                    UNRESOLVED.append(f"{rel}:{node.lineno}: {helper}(...) client not resolved")
                     continue
                 if helper == 'iter_instances':
                     calls.append((service, 'describe_instances', rel, node.lineno))
@@ -216,6 +221,8 @@ def documented_actions(doc_path: str = DOC_PATH) -> List[str]:
     policy = json.loads(block)
     actions: List[str] = []
     for statement in policy['Statement']:
+        if statement.get('Effect', 'Allow') != 'Allow':
+            continue  # a Deny grants nothing
         value = statement.get('Action', [])
         actions.extend([value] if isinstance(value, str) else value)
     return actions
@@ -243,6 +250,12 @@ def main() -> int:
             print(f"{action:55} {places[0]}")
         return 0
     missing = missing_actions()
+    if UNRESOLVED:
+        print("Calls whose AWS client could not be resolved (not checked against the policy):",
+              file=sys.stderr)
+        for line in UNRESOLVED:
+            print(f"  {line}", file=sys.stderr)
+        return 1
     if not missing:
         print("Documented IAM policy covers every API call made by the checks.")
         return 0

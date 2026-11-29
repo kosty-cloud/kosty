@@ -170,6 +170,16 @@ def build_boto_config(config_manager: Optional["ConfigManager"] = None) -> "Conf
     )
 
 
+def role_session_name(suffix: str) -> str:
+    """A valid STS RoleSessionName: ASCII [\\w+=,.@-], at most 64 characters.
+
+    Python's \\w is Unicode by default, so an accented profile name passed the
+    old filter and AssumeRole rejected it; long names exceeded 64 characters.
+    """
+    safe = re.sub(r'[^\w+=,.@-]', '-', str(suffix), flags=re.ASCII)
+    return f'kosty-{safe}'[:64]
+
+
 def _split_regions(value: Any) -> List[str]:
     """Turn 'a, b' or ['a', 'b'] into a clean list of region names."""
     if value is None:
@@ -216,14 +226,24 @@ def resolve_run_settings(config_manager: Optional["ConfigManager"],
         elif layer.get('region'):
             regions = _split_regions(layer['region'])
         if regions:
+            bad = [r for r in regions if not is_valid_region_name(r)]
+            if bad:
+                raise ConfigValidationError(f"Invalid region: {', '.join(bad)}")
             break
-    if not regions:
-        if file_config.get('regions'):
-            regions = _split_regions(file_config['regions'])
-        elif file_config.get('region'):
-            regions = _split_regions(file_config['region'])
+    if not regions and config_manager is not None:
+        # The selected profile wins over the default block, `region:` or `regions:`.
+        for block in (getattr(config_manager, 'profile_block', {}), getattr(config_manager, 'default_block', {})):
+            if block.get('regions'):
+                regions = _split_regions(block['regions'])
+            elif block.get('region'):
+                regions = _split_regions(block['region'])
+            if regions:
+                break
+    if not regions and file_config.get('regions'):
+        regions = _split_regions(file_config['regions'])
     if not regions:
         regions = list(DEFAULT_CONFIG['regions'])
+    regions = list(dict.fromkeys(regions))  # `--regions a,a` must not scan twice
 
     def pick(key: str) -> Any:
         for layer in (cli_args, group_args):
@@ -327,6 +347,18 @@ class ConfigManager:
                 for key in ('exclude', 'thresholds'):
                     if key in body and body[key] is None:
                         body[key] = {}
+                    if key in body and not isinstance(body[key], dict):
+                        raise ConfigValidationError(
+                            f"{config_path}: '{key}' of profile '{name}' must be a mapping")
+                if 'exclude' in body:
+                    body['exclude'] = self._normalize_exclusions(body['exclude'])
+        if 'exclude' in self.raw_config:
+            self.raw_config['exclude'] = self._normalize_exclusions(self.raw_config['exclude'])
+        # Kept apart so a profile's `region:` can win over the default block's
+        # `regions:` (merging both into one dict lost that distinction).
+        self.default_block = dict(self.raw_config.get('default') or {})
+        self.profile_block = dict((self.raw_config.get('profiles') or {}).get(self.profile) or {}) \
+            if self.profile != 'default' else {}
 
         self.config = DEFAULT_CONFIG.copy()
 
@@ -342,6 +374,25 @@ class ConfigManager:
             else:
                 self._raise_unknown_profile(config_path)
     
+    @staticmethod
+    def _normalize_exclusions(block: Dict[str, Any]) -> Dict[str, Any]:
+        """Accept a single value where a list is expected; account ids as strings.
+
+        `services: ec2` used to be iterated letter by letter ("Unknown service:
+        e"), `accounts: 123456789012` crashed (int is not iterable), and an
+        unquoted account id loaded as int never matched an account.
+        """
+        normalized = {}
+        for key, value in (block or {}).items():
+            if value is None:
+                value = []
+            elif not isinstance(value, list):
+                value = [value]
+            if key == 'accounts':
+                value = [str(v) for v in value]
+            normalized[key] = value
+        return normalized
+
     def _raise_unknown_profile(self, config_path: Optional[str]) -> None:
         """Fail on a --profile that the config does not define.
 
@@ -350,8 +401,6 @@ class ConfigManager:
         """
         known = ', '.join(self.get_all_profiles())
         where = config_path or 'no config file found'
-        print(f"\n❌ Profile '{self.profile}' not found ({where}). Known profiles: {known}",
-              file=sys.stderr)
         raise ConfigValidationError(
             f"Profile '{self.profile}' not found ({where}). Known profiles: {known}")
 
@@ -434,10 +483,7 @@ class ConfigManager:
                 errors.append(f"Invalid threshold '{key}': {value}")
         
         if errors:
-            print("\n❌ Configuration validation failed:\n", file=sys.stderr)
-            for error in errors:
-                print(f"  • {error}", file=sys.stderr)
-            print("\n🛑 Fix errors before running Kosty.\n", file=sys.stderr)
+            # Printed once, by the CLI (load_config_or_exit), not here as well.
             raise ConfigValidationError('\n'.join(errors))
     
     def get(self, key: str, default: Any = None) -> Any:
@@ -497,8 +543,8 @@ class ConfigManager:
     
     def should_exclude_account(self, account_id: str) -> bool:
         """Return True if this account ID is in the exclusion list."""
-        excluded_accounts = self.get_exclusions().get('accounts', [])
-        return account_id in excluded_accounts
+        excluded_accounts = {str(a) for a in self.get_exclusions().get('accounts', [])}
+        return str(account_id) in excluded_accounts
 
     def should_exclude_region(self, region: str) -> bool:
         """Return True if this region is in the exclusion list."""
@@ -610,11 +656,9 @@ class ConfigManager:
             sts_region = regions[0] if isinstance(regions, list) and regions else None
             sts = base.client('sts', region_name=sts_region) if sts_region else base.client('sts')
 
-            # RoleSessionName only allows [\w+=,.@-] — sanitise before the STS call
-            safe_profile = re.sub(r'[^\w+=,.@-]', '-', self.profile)
             assume_role_params = {
                 'RoleArn': role_arn,
-                'RoleSessionName': f'kosty-{safe_profile}',
+                'RoleSessionName': role_session_name(self.profile),
                 'DurationSeconds': duration
             }
 
@@ -630,7 +674,8 @@ class ConfigManager:
                 return boto3.Session(
                     aws_access_key_id=response['Credentials']['AccessKeyId'],
                     aws_secret_access_key=response['Credentials']['SecretAccessKey'],
-                    aws_session_token=response['Credentials']['SessionToken']
+                    aws_session_token=response['Credentials']['SessionToken'],
+                    region_name=sts_region,
                 )
             except Exception as e:
                 config_file = self._find_config_file() or 'No config file'

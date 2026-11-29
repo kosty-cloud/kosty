@@ -67,6 +67,10 @@ Regression tests added in 3.8.0 (every fixed bug has a test that fails on 3.7.0)
 - `test_docs_cli_consistency.py` — every documented `kosty ...` command exists; generated
   doc sections are up to date.
 - `test_packaging.py` — wheel / Docker image contents, `python -m kosty`.
+- `test_regress_lot8.py`, `test_regress_lot9.py`, `test_regress_lot10_*.py` — findings of
+  the second audit: account-id cache, fail-fast credentials, exit codes, report saving, public
+  exposure isolation, remaining false positives / negatives, figures, CLI / config edge cases,
+  Windows / GovCloud.
 
 Regression tests added in 3.7.0, one file per fix:
 

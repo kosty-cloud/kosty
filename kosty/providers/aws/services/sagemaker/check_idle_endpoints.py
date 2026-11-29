@@ -32,6 +32,9 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
         start = end - timedelta(days=days)
         pages = sm.get_paginator('list_endpoints').paginate(StatusEquals='InService')
         for ep in (ep for page in pages for ep in page.get('Endpoints', [])):
+            created = ep.get('CreationTime')
+            if created is not None and (created if created.tzinfo else created.replace(tzinfo=timezone.utc)) > start:
+                continue  # created inside the window: not idle, just new
             try:
                 # Invocations is published per (EndpointName, VariantName);
                 # CloudWatch needs the exact dimension set, so querying with

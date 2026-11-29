@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.services.iam._permissions import _get_actions, admin_policy_attached, grants_everything
 from typing import List
 
 
@@ -16,19 +17,20 @@ def check_admin_no_mfa(session: 'boto3.Session', region: str, **kwargs) -> List[
         for page in paginator.paginate():
             for user in page['Users']:
                 try:
-                    has_admin = False
-                    for p in iam.list_attached_user_policies(UserName=user['UserName']).get('AttachedPolicies', []):
-                        if 'Administrator' in p['PolicyName']:
-                            has_admin = True
-                            break
+                    # Admin = the AWS AdministratorAccess policy (user or group), or
+                    # an inline / customer-managed policy allowing '*' on '*'.
+                    # A name containing "Administrator" (AWSCloud9Administrator,
+                    # AdministratorAccess-Amplify) is not admin.
+                    has_admin = admin_policy_attached(
+                        iam.list_attached_user_policies(UserName=user['UserName']).get('AttachedPolicies', []))
                     if not has_admin:
                         for g in iam.list_groups_for_user(UserName=user['UserName']).get('Groups', []):
-                            for p in iam.list_attached_group_policies(GroupName=g['GroupName']).get('AttachedPolicies', []):
-                                if 'Administrator' in p['PolicyName']:
-                                    has_admin = True
-                                    break
-                            if has_admin:
+                            if admin_policy_attached(
+                                    iam.list_attached_group_policies(GroupName=g['GroupName']).get('AttachedPolicies', [])):
+                                has_admin = True
                                 break
+                    if not has_admin:
+                        has_admin = grants_everything(_get_actions(iam, 'User', user['UserName']))
                     if has_admin and not iam.list_mfa_devices(UserName=user['UserName'])['MFADevices']:
                         findings.append(Finding(
                             check_id="aws-iam-008", service="IAM",
