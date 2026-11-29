@@ -52,6 +52,22 @@ Representative check samples (one per pattern), in `test_checks_stubber.py`:
 - **Permission denied** — a Bedrock `AccessDeniedException` is re-raised by
   `handle_check_error` and lands in `ScanResult.errors` (not swallowed).
 
+Regression tests added in 3.8.0 (every fixed bug has a test that fails on 3.7.0):
+
+- `test_regress_cli_resolution.py` — CLI / group / kosty.yaml precedence, `--region`,
+  exit on invalid config, scoped `--days` / `--cpu-threshold`.
+- `test_regress_exclusions_multiprofile.py` — `exclude.services`, multi-profile isolation,
+  `--save-to` with `--profiles`, report filename collisions.
+- `test_regress_sg_rules.py`, `test_regress_iam.py`, `test_regress_s3_waf_acm_ssm.py` —
+  security false negatives.
+- `test_regress_false_positives.py` — false positives, scopes and savings figures.
+- `test_regress_pagination.py` — every page of list/describe calls is read.
+- `test_regress_engine_robustness.py` — loader, storage timeouts, sidecars, exit codes,
+  partitions.
+- `test_docs_cli_consistency.py` — every documented `kosty ...` command exists; generated
+  doc sections are up to date.
+- `test_packaging.py` — wheel / Docker image contents, `python -m kosty`.
+
 Regression tests added in 3.7.0, one file per fix:
 
 - `test_privilege_escalation_deep.py` — `aws-iam-018` runs without `--deep`; `--deep` confirms or
