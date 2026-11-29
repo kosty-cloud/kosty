@@ -72,7 +72,7 @@ def _string(name: str, shape) -> str:
     return value if len(value) >= min_len else value.ljust(min_len, 'x')
 
 
-def generate(shape, name: str = '', mode: str = 'one', depth: int = 0) -> Any:
+def generate(shape, name: str = '', mode: str = 'one', depth: int = 0, n: int = 1) -> Any:
     """A value for *shape* (botocore Shape) suitable as a parsed response."""
     if shape is None or depth > 12:
         return None
@@ -82,14 +82,17 @@ def generate(shape, name: str = '', mode: str = 'one', depth: int = 0) -> Any:
         for member_name, member in shape.members.items():
             if member.metadata.get('location'):  # headers / status codes
                 continue
-            value = generate(member, member_name, mode, depth + 1)
+            value = generate(member, member_name, mode, depth + 1, n)
             if value is not None:
                 result[member_name] = value
         return result
     if type_name == 'list':
         if mode == 'empty' or depth > 8:
             return []
-        item = generate(shape.member, name, mode, depth + 1)
+        if mode == 'many' and depth <= 3:  # top-level inventories get n elements
+            items = [_distinct(generate(shape.member, name, mode, depth + 1, n), i) for i in range(n)]
+            return [i for i in items if i is not None]
+        item = generate(shape.member, name, 'one' if mode == 'many' else mode, depth + 1, n)
         return [] if item is None else [item]
     if type_name == 'map':
         return {}
@@ -114,7 +117,12 @@ _CLIENTS: Dict[tuple, Any] = {}
 _ACTIVE: List["FakeAWS"] = []
 
 
-def _respond(model, params, **kwargs):
+def _remember_params(params, context, **kwargs):
+    """Keep the API parameters: before-call only sees the serialized request."""
+    context['contract_params'] = params
+
+
+def _respond(model, params, context=None, **kwargs):
     fake = _ACTIVE[-1]
     service = model.service_model.service_name
     fake.calls.append((service, model.name))
@@ -122,8 +130,25 @@ def _respond(model, params, **kwargs):
     if service == 'sts' and model.name == 'GetCallerIdentity':
         return (http, {"Account": ACCOUNT_ID, "UserId": "AIDA",
                        "Arn": f"arn:aws:iam::{ACCOUNT_ID}:user/test"})
-    output = generate(model.output_shape, model.name, fake.mode) if model.output_shape else {}
+    if service == 'cloudwatch' and model.name == 'GetMetricData':
+        # CloudWatch answers each query under the Id the caller gave it.
+        queries = ((context or {}).get('contract_params') or {}).get('MetricDataQueries', [])
+        values = [] if fake.mode == 'empty' else [1.0]
+        return (http, {"MetricDataResults": [{"Id": q['Id'], "Label": q['Id'], "Values": list(values),
+                                              "StatusCode": "Complete"} for q in queries]})
+    output = generate(model.output_shape, model.name, fake.mode, n=fake.n) if model.output_shape else {}
     return (http, output or {})
+
+
+def _distinct(value, index):
+    """Make the i-th generated element unique (ids and names get a suffix)."""
+    if isinstance(value, dict):
+        return {k: (f"{v}-{index}" if isinstance(v, str) and (k.endswith(('Id', 'Name', 'Arn', 'ARN', 'Url'))
+                                                               or k in ('id', 'name', 'arn'))
+                    and not v.startswith('{') else v) for k, v in value.items()}
+    if isinstance(value, str) and not value.startswith(('{', 'http')):
+        return f"{value}-{index}"
+    return value
 
 
 class FakeAWS:
@@ -133,13 +158,20 @@ class FakeAWS:
     API call that passed parameter validation.
     """
 
-    def __init__(self, mode: str = 'one'):
+    def __init__(self, mode: str = 'one', n: int = 1, credentials: bool = False):
         self.mode = mode
+        self.n = n
         self.calls: List[tuple] = []
         self.session = MagicMock()
         self.session.client.side_effect = self._client
         self.session.region_name = REGION
-        self.session.get_credentials.return_value = None
+        # With credentials the per-account caches (account id, IAM snapshot,
+        # bucket regions) work as in a real scan; without, nothing is cached.
+        if credentials:
+            from botocore.credentials import Credentials
+            self.session.get_credentials.return_value = Credentials("AKIACONTRACT", "secret")
+        else:
+            self.session.get_credentials.return_value = None
 
     def __enter__(self):
         _ACTIVE.append(self)
@@ -154,6 +186,7 @@ class FakeAWS:
         if key not in _CLIENTS:
             client = boto3.client(service, region_name=key[1],
                                   aws_access_key_id="testing", aws_secret_access_key="testing")
+            client.meta.events.register('before-parameter-build.*.*', _remember_params)
             client.meta.events.register('before-call.*.*', _respond)
             _CLIENTS[key] = client
         return _CLIENTS[key]

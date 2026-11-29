@@ -4,6 +4,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List
 
 # Load balancer type -> (namespace, metric, unit label) used to measure traffic.
@@ -41,22 +42,21 @@ def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwa
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
+        measured = []
         for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers'):
             metric = _TRAFFIC_METRICS.get(lb.get('Type', 'application'))
-            if metric is None:
-                continue
+            # Dimension value is the ARN suffix: app/<name>/<id> or net/<name>/<id>
+            arn_suffix = '/'.join(lb['LoadBalancerArn'].split(':loadbalancer/')[1:])
+            if metric is None or not arn_suffix:
+                continue  # GWLB, or not a load balancer ARN: nothing to query
+            measured.append((lb, metric, arn_suffix))
+        traffic = metric_values(cw, [(lb['LoadBalancerArn'], metric[0], metric[1],
+                                      [{'Name': 'LoadBalancer', 'Value': suffix}])
+                                     for lb, metric, suffix in measured], start, end, 86400, 'Sum') if measured else {}
+        for lb, metric, _suffix in measured:
             namespace, metric_name, unit = metric
             try:
-                # Dimension value is the ARN suffix: app/<name>/<id> or net/<name>/<id>
-                arn_suffix = '/'.join(lb['LoadBalancerArn'].split(':loadbalancer/')[1:])
-                if not arn_suffix:
-                    continue  # not a load balancer ARN: no CloudWatch dimension to query
-                metrics = cw.get_metric_statistics(
-                    Namespace=namespace, MetricName=metric_name,
-                    Dimensions=[{'Name': 'LoadBalancer', 'Value': arn_suffix}],
-                    StartTime=start, EndTime=end, Period=86400, Statistics=['Sum']
-                )
-                total = sum(dp['Sum'] for dp in metrics.get('Datapoints', []))
+                total = sum(traffic.get(lb['LoadBalancerArn'], []))
                 if total < 100:
                     findings.append(Finding(
                         check_id="aws-lb-003", service="LB",

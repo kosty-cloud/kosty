@@ -69,13 +69,12 @@ CASES = {
     "aws-ebs-003": ("ebs.check_unencrypted_orphan", "check_unencrypted_orphan", _vols("available"), None, "vol-1"),
     "aws-ebs-004": ("ebs.check_unencrypted_in_use", "check_unencrypted_in_use",
                     _vols("in-use", Attachments=[{"InstanceId": "i-1"}]), None, "vol-1"),
+    # RestorableByUserIds=['all']: AWS returns only the public snapshots
     "aws-ebs-005": ("ebs.check_public_snapshots", "check_public_snapshots",
-        [("ec2", "describe_snapshots", {"Snapshots": [{"SnapshotId": "snap-1"}]}, {"OwnerIds": [ACCOUNT_ID]}),
-         ("ec2", "describe_snapshot_attribute", {"CreateVolumePermissions": [{"Group": "all"}]},
-          {"SnapshotId": "snap-1", "Attribute": "createVolumePermission"})],
-        [("ec2", "describe_snapshots", {"Snapshots": [{"SnapshotId": "snap-1"}]}, {"OwnerIds": [ACCOUNT_ID]}),
-         ("ec2", "describe_snapshot_attribute", {"CreateVolumePermissions": [{"UserId": "111122223333"}]},
-          {"SnapshotId": "snap-1", "Attribute": "createVolumePermission"})], "snap-1"),
+        [("ec2", "describe_snapshots", {"Snapshots": [{"SnapshotId": "snap-1"}]},
+          {"OwnerIds": [ACCOUNT_ID], "RestorableByUserIds": ["all"]})],
+        [("ec2", "describe_snapshots", {"Snapshots": []},
+          {"OwnerIds": [ACCOUNT_ID], "RestorableByUserIds": ["all"]})], "snap-1"),
     "aws-ecs-001": ("ecs.check_privileged_tasks", "check_privileged_tasks",
         [("ecs", "list_task_definition_families", {"families": ["web"]}, {"status": "ACTIVE"}),
          ("ecs", "describe_task_definition", {"taskDefinition": {"family": "web", "containerDefinitions": [
@@ -167,12 +166,11 @@ def _nat(bytes_out):
     return _run("nat.check_unused_nat_gateways", "check_unused_nat_gateways", [
         ("ec2", "describe_nat_gateways", {"NatGateways": [{"NatGatewayId": "nat-1"}]},
          {"Filters": [{"Name": "state", "Values": ["available"]}]}),
-        ("cloudwatch", "get_metric_statistics", {"Datapoints": [{"Sum": bytes_out, "Timestamp": NOW}]}, ANY_METRIC),
+        ("cloudwatch", "get_metric_data", {"MetricDataResults": [{"Id": "q0", "Values": [bytes_out]}]}, ANY_METRIC),
     ])
 
 
-ANY_METRIC = {"Namespace": ANY, "MetricName": ANY, "Dimensions": ANY, "StartTime": ANY, "EndTime": ANY,
-              "Period": ANY, "Statistics": ANY}
+ANY_METRIC = {"MetricDataQueries": ANY, "StartTime": ANY, "EndTime": ANY}
 
 
 def test_nat_001_unused_and_used():
@@ -185,7 +183,7 @@ def _imds_oversized(tokens, cpu, endpoint="enabled"):
         ("ec2", "describe_instances", {"Reservations": [{"Instances": [{
             "InstanceId": "i-1", "MetadataOptions": {"HttpTokens": tokens, "HttpEndpoint": endpoint}}]}]},
          {"Filters": [{"Name": "instance-state-name", "Values": ["running"]}]}),
-    ] + ([("cloudwatch", "get_metric_statistics", {"Datapoints": [{"Average": cpu, "Timestamp": NOW}]}, ANY_METRIC)]
+    ] + ([("cloudwatch", "get_metric_data", {"MetricDataResults": [{"Id": "q0", "Values": [cpu]}]}, ANY_METRIC)]
          if tokens == "optional" and endpoint == "enabled" else [("cloudwatch", None, None, None)]))
 
 

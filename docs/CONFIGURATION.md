@@ -125,7 +125,8 @@ kosty audit --profile production
 | `duration_seconds` | integer | AssumeRole session duration (max 43200) | `3600` |
 | `connect_timeout` | number | boto3 client connect timeout, seconds | `60` |
 | `read_timeout` | number | boto3 client read timeout, seconds | `60` |
-| `max_retries` | integer | boto3 retry attempts per API call | `3` |
+| `max_retries` | integer | Retries per API call after the first attempt (botocore `standard` retry mode) | `3` |
+| `max_accounts` | integer | Organization scans: accounts scanned at the same time, 1-50 (each runs `max_workers` threads) | `min(max_workers, 4)` |
 | `strict_plugins` | boolean | Refuse plugins absent from `plugins.sha256`, and refuse all plugins when the manifest is missing or unreadable | `false` |
 | `save_to_allow_outside` | boolean | Permit `--save-to` local paths outside the current directory | `false` |
 
@@ -155,7 +156,25 @@ The defaults preserve the historical boto3 behaviour.
 default:
   connect_timeout: 60   # seconds to establish a connection
   read_timeout: 60      # seconds to wait for a response
-  max_retries: 3        # retry attempts per API call
+  max_retries: 3        # retries after the first attempt (4 attempts in all)
+```
+
+Retries use botocore's `standard` mode: throttling and transient errors are
+retried with exponential backoff and a retry quota (botocore's own default is the
+older `legacy` mode). Set `AWS_RETRY_MODE=adaptive` to add client-side rate
+limiting; the environment variable wins over the default.
+
+## Organization Scan Concurrency
+
+An organization scan runs `max_accounts` accounts at the same time, each with
+`max_workers` threads, on an executor of its own. The default,
+`min(max_workers, 4)`, keeps the number of concurrent API calls reasonable
+(at most 4 × `max_workers`), which avoids throttling on large organizations.
+
+```yaml
+default:
+  max_workers: 10
+  max_accounts: 6       # or: kosty audit --organization --max-accounts 6
 ```
 
 Lower the timeouts to fail faster on unresponsive endpoints, or raise them for

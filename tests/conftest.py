@@ -83,3 +83,21 @@ def loaded_registry():
     loader = PluginLoader()
     loader.load_directory(_services_dir())
     yield loader
+
+
+@pytest.fixture(autouse=True)
+def _reset_kosty_caches():
+    """Per-process caches (account ids, IAM snapshots, S3 bucket regions) must not
+    leak from one test to the next."""
+    from kosty.providers.aws import session_utils
+    from kosty.providers.aws.services.iam import _authz
+    from kosty.providers.aws.services.s3 import _regions
+    session_utils._cache.clear()
+    session_utils._partition_cache.clear()
+    _authz.clear_cache()
+    _regions.clear_cache()
+    yield
+    session_utils._cache.clear()
+    session_utils._partition_cache.clear()
+    _authz.clear_cache()
+    _regions.clear_cache()

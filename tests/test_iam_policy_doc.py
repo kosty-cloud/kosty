@@ -66,3 +66,16 @@ def test_scanner_sees_calls_made_through_pagination_helpers(policy_check):
     assert "cloudfront:ListDistributions" in required  # iter_pages(cf, 'list_distributions')
     assert "ec2:DescribeInstances" in required         # iter_instances(ec2)
     assert "rds:DescribeDBParameters" in required      # rds-016 parameter groups
+
+
+def test_scanner_sees_calls_made_in_shared_helpers(policy_check):
+    """Bug: only kosty/providers/aws/services/ was read, so calls made by shared
+    helpers (cloudwatch_utils.metric_values -> GetMetricData, sg_utils ->
+    DescribeSecurityGroups) escaped the check and the documented policy could
+    lack them (every CloudWatch check AccessDenied).
+    Expected: helpers under kosty/providers/aws/ are analysed too."""
+    required = policy_check.required_actions()
+    assert any(p.startswith("kosty/providers/aws/cloudwatch_utils.py")
+               for p in required.get("cloudwatch:GetMetricData", []))
+    assert any(p.startswith("kosty/providers/aws/sg_utils.py")
+               for p in required.get("ec2:DescribeSecurityGroups", []))

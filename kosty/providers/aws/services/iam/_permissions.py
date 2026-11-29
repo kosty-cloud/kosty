@@ -71,6 +71,30 @@ def _get_actions(iam, ptype, name):
     return perms
 
 
+def permissions_from_snapshot(snap, ptype: str, detail) -> "_Permissions":
+    """Same result as _get_actions, read from an AuthzSnapshot (no API call).
+
+    *detail* is a UserDetailList / RoleDetailList entry of
+    GetAccountAuthorizationDetails.
+    """
+    perms = _Permissions()
+    inline_key = 'UserPolicyList' if ptype == 'User' else 'RolePolicyList'
+    sources = [detail]
+    if ptype == 'User':
+        sources += snap.user_groups(detail)
+    for source in sources:
+        inline = source.get(inline_key if source is detail else 'GroupPolicyList', []) or []
+        for policy in inline:
+            _extract(policy.get('PolicyDocument'), perms)
+        for attached in source.get('AttachedManagedPolicies', []) or []:
+            if _is_aws_managed(attached.get('PolicyArn', '')):
+                continue
+            document = snap.policy_document(attached.get('PolicyArn', ''))
+            if document is not None:
+                _extract(document, perms)
+    return perms
+
+
 def _is_aws_managed(arn: str) -> bool:
     """True for AWS-managed policies in any partition (arn:<partition>:iam::aws:policy/...)."""
     parts = str(arn).split(':')

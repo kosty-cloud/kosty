@@ -5,6 +5,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List
 
 
@@ -18,21 +19,15 @@ def check_low_io_volumes(session: 'boto3.Session', region: str, days=7, iops_thr
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        for vol in iter_items(ec2, 'describe_volumes', 'Volumes', Filters=[{'Name': 'status', 'Values': ['in-use']}]):
-            if excluded_by_tags(vol, kwargs):
-                continue
+        volumes = [v for v in iter_items(ec2, 'describe_volumes', 'Volumes', Filters=[{'Name': 'status', 'Values': ['in-use']}])
+                   if not excluded_by_tags(v, kwargs)]
+        ops = metric_values(cw, [((v['VolumeId'], m), 'AWS/EBS', m, [{'Name': 'VolumeId', 'Value': v['VolumeId']}])
+                                 for v in volumes for m in ('VolumeReadOps', 'VolumeWriteOps')],
+                            start, end, 3600, 'Sum') if volumes else {}
+        for vol in volumes:
             try:
-                read_ops = cw.get_metric_statistics(
-                    Namespace='AWS/EBS', MetricName='VolumeReadOps',
-                    Dimensions=[{'Name': 'VolumeId', 'Value': vol['VolumeId']}],
-                    StartTime=start, EndTime=end, Period=3600, Statistics=['Sum']
-                )
-                write_ops = cw.get_metric_statistics(
-                    Namespace='AWS/EBS', MetricName='VolumeWriteOps',
-                    Dimensions=[{'Name': 'VolumeId', 'Value': vol['VolumeId']}],
-                    StartTime=start, EndTime=end, Period=3600, Statistics=['Sum']
-                )
-                total = sum(dp['Sum'] for dp in read_ops.get('Datapoints', [])) + sum(dp['Sum'] for dp in write_ops.get('Datapoints', []))
+                total = (sum(ops.get((vol['VolumeId'], 'VolumeReadOps'), []))
+                         + sum(ops.get((vol['VolumeId'], 'VolumeWriteOps'), [])))
                 # total operations over the window / seconds = average IOPS
                 iops = total / (days * 86400)
                 iops_per_gb = iops / vol['Size'] if vol['Size'] > 0 else 0
