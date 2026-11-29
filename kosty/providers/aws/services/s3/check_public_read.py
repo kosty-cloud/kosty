@@ -5,7 +5,10 @@ from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.s3._pab import account_pab, acls_ignored, bucket_pab
 from kosty.providers.aws.services.s3._regions import bucket_location
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 PUBLIC_GRANTEES = (
     'http://acs.amazonaws.com/groups/global/AllUsers',

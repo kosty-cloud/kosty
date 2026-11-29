@@ -5,7 +5,10 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import error_code, handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.bedrock._usage import bedrock_used
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 # Organizations errors meaning "no organization-level enforcement applies".
 _NO_ORG_POLICY_CODES = frozenset({

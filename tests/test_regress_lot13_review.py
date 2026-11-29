@@ -269,7 +269,7 @@ def test_ctrl_c_cancels_the_queued_checks(clean_registry):
                     finding_type=FindingType.COST, description="slow")
     def slow(session, region, **kwargs):
         ran.append(region)
-        time.sleep(0.2)
+        time.sleep(0.5)  # 8 regions x 0.5 s = 4 s if the queue were not cancelled
         return []
 
     def interrupt(service):
@@ -279,7 +279,7 @@ def test_ctrl_c_cancels_the_queued_checks(clean_registry):
     started = time.monotonic()
     with pytest.raises(KeyboardInterrupt):
         ScanEngine(max_workers=1).run(session=MagicMock(), regions=regions, on_check_complete=interrupt)
-    assert time.monotonic() - started < 1.0
+    assert time.monotonic() - started < 2.5  # margin for a loaded CI runner; the full run is 4 s
     assert len(ran) <= 2
 
 

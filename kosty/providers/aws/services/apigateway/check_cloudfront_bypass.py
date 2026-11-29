@@ -5,7 +5,10 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_pages, iter_items
 from kosty.providers.aws.policy_utils import restricts_caller, statements
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-apigateway-010", service="APIGateway", provider="aws", finding_type=FindingType.SECURITY, description="Find APIs behind CloudFront without resource policy restricting direct access")

@@ -4,7 +4,10 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.s3._regions import bucket_location
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-s3-008", service="S3", provider="aws", finding_type=FindingType.SECURITY, description="Find buckets without access logging", region_scope="global")
