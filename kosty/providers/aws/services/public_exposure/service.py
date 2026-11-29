@@ -6,7 +6,7 @@ from typing import List, Dict, Any
 import json
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error, is_permission_error, record_check_error
-from kosty.providers.aws.policy_utils import is_public_allow_statement, is_public_statement, statements
+from kosty.providers.aws.policy_utils import is_public_statement, statements
 from kosty.providers.aws.sg_utils import format_ranges, ranges_within, security_groups_contained, world_open_ranges
 
 

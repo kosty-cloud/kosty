@@ -8,7 +8,6 @@ Statement, and policies inherited from groups.
 """
 
 import fnmatch
-import json
 
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import statements

@@ -2,7 +2,7 @@
 import click
 import asyncio
 from .. import __version__
-from ..core.config import DEFAULT_MAX_WORKERS, resolve_run_settings
+from ..core.config import DEFAULT_MAX_WORKERS
 from .utils import (MAX_WORKERS_RANGE, exit_with_status, explicit_option, group_args,
                     load_config_or_exit, print_config_error, scanned_regions_or_exit,
                     session_or_exit, settings_or_exit)
