@@ -4,7 +4,10 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import error_code, handle_check_error, is_permission_error
 from kosty.providers.aws.services.waf._acls import (REGIONAL_RESOURCE_TYPES, cloudfront_web_acl_ids,
                                                     iter_web_acls)
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(

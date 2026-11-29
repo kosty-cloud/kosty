@@ -6,7 +6,10 @@ from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.s3._regions import bucket_location
 from kosty.providers.aws.services._age import created_after
 from datetime import datetime, timedelta, timezone
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-s3-001", service="S3", provider="aws", finding_type=FindingType.COST, description="Find empty S3 buckets", region_scope="global")

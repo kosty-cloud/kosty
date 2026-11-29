@@ -23,7 +23,10 @@ import yaml
 import boto3
 import fnmatch
 from pathlib import Path
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    from botocore.config import Config
 from .exceptions import ConfigValidationError, ConfigNotFoundError, AuthenticationError
 
 

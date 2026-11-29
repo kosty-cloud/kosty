@@ -380,3 +380,17 @@ def test_dashboard_savings_match_the_cli():
     out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout) == [150.0, 1, 5.0]
+
+
+def test_dashboard_external_assets_are_pinned_with_integrity():
+    """Bug: react@18, @babel/standalone, chart.js and the Tailwind CDN were
+    loaded unpinned and without Subresource Integrity, on a page that handles
+    account data. Expected: exact versions and an integrity hash on each."""
+    import re
+    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    tags = re.findall(r"<(?:script|link)\b[^>]*(?:src|href)=\"https?://[^\"]+\"[^>]*>", text)
+    assert tags
+    for tag in tags:
+        url = re.search(r"(?:src|href)=\"([^\"]+)\"", tag).group(1)
+        assert re.search(r"@\d+\.\d+\.\d+|/\d+\.\d+\.\d+", url), f"unpinned: {url}"
+        assert 'integrity="sha384-' in tag and 'crossorigin="anonymous"' in tag, f"no SRI: {url}"

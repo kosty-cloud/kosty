@@ -4,7 +4,10 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services._naming import looks_non_production
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-backup-002", service="Backup", provider="aws", finding_type=FindingType.COST, description="Find cross-region backup for dev/test environments")

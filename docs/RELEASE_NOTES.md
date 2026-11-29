@@ -1,5 +1,107 @@
 # Kosty Release Notes
 
+## Version 3.10.0 — Third audit: missed findings, robust scans, narrower IAM policy (2026)
+
+Minor release fixing the findings of a third full audit of 3.9.0. No check ID changes; several
+**behaviours change on purpose** and many findings change: missed security findings are now
+reported, cost false positives disappear, savings totals drop where they were double counted.
+
+### Upgrade notes (behaviour changes)
+- **A denied resource no longer discards the check's findings.** One bucket whose policy denies
+  the scanner used to make s3-009 (and every per-resource check) report nothing. The denial is
+  now recorded (exit code 4, as before) and the other resources are still reported.
+- **IAM policy narrowed.** The documented policy lists exact actions instead of wildcards that
+  also read data (`ec2:Describe*` user data, `bedrock:Get*` agent sessions, `ssm:List*` command
+  output, `wafv2:Get*` request samples, `cloudtrail:Get*` events). `apigateway:GET` is limited to
+  APIs and custom domains; Logs Insights (`--deep` only) is an optional statement. A role built
+  from the 3.9 policy keeps working.
+- **`external_id`** (new kosty.yaml key) is sent with every AssumeRole (`role_arn` and member
+  accounts). The trust policy example of the docs requires one; without the key such a trust
+  policy refuses Kosty.
+- **kosty.yaml validation is stricter**: account ids must be 12-digit strings (YAML reads an
+  unquoted id with a leading 0 as an octal number: quote it), `org_admin_account_id`, `save_to`,
+  `output`, `external_id` and booleans are type-checked, unknown keys are reported, `exclude:` and
+  `thresholds:` written under `default:` now apply.
+- **ebs-007 (low I/O)**: average IOPS over 7 days below `ebs_iops` (new threshold, default 1). The
+  3.8.0 fix compared 10 to IOPS per GB and reported busy volumes.
+- **Resources created inside the analysis window are not idle / unused** (EC2, RDS, NAT, LB,
+  DynamoDB, API Gateway, EBS volumes, S3 multipart uploads younger than 7 days).
+- **Minimum boto3 1.41.2** (bedrock `ListEnforcedGuardrailsConfiguration`); older versions gave
+  partial results with exit code 0. CI now runs the suite with the declared minimum.
+- iam-018 reports a full administrator once ("full administrator access") instead of once per
+  escalation pattern (21 findings).
+
+### Security checks: missed findings now reported
+- Resource policies: only positive operators with non-wildcard values restrict the caller.
+  `StringNotEquals aws:PrincipalOrgID`, `StringLike aws:PrincipalArn "*"`, `IpAddress 0.0.0.0/0`,
+  `Null`, `...IfExists` and `ForAllValues:` no longer hide a public policy; `Allow` + `NotPrincipal`
+  is public (s3-009, lambda-002, iam-012, SNS / SQS / OpenSearch exposure, bedrock-010,
+  apigateway-010).
+- iam-018 / iam-008 read the AWS-managed policies a principal holds (IAMFullAccess ...), once
+  per scan; iam-014/015 also read inline policies; iam-009: `Allow` + `NotAction` and secret reads
+  (`GetSecretValue`, `s3:GetObject`, `ssm:GetParameter*`, `kms:Decrypt`) on `*` are HIGH.
+- bedrock-004 reads policy documents (customer- and AWS-managed, inline), not only names;
+  bedrock-010 reports buckets shared with other accounts.
+- cloudtrail-001: a stopped multi-region trail is no multi-region coverage.
+- Lambda: resource policies and function URLs of aliases (lambda-002, public exposure).
+- apigateway-006: a private API whose policy allows any principal without a VPC endpoint
+  condition is HIGH (no policy at all is LOW: every call is rejected); apigateway-007: routes
+  without authorization, not "an authorizer exists"; routes are paginated.
+- Security groups: CIDRs covering the whole space (`0.0.0.0/1` + `128.0.0.0/1`) are the
+  internet; sg-005 reports one finding per group, IPv6 included.
+- ecs-001 reads the revisions services still run, not only the latest.
+
+### False positives removed
+- ec2-005/006/007 only report running instances with a public address.
+- bedrock-001/003/005, bedrock-008 and sagemaker-005 only report regions where the service is
+  used; VPC endpoint names work in the China partition.
+- ec2-003 / ec2-013 skip the smallest size of a family; rds-002 compares with the smallest class
+  of the instance's own family; ec2-013 reads `ec2_cpu`.
+- sagemaker-001 skips idle serverless endpoints (no idle cost); secretsmanager-001 skips
+  service-managed secrets; snapshots-001 skips AWS Backup snapshots; eip-002 only reports
+  instances stopped for over an hour; dev/test names are matched as whole words
+  (`prod-device-db` is production).
+
+### Savings
+- A physical resource is counted once across services (a stopped instance's volumes and
+  ebs-002), in the CLI, the reports and the dashboard.
+- Prices added (t2, t4g, Graviton, AMD, 7th-generation x86, more RDS classes, RDS family
+  fallback); public IPv4 $3.65; gp2 to gp3 savings include gp3 IOPS above 3000; archive-tier
+  snapshots priced at the archive rate; rds-001 has a savings figure; rds-005 claims none (gp2 and
+  gp3 cost the same on RDS).
+- Texts: lambda-004 says what it measures (duration), lambda-005, sagemaker-002.
+
+### Engine, CLI and robustness
+- **Ctrl-C stops `kosty audit`** (single account and organization). 3.9.0 only did it for
+  per-service commands: the engine ran in an asyncio executor thread that never saw the
+  interrupt.
+- AssumeRole sessions refresh their credentials (role_arn without MFA, member accounts): long
+  scans no longer end in ExpiredToken; `duration_seconds` is sent to member accounts.
+- STS and sessions use the scan's first region: GovCloud / China with `role_arn`, `aws_profile`
+  or the default chain.
+- `audit --profiles` honours the group `--output`, kosty.yaml `output` / `save_to` and
+  `--verbose`; a profile with every region excluded fails.
+- An organization scan with every account excluded is an error (exit 1), as per service.
+- Plugin integrity covers package `__init__.py` files.
+- Smaller fixes: GetMetricData StatusCode, CSV injection with a leading TAB / CR, s3:// save-to
+  keys, local save validation no longer overwrites `<name>.test`, MFA prompt without a terminal
+  (exit 3), `AWS_MAX_ATTEMPTS` / profile `max_attempts` honoured, expired IAM snapshots evicted.
+
+### Documentation, packaging
+- Output formats documented as the code writes them; dashboard instructions; `sha256sum -c`;
+  plugin template uses `handle_check_error`; `--allow-outside-cwd` in the examples that need it.
+- `scripts/check_iam_policy.py` also reads kosty/core and kosty/cli, resolves ambiguous clients
+  and fails on calls it cannot resolve; a test records every runtime call and requires it in the
+  policy.
+- Publishing: tests and a tag / version check before PyPI, re-runs skip uploaded files, Docker
+  `latest` only for stable releases from main; the sdist ships its test helpers; the dashboard
+  loads pinned scripts with Subresource Integrity.
+
+### Tests
+- `tests/test_regress_lot14_high.py` to `lot17_core.py`: a regression test per fix, confirmed to
+  fail on 3.9.0 (SIGINT tested on a real subprocess); CRITICAL / HIGH branches not covered before
+  (`tests/checks/test_critical_high_more.py`); coverage gate 84 %.
+
 ## Version 3.9.0 — Fewer API calls, tests that cover every check (2026)
 
 Minor release with no check ID, finding field or exit code change. A full audit makes
