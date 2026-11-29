@@ -15,6 +15,7 @@ from .utils import (
     _persist_report,
     _empty_findings_csv,
     exit_with_status,
+    resolve_output,
 )
 
 
@@ -26,6 +27,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id
     )
     kwargs = {k: v for k, v in kwargs.items() if v is not None and v != {}}
+    output, save_to = resolve_output(ctx, config_manager, output, save_to)
 
     debug = ctx.obj.get('debug', False) if ctx.obj else False
     verbose = ctx.obj.get('verbose', False) if ctx.obj else False
