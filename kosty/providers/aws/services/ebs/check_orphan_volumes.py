@@ -4,6 +4,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services._pricing import ebs_volume_monthly
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -14,8 +15,7 @@ def check_orphan_volumes(session: 'boto3.Session', region: str, **kwargs) -> Lis
     account_id = get_account_id(session)
     findings = []
     try:
-        volumes = ec2.describe_volumes(Filters=[{'Name': 'status', 'Values': ['available']}])
-        for vol in volumes['Volumes']:
+        for vol in iter_items(ec2, 'describe_volumes', 'Volumes', Filters=[{'Name': 'status', 'Values': ['available']}]):
             if excluded_by_tags(vol, kwargs):
                 continue
             name = next((t['Value'] for t in vol.get('Tags', []) if t['Key'] == 'Name'), vol['VolumeId'])

@@ -3,6 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -13,7 +14,7 @@ def check_redundant_nat_gateways(session: 'boto3.Session', region: str, **kwargs
     account_id = get_account_id(session)
     findings = []
     try:
-        gateways = ec2.describe_nat_gateways(Filters=[{'Name': 'state', 'Values': ['available']}])['NatGateways']
+        gateways = list(iter_items(ec2, 'describe_nat_gateways', 'NatGateways', Filters=[{'Name': 'state', 'Values': ['available']}]))
         subnet_count = {}
         for gw in gateways:
             if excluded_by_tags(gw, kwargs):

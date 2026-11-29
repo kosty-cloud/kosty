@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -19,8 +20,8 @@ def check_no_flow_logs(session: 'boto3.Session', region: str, **kwargs) -> List[
     findings = []
 
     try:
-        vpcs = ec2.describe_vpcs()['Vpcs']
-        flow_logs = ec2.describe_flow_logs()['FlowLogs']
+        vpcs = list(iter_items(ec2, 'describe_vpcs', 'Vpcs'))
+        flow_logs = list(iter_items(ec2, 'describe_flow_logs', 'FlowLogs'))
         logged = {fl['ResourceId'] for fl in flow_logs if fl.get('ResourceId', '').startswith('vpc-')}
 
         for vpc in vpcs:

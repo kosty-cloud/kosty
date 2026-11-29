@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -12,7 +13,7 @@ def check_notebook_root_access(session: 'boto3.Session', region: str, **kwargs) 
     account_id = get_account_id(session)
     findings = []
     try:
-        for nb in sm.list_notebook_instances().get('NotebookInstances', []):
+        for nb in iter_items(sm, 'list_notebook_instances', 'NotebookInstances'):
             try:
                 detail = sm.describe_notebook_instance(NotebookInstanceName=nb['NotebookInstanceName'])
                 if detail.get('RootAccess') == 'Enabled':

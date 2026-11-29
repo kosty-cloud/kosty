@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -12,7 +13,7 @@ def check_custom_domain_no_tls12(session: 'boto3.Session', region: str, **kwargs
     account_id = get_account_id(session)
     findings = []
     try:
-        for domain in apigw.get_domain_names().get('items', []):
+        for domain in iter_items(apigw, 'get_domain_names', 'items'):
             policy = domain.get('securityPolicy', '')
             if policy != 'TLS_1_2':
                 findings.append(Finding(

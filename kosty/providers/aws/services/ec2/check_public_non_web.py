@@ -3,7 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.pagination import iter_instances
+from kosty.providers.aws.pagination import iter_items, iter_instances
 from kosty.providers.aws.sg_utils import covered_ports, rule_is_all_ports
 from typing import List
 
@@ -28,7 +28,7 @@ def check_public_non_web(session: 'boto3.Session', region: str, **kwargs) -> Lis
             group_ids = [sg['GroupId'] for sg in inst.get('SecurityGroups', [])]
             if group_ids:
                 try:
-                    groups = ec2.describe_security_groups(GroupIds=group_ids)['SecurityGroups']
+                    groups = list(iter_items(ec2, 'describe_security_groups', 'SecurityGroups', GroupIds=group_ids))
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue

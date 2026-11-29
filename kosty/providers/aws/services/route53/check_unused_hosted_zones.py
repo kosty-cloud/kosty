@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -20,7 +21,7 @@ def check_unused_hosted_zones(session: 'boto3.Session', region: str, **kwargs) -
     findings = []
 
     try:
-        zones = route53.list_hosted_zones().get('HostedZones', [])
+        zones = list(iter_items(route53, 'list_hosted_zones', 'HostedZones'))
         for zone in zones:
             try:
                 records = route53.list_resource_record_sets(

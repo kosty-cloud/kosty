@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List
 
 
@@ -12,7 +13,7 @@ def check_no_event_subscription(session: 'boto3.Session', region: str, **kwargs)
     account_id = get_account_id(session)
     findings = []
     try:
-        subs = rds.describe_event_subscriptions()['EventSubscriptionsList']
+        subs = list(iter_items(rds, 'describe_event_subscriptions', 'EventSubscriptionsList'))
         has_sub = any(s.get('SourceType') in ['db-instance', None] and s.get('Enabled') for s in subs)
         if not has_sub:
             findings.append(Finding(

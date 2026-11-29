@@ -25,8 +25,7 @@ def check_imdsv1(session: 'boto3.Session', region: str, **kwargs) -> List[Findin
     account_id = get_account_id(session)
     findings = []
     try:
-        instances = ec2.describe_instances()
-        for res in instances['Reservations']:
+        for res in iter_items(ec2, 'describe_instances', 'Reservations'):
             for inst in res['Instances']:
                 if excluded_by_tags(inst, kwargs):
                     continue
@@ -51,8 +50,7 @@ def check_unencrypted_ebs(session: 'boto3.Session', region: str, **kwargs) -> Li
     account_id = get_account_id(session)
     findings = []
     try:
-        instances = ec2.describe_instances()
-        for res in instances['Reservations']:
+        for res in iter_items(ec2, 'describe_instances', 'Reservations'):
             for inst in res['Instances']:
                 if excluded_by_tags(inst, kwargs):
                     continue
@@ -129,8 +127,7 @@ def check_imdsv1_oversized(session: 'boto3.Session', region: str, days=14, cpu_t
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        instances = ec2.describe_instances(Filters=[{'Name': 'instance-state-name', 'Values': ['running']}])
-        for res in instances['Reservations']:
+        for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=[{'Name': 'instance-state-name', 'Values': ['running']}]):
             for inst in res['Instances']:
                 if excluded_by_tags(inst, kwargs):
                     continue
