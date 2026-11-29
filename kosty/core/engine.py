@@ -61,6 +61,7 @@ class ScanEngine:
         config_manager: Any = None,
         on_check_complete=None,
         debug: bool = False,
+        exclude_services: Optional[List[str]] = None,
         **kwargs,
     ) -> ScanResult:
         """Execute all registered checks and return aggregated results.
@@ -74,16 +75,15 @@ class ScanEngine:
             config_manager: Optional config manager for thresholds/exclusions.
             on_check_complete: Optional callback(service: str) called after
                                each check completes. Used for progress display.
+            exclude_services: Optional list of services whose checks must not
+                               run at all (kosty.yaml ``exclude.services``).
+                               Compared case/separator-insensitively.
 
         Returns:
             ScanResult with all findings and any errors.
         """
         result = ScanResult()
-        checks = registry.get_checks_by_provider(provider)
-
-        if services:
-            services_lower = [s.lower() for s in services]
-            checks = [c for c in checks if c['metadata'].service.lower() in services_lower]
+        checks = self.select_checks(provider, services, exclude_services)
 
         if not deep:
             checks = [c for c in checks if not c['metadata'].requires_deep]
@@ -102,6 +102,21 @@ class ScanEngine:
 
         result.errors.extend(self._loader.errors)
         return result
+
+    @staticmethod
+    def select_checks(provider: str = "aws", services: Optional[List[str]] = None,
+                      exclude_services: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+        """Return the registered checks for *provider* after service filters."""
+        from .config import normalize_service_name
+        checks = registry.get_checks_by_provider(provider)
+        if services:
+            wanted = {normalize_service_name(s) for s in services}
+            checks = [c for c in checks if normalize_service_name(c['metadata'].service) in wanted]
+        if exclude_services:
+            excluded = {normalize_service_name(s) for s in exclude_services}
+            checks = [c for c in checks
+                      if normalize_service_name(c['metadata'].service) not in excluded]
+        return checks
 
     def run_service(
         self,
@@ -306,8 +321,14 @@ class ScanEngine:
         from kosty.providers.aws.boto_session import wrap_session
         from kosty.providers.aws.error_utils import collect_contained_errors
         session = wrap_session(session, kwargs.get('config_manager'))
+        # check_overrides maps check_id -> extra kwargs for that check only, so
+        # a service-level flag (`kosty ec2 audit --days 10`) reaches the checks
+        # it is meant for instead of every check of the service.
+        overrides = kwargs.get('check_overrides') or {}
+        call_kwargs = {k: v for k, v in kwargs.items() if k != 'check_overrides'}
+        call_kwargs.update(overrides.get(metadata.check_id, {}))
         with collect_contained_errors(metadata.check_id, region) as contained:
-            result = func(session=session, region=region, **kwargs)
+            result = func(session=session, region=region, **call_kwargs)
         if isinstance(result, list):
             if metadata.compliance_ids:
                 for f in result:

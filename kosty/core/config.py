@@ -18,12 +18,13 @@ configuration — role ARN, MFA serial, profile name — is part of the config.
 import os
 import re
 import sys
+import threading
 import yaml
 import boto3
 import fnmatch
 from pathlib import Path
 from typing import Dict, Any, Optional, List
-from .exceptions import ConfigValidationError, ConfigNotFoundError
+from .exceptions import ConfigValidationError, ConfigNotFoundError, AuthenticationError
 
 
 def _summarize_auth_error(exc: Exception) -> str:
@@ -40,14 +41,26 @@ def _summarize_auth_error(exc: Exception) -> str:
     return f"{name}: {first_line}" if first_line else name
 
 
-# Valid AWS regions
-VALID_REGIONS = [
-    'us-east-1', 'us-east-2', 'us-west-1', 'us-west-2',
-    'eu-west-1', 'eu-west-2', 'eu-west-3', 'eu-central-1', 'eu-north-1',
-    'ap-south-1', 'ap-northeast-1', 'ap-northeast-2', 'ap-northeast-3',
-    'ap-southeast-1', 'ap-southeast-2', 'ap-east-1',
-    'ca-central-1', 'sa-east-1', 'me-south-1', 'af-south-1'
-]
+# AWS region names follow <area>-[<qualifier>-]<direction>-<n> (us-east-1,
+# us-gov-west-1, cn-north-1, eu-isoe-west-1, ap-southeast-5). AWS adds regions
+# regularly, so validate the format instead of a hard-coded list that goes stale
+# (the old list rejected eu-south-1, il-central-1, ap-southeast-5, ...).
+REGION_PATTERN = re.compile(r'^[a-z]{2}(-[a-z]+)+-\d{1,2}$')
+
+
+def is_valid_region_name(region: Any) -> bool:
+    """Return True when *region* is a well-formed AWS region name."""
+    return isinstance(region, str) and bool(REGION_PATTERN.match(region))
+
+
+def normalize_service_name(name: Any) -> str:
+    """Canonical form used to compare service names from config and registry.
+
+    kosty.yaml accepts 'public_exposure', 'publicexposure' or 'PublicExposure'
+    while the registry calls the service 'PublicExposure'; comparing the
+    lower-cased name without separators makes every spelling match.
+    """
+    return re.sub(r'[\s_-]', '', str(name)).lower()
 
 # Valid Kosty services
 VALID_SERVICES = [
@@ -59,6 +72,7 @@ VALID_SERVICES = [
     'guardduty', 'config', 'secretsmanager', 'ssm',
     'publicexposure', 'public_exposure',
 ]
+_VALID_SERVICES_NORMALIZED = {normalize_service_name(s) for s in VALID_SERVICES}
 
 # Canonical default worker count for the scan thread pools. Referenced by the
 # CLI group, common_options, ScanEngine, and DEFAULT_CONFIG so there is a single
@@ -156,6 +170,81 @@ def build_boto_config(config_manager: Optional["ConfigManager"] = None) -> "Conf
     )
 
 
+def _split_regions(value: Any) -> List[str]:
+    """Turn 'a, b' or ['a', 'b'] into a clean list of region names."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        items = value.split(',')
+    else:
+        items = list(value)
+    return [str(r).strip() for r in items if str(r).strip()]
+
+
+def resolve_run_settings(config_manager: Optional["ConfigManager"],
+                         cli_args: Optional[Dict[str, Any]] = None,
+                         group_args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Resolve the scan settings with one precedence rule for every command.
+
+    Precedence, highest first:
+      1. an option given on the command itself (``cli_args``)
+      2. an option given on the ``kosty`` group (``group_args``)
+      3. the selected profile block of kosty.yaml
+      4. the ``default`` block of kosty.yaml
+      5. DEFAULT_CONFIG
+
+    A ``None`` value in ``cli_args``/``group_args`` means "not given" and never
+    overrides a lower layer. This is what keeps an unset ``--organization`` or
+    ``--max-workers`` from overwriting the value in kosty.yaml.
+
+    Regions: an explicit ``--regions`` or ``--region`` (command, then group)
+    beats the config; otherwise kosty.yaml ``regions:`` (or ``region:``); otherwise
+    ``['us-east-1']``.
+
+    Returns a dict with: regions, max_workers, organization, cross_account_role,
+    org_admin_account_id, save_to.
+    """
+    cli_args = cli_args or {}
+    group_args = group_args or {}
+    file_config = getattr(config_manager, 'file_config', {}) if config_manager else {}
+    config = config_manager.config if config_manager else DEFAULT_CONFIG
+
+    regions: List[str] = []
+    for layer in (cli_args, group_args):
+        if layer.get('regions'):
+            regions = _split_regions(layer['regions'])
+        elif layer.get('region'):
+            regions = _split_regions(layer['region'])
+        if regions:
+            break
+    if not regions:
+        if file_config.get('regions'):
+            regions = _split_regions(file_config['regions'])
+        elif file_config.get('region'):
+            regions = _split_regions(file_config['region'])
+    if not regions:
+        regions = list(DEFAULT_CONFIG['regions'])
+
+    def pick(key: str) -> Any:
+        for layer in (cli_args, group_args):
+            if layer.get(key) is not None:
+                return layer[key]
+        value = config.get(key)
+        return DEFAULT_CONFIG.get(key) if value is None else value
+
+    return {
+        'regions': regions,
+        'max_workers': pick('max_workers') or DEFAULT_MAX_WORKERS,
+        'organization': bool(pick('organization')),
+        'cross_account_role': pick('cross_account_role') or DEFAULT_CONFIG['cross_account_role'],
+        'org_admin_account_id': pick('org_admin_account_id'),
+        'save_to': pick('save_to'),
+    }
+
+
+_MFA_PROMPT_LOCK = threading.Lock()
+
+
 class ConfigManager:
     """Loads, merges, and validates Kosty configuration.
 
@@ -171,7 +260,11 @@ class ConfigManager:
         self.profile = profile
         self.config = {}
         self.raw_config = {}
-        
+        # Keys actually set in kosty.yaml (default block + selected profile),
+        # without DEFAULT_CONFIG. Lets callers tell "the user chose regions"
+        # apart from "regions is the built-in default".
+        self.file_config: Dict[str, Any] = {}
+
         self._load_config()
         self._validate_config()
     
@@ -204,6 +297,8 @@ class ConfigManager:
         if not config_path:
             self.raw_config = {'default': {}}
             self.config = DEFAULT_CONFIG.copy()
+            if self.profile != 'default':
+                self._raise_unknown_profile(None)
             return
         
         try:
@@ -213,19 +308,53 @@ class ConfigManager:
             raise ConfigValidationError(f"Invalid YAML syntax in {config_path}: {e}")
         except Exception as e:
             raise ConfigValidationError(f"Failed to load config file {config_path}: {e}")
-        
+
+        if not isinstance(self.raw_config, dict):
+            raise ConfigValidationError(f"{config_path}: top level must be a mapping")
+        # An empty block (`default:` / `exclude:` / a profile with no body) is
+        # YAML null; treat it as an empty mapping instead of crashing later.
+        for key in ('default', 'profiles', 'exclude', 'thresholds'):
+            if key in self.raw_config and self.raw_config[key] is None:
+                self.raw_config[key] = {}
+            if key in self.raw_config and not isinstance(self.raw_config[key], dict):
+                raise ConfigValidationError(f"{config_path}: '{key}' must be a mapping")
+        for name, body in list(self.raw_config.get('profiles', {}).items()):
+            if body is None:
+                self.raw_config['profiles'][name] = {}
+            elif not isinstance(body, dict):
+                raise ConfigValidationError(f"{config_path}: profile '{name}' must be a mapping")
+            else:
+                for key in ('exclude', 'thresholds'):
+                    if key in body and body[key] is None:
+                        body[key] = {}
+
         self.config = DEFAULT_CONFIG.copy()
-        
+
         if 'default' in self.raw_config:
             self.config.update(self.raw_config['default'])
-        
+            self.file_config.update(self.raw_config['default'])
+
         if self.profile != 'default':
             profiles = self.raw_config.get('profiles', {})
             if self.profile in profiles:
                 self.config.update(profiles[self.profile])
+                self.file_config.update(profiles[self.profile])
             else:
-                print(f"⚠️  Profile '{self.profile}' not found, using 'default'", file=sys.stderr)
+                self._raise_unknown_profile(config_path)
     
+    def _raise_unknown_profile(self, config_path: Optional[str]) -> None:
+        """Fail on a --profile that the config does not define.
+
+        Silently falling back to 'default' scanned the wrong account/regions
+        when the profile name had a typo.
+        """
+        known = ', '.join(self.get_all_profiles())
+        where = config_path or 'no config file found'
+        print(f"\n❌ Profile '{self.profile}' not found ({where}). Known profiles: {known}",
+              file=sys.stderr)
+        raise ConfigValidationError(
+            f"Profile '{self.profile}' not found ({where}). Known profiles: {known}")
+
     def _validate_config(self) -> None:
         """Validate all config values and collect errors before raising.
 
@@ -239,13 +368,18 @@ class ConfigManager:
         if isinstance(regions, str):
             regions = [regions]
         
+        if not isinstance(regions, list):
+            errors.append("'regions' must be a list of region names")
+            regions = []
         for region in regions:
-            if region not in VALID_REGIONS:
+            if not is_valid_region_name(region):
                 errors.append(f"Invalid region: {region}")
-        
+        if 'region' in self.config and not is_valid_region_name(self.config['region']):
+            errors.append(f"Invalid region: {self.config['region']}")
+
         excluded_services = self.get_exclusions().get('services', [])
         for service in excluded_services:
-            if service not in VALID_SERVICES:
+            if normalize_service_name(service) not in _VALID_SERVICES_NORMALIZED:
                 errors.append(f"Unknown service: {service}")
         
         excluded_arns = self.get_exclusions().get('arns', [])
@@ -270,7 +404,8 @@ class ConfigManager:
             errors.append("'save_to_allow_outside' must be boolean")
         
         if 'max_workers' in self.config:
-            if not isinstance(self.config['max_workers'], int) or self.config['max_workers'] <= 0:
+            if (not isinstance(self.config['max_workers'], int) or isinstance(self.config['max_workers'], bool)
+                    or self.config['max_workers'] <= 0):
                 errors.append("'max_workers' must be positive integer")
             elif self.config['max_workers'] > 200:
                 errors.append("'max_workers' must be <= 200 (AWS API rate limits)")
@@ -318,7 +453,7 @@ class ConfigManager:
         if self.profile != 'default':
             profiles = self.raw_config.get('profiles', {})
             if self.profile in profiles:
-                profile_thresholds = profiles[self.profile].get('thresholds', {})
+                profile_thresholds = profiles[self.profile].get('thresholds') or {}
                 thresholds.update(self._canonicalize_thresholds(profile_thresholds))
         
         return thresholds
@@ -348,14 +483,14 @@ class ConfigManager:
         
         if 'exclude' in self.raw_config:
             for key in exclusions.keys():
-                exclusions[key].extend(self.raw_config['exclude'].get(key, []))
-        
+                exclusions[key].extend(self.raw_config['exclude'].get(key) or [])
+
         if self.profile != 'default':
             profiles = self.raw_config.get('profiles', {})
             if self.profile in profiles:
-                profile_exclude = profiles[self.profile].get('exclude', {})
+                profile_exclude = profiles[self.profile].get('exclude') or {}
                 for key in exclusions.keys():
-                    exclusions[key].extend(profile_exclude.get(key, []))
+                    exclusions[key].extend(profile_exclude.get(key) or [])
         
         return exclusions
     
@@ -370,9 +505,14 @@ class ConfigManager:
         return region in excluded_regions
 
     def should_exclude_service(self, service: str) -> bool:
-        """Return True if this service is in the exclusion list."""
-        excluded_services = self.get_exclusions().get('services', [])
-        return service in excluded_services
+        """Return True if this service is in the exclusion list.
+
+        Comparison ignores case and '_'/'-', so 'public_exposure' in kosty.yaml
+        matches the registry's 'PublicExposure'.
+        """
+        wanted = normalize_service_name(service)
+        return any(normalize_service_name(s) == wanted
+                   for s in self.get_exclusions().get('services', []))
     
     def should_exclude_arn(self, arn: str) -> bool:
         """Return True if the ARN matches any exclusion pattern.
@@ -437,7 +577,7 @@ class ConfigManager:
     def get_all_profiles(self) -> List[str]:
         """Return all profile names defined in the config file, including 'default'."""
         profiles = ['default']
-        if 'profiles' in self.raw_config:
+        if isinstance(self.raw_config.get('profiles'), dict):
             profiles.extend(self.raw_config['profiles'].keys())
         return profiles
     
@@ -456,7 +596,10 @@ class ConfigManager:
         if role_arn:
             mfa_token = None
             if mfa_serial:
-                mfa_token = input(f"🔐 Enter MFA token for {mfa_serial}: ")
+                # Profiles authenticate in parallel threads (`--profiles`);
+                # serialise prompts so tokens cannot be typed into the wrong one.
+                with _MFA_PROMPT_LOCK:
+                    mfa_token = input(f"🔐 Enter MFA token for {mfa_serial} (profile {self.profile}): ")
 
             sts = boto3.client('sts')
 
@@ -490,7 +633,8 @@ class ConfigManager:
                 print(f"  Role ARN: {role_arn}", file=sys.stderr)
                 print(f"  Reason: {_summarize_auth_error(e)}", file=sys.stderr)
                 print("\nCannot proceed without valid role access. Aborting.\n", file=sys.stderr)
-                raise SystemExit(1)
+                raise AuthenticationError(
+                    f"profile '{self.profile}': failed to assume {role_arn}: {_summarize_auth_error(e)}") from e
         
         elif aws_profile:
             try:
@@ -507,7 +651,8 @@ class ConfigManager:
                 print(f"  AWS Profile: {aws_profile}", file=sys.stderr)
                 print(f"  Reason: {_summarize_auth_error(e)}", file=sys.stderr)
                 print(f"\nMake sure '{aws_profile}' exists in ~/.aws/credentials or ~/.aws/config\n", file=sys.stderr)
-                raise SystemExit(1)
+                raise AuthenticationError(
+                    f"profile '{self.profile}': AWS profile '{aws_profile}' unusable: {_summarize_auth_error(e)}") from e
         
         else:
             config_file = self._find_config_file() or 'no config file'

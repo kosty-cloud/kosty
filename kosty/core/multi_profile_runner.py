@@ -10,6 +10,7 @@ profiles are fully isolated, so a failure in one doesn't affect the others.
 """
 
 import asyncio
+import hashlib
 import json
 import re
 import sys
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from .config import ConfigManager
+from .config import ConfigManager, resolve_run_settings
 from .engine_scanner import EngineScanner
 from .reporter import sanitize_csv_field, _write_with_hash
 
@@ -36,11 +37,9 @@ class MultiProfileRunner:
         self.results: Dict[str, Any] = {}
         self.errors: Dict[str, Any] = {}
 
-        if profiles:
-            self.profiles = profiles
-        else:
-            base_config = ConfigManager(config_file=config_file, profile='default')
-            self.profiles = base_config.get_all_profiles()
+        self.base_config = ConfigManager(config_file=config_file, profile='default')
+        self.profiles = profiles or self.base_config.get_all_profiles()
+        self._group_args: Dict[str, Any] = {}
 
     def _run_profile_audit(self, profile: str, cli_args: Dict[str, Any]) -> Dict[str, Any]:
         """Run a full audit for one profile and return a result dict.
@@ -54,26 +53,15 @@ class MultiProfileRunner:
             print(f"\n[{profile}] Starting audit...", file=sys.stderr)
 
             config_manager = ConfigManager(config_file=self.config_file, profile=profile)
-            final_config = config_manager.merge_with_cli_args(cli_args)
-
-            if final_config.get('regions'):
-                reg_list = (
-                    [r.strip() for r in final_config['regions'].split(',')]
-                    if isinstance(final_config['regions'], str)
-                    else final_config['regions']
-                )
-            elif final_config.get('region'):
-                reg_list = [final_config['region']]
-            else:
-                reg_list = ['us-east-1']
+            settings = resolve_run_settings(config_manager, cli_args, self._group_args)
 
             session = config_manager.get_aws_session()
             scanner = EngineScanner(
-                final_config.get('organization', False),
-                reg_list,
-                final_config.get('max_workers', 5),
-                final_config.get('cross_account_role', 'OrganizationAccountAccessRole'),
-                final_config.get('org_admin_account_id'),
+                settings['organization'],
+                settings['regions'],
+                settings['max_workers'],
+                settings['cross_account_role'],
+                settings['org_admin_account_id'],
                 config_manager=config_manager,
                 session=session,
                 debug=cli_args.get('debug', False),
@@ -104,8 +92,10 @@ class MultiProfileRunner:
                 'timestamp': datetime.now(timezone.utc).isoformat(),
             }
 
-        except Exception as e:
-            print(f"[{profile}] ✗ Failed: {e}", file=sys.stderr)
+        except (Exception, SystemExit) as e:
+            # SystemExit too: a credentials failure must fail this profile only,
+            # never the whole multi-profile run.
+            print(f"[{profile}] ✗ Failed: {e or type(e).__name__}", file=sys.stderr)
             return {
                 'profile': profile,
                 'status': 'error',
@@ -113,12 +103,16 @@ class MultiProfileRunner:
                 'timestamp': datetime.now(timezone.utc).isoformat(),
             }
 
-    def run_parallel(self, cli_args: Dict[str, Any], max_parallel: int = 3) -> Dict[str, Any]:
+    def run_parallel(self, cli_args: Dict[str, Any], max_parallel: int = 3,
+                     group_args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Kick off all profile audits concurrently and wait for completion.
 
         max_parallel controls how many profiles run simultaneously. Keep it
         low (3-5) to avoid hitting AWS API rate limits across accounts.
+        cli_args/group_args use the resolve_run_settings convention: None
+        means "not given" and leaves each profile's kosty.yaml value in place.
         """
+        self._group_args = group_args or {}
         print(f"\n🚀 Running audits for {len(self.profiles)} profiles in parallel (max {max_parallel} concurrent)", file=sys.stderr)
         print(f"📋 Profiles: {', '.join(self.profiles)}\n", file=sys.stderr)
 
@@ -135,7 +129,7 @@ class MultiProfileRunner:
                         self.results[profile] = result
                     else:
                         self.errors[profile] = result
-                except Exception as e:
+                except (Exception, SystemExit) as e:
                     self.errors[profile] = {
                         'profile': profile,
                         'status': 'error',
@@ -188,7 +182,7 @@ class MultiProfileRunner:
             reporter = result['reporter']
             # Sanitise profile name for use in filenames — profiles can contain
             # arbitrary characters from kosty.yaml including path separators.
-            safe_profile = re.sub(r'[^\w-]', '_', profile)
+            safe_profile = self._safe_filename(profile)
 
             if output_format in ('json', 'all'):
                 filename = f"{output_dir}/kosty_audit_{safe_profile}_{timestamp}.json"
@@ -216,6 +210,19 @@ class MultiProfileRunner:
         print(f"\n📋 Summary report: {summary_file}", file=sys.stderr)
 
         return saved_files
+
+    @staticmethod
+    def _safe_filename(profile: str) -> str:
+        """Filesystem-safe, collision-free form of a profile name.
+
+        Characters outside [\\w-] become '_'. When that changes the name, a short
+        hash of the original is appended, so 'a.b' and 'a_b' never write to the
+        same report file.
+        """
+        safe = re.sub(r'[^\w-]', '_', profile)
+        if safe != profile:
+            safe = f"{safe}_{hashlib.sha256(profile.encode('utf-8')).hexdigest()[:8]}"
+        return safe
 
     def _generate_csv_for_profile(self, reporter, profile: str) -> str:
         """Build a CSV string from a reporter's results for one profile.

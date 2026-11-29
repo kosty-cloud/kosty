@@ -9,7 +9,10 @@ import click
 import json
 import os
 from datetime import datetime
-from ..core.config import ConfigManager, DEFAULT_MAX_WORKERS
+from ..core.config import ConfigManager, DEFAULT_MAX_WORKERS, resolve_run_settings
+
+# Bounds shared by every --max-workers option (kosty.yaml enforces the same).
+MAX_WORKERS_RANGE = click.IntRange(1, 200)
 
 
 def _debug_callback(ctx, param, value):
@@ -55,10 +58,13 @@ def common_options(f):
                      callback=_allow_outside_cwd_callback, is_eager=False,
                      help='Permit --save-to local paths outside the current working directory')(f)
     f = click.option('--regions', help='Comma-separated list of regions (e.g., us-east-1,eu-west-1)')(f)
-    f = click.option('--max-workers', default=DEFAULT_MAX_WORKERS, help='Maximum number of worker threads')(f)
-    f = click.option('--region', help='AWS region to scan')(f)
-    f = click.option('--organization', is_flag=True, help='Scan entire AWS organization')(f)
-    f = click.option('--cross-account-role', default='OrganizationAccountAccessRole', help='Role name for cross-account access')(f)
+    f = click.option('--max-workers', type=MAX_WORKERS_RANGE, default=None,
+                     help=f'Maximum number of worker threads, 1-200 (default: max_workers in kosty.yaml, else {DEFAULT_MAX_WORKERS})')(f)
+    f = click.option('--region', help='AWS region to scan (overrides regions in kosty.yaml)')(f)
+    f = click.option('--organization/--no-organization', default=False,
+                     help='Scan the entire AWS organization (default: organization in kosty.yaml)')(f)
+    f = click.option('--cross-account-role', default=None,
+                     help='Role name for cross-account access (default: cross_account_role in kosty.yaml, else OrganizationAccountAccessRole)')(f)
     f = click.option('--org-admin-account-id', help='Organization admin account ID (if different from current account)')(f)
     f = click.option('--verbose', is_flag=True, expose_value=False, callback=_verbose_callback, is_eager=False,
                      help='Show full finding details (ARN, risk, savings, check ID)')(f)
@@ -66,57 +72,98 @@ def common_options(f):
                      help='Print check execution details, errors, and timing to stderr')(f)
     return f
 
-def _resolve_scan_params(ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id):
-    """Resolve session, region list, worker count and org settings from CLI args + config.
+def explicit_option(ctx, name, value):
+    """Return *value* only when the user actually passed option *name*.
 
-    Config file values are the baseline; CLI args take priority.
-    Falls back to a plain boto3.Session() with the CLI-provided region
-    if config loading fails (e.g. malformed kosty.yaml).
+    Flags such as --organization always have a value (False when absent), so
+    "not given" must be read from click's parameter source. A default value is
+    reported as None so it never overrides kosty.yaml.
+    """
+    from click.core import ParameterSource
+    try:
+        source = ctx.get_parameter_source(name)
+    except Exception:
+        return value
+    if source is None or source in (ParameterSource.DEFAULT, ParameterSource.DEFAULT_MAP):
+        return None
+    return value
+
+
+def load_config_or_exit(ctx, profile_name, config_file=None):
+    """Build the ConfigManager, or print the problem and exit with code 1.
+
+    There is deliberately no fallback to a bare boto3.Session(): scanning the
+    caller's default account after a config error (and printing "No issues
+    found") hides the error and audits the wrong account.
+    """
+    import sys
+    from ..core.exceptions import ConfigValidationError, ConfigNotFoundError
+    if config_file is None and ctx.obj:
+        config_file = ctx.obj.get('config_file')
+    try:
+        return ConfigManager(config_file=config_file, profile=profile_name)
+    except (ConfigValidationError, ConfigNotFoundError) as e:
+        print(f"\n❌ Configuration error: {e}", file=sys.stderr)
+        ctx.exit(1)
+
+
+def session_or_exit(ctx, config_manager):
+    """Return the configured AWS session, or exit with code 3 (credentials error)."""
+    from ..core.exceptions import AuthenticationError
+    try:
+        return config_manager.get_aws_session()
+    except AuthenticationError:
+        ctx.exit(3)
+
+
+def group_args(ctx):
+    """Options given on the `kosty` group itself (None = not given)."""
+    root = ctx.find_root()
+    obj = root.obj or {}
+    return obj.get('group_args', {})
+
+
+def _resolve_scan_params(ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id):
+    """Resolve session, region list, worker count and org settings.
+
+    Precedence is defined once, in config.resolve_run_settings: command option >
+    `kosty` group option > profile block > default block > built-in default.
+    A config or credentials problem stops the command (exit 1 / 3).
 
     Returns:
         (session, regions, max_workers, config_manager, org) where org is a
         dict with organization, cross_account_role and org_admin_account_id.
     """
-    import boto3
-    profile_name = profile or ctx.obj.get('profile', 'default')
-    try:
-        config_manager = ConfigManager(
-            config_file=ctx.obj.get('config_file'),
-            profile=profile_name
-        )
-        session = config_manager.get_aws_session()
-        final = config_manager.merge_with_cli_args({
-            'organization': organization, 'region': region, 'regions': regions,
-            'max_workers': max_workers, 'cross_account_role': cross_account_role,
-            'org_admin_account_id': org_admin_account_id
-        })
-        if final.get('regions'):
-            reg_list = [r.strip() for r in final['regions'].split(',')] if isinstance(final['regions'], str) else final['regions']
-        elif final.get('region'):
-            reg_list = [final['region']]
-        else:
-            reg_list = ['us-east-1']
-        org = {
-            'organization': bool(final.get('organization', False)),
-            'cross_account_role': final.get('cross_account_role') or 'OrganizationAccountAccessRole',
-            'org_admin_account_id': final.get('org_admin_account_id'),
-        }
-        return session, reg_list, final.get('max_workers', DEFAULT_MAX_WORKERS), config_manager, org
-    except Exception:
-        if regions:
-            reg_list = [r.strip() for r in regions.split(',')]
-        elif region:
-            reg_list = [region]
-        elif ctx.obj.get('region'):
-            reg_list = [ctx.obj['region']]
-        else:
-            reg_list = ['us-east-1']
-        org = {
-            'organization': bool(organization),
-            'cross_account_role': cross_account_role or 'OrganizationAccountAccessRole',
-            'org_admin_account_id': org_admin_account_id,
-        }
-        return boto3.Session(), reg_list, max_workers or ctx.obj.get('max_workers', DEFAULT_MAX_WORKERS), None, org
+    obj = ctx.find_root().obj or {}
+    profile_name = profile or obj.get('profile') or 'default'
+    config_manager = load_config_or_exit(ctx, profile_name, obj.get('config_file'))
+    settings = resolve_run_settings(config_manager, {
+        'organization': explicit_option(ctx, 'organization', organization),
+        'region': region, 'regions': regions,
+        'max_workers': max_workers, 'cross_account_role': cross_account_role,
+        'org_admin_account_id': org_admin_account_id,
+    }, group_args(ctx))
+    session = session_or_exit(ctx, config_manager)
+    org = {
+        'organization': settings['organization'],
+        'cross_account_role': settings['cross_account_role'],
+        'org_admin_account_id': settings['org_admin_account_id'],
+    }
+    return session, settings['regions'], settings['max_workers'], config_manager, org
+
+
+def check_overrides(mapping):
+    """Build the engine's per-check kwargs, dropping options the user did not set.
+
+    ``{'aws-ec2-001': {'days': None}, 'aws-ec2-003': {'cpu_threshold': 30}}``
+    becomes ``{'aws-ec2-003': {'cpu_threshold': 30}}``.
+    """
+    result = {}
+    for check_id, params in mapping.items():
+        given = {k: v for k, v in params.items() if v is not None}
+        if given:
+            result[check_id] = given
+    return result
 
 
 def _run_scan(session, reg_list, workers, config_manager, org, debug=False, **run_kwargs):
@@ -168,6 +215,9 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
         ctx, profile, organization, region, max_workers, regions,
         cross_account_role, org_admin_account_id
     )
+    # Unset threshold flags arrive as None: drop them so each check falls back
+    # to kosty.yaml `thresholds:` and then to its own default.
+    kwargs = {k: v for k, v in kwargs.items() if v is not None and v != {}}
 
     # The opt-out is enabled by either the CLI flag or the config key.
     if config_manager and config_manager.get('save_to_allow_outside', False):
