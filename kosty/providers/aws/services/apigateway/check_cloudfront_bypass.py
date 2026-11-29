@@ -4,6 +4,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_pages, iter_items
+from kosty.providers.aws.policy_utils import statements
 from typing import List
 
 
@@ -49,7 +50,7 @@ def check_cloudfront_bypass(session: 'boto3.Session', region: str, **kwargs) -> 
                 has_restriction = any(
                     'aws:SourceIp' in json.dumps(s.get('Condition', {})) or
                     'aws:Referer' in json.dumps(s.get('Condition', {}))
-                    for s in policy.get('Statement', [])
+                    for s in statements(policy)
                 )
                 if not has_restriction:
                     findings.append(Finding(

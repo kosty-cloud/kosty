@@ -255,7 +255,7 @@ class CostOptimizationReporter:
 
     def save_json_report(self, filename: str = None, organization: bool = False,
                          org_admin_account_id: str = None, save_to: str = None,
-                         allow_outside_cwd: bool = False) -> str:
+                         allow_outside_cwd: bool = False, session=None) -> str:
         """Write findings to a JSON file consumable by the web dashboard.
 
         The dashboard expects a flat list of finding dicts per account, so we
@@ -304,7 +304,7 @@ class CostOptimizationReporter:
         content = json.dumps(report_data, indent=2, default=str)
 
         if save_to:
-            return asyncio.run(StorageManager().save_file(
+            return asyncio.run(StorageManager(session=session).save_file(
                 content, filename, save_to, 'json', allow_outside_cwd=allow_outside_cwd))
 
         _write_with_hash(content, filename)
@@ -312,7 +312,7 @@ class CostOptimizationReporter:
 
     def save_csv_report(self, filename: str = None, organization: bool = False,
                         org_admin_account_id: str = None, save_to: str = None,
-                        allow_outside_cwd: bool = False) -> str:
+                        allow_outside_cwd: bool = False, session=None) -> str:
         """Write a summary CSV — one row per service/command, not per finding.
 
         Intentionally coarse-grained: the CSV is meant for a quick spreadsheet
@@ -359,7 +359,7 @@ class CostOptimizationReporter:
         output.close()
 
         if save_to:
-            return asyncio.run(StorageManager().save_file(
+            return asyncio.run(StorageManager(session=session).save_file(
                 csv_content, filename, save_to, 'csv', allow_outside_cwd=allow_outside_cwd))
 
         _write_with_hash(csv_content, filename)

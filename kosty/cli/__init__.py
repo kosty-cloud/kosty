@@ -166,7 +166,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     if save_to and output in ['json', 'csv', 'all']:
         from ..core.storage import StorageManager
         print(f"\n🔍 Validating save location: {save_to}")
-        if not asyncio.run(StorageManager().validate_save_location(save_to, allow_outside_cwd=allow_outside_cwd)):
+        if not asyncio.run(StorageManager(session=session).validate_save_location(save_to, allow_outside_cwd=allow_outside_cwd)):
             print("\n🛑 Save location validation failed. Aborting scan.")
             ctx.exit(1)
         print("✅ Save location validated successfully")
@@ -188,7 +188,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         print("\n" + reporter.generate_summary_report())
         if verbose:
             _print_verbose_findings(reporter)
-    from ..core.exceptions import SaveLocationError
+    from .utils import _save_errors
     saved = True
     if output in ['json', 'all']:
         try:
@@ -197,9 +197,10 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                 org_admin_account_id=settings['org_admin_account_id'],
                 save_to=save_to,
                 allow_outside_cwd=allow_outside_cwd,
+                session=session,
             )
             print(f"\n📄 Detailed JSON report saved: {json_file}")
-        except (SaveLocationError, OSError) as e:
+        except _save_errors() as e:
             print(f"\n❌ JSON report not saved: {e}", file=sys.stderr)
             saved = False
     if output in ['csv', 'all']:
@@ -209,9 +210,10 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                 org_admin_account_id=settings['org_admin_account_id'],
                 save_to=save_to,
                 allow_outside_cwd=allow_outside_cwd,
+                session=session,
             )
             print(f"📊 CSV report saved: {csv_file}")
-        except (SaveLocationError, OSError) as e:
+        except _save_errors() as e:
             print(f"\n❌ CSV report not saved: {e}", file=sys.stderr)
             saved = False
     if output == 'all':

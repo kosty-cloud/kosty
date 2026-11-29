@@ -210,3 +210,19 @@ def _record_contained_error(exc: BaseException) -> None:
 def error_code(exc: BaseException) -> str:
     """Public alias: the AWS error code of a botocore ClientError ('' otherwise)."""
     return _error_code(exc)
+
+
+def record_check_error(exc: BaseException) -> bool:
+    """Record *exc* on the running check without raising, even a permission error.
+
+    For checks made of independent sections (public exposure): one denied
+    section must not discard what the other sections found. Returns False when
+    no engine collector is active (check called directly), so the caller can
+    still raise.
+    """
+    collector = _current_check.get()
+    if collector is None:
+        return False
+    if not is_absent_resource_error(exc):
+        collector.add(exc)
+    return True
