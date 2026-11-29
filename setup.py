@@ -43,6 +43,9 @@ setup(
             'kosty=kosty.cli:cli',
         ],
     },
+    extras_require={
+        'dev': ['pytest>=7.0', 'pyflakes>=3.0'],
+    },
     python_requires='>=3.10',
     include_package_data=True,
     zip_safe=False,
