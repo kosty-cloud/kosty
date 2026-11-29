@@ -4,7 +4,8 @@ import asyncio
 from .. import __version__
 from ..core.config import DEFAULT_MAX_WORKERS, resolve_run_settings
 from .utils import (MAX_WORKERS_RANGE, exit_with_status, explicit_option, group_args,
-                    load_config_or_exit, session_or_exit)
+                    load_config_or_exit, print_config_error, scanned_regions_or_exit,
+                    session_or_exit, settings_or_exit)
 
 from .ec2_commands import ec2
 from .s3_commands import s3
@@ -60,6 +61,7 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
     ctx.obj['profile'] = profile
     # Only options the user actually passed; None never overrides kosty.yaml.
     ctx.obj['group_args'] = {
+        'output': output,
         'organization': explicit_option(ctx, 'organization', organization),
         'region': region,
         'max_workers': max_workers,
@@ -120,7 +122,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         try:
             runner = MultiProfileRunner(config_file=ctx.obj.get('config_file'))
         except (ConfigValidationError, ConfigNotFoundError) as e:
-            print(f"\n❌ Configuration error: {e}", file=sys.stderr)
+            print_config_error(e)
             ctx.exit(1)
         output = output or runner.base_config.get('output') or 'console'
         output_dir = 'output'
@@ -149,8 +151,9 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
 
     profile_name = profile or ctx.obj.get('profile') or 'default'
     config_manager = load_config_or_exit(ctx, profile_name)
-    settings = resolve_run_settings(config_manager, cli_args, group_args(ctx))
-    output = output or config_manager.get('output') or 'console'
+    settings = settings_or_exit(ctx, config_manager, cli_args, group_args(ctx))
+    scanned_regions_or_exit(ctx, config_manager, settings['regions'])
+    output = output or group_args(ctx).get('output') or config_manager.get('output') or 'console'
     if output not in ('console', 'json', 'csv', 'all'):
         print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
               file=sys.stderr)

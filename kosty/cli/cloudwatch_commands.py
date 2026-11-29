@@ -43,7 +43,7 @@ def cloudwatch_check_stale_alarms(ctx, profile, organization, region, max_worker
     execute_engine_command(ctx, 'CloudWatch', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-cloudwatch-002')
 
 @cloudwatch.command('check-unused-metrics')
-@click.option('--max-metrics', default=50, help='Max metrics to check')
+@click.option('--max-metrics', type=int, default=None, help='Max metrics to report (default: max_metrics in kosty.yaml thresholds, else 50)')
 @common_options
 @click.pass_context
 def cloudwatch_check_unused_metrics(ctx, max_metrics, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):

@@ -23,7 +23,7 @@ def _ec2_cost_overrides(days, cpu_threshold):
 
 @ec2.command('audit')
 @click.option('--days', type=int, default=None,
-              help='Days threshold for stopped/idle instances (default: stopped_days in kosty.yaml, else 7)')
+              help='Days threshold for stopped and idle instances (default: stopped_days in kosty.yaml for stopped, 7 for idle)')
 @click.option('--cpu-threshold', type=int, default=None,
               help='CPU % below which an instance is oversized (default: ec2_cpu in kosty.yaml, else 20)')
 @common_options
@@ -35,7 +35,7 @@ def ec2_audit(ctx, days, cpu_threshold, profile, organization, region, max_worke
 
 @ec2.command('cost-audit')
 @click.option('--days', type=int, default=None,
-              help='Days threshold for stopped/idle instances (default: stopped_days in kosty.yaml, else 7)')
+              help='Days threshold for stopped and idle instances (default: stopped_days in kosty.yaml for stopped, 7 for idle)')
 @click.option('--cpu-threshold', type=int, default=None,
               help='CPU % below which an instance is oversized (default: ec2_cpu in kosty.yaml, else 20)')
 @common_options

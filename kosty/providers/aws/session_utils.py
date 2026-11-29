@@ -60,13 +60,13 @@ def get_account_id(session: Any) -> str:
     """
     key = _session_key(session)
     if key is None:
-        return session.client('sts').get_caller_identity()['Account']
+        return _sts(session).get_caller_identity()['Account']
     if key in _cache:
         return _cache[key]
 
     with _lock:
         if key not in _cache:
-            identity = session.client('sts').get_caller_identity()
+            identity = _sts(session).get_caller_identity()
             _cache[key] = identity['Account']
             _partition_cache[key] = _arn_partition(identity.get('Arn', ''))
     return _cache[key]
@@ -81,12 +81,24 @@ def get_partition(session: Any) -> str:
     """Return the caller's AWS partition ('aws', 'aws-us-gov', 'aws-cn'), cached."""
     key = _session_key(session)
     if key is None:
-        return _arn_partition(session.client('sts').get_caller_identity().get('Arn', ''))
+        return _arn_partition(_sts(session).get_caller_identity().get('Arn', ''))
     if key in _partition_cache:
         return _partition_cache[key]
     with _lock:
         if key not in _partition_cache:
-            identity = session.client('sts').get_caller_identity()
+            identity = _sts(session).get_caller_identity()
             _cache.setdefault(key, identity['Account'])
             _partition_cache[key] = _arn_partition(identity.get('Arn', ''))
     return _partition_cache[key]
+
+
+def _sts(session: Any):
+    """STS client in the session's region when it has one.
+
+    Without a region boto3 uses the global endpoint (sts.amazonaws.com), which
+    rejects GovCloud and China credentials (InvalidClientTokenId).
+    """
+    region = getattr(session, 'region_name', None)
+    if isinstance(region, str) and region:
+        return session.client('sts', region_name=region)
+    return session.client('sts')
