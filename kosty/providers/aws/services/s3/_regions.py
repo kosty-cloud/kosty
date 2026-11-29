@@ -1,9 +1,12 @@
 """Bucket region lookups shared by the S3 checks (no check registered here).
 
 Twelve checks asked GetBucketLocation for the same buckets (one call per
-bucket per check). ListBuckets now returns ``BucketRegion`` for each bucket;
-when it does, no call is needed at all. Otherwise the answer is cached per
-account and bucket for the whole scan.
+bucket per check). The answer is now cached per account and bucket for the
+whole scan: one call per bucket.
+
+ListBuckets returns ``BucketRegion`` only when the request has a parameter
+(MaxBuckets, Prefix ...), which the checks do not send today; a bucket that
+carries it needs no call at all.
 """
 
 import threading

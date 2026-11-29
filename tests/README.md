@@ -71,6 +71,13 @@ Regression tests added in 3.8.0 (every fixed bug has a test that fails on 3.7.0)
   the second audit: account-id cache, fail-fast credentials, exit codes, report saving, public
   exposure isolation, remaining false positives / negatives, figures, CLI / config edge cases,
   Windows / GovCloud.
+- `test_regress_lot12_performance.py` — 3.9.0 call reductions: GetMetricData batches, shared
+  IAM snapshot, bucket region cache, listing filters, one pool for all regions, retries,
+  `max_accounts`.
+- `test_regress_lot13_review.py` — review of the 3.9.0 changes: a failed batch (security
+  groups, instances, metrics) neither drops nor invents findings, RDS public snapshots,
+  Ctrl-C, no region left, the AWS profile's `retry_mode`, `--max-accounts` wiring.
+- `test_perf_budget.py` — API call budget of a full audit on a fixed synthetic inventory.
 
 Regression tests added in 3.7.0, one file per fix:
 
@@ -163,6 +170,15 @@ the botocore output shapes:
   returns, or parsing a value with the wrong type, fails the test;
 - two modes: `empty` (all lists empty) and `one` (one generated element per
   list, so per-resource logic and finding construction run).
+
+`FakeAWS` options used by the performance and robustness tests:
+
+- `mode='many', n=N` — top-level inventories get N distinct elements;
+- `credentials=True` — the session has credentials, so the per-account caches
+  (account id, IAM snapshot, bucket regions) work as in a real scan;
+- `metric_status` / `metric_values` — the answer of every GetMetricData query
+  (by default `Complete` with `[1.0]`, or `[]` in `empty` mode); `calls` lists
+  every (service, operation) made.
 
 It takes about a second for all 151 checks. It would have caught the 3.7.0
 SSM bug (`describe_instance_patch_states` without `InstanceIds`). Behaviour
