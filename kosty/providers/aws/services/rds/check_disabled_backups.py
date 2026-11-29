@@ -17,6 +17,8 @@ def check_disabled_backups(session: 'boto3.Session', region: str, **kwargs) -> L
         for db in iter_items(rds, 'describe_db_instances', 'DBInstances'):
             if excluded_by_tags(db, kwargs):
                 continue
+            if db.get('ReadReplicaSourceDBInstanceIdentifier') or db.get('ReadReplicaSourceDBClusterIdentifier'):
+                continue  # read replicas have no automated backups by design
             if db.get('BackupRetentionPeriod', 0) == 0:
                 findings.append(Finding(
                     check_id="aws-rds-012", service="RDS",

@@ -3,6 +3,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.policy_utils import statements
 from typing import List
 
 
@@ -17,13 +18,15 @@ def check_wildcard_policies(session: 'boto3.Session', region: str, **kwargs) -> 
     account_id = get_account_id(session)
     findings = []
 
-    def flag(resource_id, arn, label):
+    def flag(resource_id, arn, label, level='high'):
+        read_only = level == 'low'
         findings.append(Finding(
             check_id="aws-iam-009", service="IAM",
             resource_id=resource_id, region=region, account_id=account_id,
-            issue=f"{label} uses Action:* or Resource:*",
-            severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-            risk="Privilege escalation risk", arn=arn,
+            issue=(f"{label} grants read-only actions on Resource:*" if read_only
+                   else f"{label} uses Action:* or Resource:*"),
+            severity=Severity.LOW if read_only else Severity.HIGH, finding_type=FindingType.SECURITY,
+            risk="Broad read access" if read_only else "Privilege escalation risk", arn=arn,
         ))
 
     inline_sources = (
@@ -39,8 +42,9 @@ def check_wildcard_policies(session: 'boto3.Session', region: str, **kwargs) -> 
                     try:
                         for pname in getattr(iam, list_policies_op)(**{name_key: name}).get('PolicyNames', []):
                             doc = getattr(iam, get_policy_op)(**{name_key: name, 'PolicyName': pname})['PolicyDocument']
-                            if _has_wildcard(doc):
-                                flag(name, principal['Arn'], f"Policy '{pname}'")
+                            level = _wildcard_level(doc)
+                            if level:
+                                flag(name, principal['Arn'], f"Policy '{pname}'", level)
                     except Exception as _exc:
                         handle_check_error(_exc)
                         continue
@@ -53,8 +57,9 @@ def check_wildcard_policies(session: 'boto3.Session', region: str, **kwargs) -> 
                 try:
                     version = iam.get_policy_version(PolicyArn=policy['Arn'],
                                                      VersionId=policy['DefaultVersionId'])
-                    if _has_wildcard(version['PolicyVersion']['Document']):
-                        flag(policy['PolicyName'], policy['Arn'], f"Managed policy '{policy['PolicyName']}'")
+                    level = _wildcard_level(version['PolicyVersion']['Document'])
+                    if level:
+                        flag(policy['PolicyName'], policy['Arn'], f"Managed policy '{policy['PolicyName']}'", level)
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue
@@ -63,14 +68,18 @@ def check_wildcard_policies(session: 'boto3.Session', region: str, **kwargs) -> 
     return findings
 
 
-def _has_wildcard(doc):
-    if isinstance(doc, str):
-        doc = json.loads(doc)
-    statements = doc.get('Statement', [])
-    if isinstance(statements, dict):
-        statements = [statements]
-    for stmt in statements:
-        if not isinstance(stmt, dict) or stmt.get('Effect') != 'Allow':
+_READ_ONLY_PREFIXES = ('describe', 'list', 'get', 'batchget', 'head', 'view', 'lookup', 'search')
+
+
+def _wildcard_level(doc):
+    """'high' for Action * (or service:*) or write actions on Resource *,
+    'low' when only read-only actions (Describe*/List*/Get*...) use Resource *,
+    None when the document has no wildcard. Read-only Describe calls only
+    accept Resource *, so they are not a privilege escalation risk.
+    """
+    level = None
+    for stmt in statements(doc):
+        if stmt.get('Effect') != 'Allow':
             continue
         actions = stmt.get('Action', [])
         resources = stmt.get('Resource', [])
@@ -78,6 +87,18 @@ def _has_wildcard(doc):
             actions = [actions]
         if not isinstance(resources, list):
             resources = [resources]
-        if '*' in actions or '*' in resources:
-            return True
-    return False
+        actions = [str(a) for a in actions]
+        if '*' in actions or any(a.endswith(':*') for a in actions):
+            return 'high'
+        if '*' in resources:
+            verbs = [a.split(':', 1)[-1].lower() for a in actions]
+            if all(v.startswith(_READ_ONLY_PREFIXES) for v in verbs):
+                level = level or 'low'
+            else:
+                return 'high'
+    return level
+
+
+def _has_wildcard(doc):
+    """Backward-compatible boolean form of _wildcard_level."""
+    return _wildcard_level(doc) is not None

@@ -1,7 +1,8 @@
+import json
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.error_utils import error_code, handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from typing import List
 
@@ -13,10 +14,24 @@ def check_no_budget_limits(session: 'boto3.Session', region: str, **kwargs) -> L
     account_id = get_account_id(session)
     findings = []
     try:
+        params = {'AccountId': account_id}
+        # Budgets defined with a FilterExpression only show it when asked
+        # (parameter unknown to older botocore releases, hence the guard).
+        if 'ShowFilterExpression' in budgets.meta.service_model.operation_model('DescribeBudgets').input_shape.members:
+            params['ShowFilterExpression'] = True
+        try:
+            all_budgets = list(iter_items(budgets, 'describe_budgets', 'Budgets', **params))
+        except Exception as exc:
+            # DescribeBudgets answers NotFoundException when the account has no
+            # budget at all: exactly the case this check reports.
+            if error_code(exc) != 'NotFoundException':
+                raise
+            all_budgets = []
         has_bedrock = any(
-            'bedrock' in b.get('BudgetName', '').lower() or
-            any('bedrock' in str(f).lower() for f in b.get('CostFilters', {}).values())
-            for b in iter_items(budgets, 'describe_budgets', 'Budgets', AccountId=account_id)
+            'bedrock' in b.get('BudgetName', '').lower()
+            or any('bedrock' in str(f).lower() for f in b.get('CostFilters', {}).values())
+            or 'bedrock' in json.dumps(b.get('FilterExpression', {}), default=str).lower()
+            for b in all_budgets
         )
         if not has_bedrock:
             findings.append(Finding(

@@ -17,6 +17,7 @@ from .utils import (
     exit_with_status,
     resolve_output,
     validate_save_or_exit,
+    scanned_regions_or_exit,
     _save_errors,
 )
 
@@ -37,8 +38,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
     if config_manager and config_manager.get('save_to_allow_outside', False):
         allow_outside_cwd = True
 
-    if config_manager:
-        reg_list = [r for r in reg_list if not config_manager.should_exclude_region(r)]
+    reg_list = scanned_regions_or_exit(ctx, config_manager, reg_list)
 
     strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
     validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=session)
@@ -99,7 +99,6 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
                         print(f"     Check: {item['check']}")
 
     if output in ['json', 'all']:
-        from ..core.exceptions import SaveLocationError
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_ai_{account_id}_{timestamp}.json"
@@ -120,7 +119,6 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             saved = False
 
     if output in ['csv', 'all']:
-        from ..core.exceptions import SaveLocationError
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_ai_{account_id}_{timestamp}.csv"

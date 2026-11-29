@@ -1,9 +1,9 @@
-import time
 from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.services.bedrock._logs_insights import run_query
 from typing import List
 
 
@@ -30,19 +30,20 @@ def check_premium_model_for_simple_tasks(session: 'boto3.Session', region: str, 
 
         end_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         start_ms = int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp() * 1000)
-        premium = ['claude-3-5-sonnet', 'claude-3-opus', 'claude-3-sonnet']
+        # Premium Anthropic models (model ids contain these, e.g.
+        # anthropic.claude-sonnet-4-5-20250929-v1:0). Reviewed 2026-11.
+        premium = ['claude-3-5-sonnet', 'claude-3-7-sonnet', 'claude-3-opus', 'claude-3-sonnet',
+                   'claude-sonnet-4', 'claude-opus-4']
 
-        query = logs.start_query(
+        rows = run_query(
+            logs,
             logGroupName=log_group, startTime=start_ms, endTime=end_ms,
             queryString="fields modelId, input.inputTokenCount, output.outputTokenCount | stats avg(input.inputTokenCount) as avgIn, avg(output.outputTokenCount) as avgOut, count() as n by modelId | sort n desc | limit 20"
         )
-        for _ in range(30):
-            time.sleep(1)
-            result = logs.get_query_results(queryId=query['queryId'])
-            if result['status'] == 'Complete':
-                break
+        if rows is None:
+            return findings  # query failed, was cancelled or timed out: no partial guess
 
-        for row in result.get('results', []):
+        for row in rows:
             d = {f['field']: f['value'] for f in row}
             model = d.get('modelId', '').lower()
             avg_in = float(d.get('avgIn', 0) or 0)

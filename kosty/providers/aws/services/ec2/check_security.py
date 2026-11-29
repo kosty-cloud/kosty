@@ -25,11 +25,15 @@ def check_imdsv1(session: 'boto3.Session', region: str, **kwargs) -> List[Findin
     account_id = get_account_id(session)
     findings = []
     try:
-        for res in iter_items(ec2, 'describe_instances', 'Reservations'):
+        live = [{'Name': 'instance-state-name', 'Values': ['pending', 'running', 'stopping', 'stopped']}]
+        for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=live):
             for inst in res['Instances']:
                 if excluded_by_tags(inst, kwargs):
                     continue
-                tokens = inst.get('MetadataOptions', {}).get('HttpTokens', 'optional')
+                options = inst.get('MetadataOptions', {})
+                if options.get('HttpEndpoint') == 'disabled':
+                    continue  # no metadata service at all: nothing to steal
+                tokens = options.get('HttpTokens', 'optional')
                 if tokens == 'optional':
                     findings.append(Finding(
                         check_id="aws-ec2-010", service="EC2",

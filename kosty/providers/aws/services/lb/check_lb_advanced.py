@@ -110,7 +110,15 @@ def check_no_access_logs(session: 'boto3.Session', region: str, **kwargs) -> Lis
     findings = []
     try:
         for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers'):
+            lb_type = lb.get('Type', 'application')
+            if lb_type == 'gateway':
+                continue  # Gateway Load Balancers have no access logs
             try:
+                if lb_type == 'network':
+                    # NLB access logs only exist for TLS listeners.
+                    listeners = elb.describe_listeners(LoadBalancerArn=lb['LoadBalancerArn']).get('Listeners', [])
+                    if not any(l.get('Protocol') == 'TLS' for l in listeners):
+                        continue
                 attrs = elb.describe_load_balancer_attributes(LoadBalancerArn=lb['LoadBalancerArn'])
                 access_logs = next((a for a in attrs['Attributes'] if a['Key'] == 'access_logs.s3.enabled'), None)
                 if not access_logs or access_logs['Value'] != 'true':

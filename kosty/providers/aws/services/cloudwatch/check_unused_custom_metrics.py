@@ -3,6 +3,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.core.config import resolve_threshold
 from typing import List
 
 
@@ -13,7 +14,7 @@ from typing import List
     finding_type=FindingType.COST,
     description="Find unused custom metrics (no data in 30 days)",
 )
-def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, max_metrics=50, **kwargs) -> List[Finding]:
+def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, **kwargs) -> List[Finding]:
     """Flag billed custom metrics that no alarm uses.
 
     ListMetrics only returns metrics that received data in the last two weeks,
@@ -27,18 +28,18 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
     account_id = get_account_id(session)
     findings = []
 
-    config_manager = kwargs.get('config_manager')
-    if config_manager:
-        max_metrics = config_manager.get_threshold('max_metrics', max_metrics)
+    # --max-metrics > kosty.yaml thresholds.max_metrics > 50 (the yaml value
+    # used to override an explicit flag).
+    max_metrics = resolve_threshold(kwargs, 'max_metrics', 'max_metrics', 50)
 
     try:
         alarmed = set()
         for page in cw.get_paginator('describe_alarms').paginate():
             for alarm in page.get('MetricAlarms', []):
-                alarmed.add((alarm.get('Namespace'), alarm.get('MetricName')))
+                alarmed.add(_metric_key(alarm))
                 for query in alarm.get('Metrics', []) or []:
                     metric = (query.get('MetricStat') or {}).get('Metric') or {}
-                    alarmed.add((metric.get('Namespace'), metric.get('MetricName')))
+                    alarmed.add(_metric_key(metric))
 
         for page in cw.get_paginator('list_metrics').paginate():
             for metric in page['Metrics']:
@@ -46,8 +47,8 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
                     return findings
                 if metric['Namespace'].startswith('AWS/'):
                     continue
-                if (metric['Namespace'], metric['MetricName']) in alarmed:
-                    continue
+                if _metric_key(metric) in alarmed:
+                    continue  # each dimension combination is a separate billed metric
                 dims = ','.join(f"{d['Name']}={d['Value']}" for d in metric.get('Dimensions', []))
                 findings.append(Finding(
                     check_id="aws-cloudwatch-003", service="CloudWatch",
@@ -63,3 +64,9 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
         handle_check_error(_exc)
 
     return findings
+
+
+def _metric_key(metric):
+    """(namespace, name, dimensions) identifying one billed custom metric."""
+    dims = frozenset((d.get('Name'), d.get('Value')) for d in metric.get('Dimensions', []) or [])
+    return (metric.get('Namespace'), metric.get('MetricName'), dims)

@@ -4,7 +4,12 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import statements
+import fnmatch
 from typing import List
+
+# Actions that mean "can run GenAI / ML workloads".
+_AI_PROBES = ('bedrock:invokemodel', 'bedrock:invokemodelwithresponsestream',
+              'sagemaker:invokeendpoint', 'sagemaker:createendpoint')
 
 
 @register_check(check_id="aws-bedrock-004", service="Bedrock", provider="aws", finding_type=FindingType.SECURITY, description="Find IAM roles with AI permissions not tagged as approved", region_scope="global")
@@ -31,10 +36,14 @@ def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Fin
                             if isinstance(doc, str):
                                 doc = json.loads(doc)
                             for stmt in statements(doc):
+                                if stmt.get('Effect') != 'Allow':
+                                    continue
                                 actions = stmt.get('Action', [])
                                 if not isinstance(actions, list):
                                     actions = [actions]
-                                if any('bedrock' in a.lower() or 'sagemaker' in a.lower() for a in actions):
+                                # Wildcards count too: '*', 'bedrock:*', 'bedrock:Invoke*'.
+                                if any(fnmatch.fnmatchcase(probe, str(a).lower())
+                                       for a in actions for probe in _AI_PROBES):
                                     has_ai = True
                                     break
                 except Exception as _exc:

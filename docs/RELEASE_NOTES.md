@@ -97,8 +97,48 @@ totals drop where they were double counted. Expect totals to differ from 3.7.0.
   are generated from the code (`scripts/generate_cli_reference.py`). Every `kosty ...`
   example in the docs and `install.sh` now exists (99 did not).
 
+### Fixed before publication (second audit)
+A second full audit (code, docs, Docker image) found more issues; all are fixed in 3.8.0.
+- **Critical:** the account-id cache keyed sessions on `id()` (`creds.resolve()` does not exist),
+  so in organization scans a finding could carry another account's id and the cache never hit
+  (one STS call per check). It is now keyed on the credentials.
+- **Fail fast without credentials:** checked once before any scan (exit 3 in seconds instead of
+  every check probing the credential chain for ~6 s).
+- **Exit codes:** contained endpoint errors (Bedrock in a region without it) no longer give 5;
+  an organization scan that cannot start exits 1; `kosty audit` exits 1 on refused plugins;
+  `--profiles` keeps each profile's errors (AccessDenied -> 4).
+- **Reports:** save errors (S3 `ClientError`, read-only directory, share timeout) are reported
+  with exit 1 instead of a traceback; `--save-to` is validated before scanning on every command;
+  `--save-to out/report.json --output all` writes `report.json` and `report.csv` (the CSV used to
+  overwrite the JSON); S3 uploads use the scan's session (role_arn / aws_profile).
+- **Public exposure:** one denied section no longer discards the others; public SNS topics and
+  SQS queues are detected again (the scan stopped at AWS's default statement); OpenSearch honours
+  conditions; NLBs are not "WAF ✗", TLS listeners count as HTTPS, TLS 1.3 CloudFront passes.
+- **Policies:** a single-object `Statement` is read everywhere; iam-014/015 and iam-008 use the
+  same permission logic as iam-018 (wildcards, NotAction, admin by content, not by name).
+- **False positives removed:** Lambda targets / redirect-only ALBs, TLS 1.3 API Gateway domains,
+  S3 grants neutralised by Block Public Access, new roles / Lambda functions / SageMaker endpoints,
+  read replicas without backups, `db.serverless`, cross-account trust inside the organization,
+  CloudFront-bypass with VPC endpoint conditions, read-only `Resource: *` (now LOW), IMDS disabled,
+  GWLB / NLB access logs, delegation-only hosted zones.
+- **False negatives removed:** standalone ElastiCache clusters, accounts with no budget at all,
+  wide IPv6 ranges on RDS, redundant NAT gateways in one AZ, group inline policies, Claude 4.x
+  premium models, more deprecated Lambda runtimes.
+- **Numbers:** EBS low-I/O uses real IOPS/GB (was 3600x off); stopped-instance and NAT savings are
+  per type and no longer double counted; read replicas use connections; TPM quotas are per minute.
+- **WAF / snapshots:** unsupported resource types no longer hide unassociated ACLs; newer
+  association types are checked; disabled AMIs protect their snapshots; snapshot copies are not
+  grouped by their placeholder volume.
+- **CLI / config:** service commands honour `output:` / `save_to:`; `--region` values validated
+  and de-duplicated; every region excluded is an error; group `--output` applies; `--deep`-only
+  checks require `--deep`; scalar YAML exclusions accepted; profile `region:` wins; config errors
+  printed once; ASCII RoleSessionName <= 64.
+- **Platform:** Windows manifest paths; regional STS for GovCloud / China; the management account
+  is scanned with the current session; Logs Insights queries are stopped on timeout
+  (`logs:StopQuery` added to the documented policy).
+
 ### Tests
-- 249 new offline tests (424 in total) in `tests/test_regress_*.py`, `test_docs_cli_consistency.py`
+- 356 new offline tests (531 in total) in `tests/test_regress_*.py`, `test_docs_cli_consistency.py`
   and `test_packaging.py`. Every fixed bug has at least one test that fails on 3.7.0 (run
   before each fix); the remaining tests pin behaviour that must not regress.
 - Shared Stubber helpers in `tests/aws_stubs.py`; `pip install -e '.[dev]'`; a GitHub Actions

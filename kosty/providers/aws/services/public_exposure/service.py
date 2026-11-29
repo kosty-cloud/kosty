@@ -142,14 +142,12 @@ class PublicExposureService:
                     continue
 
                 protections = []
-                if lb['LoadBalancerArn'] in waf_protected:
-                    protections.append('WAF ✓')
-                else:
-                    protections.append('WAF ✗')
+                if lb.get('Type', 'application') == 'application':  # NLB/GWLB cannot use WAF
+                    protections.append('WAF ✓' if lb['LoadBalancerArn'] in waf_protected else 'WAF ✗')
 
-                # Check listeners for HTTPS
+                # Check listeners for HTTPS (TLS on an NLB)
                 listeners = elb.describe_listeners(LoadBalancerArn=lb['LoadBalancerArn'])
-                has_https = any(l.get('Protocol') == 'HTTPS' for l in listeners['Listeners'])
+                has_https = any(l.get('Protocol') in ('HTTPS', 'TLS') for l in listeners['Listeners'])
                 protections.append('HTTPS ✓' if has_https else 'HTTPS ✗')
 
                 results.append(self._build_finding(
@@ -223,8 +221,14 @@ class PublicExposureService:
                     account_pab.get('BlockPublicPolicy', False),
                     account_pab.get('RestrictPublicBuckets', False)
                 ])
-            except Exception:
-                account_block = False
+            except Exception as pab_exc:
+                # Not configured -> not blocked. Not readable (AccessDenied ...)
+                # -> unknown: recorded as a check error, not reported as "✗".
+                if 'NoSuchPublicAccessBlockConfiguration' in str(pab_exc):
+                    account_block = False
+                else:
+                    account_block = None
+                    record_check_error(pab_exc)
             cf_origins = None  # CloudFront origin domains, listed once per scan
 
             for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
@@ -281,7 +285,7 @@ class PublicExposureService:
 
                     if account_block:
                         protections.append('Account PublicAccessBlock ✓')
-                    else:
+                    elif account_block is False:
                         protections.append('Account PublicAccessBlock ✗')
 
                     # Check if CloudFront is in front
@@ -407,7 +411,11 @@ class PublicExposureService:
                     continue
 
                 protections = []
-                stages = apigw.get_stages(restApiId=api['id'])
+                try:
+                    stages = apigw.get_stages(restApiId=api['id'])
+                except Exception as _exc:
+                    handle_check_error(_exc)  # one API failing must not stop the others
+                    continue
                 for stage in stages.get('item', []):
                     stage_arn = f"arn:aws:apigateway:{region}::/restapis/{api['id']}/stages/{stage['stageName']}"
                     has_waf = stage.get('webAclArn', '') or stage_arn in waf_protected
@@ -422,6 +430,8 @@ class PublicExposureService:
                 try:
                     for res in iter_items(apigw, 'get_resources', 'items', restApiId=api['id']):
                         for method_name in res.get('resourceMethods', {}):
+                            if method_name.upper() == 'OPTIONS':
+                                continue  # CORS preflight must be unauthenticated
                             try:
                                 method = apigw.get_method(restApiId=api['id'], resourceId=res['id'], httpMethod=method_name)
                                 if method.get('authorizationType') == 'NONE':
@@ -505,7 +515,7 @@ class PublicExposureService:
                 protections.append('HTTPS ✓' if viewer_protocol in ['https-only', 'redirect-to-https'] else 'HTTPS ✗')
 
                 tls_version = dist.get('ViewerCertificate', {}).get('MinimumProtocolVersion', '')
-                protections.append('TLS 1.2 ✓' if 'TLSv1.2' in tls_version else 'TLS 1.2 ✗')
+                protections.append('TLS 1.2 ✓' if tls_version.startswith(('TLSv1.2', 'TLSv1.3')) else 'TLS 1.2 ✗')
 
                 results.append(self._build_finding(
                     account_id, 'global', dist['Id'], 'CloudFront', protections,

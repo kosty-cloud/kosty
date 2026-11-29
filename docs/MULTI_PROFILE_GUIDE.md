@@ -294,7 +294,11 @@ kosty audit --profiles --output csv
 ### Profile Not Found
 
 ```
-❌ Profile 'customer01' not found (kosty.yaml). Known profiles: default, production, staging
+❌ Configuration validation failed:
+
+  • Profile 'customer01' not found (kosty.yaml). Known profiles: default, production, staging
+
+🛑 Fix errors before running Kosty.
 ```
 
 Kosty stops with exit code 1 instead of scanning with another profile.
