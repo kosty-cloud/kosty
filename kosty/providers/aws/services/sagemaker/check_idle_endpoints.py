@@ -57,7 +57,9 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
                                     start, end, 86400, 'Sum') if endpoints else {}
         for ep, detail, variants in endpoints:
             try:
-                total = sum(sum(invocations.get((ep['EndpointName'], v), [])) for v in variants)
+                if any((ep['EndpointName'], v) not in invocations for v in variants):
+                    continue  # metric unknown (error recorded), not idle
+                total = sum(sum(invocations[(ep['EndpointName'], v)]) for v in variants)
                 if total == 0:
                     itypes = endpoint_instance_types(sm, detail)
                     itype = ', '.join(itypes) if itypes else 'unknown'

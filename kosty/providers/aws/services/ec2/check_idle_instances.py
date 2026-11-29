@@ -27,27 +27,26 @@ def check_idle_instances(session: 'boto3.Session', region: str, days=7, cpu_thre
         cpu = metric_values(cw, [(i['InstanceId'], 'AWS/EC2', 'CPUUtilization',
                                   [{'Name': 'InstanceId', 'Value': i['InstanceId']}]) for i in instances],
                             start, end, 3600, 'Average')
-        for res in [{'Instances': instances}]:
-            for inst in res['Instances']:
-                try:
-                    values = cpu.get(inst['InstanceId'], [])
-                    if values:
-                        avg = sum(values) / len(values)
-                        if avg < cpu_threshold:
-                            instance_type = inst['InstanceType']
-                            # Idle instances are candidates for termination — full cost is the saving
-                            findings.append(Finding(
-                                check_id="aws-ec2-002", service="EC2",
-                                resource_id=inst['InstanceId'], region=region, account_id=account_id,
-                                issue=f"Idle ({round(avg, 1)}% CPU over {days} days, {instance_type})",
-                                severity=Severity.HIGH, finding_type=FindingType.COST,
-                                risk="80-95% of instance cost wasted",
-                                monthly_savings=ec2_monthly(instance_type),
-                                details={'instance_type': instance_type, 'avg_cpu': round(avg, 1)},
-                            ))
-                except Exception as _exc:
-                    handle_check_error(_exc)
-                    continue
+        for inst in instances:
+            try:
+                values = cpu.get(inst['InstanceId'], [])
+                if values:
+                    avg = sum(values) / len(values)
+                    if avg < cpu_threshold:
+                        instance_type = inst['InstanceType']
+                        # Idle instances are candidates for termination — full cost is the saving
+                        findings.append(Finding(
+                            check_id="aws-ec2-002", service="EC2",
+                            resource_id=inst['InstanceId'], region=region, account_id=account_id,
+                            issue=f"Idle ({round(avg, 1)}% CPU over {days} days, {instance_type})",
+                            severity=Severity.HIGH, finding_type=FindingType.COST,
+                            risk="80-95% of instance cost wasted",
+                            monthly_savings=ec2_monthly(instance_type),
+                            details={'instance_type': instance_type, 'avg_cpu': round(avg, 1)},
+                        ))
+            except Exception as _exc:
+                handle_check_error(_exc)
+                continue
     except Exception as _exc:
         handle_check_error(_exc)
     return findings

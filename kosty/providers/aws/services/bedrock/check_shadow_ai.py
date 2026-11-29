@@ -33,14 +33,18 @@ def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Fin
     snap = authz.snapshot(session, iam)
     if snap is not None:
         for role in snap.roles:
-            if role['RoleName'].startswith(('aws-', 'AWSServiceRole')):
-                continue
-            has_ai = any(any(s in str(p.get('PolicyName', '')).lower() for s in ('bedrock', 'sagemaker'))
-                         for p in role.get('AttachedManagedPolicies', []) or [])
-            if not has_ai:
-                has_ai = any(_grants_ai(policy.get('PolicyDocument')) for policy in role.get('RolePolicyList', []) or [])
-            if has_ai and not _approved(role.get('Tags', []) or []):
-                flag(role)
+            try:  # one unexpected role must not abort the whole account
+                if role['RoleName'].startswith(('aws-', 'AWSServiceRole')):
+                    continue
+                has_ai = any(any(s in str(p.get('PolicyName', '')).lower() for s in ('bedrock', 'sagemaker'))
+                             for p in role.get('AttachedManagedPolicies', []) or [])
+                if not has_ai:
+                    has_ai = any(_grants_ai(policy.get('PolicyDocument'))
+                                 for policy in role.get('RolePolicyList', []) or [])
+                if has_ai and not _approved(role.get('Tags', []) or []):
+                    flag(role)
+            except Exception as _exc:
+                handle_check_error(_exc)
         return findings
     try:
         paginator = iam.get_paginator('list_roles')

@@ -38,16 +38,22 @@ def check_wildcard_policies(session: 'boto3.Session', region: str, **kwargs) -> 
                 ('role', snap.roles, 'RoleName', 'RolePolicyList'),
                 ('group', list(snap.groups.values()), 'GroupName', 'GroupPolicyList')):
             for principal in items:
-                for policy in principal.get(inline_key, []) or []:
-                    level = _wildcard_level(policy.get('PolicyDocument'))
-                    if level:
-                        flag(principal[name_key], principal['Arn'], f"Policy '{policy.get('PolicyName')}'", level)
+                try:  # one unexpected entry must not abort the whole account
+                    for policy in principal.get(inline_key, []) or []:
+                        level = _wildcard_level(policy.get('PolicyDocument'))
+                        if level:
+                            flag(principal[name_key], principal['Arn'], f"Policy '{policy.get('PolicyName')}'", level)
+                except Exception as _exc:
+                    handle_check_error(_exc)
         for arn, policy in snap.policies.items():
-            if not policy.get('AttachmentCount'):
-                continue
-            level = _wildcard_level(snap.policy_document(arn))
-            if level:
-                flag(policy['PolicyName'], arn, f"Managed policy '{policy['PolicyName']}'", level)
+            try:
+                if not policy.get('AttachmentCount'):
+                    continue
+                level = _wildcard_level(snap.policy_document(arn))
+                if level:
+                    flag(policy['PolicyName'], arn, f"Managed policy '{policy['PolicyName']}'", level)
+            except Exception as _exc:
+                handle_check_error(_exc)
         return findings
 
     inline_sources = (

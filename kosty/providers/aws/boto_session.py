@@ -30,12 +30,26 @@ class TimeoutClientSession:
 
     def client(self, *args, **kwargs):
         """Create a client, injecting the timeout Config unless one was given."""
-        kwargs.setdefault('config', build_boto_config(self._config_manager))
+        if 'config' not in kwargs:
+            kwargs['config'] = build_boto_config(self._config_manager, _profile_retry_mode(self._session))
         return self._session.client(*args, **kwargs)
 
     def __getattr__(self, name: str) -> Any:
         """Delegate any other attribute to the wrapped session."""
         return getattr(self._session, name)
+
+
+def _profile_retry_mode(session: Any):
+    """``retry_mode`` of the session's AWS profile (~/.aws/config), or None.
+
+    An explicit Config overrides the profile, so it is read here and passed on
+    rather than lost behind kosty's 'standard' default.
+    """
+    try:
+        value = session._session.get_scoped_config().get('retry_mode')
+    except Exception:
+        return None
+    return value if isinstance(value, str) else None
 
 
 def wrap_session(session: Any, config_manager: Any = None) -> Any:

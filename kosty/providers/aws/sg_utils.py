@@ -153,3 +153,21 @@ def security_groups_by_id(ec2, group_ids, batch: int = 200) -> Dict[str, Dict[st
                     if error_code(single) != 'InvalidGroup.NotFound':
                         raise
     return groups
+
+
+def security_groups_contained(ec2, group_ids, batch: int = 200) -> Dict[str, Dict[str, Any]]:
+    """security_groups_by_id for checks: a failed lookup yields ``{}``.
+
+    The per-resource lookups it replaces were each inside the check's
+    per-resource try: a DescribeSecurityGroups failure (InternalError,
+    throttling after retries) lost that resource's SG details only. A
+    batched lookup failing must not drop every resource of the region, so the
+    error is recorded and the caller treats the groups as unknown. Permission
+    errors are re-raised by handle_check_error, as before (exit code 4).
+    """
+    from kosty.providers.aws.error_utils import handle_check_error
+    try:
+        return security_groups_by_id(ec2, group_ids, batch)
+    except Exception as exc:
+        handle_check_error(exc)
+        return {}

@@ -234,6 +234,21 @@ profiles:
     max_workers: 20
 ```
 
+### Organization Profiles (`max_accounts`)
+
+A profile with `organization: true` scans `max_accounts` member accounts at the
+same time (default `min(max_workers, 4)`), each with `max_workers` threads. With
+`--profiles`, the profiles add up: at most `--max-parallel-profiles` ×
+`max_accounts` × `max_workers` API calls in flight.
+
+```yaml
+profiles:
+  org_prod:
+    organization: true
+    max_workers: 10
+    max_accounts: 3      # 3 accounts × 10 threads for this profile
+```
+
 ## Error Handling
 
 Multi-profile execution continues even if one profile fails:

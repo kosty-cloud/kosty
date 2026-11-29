@@ -26,6 +26,8 @@ def check_low_io_volumes(session: 'boto3.Session', region: str, days=7, iops_thr
                             start, end, 3600, 'Sum') if volumes else {}
         for vol in volumes:
             try:
+                if any((vol['VolumeId'], m) not in ops for m in ('VolumeReadOps', 'VolumeWriteOps')):
+                    continue  # metric unknown (error recorded), not low I/O
                 total = (sum(ops.get((vol['VolumeId'], 'VolumeReadOps'), []))
                          + sum(ops.get((vol['VolumeId'], 'VolumeWriteOps'), [])))
                 # total operations over the window / seconds = average IOPS

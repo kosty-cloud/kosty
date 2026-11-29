@@ -24,26 +24,25 @@ def check_over_provisioned_memory(session: 'boto3.Session', region: str, days=30
         durations = metric_values(cw, [(f['FunctionName'], 'AWS/Lambda', 'Duration',
                                         [{'Name': 'FunctionName', 'Value': f['FunctionName']}]) for f in functions],
                                   start, end, 86400, 'Average') if functions else {}
-        for page in [{'Functions': functions}]:
-            for func in page['Functions']:
-                memory = func.get('MemorySize', 128)
-                timeout = func.get('Timeout', 3)
-                try:
-                    values = durations.get(func['FunctionName'], [])
-                    if values:
-                        avg_ms = sum(values) / len(values)
-                        if avg_ms < (timeout * 1000 * 0.2):
-                            findings.append(Finding(
-                                check_id="aws-lambda-004", service="Lambda",
-                                resource_id=func['FunctionName'], region=region, account_id=account_id,
-                                issue=f"Over-provisioned ({memory}MB, avg {int(avg_ms)}ms vs {timeout}s timeout)",
-                                severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                                risk="Paying for unused memory allocation",
-                                arn=func['FunctionArn'],
-                            ))
-                except Exception as _exc:
-                    handle_check_error(_exc)
-                    continue
+        for func in functions:
+            memory = func.get('MemorySize', 128)
+            timeout = func.get('Timeout', 3)
+            try:
+                values = durations.get(func['FunctionName'], [])
+                if values:
+                    avg_ms = sum(values) / len(values)
+                    if avg_ms < (timeout * 1000 * 0.2):
+                        findings.append(Finding(
+                            check_id="aws-lambda-004", service="Lambda",
+                            resource_id=func['FunctionName'], region=region, account_id=account_id,
+                            issue=f"Over-provisioned ({memory}MB, avg {int(avg_ms)}ms vs {timeout}s timeout)",
+                            severity=Severity.MEDIUM, finding_type=FindingType.COST,
+                            risk="Paying for unused memory allocation",
+                            arn=func['FunctionArn'],
+                        ))
+            except Exception as _exc:
+                handle_check_error(_exc)
+                continue
     except Exception as _exc:
         handle_check_error(_exc)
     return findings

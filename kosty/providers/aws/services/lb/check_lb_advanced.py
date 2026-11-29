@@ -56,7 +56,9 @@ def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwa
         for lb, metric, _suffix in measured:
             namespace, metric_name, unit = metric
             try:
-                total = sum(traffic.get(lb['LoadBalancerArn'], []))
+                if lb['LoadBalancerArn'] not in traffic:
+                    continue  # metric unknown (error recorded), not zero traffic
+                total = sum(traffic[lb['LoadBalancerArn']])
                 if total < 100:
                     findings.append(Finding(
                         check_id="aws-lb-003", service="LB",

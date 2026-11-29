@@ -45,6 +45,8 @@ def check_idle_tables(session: 'boto3.Session', region: str, days=7, **kwargs) -
                                  start, end, 86400, 'Sum') if provisioned else {}
         for table_name, table in provisioned:
             try:
+                if any((table_name, m) not in consumed for m in ('ConsumedReadCapacityUnits', 'ConsumedWriteCapacityUnits')):
+                    continue  # metric unknown (error recorded), not idle
                 total_rcu = sum(consumed.get((table_name, 'ConsumedReadCapacityUnits'), []))
                 total_wcu = sum(consumed.get((table_name, 'ConsumedWriteCapacityUnits'), []))
 
