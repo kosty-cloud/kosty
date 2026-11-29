@@ -126,10 +126,10 @@ class EngineScanner:
 
         excluded = []
         if self.config_manager:
-            all_services = set(
-                c['metadata'].service.lower()
+            all_services = sorted(set(
+                c['metadata'].service
                 for c in registry.get_checks_by_provider('aws')
-            )
+            ))
             excluded = [
                 s for s in all_services
                 if self.config_manager.should_exclude_service(s)
@@ -137,11 +137,10 @@ class EngineScanner:
             if excluded:
                 print(f"⚠️  {', '.join(s.upper() for s in excluded)} service(s) excluded by config")
 
-        active_checks = registry.get_checks_by_provider('aws')
-        active_services = set(c['metadata'].service for c in active_checks)
-        if excluded:
-            active_services -= set(s.upper() for s in excluded)
-            active_services -= set(s for s in excluded)
+        active_services = set(
+            c['metadata'].service
+            for c in ScanEngine.select_checks('aws', exclude_services=excluded)
+        )
 
         print("🔍 What will be scanned:")
         print("  • Cost optimization opportunities across all services")
@@ -164,11 +163,7 @@ class EngineScanner:
         """Run engine against a single account."""
         session = self.session or boto3.Session()
 
-        checks = registry.get_checks_by_provider('aws')
-        if excluded_services:
-            excl_lower = set(s.lower() for s in excluded_services)
-            checks = [c for c in checks if c['metadata'].service.lower() not in excl_lower]
-
+        checks = ScanEngine.select_checks('aws', exclude_services=excluded_services)
         total_checks = self._count_check_runs(checks)
 
         progress = SingleAccountProgress(total_checks, debug=self.debug)
@@ -179,7 +174,7 @@ class EngineScanner:
             lambda: self._engine.run(
                 session=session,
                 regions=self.regions,
-                services=None,
+                exclude_services=excluded_services,
                 deep=self.deep,
                 config_manager=self.config_manager,
                 on_check_complete=progress.update,
@@ -225,10 +220,7 @@ class EngineScanner:
                 if not self.config_manager.should_exclude_account(a)
             ]
 
-        checks = registry.get_checks_by_provider('aws')
-        if excluded_services:
-            excl_lower = set(s.lower() for s in excluded_services)
-            checks = [c for c in checks if c['metadata'].service.lower() not in excl_lower]
+        checks = ScanEngine.select_checks('aws', exclude_services=excluded_services)
         total_checks = self._count_check_runs(checks)
 
         print(f"\n📋 Scanning {len(accounts)} accounts...\n")
@@ -248,6 +240,7 @@ class EngineScanner:
                         lambda s=assumed_session, a=account_id: self._engine.run(
                             session=s,
                             regions=self.regions,
+                            exclude_services=excluded_services,
                             deep=self.deep,
                             config_manager=self.config_manager,
                             on_check_complete=lambda svc, aid=a: progress.update(aid),
@@ -271,10 +264,6 @@ class EngineScanner:
         for r in results:
             if isinstance(r, list):
                 all_findings.extend(r)
-
-        if excluded_services:
-            excluded_lower = set(s.lower() for s in excluded_services)
-            all_findings = [f for f in all_findings if f.service.lower() not in excluded_lower]
 
         self._feed_reporter(all_findings)
 
