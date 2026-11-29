@@ -24,6 +24,8 @@ def check_unused_secrets(session: 'boto3.Session', region: str, days=90, **kwarg
         paginator = sm.get_paginator('list_secrets')
         for page in paginator.paginate():
             for secret in page['SecretList']:
+                if secret.get('OwningService'):
+                    continue  # managed by a service (e.g. RDS master password): cannot be deleted
                 # Never accessed: judge by age, so a secret created yesterday is
                 # not reported as "unused for 90+ days".
                 last = secret.get('LastAccessedDate') or secret.get('CreatedDate')

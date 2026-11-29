@@ -25,14 +25,14 @@ def check_tpm_quota_high_usage(session: 'boto3.Session', region: str, threshold=
                 statistic = usage.get('MetricStatisticRecommendation') or 'Sum'
                 if statistic not in ('Sum', 'Maximum', 'Average', 'Minimum', 'SampleCount'):
                     statistic = 'Sum'
+                start, end = _usage_window(datetime.now(timezone.utc))
                 try:
                     cw = session.client('cloudwatch', region_name=region)
                     metrics = cw.get_metric_statistics(
                         Namespace=usage.get('MetricNamespace', ''),
                         MetricName=usage.get('MetricName', ''),
                         Dimensions=[{'Name': k, 'Value': v} for k, v in usage.get('MetricDimensions', {}).items()],
-                        StartTime=datetime.now(timezone.utc) - timedelta(hours=24),
-                        EndTime=datetime.now(timezone.utc), Period=60, Statistics=[statistic]
+                        StartTime=start, EndTime=end, Period=60, Statistics=[statistic]
                     )
                     if metrics['Datapoints']:
                         # per-minute usage, aggregated as Service Quotas recommends
@@ -53,3 +53,14 @@ def check_tpm_quota_high_usage(session: 'boto3.Session', region: str, threshold=
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _usage_window(now):
+    """The last 23 h 59 min, ending on a whole minute.
+
+    GetMetricStatistics returns at most 1440 datapoints; CloudWatch rounds
+    StartTime down to the minute, so now-24h..now at Period=60 asked for 1441
+    and failed (InvalidParameterCombination): the check never fired.
+    """
+    end = now.replace(second=0, microsecond=0)
+    return end - timedelta(minutes=1439), end
