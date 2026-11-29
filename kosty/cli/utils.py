@@ -97,7 +97,6 @@ def load_config_or_exit(ctx, profile_name, config_file=None):
     caller's default account after a config error (and printing "No issues
     found") hides the error and audits the wrong account.
     """
-    import sys
     from ..core.exceptions import ConfigValidationError, ConfigNotFoundError
     if config_file is None and ctx.obj:
         config_file = ctx.obj.get('config_file')
@@ -526,7 +525,6 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
     save_to_allow_outside config key).
     """
     import sys
-    from ..core.exceptions import SaveLocationError
     items = [f.to_dict() for f in findings]
     total = len(items)
     saved = True

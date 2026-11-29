@@ -95,7 +95,8 @@ reported, cost false positives disappear, savings totals drop where they were do
   policy.
 - Publishing: tests and a tag / version check before PyPI, re-runs skip uploaded files, Docker
   `latest` only for stable releases from main; the sdist ships its test helpers; the dashboard
-  loads pinned scripts with Subresource Integrity.
+  loads pinned scripts with Subresource Integrity (the Tailwind Play CDN, which sends no CORS
+  header, is pinned only: an integrity attribute would make the browser block it).
 
 ### Tests
 - `tests/test_regress_lot14_high.py` to `lot17_core.py`: a regression test per fix, confirmed to
