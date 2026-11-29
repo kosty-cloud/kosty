@@ -5,7 +5,10 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.sg_utils import covered_ports, describe_sources, format_ranges, is_world_open, rule_port_range
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-sg-004", service="SG", provider="aws", finding_type=FindingType.SECURITY, description="Find SGs with database ports open to 0.0.0.0/0")

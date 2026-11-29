@@ -5,7 +5,10 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services._pricing import ebs_volume_monthly
 from kosty.providers.aws.pagination import iter_items
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-ebs-001", service="EBS", provider="aws", finding_type=FindingType.COST, description="Find detached EBS volumes")

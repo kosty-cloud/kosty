@@ -5,7 +5,10 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services._pricing import gp2_to_gp3_monthly_saving
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-ebs-002", service="EBS", provider="aws", finding_type=FindingType.COST, description="Find gp2 volumes (should be gp3)")

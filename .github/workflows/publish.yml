@@ -4,32 +4,69 @@ on:
   release:
     types: [published]
 
+permissions:
+  contents: read
+
 jobs:
-  deploy:
+  test:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v3
-    
-    - name: Set up Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.10'
-    
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install build twine
-    
-    # Detects manifest drift/corruption (integrity), not a cryptographic signature.
-    - name: Verify plugin manifest
-      run: |
-        python scripts/generate_manifest.py
-        git diff --exit-code kosty/providers/aws/services/plugins.sha256
-    
-    - name: Build package
-      run: python -m build
-    
-    - name: Publish to PyPI
-      uses: pypa/gh-action-pypi-publish@release/v1
-      with:
-        password: ${{ secrets.PYPI_API_TOKEN }}
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install kosty with dev extras
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+
+      # A release tagged v3.10.0 must publish 3.10.0, nothing else.
+      - name: Tag matches the package version
+        run: |
+          version=$(python -c "import kosty; print(kosty.__version__)")
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match kosty.__version__ $version"; exit 1
+          fi
+
+      # Detects manifest drift/corruption (integrity), not a cryptographic signature.
+      - name: Verify plugin manifest
+        run: |
+          python scripts/generate_manifest.py
+          git diff --exit-code kosty/providers/aws/services/plugins.sha256
+
+      - name: Run test suite (offline)
+        env:
+          AWS_ACCESS_KEY_ID: ''
+          AWS_SECRET_ACCESS_KEY: ''
+          AWS_DEFAULT_REGION: us-east-1
+        run: python -m pytest -q
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # lets the action use PyPI trusted publishing once configured
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build package
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          # Token until trusted publishing is configured on PyPI; then remove
+          # this line (the id-token permission above is all the action needs).
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          skip-existing: true   # re-running a release does not fail on files already uploaded

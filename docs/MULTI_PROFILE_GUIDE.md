@@ -301,7 +301,7 @@ kosty audit --profiles --output csv
 3. **Adjust Concurrency** — use `--max-parallel-profiles` based on your machine
 4. **Profile Naming** — use descriptive names (`customer01`, `prod_us`, `dev_eu`)
 5. **Error Tracking** — check the summary report for failed profiles
-6. **Verify Reports** — each JSON/CSV report gets a `.sha256` sidecar; verify before reading in CI: `sha256sum -c output/kosty_audit_*.json.sha256`
+6. **Verify Reports** — each JSON/CSV report gets a `.sha256` sidecar; verify before reading in CI: `(cd output && sha256sum -c kosty_audit_*.json.sha256)` (the sidecar holds the file name only)
 7. **Regular Audits** — schedule multi-profile audits for consistent monitoring
 
 ## Troubleshooting

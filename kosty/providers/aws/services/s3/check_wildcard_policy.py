@@ -7,7 +7,10 @@ from kosty.providers.aws.policy_utils import is_public_statement, statements
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.s3._pab import account_pab, bucket_pab, policies_restricted
 from kosty.providers.aws.services.s3._regions import bucket_location
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-s3-009", service="S3", provider="aws", finding_type=FindingType.SECURITY, description="Find buckets with wildcard principal in policy", region_scope="global")

@@ -8,7 +8,10 @@ from kosty.providers.aws.services.iam._permissions import (  # noqa: F401  (re-e
     grants_everything, permissions_from_snapshot,
 )
 from kosty.providers.aws.services.iam import _authz as authz
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 # 21 known privilege escalation patterns

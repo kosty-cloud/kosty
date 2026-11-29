@@ -5,7 +5,10 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.policy_utils import is_public_statement, statements
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-apigateway-006", service="APIGateway", provider="aws", finding_type=FindingType.SECURITY, description="Find private APIs whose resource policy does not restrict VPC endpoints")

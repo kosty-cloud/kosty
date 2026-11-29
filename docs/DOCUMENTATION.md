@@ -59,9 +59,21 @@ Kosty requires read-only permissions across all audited services. The minimum po
     "Version": "2012-10-17",
     "Statement": [
         {
+            "Sid": "KostyReadOnlyAudit",
             "Effect": "Allow",
             "Action": [
-                "ec2:Describe*",
+                "ec2:DescribeAddresses",
+                "ec2:DescribeFlowLogs",
+                "ec2:DescribeImages",
+                "ec2:DescribeInstances",
+                "ec2:DescribeNatGateways",
+                "ec2:DescribeNetworkInterfaces",
+                "ec2:DescribeSecurityGroups",
+                "ec2:DescribeSnapshots",
+                "ec2:DescribeSubnets",
+                "ec2:DescribeVolumes",
+                "ec2:DescribeVpcEndpoints",
+                "ec2:DescribeVpcs",
                 "rds:Describe*",
                 "s3:ListAllMyBuckets",
                 "s3:ListBucket",
@@ -82,7 +94,6 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "iam:SimulatePrincipalPolicy",
                 "lambda:List*",
                 "lambda:GetPolicy",
-                "lambda:GetFunctionUrlConfig",
                 "elasticloadbalancing:Describe*",
                 "route53:List*",
                 "cloudwatch:Describe*",
@@ -91,20 +102,17 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "cloudwatch:GetMetricData",
                 "cloudfront:ListDistributions",
                 "logs:DescribeLogGroups",
-                "logs:StartQuery",
-                "logs:GetQueryResults",
-                "logs:StopQuery",
                 "backup:List*",
                 "backup:GetBackupPlan",
                 "budgets:ViewBudget",
-                "apigateway:GET",
                 "dynamodb:List*",
                 "dynamodb:Describe*",
-                "wafv2:List*",
-                "wafv2:Get*",
-                "cloudtrail:Describe*",
-                "cloudtrail:Get*",
-                "cloudtrail:List*",
+                "wafv2:ListWebACLs",
+                "wafv2:ListResourcesForWebACL",
+                "wafv2:GetWebACL",
+                "wafv2:GetLoggingConfiguration",
+                "cloudtrail:DescribeTrails",
+                "cloudtrail:GetTrailStatus",
                 "guardduty:List*",
                 "guardduty:Get*",
                 "config:Describe*",
@@ -116,16 +124,22 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "acm:List*",
                 "acm:Describe*",
                 "elasticache:Describe*",
-                "sns:List*",
-                "sns:Get*",
-                "sqs:List*",
-                "sqs:Get*",
+                "sns:ListTopics",
+                "sns:GetTopicAttributes",
+                "sqs:ListQueues",
+                "sqs:GetQueueAttributes",
                 "ecs:List*",
                 "ecs:Describe*",
-                "ssm:List*",
-                "ssm:Describe*",
-                "bedrock:List*",
-                "bedrock:Get*",
+                "ssm:DescribeInstanceInformation",
+                "ssm:DescribeInstancePatchStates",
+                "bedrock:ListCustomModels",
+                "bedrock:ListEnforcedGuardrailsConfiguration",
+                "bedrock:ListFoundationModels",
+                "bedrock:ListGuardrails",
+                "bedrock:ListInferenceProfiles",
+                "bedrock:ListProvisionedModelThroughputs",
+                "bedrock:GetCustomModel",
+                "bedrock:GetModelInvocationLoggingConfiguration",
                 "sagemaker:List*",
                 "sagemaker:Describe*",
                 "eks:List*",
@@ -141,13 +155,50 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "servicequotas:ListServiceQuotas"
             ],
             "Resource": "*"
+        },
+        {
+            "Sid": "KostyApiGatewayRead",
+            "Effect": "Allow",
+            "Action": [
+                "apigateway:GET"
+            ],
+            "Resource": [
+                "arn:*:apigateway:*::/restapis",
+                "arn:*:apigateway:*::/restapis/*",
+                "arn:*:apigateway:*::/apis",
+                "arn:*:apigateway:*::/apis/*",
+                "arn:*:apigateway:*::/domainnames",
+                "arn:*:apigateway:*::/domainnames/*"
+            ]
+        },
+        {
+            "Sid": "KostyDeepLogsInsightsOptional",
+            "Effect": "Allow",
+            "Action": [
+                "logs:StartQuery",
+                "logs:GetQueryResults",
+                "logs:StopQuery"
+            ],
+            "Resource": "*"
         }
     ]
 }
 ```
 
-`logs:StartQuery` and `logs:GetQueryResults` are only used with `--deep` (`aws-bedrock-011`,
-`aws-bedrock-012`). In [organization mode](#-organization-mode) the identity that runs Kosty
+The three statements:
+
+- `KostyReadOnlyAudit`: metadata reads for the 32 services. Actions are listed one by one
+  for the services whose wildcards would also read data (EC2 `DescribeInstanceAttribute`
+  returns user data, Bedrock `Get*` agent sessions, SSM `List*` command output, WAF
+  `GetSampledRequests` request samples, CloudTrail `GetQueryResults` events).
+- `KostyApiGatewayRead`: `apigateway:GET` only on REST / HTTP APIs and custom domains, not
+  on API keys (`/apikeys`) or exports.
+- `KostyDeepLogsInsightsOptional`: only for `--deep` (`aws-bedrock-011`, `aws-bedrock-012`).
+  Omit it otherwise; to keep it narrow, set `logs:StartQuery`'s resource to your Bedrock
+  invocation log group (`arn:aws:logs:<region>:<account>:log-group:<group>:*`).
+
+Upgrading from 3.9 or earlier: this policy is narrower than the previous one (wildcards
+removed); a role built from the old one keeps working. In [organization mode](#-organization-mode) the identity that runs Kosty
 also needs `sts:AssumeRole` on the cross-account role of each member account
 (`arn:aws:iam::*:role/OrganizationAccountAccessRole`, or the `--cross-account-role` you pass),
 and that role needs the policy above.
@@ -192,6 +243,10 @@ Kosty supports saving reports to multiple storage types with the `--save-to` par
 - **S3 Buckets**: Enterprise cloud storage with encryption
 - **Local Paths**: Local file system directories
 - **Network Shares**: Windows UNC paths and Linux/macOS network mounts
+
+Paths outside the current directory (absolute paths, network mounts, UNC shares) are refused
+unless `--allow-outside-cwd` is given (or `save_to_allow_outside: true` in `kosty.yaml`),
+so a typo cannot write a report anywhere on the machine.
 
 ### S3 Storage
 ```bash
@@ -244,10 +299,10 @@ probe object, so the second statement limits it to that key name.
 ### Local Storage
 ```bash
 # Save to local directory
-kosty audit --save-to /home/user/aws-reports/
+kosty audit --save-to /home/user/aws-reports/ --allow-outside-cwd
 
 # Save to specific file
-kosty ec2 audit --save-to /home/user/ec2-audit.json
+kosty ec2 audit --save-to /home/user/ec2-audit.json --allow-outside-cwd
 
 # Windows local path
 kosty audit --save-to C:\\Reports\\AWS\\
@@ -266,18 +321,18 @@ kosty s3 audit --save-to ./reports/s3/
 ### Network Share Storage
 ```bash
 # Windows UNC paths
-kosty audit --save-to \\\\fileserver\\shared\\aws-reports\\
-kosty ec2 audit --save-to \\\\nas\\audits\\ec2\\
+kosty audit --save-to \\\\fileserver\\shared\\aws-reports\\ --allow-outside-cwd
+kosty ec2 audit --save-to \\\\nas\\audits\\ec2\\ --allow-outside-cwd
 
 # Alternative Windows format
-kosty audit --save-to //fileserver/shared/aws-reports/
+kosty audit --save-to //fileserver/shared/aws-reports/ --allow-outside-cwd
 
 # Linux/macOS network mounts
-kosty audit --save-to /mnt/nas/aws-reports/
-kosty rds audit --save-to /media/shared/rds-audit/
+kosty audit --save-to /mnt/nas/aws-reports/ --allow-outside-cwd
+kosty rds audit --save-to /media/shared/rds-audit/ --allow-outside-cwd
 
 # macOS network volumes
-kosty audit --save-to /Volumes/SharedDrive/aws-audits/
+kosty audit --save-to /Volumes/SharedDrive/aws-audits/ --allow-outside-cwd
 ```
 
 #### Network Share Features
@@ -297,7 +352,7 @@ $ kosty audit --save-to s3://non-existent-bucket/
    • Bucket 'non-existent-bucket' does not exist
 💡 S3 path format: s3://bucket-name/optional/path/
 
-$ kosty audit --save-to \\\\offline-server\\share\\
+$ kosty audit --save-to \\\\offline-server\\share\\ --allow-outside-cwd
 🌐 Detected network path: \\\\offline-server\\share\\
    • Testing network connectivity...
 ❌ Network path access timeout:
@@ -314,10 +369,10 @@ kosty audit --organization --max-workers 20 --save-to s3://company-audits/monthl
 kosty ec2 check-oversized-instances --save-to ./test-reports/
 
 # Team sharing: Network share
-kosty iam security-audit --save-to \\\\teamnas\\security\\iam\\
+kosty iam security-audit --save-to \\\\teamnas\\security\\iam\\ --allow-outside-cwd
 
 # Multi-region to network mount
-kosty audit --regions us-east-1,eu-west-1 --save-to /mnt/reports/multi-region/
+kosty audit --regions us-east-1,eu-west-1 --save-to /mnt/reports/multi-region/ --allow-outside-cwd
 
 # All output formats to S3
 kosty audit --output all --save-to s3://reports/comprehensive/
@@ -387,7 +442,7 @@ kosty audit --organization \
       "Action": "sts:AssumeRole",
       "Condition": {
         "StringEquals": {
-          "sts:ExternalId": "optional-external-id"
+          "sts:ExternalId": "kosty-audit-2026"
         }
       }
     }
@@ -395,12 +450,23 @@ kosty audit --organization \
 }
 ```
 
+The `Condition` is optional. When the trust policy requires an ExternalId, set the same value
+in `kosty.yaml`; Kosty sends it with every AssumeRole (`role_arn` and each member account):
+
+```yaml
+default:
+  external_id: kosty-audit-2026
+```
+
+Without `external_id` in `kosty.yaml`, a trust policy with this condition refuses Kosty
+(AccessDenied on every account): remove the condition or set the key.
+
 ### Error Handling
 Kosty now validates Organizations access upfront and provides clear error messages:
 
 - **Not in Organization**: Suggests using single account mode
 - **Permission Denied**: Suggests using `--org-admin-account-id`
-- **Role Not Found**: Indicates the specified role doesn't exist
+- **Role cannot be assumed**: the account is reported as "account not scanned" with the AWS error (STS answers AccessDenied whether the role is missing or its trust policy refuses Kosty), and the run exits with code 4
 
 ## 📊 Command Structure
 
@@ -524,16 +590,16 @@ kosty audit --organization --cross-account-role MyRole --org-admin-account-id 12
 
 # Enterprise storage workflows
 kosty audit --organization --save-to s3://company-audits/monthly/
-kosty ec2 audit --regions us-east-1,eu-west-1 --save-to \\\\nas\\aws-reports\\
-kosty iam security-audit --organization --save-to /mnt/security/iam/
+kosty ec2 audit --regions us-east-1,eu-west-1 --save-to \\\\nas\\aws-reports\\ --allow-outside-cwd
+kosty iam security-audit --organization --save-to /mnt/security/iam/ --allow-outside-cwd
 
 # Cost optimization checks
 kosty ec2 check-oversized-instances --cpu-threshold 15 --regions us-east-1,eu-west-1 --save-to s3://cost-reports/
-kosty s3 check-empty-buckets --organization --save-to /Volumes/shared/s3-audit/
+kosty s3 check-empty-buckets --organization --save-to /Volumes/shared/s3-audit/ --allow-outside-cwd
 
 # Security audit checks
-kosty iam check-root-access-keys --organization --save-to \\\\security\\iam\\
-kosty s3 check-public-read --regions us-east-1,eu-west-1 --save-to /mnt/reports/
+kosty iam check-root-access-keys --organization --save-to \\\\security\\iam\\ --allow-outside-cwd
+kosty s3 check-public-read --regions us-east-1,eu-west-1 --save-to /mnt/reports/ --allow-outside-cwd
 kosty ec2 check-ssh-open --organization --regions us-east-1,eu-west-1 --save-to s3://security-audits/
 ```
 
@@ -570,12 +636,13 @@ kosty ec2 audit --output csv
 
 ### Generating Reports for Dashboard
 ```bash
-# Generate JSON report
-kosty audit --output json > report.json
+# Generate the JSON report: written to kosty_full_<account>_<timestamp>.json
+# (stdout carries the progress text, not the report: do not redirect it)
+kosty audit --output json --save-to reports/
 
 # Open dashboard
 open dashboard/index.html
-# Upload the JSON file in the dashboard
+# Load reports/kosty_full_*.json in the dashboard (per-service reports work too)
 ```
 
 ### Dashboard Features

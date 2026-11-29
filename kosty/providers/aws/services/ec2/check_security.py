@@ -9,7 +9,10 @@ from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from kosty.providers.aws.services._pricing import is_smallest_size
 from kosty.core.config import resolve_threshold
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 def _parse_ami_date(value):

@@ -5,7 +5,10 @@ from kosty.providers.aws.error_utils import handle_check_error
 import fnmatch
 from kosty.providers.aws.services.iam import _authz as authz
 from kosty.providers.aws.services.iam._permissions import _get_actions, permissions_from_snapshot
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 # Actions that mean "can run GenAI / ML workloads".
 _AI_PROBES = ('bedrock:invokemodel', 'bedrock:invokemodelwithresponsestream',

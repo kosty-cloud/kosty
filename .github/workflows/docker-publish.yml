@@ -19,6 +19,13 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Tag matches the package version
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' kosty/__init__.py)
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match kosty.__version__ $version"; exit 1
+          fi
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
@@ -40,7 +47,9 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
+            # latest: stable releases cut from main only (not prereleases, not
+            # a patch release of an older branch)
+            type=raw,value=latest,enable=${{ !github.event.release.prerelease && github.event.release.target_commitish == 'main' }}
 
       - name: Build and push
         uses: docker/build-push-action@v5

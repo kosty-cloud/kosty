@@ -5,7 +5,10 @@ include pyproject.toml
 recursive-include kosty *.py
 recursive-include kosty *.sha256
 recursive-include docs *.md
-recursive-include dashboard *.html *.css *.js *.png *.json
+recursive-include dashboard *.html *.css *.js *.png *.json *.md
+# The sdist runs its own tests: helpers (conftest, aws_stubs, contract) and tests/checks too.
+recursive-include tests *.py
+include requirements.txt kosty.yaml.example
 global-exclude *.pyc
 global-exclude __pycache__
 global-exclude .DS_Store
