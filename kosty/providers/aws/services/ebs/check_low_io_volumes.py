@@ -33,13 +33,15 @@ def check_low_io_volumes(session: 'boto3.Session', region: str, days=7, iops_thr
                     StartTime=start, EndTime=end, Period=3600, Statistics=['Sum']
                 )
                 total = sum(dp['Sum'] for dp in read_ops.get('Datapoints', [])) + sum(dp['Sum'] for dp in write_ops.get('Datapoints', []))
-                iops_per_gb = (total / (days * 24)) / vol['Size'] if vol['Size'] > 0 else 0
+                # total operations over the window / seconds = average IOPS
+                iops = total / (days * 86400)
+                iops_per_gb = iops / vol['Size'] if vol['Size'] > 0 else 0
 
                 if iops_per_gb < iops_threshold:
                     findings.append(Finding(
                         check_id="aws-ebs-007", service="EBS",
                         resource_id=vol['VolumeId'], region=region, account_id=account_id,
-                        issue=f"Low I/O volume ({round(iops_per_gb, 1)} IOPS/GB)",
+                        issue=f"Low I/O volume ({iops_per_gb:.3g} IOPS/GB, {iops:.2f} IOPS average)",
                         severity=Severity.MEDIUM, finding_type=FindingType.COST,
                         risk="Oversized — consider smaller volume or downgrade type",
                     ))

@@ -92,6 +92,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "logs:DescribeLogGroups",
                 "logs:StartQuery",
                 "logs:GetQueryResults",
+                "logs:StopQuery",
                 "backup:List*",
                 "backup:GetBackupPlan",
                 "budgets:ViewBudget",

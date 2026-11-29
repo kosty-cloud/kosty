@@ -57,9 +57,13 @@ def _ssl_parameter(engine: str):
 
 def _parameter_value(rds, db, name, cache):
     """Value of parameter *name* for *db* (cluster group for Aurora), cached per group."""
-    if db.get('Engine', '').startswith('aurora') and db.get('DBClusterIdentifier'):
-        cluster = rds.describe_db_clusters(DBClusterIdentifier=db['DBClusterIdentifier'])['DBClusters'][0]
-        group = cluster.get('DBClusterParameterGroup')
+    if db.get('DBClusterIdentifier'):
+        # Aurora and Multi-AZ DB clusters read TLS settings from the cluster group.
+        cluster_key = ('cluster-of', db['DBClusterIdentifier'])
+        if cluster_key not in cache:
+            cache[cluster_key] = rds.describe_db_clusters(
+                DBClusterIdentifier=db['DBClusterIdentifier'])['DBClusters'][0].get('DBClusterParameterGroup')
+        group = cache[cluster_key]
         key = ('cluster', group)
         if key not in cache:
             cache[key] = {p['ParameterName']: p.get('ParameterValue')

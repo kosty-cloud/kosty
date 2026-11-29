@@ -75,7 +75,7 @@ def test_stopped_instance_savings_is_ebs_cost():
         findings = check_stopped_instances(session=_session({"ec2": ec2, "sts": sts}), region=REGION)
 
     assert len(findings) == 1
-    assert findings[0].monthly_savings == pytest.approx(100 * 0.10)
+    assert findings[0].monthly_savings == pytest.approx(100 * 0.08)  # gp3 per-type price
     assert findings[0].monthly_savings != ec2_monthly("m5.xlarge")
     assert findings[0].details["ebs_gb"] == 100
     ec2_stub.assert_no_pending_responses()

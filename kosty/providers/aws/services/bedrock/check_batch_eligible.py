@@ -1,9 +1,9 @@
-import time
 from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.services.bedrock._logs_insights import run_query
 from typing import List
 
 
@@ -31,17 +31,15 @@ def check_on_demand_batch_eligible(session: 'boto3.Session', region: str, days=7
         end_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         start_ms = int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp() * 1000)
 
-        query = logs.start_query(
+        rows = run_query(
+            logs,
             logGroupName=log_group, startTime=start_ms, endTime=end_ms,
             queryString="fields modelId | stats count() as n by modelId, datefloor(@timestamp, 1h) as hour | stats max(n) as peak, avg(n) as avg by modelId | filter peak > avg * 5 | sort peak desc | limit 10"
         )
-        for _ in range(30):
-            time.sleep(1)
-            result = logs.get_query_results(queryId=query['queryId'])
-            if result['status'] == 'Complete':
-                break
+        if rows is None:
+            return findings  # query failed, was cancelled or timed out: no partial guess
 
-        for row in result.get('results', []):
+        for row in rows:
             d = {f['field']: f['value'] for f in row}
             model = d.get('modelId', '')
             peak = int(d.get('peak', 0) or 0)

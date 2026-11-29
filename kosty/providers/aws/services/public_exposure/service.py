@@ -221,8 +221,14 @@ class PublicExposureService:
                     account_pab.get('BlockPublicPolicy', False),
                     account_pab.get('RestrictPublicBuckets', False)
                 ])
-            except Exception:
-                account_block = False
+            except Exception as pab_exc:
+                # Not configured -> not blocked. Not readable (AccessDenied ...)
+                # -> unknown: recorded as a check error, not reported as "✗".
+                if 'NoSuchPublicAccessBlockConfiguration' in str(pab_exc):
+                    account_block = False
+                else:
+                    account_block = None
+                    record_check_error(pab_exc)
             cf_origins = None  # CloudFront origin domains, listed once per scan
 
             for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
@@ -279,7 +285,7 @@ class PublicExposureService:
 
                     if account_block:
                         protections.append('Account PublicAccessBlock ✓')
-                    else:
+                    elif account_block is False:
                         protections.append('Account PublicAccessBlock ✗')
 
                     # Check if CloudFront is in front
