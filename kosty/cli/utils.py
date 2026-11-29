@@ -104,8 +104,43 @@ def load_config_or_exit(ctx, profile_name, config_file=None):
     try:
         return ConfigManager(config_file=config_file, profile=profile_name)
     except (ConfigValidationError, ConfigNotFoundError) as e:
-        print(f"\n❌ Configuration error: {e}", file=sys.stderr)
+        print_config_error(e)
         ctx.exit(1)
+
+
+def print_config_error(error):
+    """Print a configuration error once, one bullet per problem."""
+    import sys
+    from ..core.exceptions import ConfigValidationError
+    problems = [line for line in str(error).splitlines() if line.strip()]
+    if isinstance(error, ConfigValidationError):
+        print("\n❌ Configuration validation failed:\n", file=sys.stderr)
+        for problem in problems:
+            print(f"  • {problem}", file=sys.stderr)
+        print("\n🛑 Fix errors before running Kosty.\n", file=sys.stderr)
+    else:
+        print(f"\n❌ Configuration error: {error}", file=sys.stderr)
+
+
+def settings_or_exit(ctx, config_manager, cli_args, group):
+    """resolve_run_settings, turning an invalid --region / --regions into exit 2."""
+    from ..core.exceptions import ConfigValidationError
+    try:
+        return resolve_run_settings(config_manager, cli_args, group)
+    except ConfigValidationError as e:
+        raise click.BadParameter(str(e), param_hint="'--region' / '--regions'")
+
+
+def scanned_regions_or_exit(ctx, config_manager, regions):
+    """Regions left after kosty.yaml exclusions; exit 1 when none is left."""
+    import sys
+    if config_manager:
+        regions = [r for r in regions if not config_manager.should_exclude_region(r)]
+    if not regions:
+        print("\n❌ Every requested region is excluded by kosty.yaml (exclude.regions): nothing to scan.",
+              file=sys.stderr)
+        ctx.exit(1)
+    return regions
 
 
 def session_or_exit(ctx, config_manager):
@@ -154,7 +189,7 @@ def _resolve_scan_params(ctx, profile, organization, region, max_workers, region
     obj = ctx.find_root().obj or {}
     profile_name = profile or obj.get('profile') or 'default'
     config_manager = load_config_or_exit(ctx, profile_name, obj.get('config_file'))
-    settings = resolve_run_settings(config_manager, {
+    settings = settings_or_exit(ctx, config_manager, {
         'organization': explicit_option(ctx, 'organization', organization),
         'region': region, 'regions': regions,
         'max_workers': max_workers, 'cross_account_role': cross_account_role,
@@ -172,7 +207,8 @@ def _resolve_scan_params(ctx, profile, organization, region, max_workers, region
 def resolve_output(ctx, config_manager, output, save_to):
     """--output / --save-to, falling back to `output:` / `save_to:` in kosty.yaml."""
     import sys
-    output = output or (config_manager.get('output') if config_manager else None) or 'console'
+    output = (output or group_args(ctx).get('output')
+              or (config_manager.get('output') if config_manager else None) or 'console')
     if output not in ('console', 'json', 'csv', 'all'):
         print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
               file=sys.stderr)
@@ -253,13 +289,20 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
     if config_manager and config_manager.get('save_to_allow_outside', False):
         allow_outside_cwd = True
 
-    if config_manager:
-        reg_list = [r for r in reg_list if not config_manager.should_exclude_region(r)]
+    reg_list = scanned_regions_or_exit(ctx, config_manager, reg_list)
 
     validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=session)
 
     strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
     plugin_errors = _ensure_plugins_loaded(strict=strict_plugins, debug=debug)
+
+    if check_id:
+        from ..core.registry import registry
+        entry = registry.get_check(check_id)
+        if entry and entry['metadata'].requires_deep and not kwargs.get('deep'):
+            # Otherwise the engine filters the only check out and prints a
+            # clean "No issues found".
+            raise click.UsageError(f"{check_id} only runs with --deep (it queries CloudWatch Logs Insights)")
 
     finding_type = None
     if method == 'cost_audit':

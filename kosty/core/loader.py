@@ -297,7 +297,8 @@ class PluginLoader:
         if self._manifest is None or self._manifest_root is None:
             return True
 
-        rel_path = os.path.relpath(filepath, self._manifest_root)
+        # The manifest uses '/' (scripts/generate_manifest.py) on every OS.
+        rel_path = os.path.relpath(filepath, self._manifest_root).replace(os.sep, '/')
         expected = self._manifest.get(rel_path)
 
         if expected is None:
