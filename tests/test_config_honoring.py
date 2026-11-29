@@ -111,7 +111,7 @@ def _ec2_oversized_session(cpu_avg: float):
     ec2 = MagicMock()
     ec2.describe_instances.return_value = {
         'Reservations': [{'Instances': [{
-            'InstanceId': 'i-abc', 'InstanceType': 'm5.large', 'Tags': [],
+            'InstanceId': 'i-abc', 'InstanceType': 'm5.xlarge', 'Tags': [],  # m5.large: smallest, skipped
         }]}]
     }
     cw = MagicMock()
@@ -276,6 +276,7 @@ def test_snapshot_legacy_key_fallback(tmp_path):
 CANONICAL_KEYS = {
     'ec2_cpu', 'rds_cpu', 'lambda_memory',
     'stopped_days', 'idle_days', 'old_snapshot_days', 'ami_days',
+    'ebs_iops', 'max_metrics',
 }
 
 

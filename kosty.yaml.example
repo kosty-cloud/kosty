@@ -50,6 +50,8 @@ thresholds:
   idle_days: 7           # Days analyzed for idle RDS instances
   old_snapshot_days: 30  # Days before an old snapshot is flagged
   ami_days: 180          # Days before an old AMI is flagged
+  ebs_iops: 1            # EBS volume "low I/O" below this average IOPS
+  max_metrics: 50        # Unused custom metrics reported per region (CloudWatch)
 
 # Default settings (applied when no profile specified)
 default:

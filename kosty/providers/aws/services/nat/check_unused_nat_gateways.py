@@ -5,6 +5,7 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
+from kosty.providers.aws.services._age import created_after
 from typing import List
 
 
@@ -29,7 +30,8 @@ def check_unused_nat_gateways(session: 'boto3.Session', region: str, days=7, **k
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
 
-        gateways = [gw for gw in gateways if not excluded_by_tags(gw, kwargs)]
+        gateways = [gw for gw in gateways if not excluded_by_tags(gw, kwargs)
+                    and not created_after(gw.get('CreateTime'), start)]  # too new to judge
         traffic = metric_values(cw, [(gw['NatGatewayId'], 'AWS/NATGateway', 'BytesOutToDestination',
                                       [{'Name': 'NatGatewayId', 'Value': gw['NatGatewayId']}]) for gw in gateways],
                                 start, end, 86400, 'Sum') if gateways else {}

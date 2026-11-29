@@ -5,6 +5,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
+from kosty.providers.aws.services._age import created_after
 from typing import List
 
 
@@ -18,7 +19,8 @@ def check_unused_apis(session: 'boto3.Session', region: str, days=30, **kwargs) 
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        apis = list(iter_items(apigw, 'get_rest_apis', 'items'))
+        apis = [api for api in iter_items(apigw, 'get_rest_apis', 'items')
+                if not created_after(api.get('createdDate'), start)]  # too new to judge
         counts = metric_values(cw, [(api['id'], 'AWS/ApiGateway', 'Count', [{'Name': 'ApiName', 'Value': api['name']}])
                                     for api in apis], start, end, 86400, 'Sum') if apis else {}
         for api in apis:

@@ -7,6 +7,8 @@ from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
+from kosty.providers.aws.services._age import created_after
+from kosty.providers.aws.services._pricing import rds_monthly
 from typing import List
 
 
@@ -23,7 +25,8 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
         start = end - timedelta(days=days)
         dbs = [db for db in iter_items(rds, 'describe_db_instances', 'DBInstances')
                if not excluded_by_tags(db, kwargs) and db['DBInstanceStatus'] == 'available'
-               and db.get('DBInstanceClass') != 'db.serverless']  # Serverless v2 scales itself
+               and db.get('DBInstanceClass') != 'db.serverless'
+               and not created_after(db.get('InstanceCreateTime'), start)]  # too new to judge  # Serverless v2 scales itself
         cpu = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'CPUUtilization',
                                   [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
                                  for db in dbs], start, end, 3600, 'Average') if dbs else {}
@@ -38,8 +41,9 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                             resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
                             issue=f"Idle ({round(avg, 1)}% CPU, {db['DBInstanceClass']})",
                             severity=Severity.HIGH, finding_type=FindingType.COST,
-                            risk="$100-1000/mo wasted on idle database",
+                            risk="Idle database: its whole cost is the saving",
                             arn=db['DBInstanceArn'],
+                            monthly_savings=rds_monthly(db['DBInstanceClass']),
                         ))
             except Exception as _exc:
                 handle_check_error(_exc)

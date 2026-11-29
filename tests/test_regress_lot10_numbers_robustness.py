@@ -16,20 +16,21 @@ NOW = datetime.now(timezone.utc)
 OLD = NOW - timedelta(days=400)
 
 
-def test_low_io_threshold_is_iops_per_gb():
-    """Bug: total/(days*24) is operations per *hour*, labelled IOPS/GB (3600x off):
-    a 100 GB volume at 0.5 real IOPS/GB (threshold 10) was not flagged."""
+def test_low_io_iops_is_operations_per_second():
+    """Bug: total/(days*24) is operations per *hour*, labelled IOPS (3600x off).
+    Expected: (read + write operations) / seconds of the window. (Lot 16: the
+    threshold is average IOPS, ebs_iops, default 1 — see test_regress_lot16_cost.)"""
     from kosty.providers.aws.services.ebs.check_low_io_volumes import check_low_io_volumes
     aws = StubbedAWS()
     aws.stub("ec2").add_response("describe_volumes", {"Volumes": [{"VolumeId": "vol-1", "Size": 100}]},
                                  {"Filters": [{"Name": "status", "Values": ["in-use"]}]})
-    ops_per_7_days = 0.5 * 100 * 7 * 86400 / 2  # 0.5 IOPS/GB, split between reads and writes
+    ops_per_7_days = 0.5 * 7 * 86400 / 2  # 0.5 IOPS on average, split between reads and writes
     dims = [{"Name": "VolumeId", "Value": "vol-1"}]
     stub_metric_data(aws.stub("cloudwatch"), [("AWS/EBS", "VolumeReadOps", dims), ("AWS/EBS", "VolumeWriteOps", dims)],
                      [[ops_per_7_days], [ops_per_7_days]], 3600, "Sum")
     with aws:
         findings = check_low_io_volumes(session=aws.session, region=aws.region)
-    assert len(findings) == 1 and "0.5 IOPS/GB" in findings[0].issue
+    assert len(findings) == 1 and "0.5 IOPS average over 7 days" in findings[0].issue
 
 
 def test_stopped_instance_saving_uses_volume_type_price():
@@ -40,7 +41,8 @@ def test_stopped_instance_saving_uses_volume_type_price():
     ec2.describe_volumes.return_value = {"Volumes": [{"VolumeId": "v", "Size": 100, "VolumeType": "io1",
                                                       "Iops": 1000}]}
     inst = {"BlockDeviceMappings": [{"Ebs": {"VolumeId": "v"}}]}
-    assert _attached_ebs(ec2, inst) == (100, pytest.approx(12.5 + 65.0))
+    gb, cost, per_volume = _attached_ebs(ec2, inst)
+    assert (gb, cost) == (100, pytest.approx(12.5 + 65.0)) and per_volume == {"v": pytest.approx(77.5)}
 
 
 def _replica(source="primary"):

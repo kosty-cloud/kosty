@@ -126,6 +126,8 @@ DEFAULT_THRESHOLDS = {
     'idle_days': 7,
     'old_snapshot_days': 30,
     'ami_days': 180,
+    'ebs_iops': 1,
+    'max_metrics': 50,
 }
 
 # Older kosty.yaml files used different names for two thresholds. Read the old
