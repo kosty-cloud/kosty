@@ -119,7 +119,7 @@ kosty audit --profile production
 | `save_to` | string | S3 or local path for reports | `null` |
 | `cross_account_role` | string | Role name for cross-account | `OrganizationAccountAccessRole` |
 | `org_admin_account_id` | string | Org admin account ID | `null` |
-| `role_arn` | string | Role ARN to assume | `null` |
+| `role_arn` | string | Role ARN to assume (the identity running Kosty needs `sts:AssumeRole` on it; the role needs the audit policy of docs/DOCUMENTATION.md) | `null` |
 | `aws_profile` | string | AWS CLI profile name | `null` |
 | `mfa_serial` | string | MFA device ARN | `null` |
 | `duration_seconds` | integer | AssumeRole session duration for `role_arn` (max 43200; member accounts of an organization scan: at most 3600, the AWS role-chaining limit). Credentials refresh themselves before they expire, except with `mfa_serial` | `3600` |
