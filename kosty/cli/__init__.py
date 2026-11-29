@@ -126,7 +126,13 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         except (ConfigValidationError, ConfigNotFoundError) as e:
             print_config_error(e)
             ctx.exit(1)
-        output = output or runner.base_config.get('output') or 'console'
+        # Same precedence as a single run: command, group, kosty.yaml, console.
+        output = output or group_args(ctx).get('output') or runner.base_config.get('output') or 'console'
+        if output not in ('console', 'json', 'csv', 'all'):
+            print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
+                  file=sys.stderr)
+            ctx.exit(1)
+        save_to = save_to or group_args(ctx).get('save_to') or runner.base_config.get('save_to')
         output_dir = 'output'
         if save_to:
             if save_to.startswith('s3://'):
@@ -143,8 +149,16 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                             group_args=group_args(ctx))
         if output in ['console', 'all']:
             runner.print_summary()
+            if verbose:
+                for name, result in sorted(runner.results.items()):
+                    print(f"\n### Profile {name}")
+                    _print_verbose_findings(result['reporter'])
         if output in ['json', 'csv', 'all']:
-            runner.save_reports(output_format=output, output_dir=output_dir)
+            try:
+                runner.save_reports(output_format=output, output_dir=output_dir)
+            except OSError as exc:
+                print(f"\n❌ Could not write the reports to {output_dir}: {exc}", file=sys.stderr)
+                ctx.exit(1)
         # Check errors of every profile count (AccessDenied -> 4, ...); a
         # profile that failed outright is a general error (1).
         scan_errors = [err for result in runner.results.values() for err in result.get('errors', [])]
@@ -166,7 +180,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     if config_manager.get('save_to_allow_outside', False):
         allow_outside_cwd = True
 
-    session = session_or_exit(ctx, config_manager)
+    session = session_or_exit(ctx, config_manager, region=settings['regions'][0])
 
     if save_to and output in ['json', 'csv', 'all']:
         from ..core.storage import StorageManager

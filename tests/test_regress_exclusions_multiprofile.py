@@ -123,7 +123,7 @@ def _fake_scanner(*args, **kwargs):
     return scanner
 
 
-def _session_or_exit(self):
+def _session_or_exit(self, region=None):
     if self.profile == "broken":
         raise SystemExit(1)
     return MagicMock()
