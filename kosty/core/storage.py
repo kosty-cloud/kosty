@@ -51,7 +51,10 @@ class StorageManager:
     we want to keep the CLI responsive during large org-wide scans.
     """
 
-    def __init__(self):
+    def __init__(self, session=None):
+        # The scan's boto3 session (role_arn / aws_profile): reports go to the
+        # account being audited, not to whatever the ambient credentials are.
+        self.session = session
         self.s3_client = None
 
     def _get_s3_client(self):
@@ -63,7 +66,7 @@ class StorageManager:
         paths build it the same way here.
         """
         if self.s3_client is None:
-            self.s3_client = boto3.client('s3')
+            self.s3_client = (self.session or boto3).client('s3')
         return self.s3_client
 
     async def validate_save_location(self, save_to: str, allow_outside_cwd: bool = False) -> bool:
@@ -289,7 +292,10 @@ class StorageManager:
         if path.is_dir() or file_path.endswith('/') or file_path.endswith('\\') or not path.suffix:
             final_path = path / filename
         else:
-            final_path = path
+            # An explicit file name serves every requested format: the JSON
+            # and the CSV of `--output all --save-to out/report.json` used to
+            # land on the same file, the CSV overwriting the JSON.
+            final_path = path.with_suffix(f'.{file_format}') if file_format else path
 
         from .reporter import _write_with_hash
         if is_network:
