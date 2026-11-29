@@ -35,10 +35,10 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
         alarmed = set()
         for page in cw.get_paginator('describe_alarms').paginate():
             for alarm in page.get('MetricAlarms', []):
-                alarmed.add((alarm.get('Namespace'), alarm.get('MetricName')))
+                alarmed.add(_metric_key(alarm))
                 for query in alarm.get('Metrics', []) or []:
                     metric = (query.get('MetricStat') or {}).get('Metric') or {}
-                    alarmed.add((metric.get('Namespace'), metric.get('MetricName')))
+                    alarmed.add(_metric_key(metric))
 
         for page in cw.get_paginator('list_metrics').paginate():
             for metric in page['Metrics']:
@@ -46,8 +46,8 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
                     return findings
                 if metric['Namespace'].startswith('AWS/'):
                     continue
-                if (metric['Namespace'], metric['MetricName']) in alarmed:
-                    continue
+                if _metric_key(metric) in alarmed:
+                    continue  # each dimension combination is a separate billed metric
                 dims = ','.join(f"{d['Name']}={d['Value']}" for d in metric.get('Dimensions', []))
                 findings.append(Finding(
                     check_id="aws-cloudwatch-003", service="CloudWatch",
@@ -63,3 +63,9 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
         handle_check_error(_exc)
 
     return findings
+
+
+def _metric_key(metric):
+    """(namespace, name, dimensions) identifying one billed custom metric."""
+    dims = frozenset((d.get('Name'), d.get('Value')) for d in metric.get('Dimensions', []) or [])
+    return (metric.get('Namespace'), metric.get('MetricName'), dims)
