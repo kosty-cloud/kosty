@@ -2,8 +2,9 @@ import json
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.error_utils import error_code, handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.services.bedrock._usage import bedrock_used
 from typing import List, Optional, Tuple
 
 # Organizations errors meaning "no organization-level enforcement applies".
@@ -27,6 +28,8 @@ def check_no_guardrails(session: 'boto3.Session', region: str, **kwargs) -> List
     bedrock = session.client('bedrock', region_name=region)
     account_id = get_account_id(session)
     findings = []
+    if not bedrock_used(session, region):
+        return findings  # Bedrock unused in this region: no invocation to protect
     try:
         guardrails = list(iter_items(bedrock, 'list_guardrails', 'guardrails'))
         account_configs = _account_enforced_configs(bedrock)
@@ -82,12 +85,23 @@ def check_no_guardrails(session: 'boto3.Session', region: str, **kwargs) -> List
     return findings
 
 
+_UNSUPPORTED = ('OperationNotPageableError', 'UnknownOperationException', 'UnsupportedOperation',
+                'InvalidAction')
+
+
 def _account_enforced_configs(bedrock) -> List[dict]:
     """Return the account-level enforced guardrail configurations in this region."""
     configs = []
-    paginator = bedrock.get_paginator('list_enforced_guardrails_configuration')
-    for page in paginator.paginate():
-        configs.extend(page.get('guardrailsConfig', []))
+    try:
+        paginator = bedrock.get_paginator('list_enforced_guardrails_configuration')
+        for page in paginator.paginate():
+            configs.extend(page.get('guardrailsConfig', []))
+    except Exception as exc:
+        # Operation not available in this region / partition, or unknown to an
+        # older botocore: no account-level enforcement, the rest of the check runs.
+        if type(exc).__name__ in _UNSUPPORTED or error_code(exc) in _UNSUPPORTED:
+            return []
+        raise
     return configs
 
 

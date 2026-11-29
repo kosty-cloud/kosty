@@ -26,12 +26,33 @@ _PORT_PROTOCOLS = {'tcp', 'udp', '6', '17'}
 _TCP = {'tcp', '6'}
 
 
+def _covers_everything(cidrs: Iterable[str], world: str) -> bool:
+    """True when the CIDRs together cover the whole address space.
+
+    0.0.0.0/1 + 128.0.0.0/1 (or ::/1 + 8000::/1) is the internet as much as
+    0.0.0.0/0 is; only the literal form was recognised before.
+    """
+    import ipaddress
+    networks = []
+    for cidr in cidrs:
+        if cidr == world:
+            return True
+        try:
+            networks.append(ipaddress.ip_network(str(cidr), strict=False))
+        except ValueError:
+            continue
+    try:
+        return any(str(n) == world for n in ipaddress.collapse_addresses(networks))
+    except (TypeError, ValueError):
+        return False
+
+
 def world_sources(rule: Dict[str, Any]) -> List[str]:
     """Return the internet-wide sources of *rule* ('0.0.0.0/0' and/or '::/0')."""
     sources = []
-    if any(r.get('CidrIp') == WORLD_IPV4 for r in rule.get('IpRanges', []) or []):
+    if _covers_everything((r.get('CidrIp', '') for r in rule.get('IpRanges', []) or []), WORLD_IPV4):
         sources.append(WORLD_IPV4)
-    if any(r.get('CidrIpv6') == WORLD_IPV6 for r in rule.get('Ipv6Ranges', []) or []):
+    if _covers_everything((r.get('CidrIpv6', '') for r in rule.get('Ipv6Ranges', []) or []), WORLD_IPV6):
         sources.append(WORLD_IPV6)
     return sources
 

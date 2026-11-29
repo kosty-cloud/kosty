@@ -420,21 +420,22 @@ def test_options_preflight_is_not_unauthenticated_endpoint():
         assert check_no_authorization(session=aws.session, region=aws.region) == []
 
 
-@pytest.mark.parametrize("authorizers,routes", [
-    ([{"AuthorizerType": "REQUEST", "Name": "lambda-auth"}], None),
-    ([], [{"RouteKey": "GET /x", "AuthorizationType": "AWS_IAM"}]),
+@pytest.mark.parametrize("routes", [
+    [{"RouteKey": "GET /x", "AuthorizationType": "CUSTOM", "AuthorizerId": "lambda-auth"}],
+    [{"RouteKey": "GET /x", "AuthorizationType": "AWS_IAM"},
+     {"RouteKey": "OPTIONS /x", "AuthorizationType": "NONE"}],  # CORS preflight is public by design
 ])
-def test_http_api_with_lambda_or_iam_auth_is_protected(authorizers, routes):
+def test_http_api_with_lambda_or_iam_auth_is_protected(routes):
     """Bug: any HTTP API without a *JWT* authorizer was flagged, including APIs
-    protected by a Lambda authorizer or IAM auth."""
+    protected by a Lambda authorizer or IAM auth. (Since 3.10 the routes say
+    which authorization applies: an authorizer attached to no route protects
+    nothing, see test_regress_lot15_security.)"""
     from kosty.providers.aws.services.apigateway.check_http_api_no_jwt import check_http_api_no_jwt
     aws = StubbedAWS()
     v2 = aws.stub("apigatewayv2")
     v2.add_response("get_apis", {"Items": [{"ApiId": "h1", "Name": "http", "ProtocolType": "HTTP",
                                             "RouteSelectionExpression": "$request.method $request.path"}]})
-    v2.add_response("get_authorizers", {"Items": authorizers}, {"ApiId": "h1"})
-    if routes is not None:
-        v2.add_response("get_routes", {"Items": routes}, {"ApiId": "h1"})
+    v2.add_response("get_routes", {"Items": routes}, {"ApiId": "h1"})
     with aws:
         assert check_http_api_no_jwt(session=aws.session, region=aws.region) == []
 
