@@ -15,11 +15,13 @@ def check_no_healthy_targets(session: 'boto3.Session', region: str, **kwargs) ->
     try:
         for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers'):
             try:
-                tgs = elb.describe_target_groups(LoadBalancerArn=lb['LoadBalancerArn'])
+                tgs = elb.describe_target_groups(LoadBalancerArn=lb['LoadBalancerArn'])['TargetGroups']
+                if not tgs and _only_static_actions(elb, lb):
+                    continue  # redirect / fixed-response only: serving without targets
                 has_healthy = False
-                for tg in tgs['TargetGroups']:
+                for tg in tgs:
                     health = elb.describe_target_health(TargetGroupArn=tg['TargetGroupArn'])
-                    if any(t['TargetHealth']['State'] == 'healthy' for t in health['TargetHealthDescriptions']):
+                    if any(_in_service(t['TargetHealth']) for t in health['TargetHealthDescriptions']):
                         has_healthy = True
                         break
                 if not has_healthy:
@@ -68,3 +70,19 @@ def check_http_without_redirect(session: 'boto3.Session', region: str, **kwargs)
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _in_service(target_health):
+    """Healthy, or serving with health checks disabled (Lambda targets default)."""
+    state = target_health.get('State')
+    return state == 'healthy' or (state == 'unavailable'
+                                  and target_health.get('Reason') == 'Target.HealthCheckDisabled')
+
+
+def _only_static_actions(elb, lb):
+    """True when every listener only redirects or returns a fixed response."""
+    listeners = elb.describe_listeners(LoadBalancerArn=lb['LoadBalancerArn']).get('Listeners', [])
+    return bool(listeners) and all(
+        action.get('Type') in ('redirect', 'fixed-response')
+        for listener in listeners for action in listener.get('DefaultActions', [])
+    )

@@ -25,6 +25,8 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                 continue
             if db['DBInstanceStatus'] != 'available':
                 continue
+            if db.get('DBInstanceClass') == 'db.serverless':
+                continue  # Aurora Serverless v2 scales itself: no fixed size to cut
             try:
                 metrics = cw.get_metric_statistics(
                     Namespace='AWS/RDS', MetricName='CPUUtilization',

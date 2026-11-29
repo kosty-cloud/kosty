@@ -28,6 +28,8 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                 continue
             if db['DBInstanceStatus'] != 'available':
                 continue
+            if db.get('DBInstanceClass') == 'db.serverless':
+                continue  # Aurora Serverless v2 scales itself: no fixed size to cut
             engine, version = db['Engine'], db.get('EngineVersion', '')
             instance_class = db['DBInstanceClass']
             cache_key = f"{engine}:{version}"

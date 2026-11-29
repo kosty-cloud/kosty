@@ -22,7 +22,9 @@ def check_unused_roles(session: 'boto3.Session', region: str, days=30, **kwargs)
                 try:
                     detail = iam.get_role(RoleName=role['RoleName'])['Role']
                     last_used = detail.get('RoleLastUsed', {}).get('LastUsedDate')
-                    if last_used and _utc(last_used) >= cutoff:
+                    # Never used: judge by age, so a role created today is not "unused for 30+ days".
+                    reference = last_used or detail.get('CreateDate') or role.get('CreateDate')
+                    if reference and _utc(reference) >= cutoff:
                         continue
                     has_admin = False
                     for p in iam.list_attached_role_policies(RoleName=role['RoleName']).get('AttachedPolicies', []):

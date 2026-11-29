@@ -34,6 +34,8 @@ def check_unused_functions(session: 'boto3.Session', region: str, days=30, **kwa
         paginator = lam.get_paginator('list_functions')
         for page in paginator.paginate():
             for func in page['Functions']:
+                if _changed_since(func.get('LastModified'), start):
+                    continue  # created / redeployed inside the window: too new to call unused
                 try:
                     metrics = cw.get_metric_statistics(
                         Namespace='AWS/Lambda', MetricName='Invocations',
@@ -118,3 +120,13 @@ def check_outdated_runtime(session: 'boto3.Session', region: str, **kwargs) -> L
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _changed_since(last_modified, start):
+    """True when Lambda's LastModified ('2025-01-02T03:04:05.000+0000') is after *start*."""
+    if not last_modified:
+        return False
+    try:
+        return datetime.strptime(last_modified, '%Y-%m-%dT%H:%M:%S.%f%z') > start
+    except ValueError:
+        return False
