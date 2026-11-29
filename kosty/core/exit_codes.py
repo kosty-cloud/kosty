@@ -29,17 +29,29 @@ def _mentions(message: str, codes) -> bool:
     return any(code in message for code in codes)
 
 
+CONTAINED_MARKER = '(check continued'
+ORGANIZATION_MARKER = 'organization:'
+
+
 def exit_code_for_errors(errors: Iterable[str]) -> int:
     """Map ScanResult.errors strings to the documented exit code (0 if none apply).
 
-    Contained, non-permission errors (a resource that vanished, a malformed
-    response) leave the code at 0: they are already reported as warnings.
+    - credentials (3) and permission (4) errors count wherever they appear;
+    - service unavailable (5) only counts for a check that *failed*: an
+      endpoint error a check contained and continued past (e.g. Bedrock in a
+      region without a Bedrock endpoint) leaves the code alone;
+    - an organization scan that could not start (access validation failed, no
+      account to scan) is a general error (1);
+    - other contained errors (a resource that vanished, a malformed response)
+      leave the code at 0: they are already reported as warnings.
     """
     errors = [str(e) for e in errors or []]
     if any(_mentions(e, CREDENTIAL_ERROR_CODES) for e in errors):
         return CREDENTIALS_ERROR
     if any(_mentions(e, PERMISSION_ERROR_CODES) for e in errors):
         return PERMISSION_DENIED
-    if any(_mentions(e, UNAVAILABLE_ERROR_CODES) for e in errors):
+    if any(_mentions(e, UNAVAILABLE_ERROR_CODES) and CONTAINED_MARKER not in e for e in errors):
         return SERVICE_UNAVAILABLE
+    if any(e.startswith(ORGANIZATION_MARKER) for e in errors):
+        return GENERAL_ERROR
     return SUCCESS

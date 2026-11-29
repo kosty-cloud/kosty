@@ -141,9 +141,10 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             runner.print_summary()
         if output in ['json', 'csv', 'all']:
             runner.save_reports(output_format=output, output_dir=output_dir)
-        if runner.errors:
-            from ..core.exit_codes import GENERAL_ERROR
-            ctx.exit(GENERAL_ERROR)  # at least one profile failed
+        # Check errors of every profile count (AccessDenied -> 4, ...); a
+        # profile that failed outright is a general error (1).
+        scan_errors = [err for result in runner.results.values() for err in result.get('errors', [])]
+        exit_with_status(ctx, scan_errors, plugin_errors=list(runner.errors))
         return
 
     profile_name = profile or ctx.obj.get('profile') or 'default'
@@ -219,7 +220,8 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             print(f"\n🎉 All reports generated successfully!")
         print(f"📊 Total issues found: {total}")
 
-    exit_with_status(ctx, getattr(scanner, 'errors', []) or [], saved=saved)
+    exit_with_status(ctx, list(getattr(scanner, 'errors', None) or []),
+                     plugin_errors=list(getattr(scanner, 'loader_errors', None) or []), saved=saved)
 
 @cli.command()
 def version():

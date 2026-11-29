@@ -122,6 +122,7 @@ class EngineScanner:
 
         if self.organization and not await self._validate_organization_access():
             print("\n🛑 Scan aborted due to access validation failure")
+            self.errors.append("organization: access validation failed")
             return self.reporter
 
         excluded = []
@@ -212,6 +213,7 @@ class EngineScanner:
         accounts = await self._list_org_accounts(session)
         if not accounts:
             print("❌ No accounts found in organization")
+            self.errors.append("organization: no account to scan")
             return
 
         if self.config_manager:
@@ -284,6 +286,11 @@ class EngineScanner:
         print("✅ Organization scan completed!")
         print(f"📊 Total issues found: {total}")
         print("=" * 60)
+
+    @property
+    def loader_errors(self) -> List[str]:
+        """Plugin loading errors (strict mode refusals, integrity failures)."""
+        return list(self._engine.loader_errors)
 
     def _count_check_runs(self, checks: list) -> int:
         """Return how many check executions the progress bar should expect.

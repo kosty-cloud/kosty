@@ -240,7 +240,7 @@ def _old_snapshots(snapshots, ami_snapshot_ids=()):
     images = [{"ImageId": f"ami-{n}", "BlockDeviceMappings": [{"DeviceName": "/dev/xvda",
                                                                 "Ebs": {"SnapshotId": sid}}]}
               for n, sid in enumerate(ami_snapshot_ids)]
-    ec2.add_response("describe_images", {"Images": images}, {"Owners": ["self"]})
+    ec2.add_response("describe_images", {"Images": images}, {"Owners": ["self"], "IncludeDisabled": True})
     with aws:
         return check_old_snapshots(session=aws.session, region=aws.region)
 
