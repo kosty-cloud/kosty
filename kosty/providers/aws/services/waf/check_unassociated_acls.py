@@ -1,7 +1,9 @@
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.error_utils import handle_check_error, is_permission_error
+from kosty.providers.aws.services.waf._acls import (REGIONAL_RESOURCE_TYPES, cloudfront_web_acl_ids,
+                                                    iter_web_acls)
 from typing import List
 
 
@@ -14,19 +16,18 @@ from typing import List
 )
 def check_unassociated_acls(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag WAF ACLs that protect nothing."""
-    waf = session.client('wafv2', region_name=region)
     account_id = get_account_id(session)
     findings = []
+    cf_state = {}
 
     try:
-        for acl in waf.list_web_acls(Scope='REGIONAL').get('WebACLs', []):
+        for waf, scope, acl, acl_region in iter_web_acls(session, region, kwargs.get('primary_region')):
             try:
-                albs = waf.list_resources_for_web_acl(WebACLArn=acl['ARN'], ResourceType='APPLICATION_LOAD_BALANCER')
-                apigw = waf.list_resources_for_web_acl(WebACLArn=acl['ARN'], ResourceType='API_GATEWAY')
-                if not albs.get('ResourceArns', []) and not apigw.get('ResourceArns', []):
+                associated = _is_associated(session, waf, scope, acl, cf_state)
+                if associated is False:
                     findings.append(Finding(
                         check_id="aws-waf-001", service="WAF",
-                        resource_id=acl['Name'], region=region, account_id=account_id,
+                        resource_id=acl['Name'], region=acl_region, account_id=account_id,
                         issue="Web ACL not associated with any resource",
                         severity=Severity.HIGH, finding_type=FindingType.SECURITY,
                         risk="WAF rules have no effect if not attached",
@@ -39,3 +40,35 @@ def check_unassociated_acls(session: 'boto3.Session', region: str, **kwargs) -> 
         handle_check_error(_exc)
 
     return findings
+
+
+def _is_associated(session, waf, scope, acl, cf_state):
+    """True/False when known, None when association could not be determined.
+
+    CLOUDFRONT-scope ACLs are attached on the distribution side, so they are
+    matched against the WebACLId of every distribution. REGIONAL ACLs are
+    checked against every regional resource type (ALB, API Gateway, AppSync,
+    Cognito, App Runner, Verified Access); a resource type the region does not
+    support is skipped, but an unexpected error makes the answer unknown so
+    the ACL is not reported on a guess.
+    """
+    if scope == 'CLOUDFRONT':
+        if 'ids' not in cf_state:
+            cf_state['ids'] = cloudfront_web_acl_ids(session)
+        ids = cf_state['ids']
+        if ids is None:
+            return None
+        return acl['ARN'] in ids or acl.get('Id') in ids
+
+    unknown = False
+    for resource_type in REGIONAL_RESOURCE_TYPES:
+        try:
+            resp = waf.list_resources_for_web_acl(WebACLArn=acl['ARN'], ResourceType=resource_type)
+        except Exception as exc:
+            if is_permission_error(exc):
+                raise
+            unknown = True
+            continue
+        if resp.get('ResourceArns'):
+            return True
+    return None if unknown else False

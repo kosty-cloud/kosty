@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.services.waf._acls import iter_web_acls
 from typing import List
 
 
@@ -14,18 +15,17 @@ from typing import List
 )
 def check_no_logging(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag ACLs with no logging destination configured."""
-    waf = session.client('wafv2', region_name=region)
     account_id = get_account_id(session)
     findings = []
 
     try:
-        for acl in waf.list_web_acls(Scope='REGIONAL').get('WebACLs', []):
+        for waf, scope, acl, acl_region in iter_web_acls(session, region, kwargs.get('primary_region')):
             try:
                 waf.get_logging_configuration(ResourceArn=acl['ARN'])
             except waf.exceptions.WAFNonexistentItemException:
                 findings.append(Finding(
                     check_id="aws-waf-004", service="WAF",
-                    resource_id=acl['Name'], region=region, account_id=account_id,
+                    resource_id=acl['Name'], region=acl_region, account_id=account_id,
                     issue="WAF logging not enabled",
                     severity=Severity.HIGH, finding_type=FindingType.SECURITY,
                     risk="No visibility into blocked or allowed requests",
