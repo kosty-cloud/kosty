@@ -25,7 +25,6 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
         trails = ct.describe_trails(includeShadowTrails=True)['trailList']
         covering = [t for t in trails
                     if t.get('IsMultiRegionTrail') or t.get('HomeRegion') == region]
-        multi_region = any(t.get('IsMultiRegionTrail') for t in covering)
 
         if not covering:
             findings.append(Finding(
@@ -47,7 +46,9 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
                     risk="No API activity is being recorded",
                     arn=covering[0].get('TrailARN', ''),
                 ))
-            elif not multi_region:
+            elif not any(t.get('IsMultiRegionTrail') for t in logging):
+                # A stopped multi-region trail covers nothing: only the
+                # trails that log count.
                 findings.append(Finding(
                     check_id="aws-cloudtrail-001", service="CloudTrail",
                     resource_id="cloudtrail", region=region, account_id=account_id,

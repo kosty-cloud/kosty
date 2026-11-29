@@ -151,7 +151,8 @@ def test_ec2_instances_read_every_page():
                            "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]}]})
     ec2.add_response("describe_instances", {"Reservations": [], "NextToken": "i2"}, {})
     ec2.add_response("describe_instances", {"Reservations": [{"Instances": [
-        {"InstanceId": "i-late", "SecurityGroups": [{"GroupId": "sg-1"}]}]}]}, {"NextToken": "i2"})
+        {"InstanceId": "i-late", "PublicIpAddress": "1.2.3.4", "SecurityGroups": [{"GroupId": "sg-1"}]}]}]},
+        {"NextToken": "i2"})
     with aws:
         assert [f.resource_id for f in check_ssh_open(session=aws.session, region=aws.region)] == ["i-late"]
 

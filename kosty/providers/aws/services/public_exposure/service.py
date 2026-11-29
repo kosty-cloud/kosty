@@ -470,22 +470,27 @@ class PublicExposureService:
 
             for func in iter_items(lam, 'list_functions', 'Functions'):
                 try:
-                    url_config = lam.get_function_url_config(FunctionName=func['FunctionName'])
-                    protections = []
-                    auth_type = url_config.get('AuthType', 'NONE')
-                    protections.append(f'Auth {auth_type} {"✓" if auth_type == "AWS_IAM" else "✗"}')
+                    # Every URL of the function, aliases included (GetFunctionUrlConfig
+                    # without Qualifier only returns the unqualified one).
+                    for url_config in iter_items(lam, 'list_function_url_configs', 'FunctionUrlConfigs',
+                                                 FunctionName=func['FunctionName']):
+                        protections = []
+                        auth_type = url_config.get('AuthType', 'NONE')
+                        protections.append(f'Auth {auth_type} {"✓" if auth_type == "AWS_IAM" else "✗"}')
 
-                    cors = url_config.get('Cors', {})
-                    allow_origins = cors.get('AllowOrigins', [])
-                    if '*' in allow_origins:
-                        protections.append('CORS wildcard ✗')
-                    elif allow_origins:
-                        protections.append('CORS restricted ✓')
+                        cors = url_config.get('Cors', {})
+                        allow_origins = cors.get('AllowOrigins', [])
+                        if '*' in allow_origins:
+                            protections.append('CORS wildcard ✗')
+                        elif allow_origins:
+                            protections.append('CORS restricted ✓')
 
-                    results.append(self._build_finding(
-                        account_id, region, func['FunctionName'], 'Lambda URL', protections,
-                        {'URL': url_config.get('FunctionUrl'), 'Runtime': func.get('Runtime')}
-                    ))
+                        qualifier = str(url_config.get('FunctionArn', '')).split(':function:', 1)[-1]
+                        resource_id = qualifier if ':' in qualifier else func['FunctionName']
+                        results.append(self._build_finding(
+                            account_id, region, resource_id, 'Lambda URL', protections,
+                            {'URL': url_config.get('FunctionUrl'), 'Runtime': func.get('Runtime')}
+                        ))
                 except lam.exceptions.ResourceNotFoundException:
                     continue
                 except Exception as _exc:

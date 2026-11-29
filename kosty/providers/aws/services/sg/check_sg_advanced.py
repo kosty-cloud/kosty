@@ -46,21 +46,30 @@ def check_wide_cidr_rules(session: 'boto3.Session', region: str, **kwargs) -> Li
         for sg in iter_items(ec2, 'describe_security_groups', 'SecurityGroups'):
             if excluded_by_tags(sg, kwargs):
                 continue
+            # One finding per group listing every wide range (IPv4 /16 or
+            # wider, IPv6 /48 or wider); the internet itself is sg-001/002/004.
+            wide = []
             for rule in sg.get('IpPermissions', []):
-                for ip_range in rule.get('IpRanges', []):
-                    cidr = ip_range.get('CidrIp', '')
-                    if '/' in cidr:
+                for cidr, limit, world in (
+                        [(r.get('CidrIp', ''), 16, '0.0.0.0/0') for r in rule.get('IpRanges', []) or []]
+                        + [(r.get('CidrIpv6', ''), 48, '::/0') for r in rule.get('Ipv6Ranges', []) or []]):
+                    if '/' not in cidr or cidr == world or cidr in wide:
+                        continue
+                    try:
                         prefix = int(cidr.split('/')[1])
-                        if prefix <= 16 and cidr != '0.0.0.0/0':
-                            findings.append(Finding(
-                                check_id="aws-sg-005", service="SG",
-                                resource_id=sg['GroupId'], region=region, account_id=account_id,
-                                issue=f"Wide CIDR rule: {cidr} (/{prefix})",
-                                severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                                risk="65K+ IPs can reach this resource",
-                                resource_name=sg.get('GroupName', ''),
-                            ))
-                            break
+                    except ValueError:
+                        continue
+                    if prefix <= limit:
+                        wide.append(cidr)
+            if wide:
+                findings.append(Finding(
+                    check_id="aws-sg-005", service="SG",
+                    resource_id=sg['GroupId'], region=region, account_id=account_id,
+                    issue=f"Wide CIDR rule(s): {', '.join(wide)}",
+                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                    risk="65K+ IPs can reach this resource",
+                    resource_name=sg.get('GroupName', ''),
+                ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
