@@ -83,14 +83,19 @@ def test_metric_values_falls_back_when_get_metric_data_is_denied():
     assert cw.get_metric_statistics.call_count == 2
 
 
-def test_metric_values_does_not_hide_other_errors():
+def test_metric_values_throttled_batch_is_retried_per_query():
+    """A throttled batch (after botocore's retries) is not lost: the queries
+    are retried one by one (lot 13) and the batch error stays visible."""
     from kosty.providers.aws.cloudwatch_utils import metric_values
+    from kosty.providers.aws.error_utils import collect_contained_errors
     cw = MagicMock()
     cw.can_paginate.return_value = False
     cw.get_metric_data.side_effect = ClientError({"Error": {"Code": "Throttling", "Message": "slow"}}, "GetMetricData")
-    with pytest.raises(ClientError):
-        metric_values(cw, [("a", "AWS/EC2", "CPUUtilization", [])], "start", "end", 3600, "Average")
-    cw.get_metric_statistics.assert_not_called()
+    cw.get_metric_statistics.return_value = {"Datapoints": [{"Average": 3.0}]}
+    with collect_contained_errors("aws-ec2-002", "us-east-1") as errors:
+        values = metric_values(cw, [("a", "AWS/EC2", "CPUUtilization", [])], "start", "end", 3600, "Average")
+    assert values == {"a": [3.0]}
+    assert any("Throttling" in m for m in errors.messages)
 
 
 def test_ec2_idle_reads_every_instance_in_one_metric_call():
@@ -234,25 +239,18 @@ def test_security_group_batch_survives_a_deleted_group():
     assert list(groups) == ["sg-ok"]
 
 
-def test_public_exposure_lists_public_snapshots_directly():
-    """Bug: public exposure called DescribeSnapshotAttribute per EBS snapshot and
-    DescribeDBSnapshotAttributes per RDS snapshot.
-    Expected: the listings filter public snapshots; other accounts' are ignored."""
+def test_public_exposure_lists_public_ebs_snapshots_directly():
+    """Bug: public exposure called DescribeSnapshotAttribute per EBS snapshot.
+    Expected: RestorableByUserIds=['all'] lists the account's public ones.
+    (RDS keeps one attribute call per manual snapshot: see lot 13.)"""
     from kosty.providers.aws.services.public_exposure.service import PublicExposureService
     aws = StubbedAWS()
     aws.stub("ec2").add_response("describe_snapshots", {"Snapshots": [
         {"SnapshotId": "snap-pub", "VolumeSize": 8}]},
         {"OwnerIds": [ACCOUNT_ID], "RestorableByUserIds": ["all"]})
-    aws.stub("rds").add_response("describe_db_snapshots", {"DBSnapshots": [
-        {"DBSnapshotIdentifier": "mine", "DBSnapshotArn": f"arn:aws:rds:us-east-1:{ACCOUNT_ID}:snapshot:mine"},
-        {"DBSnapshotIdentifier": "theirs", "DBSnapshotArn": "arn:aws:rds:us-east-1:999999999999:snapshot:theirs"}]},
-        {"SnapshotType": "public", "IncludePublic": True})
-    service = PublicExposureService()
     with aws:
-        ebs = service._check_ebs_snapshots_public(aws.session, aws.region)
-        rds = service._check_rds_snapshots_public(aws.session, aws.region)
+        ebs = PublicExposureService()._check_ebs_snapshots_public(aws.session, aws.region)
     assert [r['ResourceId'] for r in ebs] == ["snap-pub"]
-    assert [r['ResourceId'] for r in rds] == ["mine"]
 
 
 # --------------------------------------------------------------------------

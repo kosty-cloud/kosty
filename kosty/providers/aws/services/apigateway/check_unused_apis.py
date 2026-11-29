@@ -23,7 +23,9 @@ def check_unused_apis(session: 'boto3.Session', region: str, days=30, **kwargs) 
                                     for api in apis], start, end, 86400, 'Sum') if apis else {}
         for api in apis:
             try:
-                total = sum(counts.get(api['id'], []))
+                if api['id'] not in counts:
+                    continue  # metric unknown (error recorded), not zero traffic
+                total = sum(counts[api['id']])
                 if total == 0:
                     findings.append(Finding(
                         check_id="aws-apigateway-001", service="APIGateway",

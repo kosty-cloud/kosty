@@ -133,9 +133,11 @@ def _respond(model, params, context=None, **kwargs):
     if service == 'cloudwatch' and model.name == 'GetMetricData':
         # CloudWatch answers each query under the Id the caller gave it.
         queries = ((context or {}).get('contract_params') or {}).get('MetricDataQueries', [])
-        values = [] if fake.mode == 'empty' else [1.0]
+        values = fake.metric_values
+        if values is None:
+            values = [] if fake.mode == 'empty' else [1.0]
         return (http, {"MetricDataResults": [{"Id": q['Id'], "Label": q['Id'], "Values": list(values),
-                                              "StatusCode": "Complete"} for q in queries]})
+                                              "StatusCode": fake.metric_status} for q in queries]})
     output = generate(model.output_shape, model.name, fake.mode, n=fake.n) if model.output_shape else {}
     return (http, output or {})
 
@@ -158,9 +160,14 @@ class FakeAWS:
     API call that passed parameter validation.
     """
 
-    def __init__(self, mode: str = 'one', n: int = 1, credentials: bool = False):
+    def __init__(self, mode: str = 'one', n: int = 1, credentials: bool = False,
+                 metric_status: str = 'Complete', metric_values=None):
         self.mode = mode
         self.n = n
+        # GetMetricData answer for every query: StatusCode and Values
+        # (default: [1.0], or [] in 'empty' mode).
+        self.metric_status = metric_status
+        self.metric_values = metric_values
         self.calls: List[tuple] = []
         self.session = MagicMock()
         self.session.client.side_effect = self._client

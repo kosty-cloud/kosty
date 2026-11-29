@@ -29,28 +29,27 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
         cpu = metric_values(cw, [(i['InstanceId'], 'AWS/EC2', 'CPUUtilization',
                                   [{'Name': 'InstanceId', 'Value': i['InstanceId']}]) for i in instances],
                             start, end, 3600, 'Average')
-        for res in [{'Instances': instances}]:
-            for inst in res['Instances']:
-                try:
-                    values = cpu.get(inst['InstanceId'], [])
-                    if values:
-                        avg = sum(values) / len(values)
-                        if avg < cpu_threshold:
-                            instance_type = inst['InstanceType']
-                            # Downsizing to the next smaller type saves roughly 50% of the current cost
-                            savings = round(ec2_monthly(instance_type) * 0.5, 2)
-                            findings.append(Finding(
-                                check_id="aws-ec2-003", service="EC2",
-                                resource_id=inst['InstanceId'], region=region, account_id=account_id,
-                                issue=f"Oversized ({round(avg, 1)}% CPU, {instance_type})",
-                                severity=Severity.HIGH, finding_type=FindingType.COST,
-                                risk="30-60% waste — downsize to next smaller type",
-                                monthly_savings=savings,
-                                details={'instance_type': instance_type, 'avg_cpu': round(avg, 1)},
-                            ))
-                except Exception as _exc:
-                    handle_check_error(_exc)
-                    continue
+        for inst in instances:
+            try:
+                values = cpu.get(inst['InstanceId'], [])
+                if values:
+                    avg = sum(values) / len(values)
+                    if avg < cpu_threshold:
+                        instance_type = inst['InstanceType']
+                        # Downsizing to the next smaller type saves roughly 50% of the current cost
+                        savings = round(ec2_monthly(instance_type) * 0.5, 2)
+                        findings.append(Finding(
+                            check_id="aws-ec2-003", service="EC2",
+                            resource_id=inst['InstanceId'], region=region, account_id=account_id,
+                            issue=f"Oversized ({round(avg, 1)}% CPU, {instance_type})",
+                            severity=Severity.HIGH, finding_type=FindingType.COST,
+                            risk="30-60% waste — downsize to next smaller type",
+                            monthly_savings=savings,
+                            details={'instance_type': instance_type, 'avg_cpu': round(avg, 1)},
+                        ))
+            except Exception as _exc:
+                handle_check_error(_exc)
+                continue
     except Exception as _exc:
         handle_check_error(_exc)
     return findings

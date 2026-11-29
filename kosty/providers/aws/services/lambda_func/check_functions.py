@@ -38,21 +38,22 @@ def check_unused_functions(session: 'boto3.Session', region: str, days=30, **kwa
         invocations = metric_values(cw, [(f['FunctionName'], 'AWS/Lambda', 'Invocations',
                                           [{'Name': 'FunctionName', 'Value': f['FunctionName']}]) for f in functions],
                                     start, end, 86400, 'Sum') if functions else {}
-        for page in [{'Functions': functions}]:
-            for func in page['Functions']:
-                try:
-                    if sum(invocations.get(func['FunctionName'], [])) == 0:
-                        findings.append(Finding(
-                            check_id="aws-lambda-001", service="Lambda",
-                            resource_id=func['FunctionName'], region=region, account_id=account_id,
-                            issue=f"0 invocations in {days} days",
-                            severity=Severity.LOW, finding_type=FindingType.COST,
-                            risk="Dead code — potential security surface with no business value",
-                            arn=func['FunctionArn'],
-                        ))
-                except Exception as _exc:
-                    handle_check_error(_exc)
-                    continue
+        for func in functions:
+            try:
+                if func['FunctionName'] not in invocations:
+                    continue  # metric unknown (error recorded), not unused
+                if sum(invocations[func['FunctionName']]) == 0:
+                    findings.append(Finding(
+                        check_id="aws-lambda-001", service="Lambda",
+                        resource_id=func['FunctionName'], region=region, account_id=account_id,
+                        issue=f"0 invocations in {days} days",
+                        severity=Severity.LOW, finding_type=FindingType.COST,
+                        risk="Dead code — potential security surface with no business value",
+                        arn=func['FunctionArn'],
+                    ))
+            except Exception as _exc:
+                handle_check_error(_exc)
+                continue
     except Exception as _exc:
         handle_check_error(_exc)
     return findings

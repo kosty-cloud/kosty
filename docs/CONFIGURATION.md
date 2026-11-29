@@ -150,7 +150,7 @@ Kosty builds a botocore `Config` from these keys and applies it at client
 construction: the scan engine wraps the session so every check's AWS clients are
 created with that `Config`. A slow or degraded account can therefore be tuned from
 `kosty.yaml` instead of only the `AWS_DEFAULT_SOCKET_TIMEOUT` environment variable.
-The defaults preserve the historical boto3 behaviour.
+The timeout defaults are boto3's own (60 s); retries are described below.
 
 ```yaml
 default:
@@ -161,15 +161,18 @@ default:
 
 Retries use botocore's `standard` mode: throttling and transient errors are
 retried with exponential backoff and a retry quota (botocore's own default is the
-older `legacy` mode). Set `AWS_RETRY_MODE=adaptive` to add client-side rate
-limiting; the environment variable wins over the default.
+older `legacy` mode). A mode you chose yourself wins, in botocore's order: the
+`AWS_RETRY_MODE` environment variable, then `retry_mode` in the AWS profile
+(`~/.aws/config`); `adaptive` adds client-side rate limiting.
 
 ## Organization Scan Concurrency
 
 An organization scan runs `max_accounts` accounts at the same time, each with
 `max_workers` threads, on an executor of its own. The default,
 `min(max_workers, 4)`, keeps the number of concurrent API calls reasonable
-(at most 4 × `max_workers`), which avoids throttling on large organizations.
+(at most 4 × `max_workers` per scan), which avoids throttling on large
+organizations. With `kosty audit --profiles`, each profile runs its own scan:
+up to `--max-parallel-profiles` × `max_accounts` × `max_workers` calls at once.
 
 ```yaml
 default:
