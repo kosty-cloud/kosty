@@ -13,6 +13,7 @@ from botocore.stub import ANY, Stubber
 from unittest.mock import MagicMock
 
 from kosty.providers.aws import session_utils
+from tests.aws_stubs import stub_metric_data
 
 REGION = "us-east-1"
 ACCOUNT_ID = "123456789012"
@@ -99,8 +100,10 @@ def test_idle_endpoints_reads_all_pages():
     sm_stub.add_response("list_endpoints", _page("ep-two"),
                          {"StatusEquals": "InService", "NextToken": "page-2"})
     sm_stub.add_response("describe_endpoint", _describe("ep-two"), {"EndpointName": "ep-two"})
-    cw_stub.add_response("get_metric_statistics", {"Datapoints": []}, metric_params)
-    cw_stub.add_response("get_metric_statistics", {"Datapoints": []}, metric_params)
+    # both endpoints' invocations in one batched GetMetricData
+    stub_metric_data(cw_stub, [("AWS/SageMaker", "Invocations", [{"Name": "EndpointName", "Value": name},
+                                                                 {"Name": "VariantName", "Value": "AllTraffic"}])
+                               for name in ("ep-one", "ep-two")], [[], []], 86400, "Sum")
     session, sts_stub = _session({"sagemaker": sm, "cloudwatch": cw})
 
     with sm_stub, cw_stub, sts_stub:

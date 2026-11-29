@@ -13,6 +13,7 @@ from botocore.stub import ANY, Stubber
 from unittest.mock import MagicMock
 
 from kosty.providers.aws import session_utils
+from tests.aws_stubs import stub_metric_data
 
 REGION = "us-east-1"
 ACCOUNT_ID = "123456789012"
@@ -72,9 +73,9 @@ def _idle_findings(instance_type):
     sm, sm_stub = _sagemaker(instance_type)
     cw = _client("cloudwatch")
     cw_stub = Stubber(cw)
-    cw_stub.add_response("get_metric_statistics", {"Datapoints": []}, {
-        "Namespace": "AWS/SageMaker", "MetricName": "Invocations", "Dimensions": ANY,
-        "StartTime": ANY, "EndTime": ANY, "Period": 86400, "Statistics": ["Sum"]})
+    stub_metric_data(cw_stub, [("AWS/SageMaker", "Invocations", [{"Name": "EndpointName", "Value": "ep-one"},
+                                                                 {"Name": "VariantName", "Value": "AllTraffic"}])],
+                     [[]], 86400, "Sum")
     session, sts_stub = _session({"sagemaker": sm, "cloudwatch": cw})
     with sm_stub, cw_stub, sts_stub:
         return check_idle_endpoints(session=session, region=REGION)

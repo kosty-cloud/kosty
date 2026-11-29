@@ -94,12 +94,14 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
 @click.option('--org-admin-account-id', help='Organization admin account ID')
 @click.option('--profiles', is_flag=True, help='Run audit on all profiles from config file')
 @click.option('--max-parallel-profiles', type=click.IntRange(1, 50), default=3, help='Max profiles to run in parallel (default: 3)')
+@click.option('--max-accounts', type=click.IntRange(1, 50), default=None,
+              help='Organization scans: accounts scanned at once (default: max_accounts in kosty.yaml, else min(max-workers, 4))')
 @click.option('--verbose', is_flag=True, help='Show full finding details (ARN, risk, savings, check ID)')
 @click.option('--debug', is_flag=True, help='Print check execution details, errors, and timing to stderr')
 @click.option('--deep', is_flag=True,
               help='Also run deep-only checks and deep confirmations (SimulatePrincipalPolicy, CloudWatch Logs Insights)')
 @click.pass_context
-def audit(ctx, profile, organization, region, regions, max_workers, output, save_to, allow_outside_cwd, cross_account_role, org_admin_account_id, profiles, max_parallel_profiles, verbose, debug, deep):
+def audit(ctx, profile, organization, region, regions, max_workers, output, save_to, allow_outside_cwd, cross_account_role, org_admin_account_id, profiles, max_parallel_profiles, max_accounts, verbose, debug, deep):
     """Run a full audit across all 32 services (cost + security)."""
     import sys
     from ..core.engine_scanner import EngineScanner
@@ -113,7 +115,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     cli_args = {
         'organization': explicit_option(ctx, 'organization', organization),
         'region': region, 'regions': regions,
-        'max_workers': max_workers, 'save_to': save_to,
+        'max_workers': max_workers, 'save_to': save_to, 'max_accounts': max_accounts,
         'cross_account_role': cross_account_role,
         'org_admin_account_id': org_admin_account_id,
     }
@@ -184,6 +186,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         session=session,
         debug=debug,
         deep=deep,
+        max_accounts=settings['max_accounts'],
     )
     reporter = asyncio.run(scanner.run_comprehensive_scan())
 

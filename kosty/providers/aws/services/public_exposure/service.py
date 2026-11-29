@@ -1,12 +1,13 @@
 import sys
 import boto3
 from kosty.providers.aws.pagination import iter_items, iter_pages
+from kosty.providers.aws.services.s3._regions import bucket_location
 from typing import List, Dict, Any
 import json
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error, is_permission_error, record_check_error
 from kosty.providers.aws.policy_utils import is_public_allow_statement, is_public_statement, statements
-from kosty.providers.aws.sg_utils import format_ranges, ranges_within, world_open_ranges
+from kosty.providers.aws.sg_utils import format_ranges, ranges_within, security_groups_by_id, world_open_ranges
 
 
 class PublicExposureService:
@@ -166,7 +167,12 @@ class PublicExposureService:
             ec2 = session.client('ec2', region_name=region)
             account_id = self._get_account_id(session)
 
-            for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=[{'Name': 'instance-state-name', 'Values': ['running']}]):
+            instances = [i for res in iter_items(ec2, 'describe_instances', 'Reservations',
+                                                 Filters=[{'Name': 'instance-state-name', 'Values': ['running']}])
+                         for i in res['Instances'] if i.get('PublicIpAddress')]
+            # One batched DescribeSecurityGroups instead of one per instance and group.
+            groups = security_groups_by_id(ec2, [sg['GroupId'] for i in instances for sg in i.get('SecurityGroups', [])])
+            for res in [{'Instances': instances}]:
                 for inst in res['Instances']:
                     public_ip = inst.get('PublicIpAddress')
                     if not public_ip:
@@ -176,10 +182,10 @@ class PublicExposureService:
                     open_ranges = []
                     for sg in inst.get('SecurityGroups', []):
                         try:
-                            sg_detail = ec2.describe_security_groups(GroupIds=[sg['GroupId']])
+                            if sg['GroupId'] not in groups:
+                                continue
                             # IPv4 + IPv6, port ranges and all-traffic rules.
-                            open_ranges.extend(world_open_ranges(
-                                sg_detail['SecurityGroups'][0].get('IpPermissions', [])))
+                            open_ranges.extend(world_open_ranges(groups[sg['GroupId']].get('IpPermissions', [])))
                         except Exception as _exc:
                             handle_check_error(_exc)
                             continue
@@ -302,7 +308,7 @@ class PublicExposureService:
                     except Exception as _exc:
                         handle_check_error(_exc)
 
-                    location = s3.get_bucket_location(Bucket=bucket_name)
+                    location = bucket_location(session, s3, bucket)
                     bucket_region = location['LocationConstraint'] or 'us-east-1'
 
                     results.append(self._build_finding(
@@ -324,16 +330,19 @@ class PublicExposureService:
             ec2 = session.client('ec2', region_name=region)
             account_id = self._get_account_id(session)
 
-            for db in iter_items(rds, 'describe_db_instances', 'DBInstances'):
-                if not db.get('PubliclyAccessible', False):
-                    continue
+            dbs = [db for db in iter_items(rds, 'describe_db_instances', 'DBInstances')
+                   if db.get('PubliclyAccessible', False)]
+            groups = security_groups_by_id(ec2, [sg['VpcSecurityGroupId'] for db in dbs
+                                                 for sg in db.get('VpcSecurityGroups', [])])
+            for db in dbs:
 
                 protections = []
                 for sg in db.get('VpcSecurityGroups', []):
                     try:
-                        sg_detail = ec2.describe_security_groups(GroupIds=[sg['VpcSecurityGroupId']])
+                        if sg['VpcSecurityGroupId'] not in groups:
+                            continue
                         protections.append(self._sg_protection(
-                            sg['VpcSecurityGroupId'], sg_detail['SecurityGroups'][0], label=True))
+                            sg['VpcSecurityGroupId'], groups[sg['VpcSecurityGroupId']], label=True))
                     except Exception as _exc:
                         handle_check_error(_exc)
                         continue
@@ -356,19 +365,17 @@ class PublicExposureService:
             rds = session.client('rds', region_name=region)
             account_id = self._get_account_id(session)
 
-            for snap in iter_items(rds, 'describe_db_snapshots', 'DBSnapshots', SnapshotType='manual'):
-                try:
-                    attrs = rds.describe_db_snapshot_attributes(DBSnapshotIdentifier=snap['DBSnapshotIdentifier'])
-                    for attr in attrs['DBSnapshotAttributesResult'].get('DBSnapshotAttributes', []):
-                        if attr.get('AttributeName') == 'restore' and 'all' in attr.get('AttributeValues', []):
-                            results.append(self._build_finding(
-                                account_id, region, snap['DBSnapshotIdentifier'], 'RDS Snapshot', [],
-                                {'Engine': snap.get('Engine'), 'SnapshotCreateTime': str(snap.get('SnapshotCreateTime', ''))}
-                            ))
-                            break
-                except Exception as _exc:
-                    handle_check_error(_exc)
+            # SnapshotType='public' lists public snapshots directly (one listing
+            # instead of DescribeDBSnapshotAttributes per manual snapshot); it
+            # also returns other accounts' public snapshots, filtered out here.
+            for snap in iter_items(rds, 'describe_db_snapshots', 'DBSnapshots', SnapshotType='public',
+                                   IncludePublic=True):
+                if f":{account_id}:" not in snap.get('DBSnapshotArn', ''):
                     continue
+                results.append(self._build_finding(
+                    account_id, region, snap['DBSnapshotIdentifier'], 'RDS Snapshot', [],
+                    {'Engine': snap.get('Engine'), 'SnapshotCreateTime': str(snap.get('SnapshotCreateTime', ''))}
+                ))
         except Exception as e:
             handle_check_error(e)
             print(f"Error checking RDS public snapshots: {e}", file=sys.stderr)
@@ -381,17 +388,14 @@ class PublicExposureService:
             ec2 = session.client('ec2', region_name=region)
             account_id = self._get_account_id(session)
 
-            for snap in iter_items(ec2, 'describe_snapshots', 'Snapshots', OwnerIds=[account_id]):
-                try:
-                    attrs = ec2.describe_snapshot_attribute(SnapshotId=snap['SnapshotId'], Attribute='createVolumePermission')
-                    if any(p.get('Group') == 'all' for p in attrs.get('CreateVolumePermissions', [])):
-                        results.append(self._build_finding(
-                            account_id, region, snap['SnapshotId'], 'EBS Snapshot', [],
-                            {'VolumeSize': snap['VolumeSize'], 'Encrypted': snap.get('Encrypted', False)}
-                        ))
-                except Exception as _exc:
-                    handle_check_error(_exc)
-                    continue
+            # RestorableByUserIds=['all'] returns only the public ones: one
+            # listing instead of DescribeSnapshotAttribute per snapshot.
+            for snap in iter_items(ec2, 'describe_snapshots', 'Snapshots', OwnerIds=[account_id],
+                                   RestorableByUserIds=['all']):
+                results.append(self._build_finding(
+                    account_id, region, snap['SnapshotId'], 'EBS Snapshot', [],
+                    {'VolumeSize': snap.get('VolumeSize'), 'Encrypted': snap.get('Encrypted', False)}
+                ))
         except Exception as e:
             handle_check_error(e)
             print(f"Error checking EBS public snapshots: {e}", file=sys.stderr)
@@ -428,18 +432,15 @@ class PublicExposureService:
                 # Check auth on methods
                 has_unauth = False
                 try:
-                    for res in iter_items(apigw, 'get_resources', 'items', restApiId=api['id']):
-                        for method_name in res.get('resourceMethods', {}):
+                    # embed=methods returns each method's settings with the
+                    # resources: no GetMethod call per method.
+                    for res in iter_items(apigw, 'get_resources', 'items', restApiId=api['id'], embed=['methods']):
+                        for method_name, method in (res.get('resourceMethods') or {}).items():
                             if method_name.upper() == 'OPTIONS':
                                 continue  # CORS preflight must be unauthenticated
-                            try:
-                                method = apigw.get_method(restApiId=api['id'], resourceId=res['id'], httpMethod=method_name)
-                                if method.get('authorizationType') == 'NONE':
-                                    has_unauth = True
-                                    break
-                            except Exception as _exc:
-                                handle_check_error(_exc)
-                                continue
+                            if (method or {}).get('authorizationType') == 'NONE':
+                                has_unauth = True
+                                break
                         if has_unauth:
                             break
                 except Exception as _exc:
@@ -586,16 +587,19 @@ class PublicExposureService:
             ec2 = session.client('ec2', region_name=region)
             account_id = self._get_account_id(session)
 
-            for cluster in iter_items(redshift, 'describe_clusters', 'Clusters'):
-                if not cluster.get('PubliclyAccessible', False):
-                    continue
+            clusters = [c for c in iter_items(redshift, 'describe_clusters', 'Clusters')
+                        if c.get('PubliclyAccessible', False)]
+            groups = security_groups_by_id(ec2, [sg['VpcSecurityGroupId'] for c in clusters
+                                                 for sg in c.get('VpcSecurityGroups', [])])
+            for cluster in clusters:
 
                 protections = []
                 for sg in cluster.get('VpcSecurityGroups', []):
                     try:
-                        sg_detail = ec2.describe_security_groups(GroupIds=[sg['VpcSecurityGroupId']])
+                        if sg['VpcSecurityGroupId'] not in groups:
+                            continue
                         protections.append(self._sg_protection(
-                            sg['VpcSecurityGroupId'], sg_detail['SecurityGroups'][0], label=False))
+                            sg['VpcSecurityGroupId'], groups[sg['VpcSecurityGroupId']], label=False))
                     except Exception as _exc:
                         handle_check_error(_exc)
                         continue

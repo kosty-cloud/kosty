@@ -4,6 +4,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.sagemaker._endpoints import endpoint_instance_types, is_gpu_instance
+from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List
 
 
@@ -31,6 +32,7 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
         pages = sm.get_paginator('list_endpoints').paginate(StatusEquals='InService')
+        endpoints = []
         for ep in (ep for page in pages for ep in page.get('Endpoints', [])):
             created = ep.get('CreationTime')
             if created is not None and (created if created.tzinfo else created.replace(tzinfo=timezone.utc)) > start:
@@ -41,17 +43,21 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
                 # EndpointName alone returned no datapoints and every endpoint
                 # looked idle.
                 detail = sm.describe_endpoint(EndpointName=ep['EndpointName'])
-                variants = [v['VariantName'] for v in detail.get('ProductionVariants', [])
-                            if v.get('VariantName')] or ['AllTraffic']
-                total = 0
-                for variant in variants:
-                    metrics = cw.get_metric_statistics(
-                        Namespace='AWS/SageMaker', MetricName='Invocations',
-                        Dimensions=[{'Name': 'EndpointName', 'Value': ep['EndpointName']},
-                                    {'Name': 'VariantName', 'Value': variant}],
-                        StartTime=start, EndTime=end, Period=86400, Statistics=['Sum']
-                    )
-                    total += sum(dp['Sum'] for dp in metrics.get('Datapoints', []))
+            except Exception as _exc:
+                handle_check_error(_exc)
+                continue
+            variants = [v['VariantName'] for v in detail.get('ProductionVariants', [])
+                        if v.get('VariantName')] or ['AllTraffic']
+            endpoints.append((ep, detail, variants))
+
+        invocations = metric_values(cw, [((ep['EndpointName'], variant), 'AWS/SageMaker', 'Invocations',
+                                          [{'Name': 'EndpointName', 'Value': ep['EndpointName']},
+                                           {'Name': 'VariantName', 'Value': variant}])
+                                         for ep, _detail, variants in endpoints for variant in variants],
+                                    start, end, 86400, 'Sum') if endpoints else {}
+        for ep, detail, variants in endpoints:
+            try:
+                total = sum(sum(invocations.get((ep['EndpointName'], v), [])) for v in variants)
                 if total == 0:
                     itypes = endpoint_instance_types(sm, detail)
                     itype = ', '.join(itypes) if itypes else 'unknown'

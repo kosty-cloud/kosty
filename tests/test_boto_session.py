@@ -46,7 +46,7 @@ def test_client_injects_timeout_config(tmp_path):
     expected = build_boto_config(cm)
     assert injected.connect_timeout == expected.connect_timeout == 5
     assert injected.read_timeout == expected.read_timeout == 10
-    assert injected.retries["max_attempts"] == expected.retries["max_attempts"] == 1
+    assert injected.retries["total_max_attempts"] == expected.retries["total_max_attempts"] == 2  # max_retries 1 + first attempt
 
 
 # ---------------------------------------------------------------------------

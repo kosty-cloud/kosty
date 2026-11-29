@@ -120,3 +120,36 @@ def format_ranges(ranges: Iterable[Tuple[int, int]], limit: int = 5) -> str:
     if len(parts) > limit:
         parts = parts[:limit] + ['…']
     return ', '.join(parts)
+
+
+def security_groups_by_id(ec2, group_ids, batch: int = 200) -> Dict[str, Dict[str, Any]]:
+    """Describe *group_ids* in batched calls; return {GroupId: group}.
+
+    Replaces one DescribeSecurityGroups call per instance / database / group
+    (hundreds of calls per region) with one call per 200 groups.
+    """
+    from kosty.providers.aws.error_utils import error_code
+    from kosty.providers.aws.pagination import iter_items
+
+    def describe(chunk):
+        for group in iter_items(ec2, 'describe_security_groups', 'SecurityGroups', GroupIds=chunk):
+            groups[group['GroupId']] = group
+
+    ids = sorted({g for g in group_ids if g})
+    groups: Dict[str, Dict[str, Any]] = {}
+    for start in range(0, len(ids), batch):
+        chunk = ids[start:start + batch]
+        try:
+            describe(chunk)
+        except Exception as exc:
+            if error_code(exc) != 'InvalidGroup.NotFound':
+                raise
+            # One group deleted since it was referenced fails the whole call:
+            # describe the batch one group at a time, skipping the missing ones.
+            for group_id in chunk:
+                try:
+                    describe([group_id])
+                except Exception as single:
+                    if error_code(single) != 'InvalidGroup.NotFound':
+                        raise
+    return groups
