@@ -151,6 +151,33 @@ request (e.g. that a paginated call sends the `NextToken` of page 1).
 `aws.stub_regional(service, region)` serves a client only for one `region_name`
 (e.g. `wafv2` in `us-east-1` for CloudFront scope).
 
+## Contract test: every check against the AWS API model (`tests/contract.py`)
+
+`test_contract_all_checks.py` runs **every registered check** (new ones too,
+automatically) against real boto3 clients whose responses are generated from
+the botocore output shapes:
+
+- botocore validates every request against the service model, so a missing
+  required parameter or an unknown operation fails the test;
+- responses follow the real output shapes, so reading a key the API never
+  returns, or parsing a value with the wrong type, fails the test;
+- two modes: `empty` (all lists empty) and `one` (one generated element per
+  list, so per-resource logic and finding construction run).
+
+It takes about a second for all 151 checks. It would have caught the 3.7.0
+SSM bug (`describe_instance_patch_states` without `InstanceIds`). Behaviour
+(is the finding right?) is tested separately: `tests/checks/` holds positive /
+negative cases for the CRITICAL and HIGH checks.
+
+## Coverage
+
+```bash
+pytest --cov=kosty --cov-report=term-missing
+```
+
+CI fails below the floor set in `.github/workflows/tests.yml`
+(`--cov-fail-under`); raise it when coverage improves, never lower it.
+
 ## Regression tests (`tests/test_regress_*.py`)
 
 Every bug fix ships with a regression test, written **before** the fix and
