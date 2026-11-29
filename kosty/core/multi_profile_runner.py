@@ -77,6 +77,7 @@ class MultiProfileRunner:
                 session=session,
                 debug=cli_args.get('debug', False),
                 deep=cli_args.get('deep', False),
+                max_accounts=settings.get('max_accounts'),
             )
 
             reporter = asyncio.run(scanner.run_comprehensive_scan())

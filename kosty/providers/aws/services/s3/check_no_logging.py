@@ -3,6 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.services.s3._regions import bucket_location
 from typing import List
 
 
@@ -17,7 +18,7 @@ def check_no_logging(session: 'boto3.Session', region: str, **kwargs) -> List[Fi
             try:
                 logging = s3.get_bucket_logging(Bucket=bucket['Name'])
                 if 'LoggingEnabled' not in logging:
-                    loc = s3.get_bucket_location(Bucket=bucket['Name'])
+                    loc = bucket_location(session, s3, bucket)
                     findings.append(Finding(
                         check_id="aws-s3-008", service="S3",
                         resource_id=bucket['Name'], region=loc['LocationConstraint'] or 'us-east-1',

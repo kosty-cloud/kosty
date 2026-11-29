@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.services.iam import _authz as authz
 from typing import List
 
 
@@ -11,6 +12,28 @@ def check_inline_policies(session: 'boto3.Session', region: str, **kwargs) -> Li
     iam = session.client('iam')
     account_id = get_account_id(session)
     findings = []
+
+    def flag(name, arn, pname, kind):
+        findings.append(Finding(
+            check_id="aws-iam-013", service="IAM",
+            resource_id=name, region=region, account_id=account_id,
+            issue=f'Inline policy "{pname}" on {kind}',
+            severity=Severity.MEDIUM, finding_type=FindingType.SECURITY,
+            risk="Inline policies are harder to audit and reuse", arn=arn,
+        ))
+
+    snap = authz.snapshot(session, iam)
+    if snap is not None:
+        for kind, items, name_key, inline_key in (
+                ('user', snap.users, 'UserName', 'UserPolicyList'),
+                ('group', list(snap.groups.values()), 'GroupName', 'GroupPolicyList'),
+                ('role', snap.roles, 'RoleName', 'RolePolicyList')):
+            for principal in items:
+                if kind == 'role' and principal[name_key].startswith(('aws-', 'AWSServiceRole')):
+                    continue
+                for policy in principal.get(inline_key, []) or []:
+                    flag(principal[name_key], principal['Arn'], policy.get('PolicyName'), kind)
+        return findings
     try:
         paginator_users = iam.get_paginator('list_users')
         for page in paginator_users.paginate():

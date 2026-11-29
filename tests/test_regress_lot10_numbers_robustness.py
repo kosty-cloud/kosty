@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 from botocore.stub import ANY
 
-from tests.aws_stubs import ACCOUNT_ID, StubbedAWS
+from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_metric_data
 
 NOW = datetime.now(timezone.utc)
 OLD = NOW - timedelta(days=400)
@@ -23,12 +23,10 @@ def test_low_io_threshold_is_iops_per_gb():
     aws = StubbedAWS()
     aws.stub("ec2").add_response("describe_volumes", {"Volumes": [{"VolumeId": "vol-1", "Size": 100}]},
                                  {"Filters": [{"Name": "status", "Values": ["in-use"]}]})
-    cw = aws.stub("cloudwatch")
     ops_per_7_days = 0.5 * 100 * 7 * 86400 / 2  # 0.5 IOPS/GB, split between reads and writes
-    for metric in ("VolumeReadOps", "VolumeWriteOps"):
-        cw.add_response("get_metric_statistics", {"Datapoints": [{"Sum": ops_per_7_days, "Timestamp": NOW}]},
-                        {"Namespace": "AWS/EBS", "MetricName": metric, "Dimensions": ANY,
-                         "StartTime": ANY, "EndTime": ANY, "Period": 3600, "Statistics": ["Sum"]})
+    dims = [{"Name": "VolumeId", "Value": "vol-1"}]
+    stub_metric_data(aws.stub("cloudwatch"), [("AWS/EBS", "VolumeReadOps", dims), ("AWS/EBS", "VolumeWriteOps", dims)],
+                     [[ops_per_7_days], [ops_per_7_days]], 3600, "Sum")
     with aws:
         findings = check_low_io_volumes(session=aws.session, region=aws.region)
     assert len(findings) == 1 and "0.5 IOPS/GB" in findings[0].issue
@@ -55,10 +53,9 @@ def test_replica_with_connections_is_used():
     from kosty.providers.aws.services.rds.check_unused_read_replicas import check_unused_read_replicas
     aws = StubbedAWS()
     aws.stub("rds").add_response("describe_db_instances", {"DBInstances": [_replica()]})
-    aws.stub("cloudwatch").add_response(
-        "get_metric_statistics", {"Datapoints": [{"Maximum": 12.0, "Timestamp": NOW}]},
-        {"Namespace": "AWS/RDS", "MetricName": "DatabaseConnections", "Dimensions": ANY,
-         "StartTime": ANY, "EndTime": ANY, "Period": 86400, "Statistics": ["Maximum"]})
+    stub_metric_data(aws.stub("cloudwatch"), [(
+        "AWS/RDS", "DatabaseConnections", [{"Name": "DBInstanceIdentifier", "Value": "rep"}])],
+        [[12.0]], 86400, "Maximum")
     with aws:
         assert check_unused_read_replicas(session=aws.session, region=aws.region) == []
 

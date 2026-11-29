@@ -6,6 +6,7 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List
 
 
@@ -20,21 +21,17 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        for db in iter_items(rds, 'describe_db_instances', 'DBInstances'):
-            if excluded_by_tags(db, kwargs):
-                continue
-            if db['DBInstanceStatus'] != 'available':
-                continue
-            if db.get('DBInstanceClass') == 'db.serverless':
-                continue  # Aurora Serverless v2 scales itself: no fixed size to cut
+        dbs = [db for db in iter_items(rds, 'describe_db_instances', 'DBInstances')
+               if not excluded_by_tags(db, kwargs) and db['DBInstanceStatus'] == 'available'
+               and db.get('DBInstanceClass') != 'db.serverless']  # Serverless v2 scales itself
+        cpu = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'CPUUtilization',
+                                  [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
+                                 for db in dbs], start, end, 3600, 'Average') if dbs else {}
+        for db in dbs:
             try:
-                metrics = cw.get_metric_statistics(
-                    Namespace='AWS/RDS', MetricName='CPUUtilization',
-                    Dimensions=[{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}],
-                    StartTime=start, EndTime=end, Period=3600, Statistics=['Average']
-                )
-                if metrics['Datapoints']:
-                    avg = sum(dp['Average'] for dp in metrics['Datapoints']) / len(metrics['Datapoints'])
+                values = cpu.get(db['DBInstanceIdentifier'], [])
+                if values:
+                    avg = sum(values) / len(values)
                     if avg < cpu_threshold:
                         findings.append(Finding(
                             check_id="aws-rds-001", service="RDS",

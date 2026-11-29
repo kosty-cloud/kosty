@@ -6,6 +6,7 @@ from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import is_public_statement, statements
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.s3._pab import account_pab, bucket_pab, policies_restricted
+from kosty.providers.aws.services.s3._regions import bucket_location
 from typing import List
 
 
@@ -30,7 +31,7 @@ def check_wildcard_policy(session: 'boto3.Session', region: str, **kwargs) -> Li
                     # A wildcard principal pinned by a Condition (aws:SourceVpce,
                     # aws:PrincipalOrgID, ...) is not open to everyone.
                     if is_public_statement(stmt):
-                        loc = s3.get_bucket_location(Bucket=bucket['Name'])
+                        loc = bucket_location(session, s3, bucket)
                         findings.append(Finding(
                             check_id="aws-s3-009", service="S3",
                             resource_id=bucket['Name'], region=loc['LocationConstraint'] or 'us-east-1',
