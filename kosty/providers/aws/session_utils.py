@@ -16,6 +16,7 @@ _lock = threading.Lock()
 # in memory for the entire process lifetime — a risk if the process is
 # dumped. Account IDs are non-sensitive 12-digit strings.
 _cache: dict = {}
+_partition_cache: dict = {}
 
 
 def _session_key(session: Any) -> str:
@@ -59,5 +60,25 @@ def get_account_id(session: Any) -> str:
 
     with _lock:
         if key not in _cache:
-            _cache[key] = session.client('sts').get_caller_identity()['Account']
+            identity = session.client('sts').get_caller_identity()
+            _cache[key] = identity['Account']
+            _partition_cache[key] = _arn_partition(identity.get('Arn', ''))
     return _cache[key]
+
+
+def _arn_partition(arn: str) -> str:
+    parts = str(arn).split(':')
+    return parts[1] if len(parts) > 1 and parts[0] == 'arn' and parts[1] else 'aws'
+
+
+def get_partition(session: Any) -> str:
+    """Return the caller's AWS partition ('aws', 'aws-us-gov', 'aws-cn'), cached."""
+    key = _session_key(session)
+    if key in _partition_cache:
+        return _partition_cache[key]
+    with _lock:
+        if key not in _partition_cache:
+            identity = session.client('sts').get_caller_identity()
+            _cache.setdefault(key, identity['Account'])
+            _partition_cache[key] = _arn_partition(identity.get('Arn', ''))
+    return _partition_cache[key]

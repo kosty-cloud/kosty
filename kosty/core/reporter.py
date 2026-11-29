@@ -69,9 +69,13 @@ def _write_with_hash(content: str, filename: str) -> None:
     works when run from the report directory regardless of where the report
     was written.
     """
-    with open(filename, 'w') as f:
-        f.write(content)
-    digest = hashlib.sha256(content.encode('utf-8')).hexdigest()
+    # Write the exact bytes that are hashed. Text mode used the locale
+    # encoding and translated '\n' to '\r\n' on Windows, so the sidecar
+    # never matched the file there (and CSV rows became '\r\r\n').
+    data = content.encode('utf-8')
+    with open(filename, 'wb') as f:
+        f.write(data)
+    digest = hashlib.sha256(data).hexdigest()
     with open(f'{filename}.sha256', 'w') as f:
         f.write(f'{digest}  {os.path.basename(filename)}\n')
 

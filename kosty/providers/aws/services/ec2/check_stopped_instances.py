@@ -1,5 +1,5 @@
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
@@ -19,7 +19,7 @@ def check_stopped_instances(session: 'boto3.Session', region: str, **kwargs) -> 
     days = resolve_threshold(kwargs, 'days', 'stopped_days', 7)
     findings = []
     try:
-        cutoff = datetime.now() - timedelta(days=days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
         for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=[{'Name': 'instance-state-name', 'Values': ['stopped']}]):
             for inst in res['Instances']:
                 if excluded_by_tags(inst, kwargs):
@@ -28,14 +28,15 @@ def check_stopped_instances(session: 'boto3.Session', region: str, **kwargs) -> 
                 match = re.search(r'\((.*?)\)', reason)
                 if match:
                     try:
-                        transition = datetime.strptime(match.group(1), '%Y-%m-%d %H:%M:%S %Z')
+                        # StateTransitionReason times are GMT
+                        transition = datetime.strptime(match.group(1), '%Y-%m-%d %H:%M:%S %Z').replace(tzinfo=timezone.utc)
                         if transition < cutoff:
                             instance_type = inst['InstanceType']
                             ebs_gb = _attached_ebs_gb(ec2, inst)
                             findings.append(Finding(
                                 check_id="aws-ec2-001", service="EC2",
                                 resource_id=inst['InstanceId'], region=region, account_id=account_id,
-                                issue=f"Stopped for {(datetime.now() - transition).days} days ({instance_type})",
+                                issue=f"Stopped for {(datetime.now(timezone.utc) - transition).days} days ({instance_type})",
                                 severity=Severity.HIGH, finding_type=FindingType.COST,
                                 risk="EBS volumes still billed while instance is stopped",
                                 monthly_savings=ebs_monthly(ebs_gb) if ebs_gb else 0.0,
