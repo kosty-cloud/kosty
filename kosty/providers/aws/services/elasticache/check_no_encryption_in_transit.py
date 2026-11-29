@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.services.elasticache._clusters import standalone_clusters
 from typing import List
 
 
@@ -35,6 +36,20 @@ def check_no_encryption_in_transit(session: 'boto3.Session', region: str, **kwar
                         risk="Data between app and cache transmitted in plaintext",
                         arn=rg.get('ARN', ''),
                     ))
+        # Standalone clusters (incl. Memcached, which supports TLS since 1.6.12).
+        for cluster in standalone_clusters(ec):
+            enabled = cluster.get('TransitEncryptionEnabled', False)
+            preferred = enabled and cluster.get('TransitEncryptionMode') == 'preferred'
+            if not enabled or preferred:
+                findings.append(Finding(
+                    check_id="aws-elasticache-002", service="ElastiCache",
+                    resource_id=cluster['CacheClusterId'], region=region, account_id=account_id,
+                    issue=("Encryption in transit in 'preferred' mode (plaintext still accepted)"
+                           if preferred else "Encryption in transit not enabled"),
+                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                    risk="Data between app and cache transmitted in plaintext",
+                    arn=cluster.get('ARN', ''),
+                ))
     except Exception as _exc:
         handle_check_error(_exc)
 

@@ -18,23 +18,29 @@ def check_wide_cidr_sg(session: 'boto3.Session', region: str, **kwargs) -> List[
         for db in iter_items(rds, 'describe_db_instances', 'DBInstances'):
             if excluded_by_tags(db, kwargs):
                 continue
+            wide = []  # one finding per database, listing every wide source
             for sg in db.get('VpcSecurityGroups', []):
                 try:
                     detail = ec2.describe_security_groups(GroupIds=[sg['VpcSecurityGroupId']])['SecurityGroups'][0]
                     for rule in detail.get('IpPermissions', []):
                         for ip in rule.get('IpRanges', []):
                             cidr = ip.get('CidrIp', '')
-                            if '/' in cidr and int(cidr.split('/')[1]) <= 16:
-                                findings.append(Finding(
-                                    check_id="aws-rds-011", service="RDS",
-                                    resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
-                                    issue=f"SG allows {cidr}", severity=Severity.HIGH,
-                                    finding_type=FindingType.SECURITY, risk="Overly permissive network access", arn=db['DBInstanceArn'],
-                                ))
-                                break
+                            if '/' in cidr and int(cidr.split('/')[1]) <= 16 and cidr not in wide:
+                                wide.append(cidr)
+                        for ip in rule.get('Ipv6Ranges', []):
+                            cidr = ip.get('CidrIpv6', '')
+                            if '/' in cidr and int(cidr.split('/')[1]) <= 48 and cidr not in wide:
+                                wide.append(cidr)
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue
+            if wide:
+                findings.append(Finding(
+                    check_id="aws-rds-011", service="RDS",
+                    resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
+                    issue=f"SG allows {', '.join(wide)}", severity=Severity.HIGH,
+                    finding_type=FindingType.SECURITY, risk="Overly permissive network access", arn=db['DBInstanceArn'],
+                ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
