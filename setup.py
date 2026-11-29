@@ -17,7 +17,7 @@ setup(
         'Source': 'https://github.com/kosty-cloud/kosty',
         'Documentation': 'https://github.com/kosty-cloud/kosty/blob/main/docs/DOCUMENTATION.md',
     },
-    packages=find_packages(),
+    packages=find_packages(exclude=['tests', 'tests.*']),
     classifiers=[
         'Development Status :: 5 - Production/Stable',
         'Intended Audience :: Developers',
@@ -44,7 +44,7 @@ setup(
         ],
     },
     extras_require={
-        'dev': ['pytest>=7.0', 'pyflakes>=3.0'],
+        'dev': ['pytest>=7.0', 'pyflakes>=3.0', 'setuptools>=61', 'wheel'],
     },
     python_requires='>=3.10',
     include_package_data=True,
