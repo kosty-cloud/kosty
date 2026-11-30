@@ -128,7 +128,7 @@ class EngineScanner:
 
         if self.organization and not await self._validate_organization_access():
             print("\n🛑 Scan aborted due to access validation failure")
-            self.errors.append("organization: access validation failed")
+            self.errors.append(f"organization: access validation failed{self._org_failure_suffix()}")
             return self.reporter
 
         excluded = []
@@ -232,7 +232,7 @@ class EngineScanner:
             # No account, or every account excluded: an error (exit 1), as on
             # the per-service path.
             print("❌ No account to scan in the organization (none found, or all excluded)", file=sys.stderr)
-            self.errors.append("organization: no account to scan")
+            self.errors.append(f"organization: no account to scan{self._org_failure_suffix()}")
             return
 
         checks = ScanEngine.select_checks('aws', exclude_services=excluded_services)
@@ -344,7 +344,7 @@ class EngineScanner:
         result = ScanResult()
         if not await self._validate_organization_access():
             print("\n🛑 Organization scan aborted: access validation failed", file=sys.stderr)
-            result.errors.append("organization: access validation failed")
+            result.errors.append(f"organization: access validation failed{self._org_failure_suffix()}")
             return result
 
         session = self.session or boto3.Session()
@@ -352,7 +352,7 @@ class EngineScanner:
         if self.config_manager:
             accounts = [a for a in accounts if not self.config_manager.should_exclude_account(a)]
         if not accounts:
-            result.errors.append("organization: no account to scan")
+            result.errors.append(f"organization: no account to scan{self._org_failure_suffix()}")
             return result
 
         print(f"\n📋 Scanning {len(accounts)} accounts...", file=sys.stderr)
@@ -444,6 +444,7 @@ class EngineScanner:
             return True
         except Exception as e:
             error_msg = str(e)
+            self._org_failure = error_msg
             print(f"\n❌ Organization access validation failed:")
             if "AWSOrganizationsNotInUseException" in error_msg:
                 print("   • Your account is not a member of an organization")
@@ -465,12 +466,19 @@ class EngineScanner:
             paginator = org_client.get_paginator('list_accounts')
             for page in paginator.paginate():
                 for acc in page['Accounts']:
-                    if acc['Status'] == 'ACTIVE':
+                    # `Status` is retired (September 2026) in favour of `State`.
+                    if (acc.get('State') or acc.get('Status')) == 'ACTIVE':
                         accounts.append(acc['Id'])
             return accounts
         except Exception as e:
+            self._org_failure = str(e)
             print(f"❌ Failed to list accounts: {e}")
             return []
+
+    def _org_failure_suffix(self) -> str:
+        """': <cause>' of the last organization failure, so exit codes 3 / 4 apply."""
+        failure = getattr(self, '_org_failure', None)
+        return f": {failure}" if failure else ""
 
     async def _assume_role(self, session, account_id: str):
         """Assume cross-account role and return new session.

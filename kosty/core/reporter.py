@@ -38,7 +38,7 @@ from datetime import datetime
 from io import StringIO
 from typing import Dict, List, Any
 
-from .models import deduplicated_savings, total_savings_of
+from .models import savings_entries, total_savings_of
 
 # Characters that trigger formula evaluation when a cell is opened in a
 # spreadsheet. A value starting with one of these is a CSV-injection vector.
@@ -110,17 +110,42 @@ class CostOptimizationReporter:
         if service not in self.results[account_id]:
             self.results[account_id][service] = {}
 
-        # One resource priced by several checks is counted once (max saving).
-        monthly_savings = deduplicated_savings(
-            ((item.get('Region'), item.get('ResourceId') or f'#{i}'), item.get('monthly_savings', 0))
-            for i, item in enumerate(data)
-        )
-
         self.results[account_id][service][command] = {
             'count': len(data),
             'items': data,
-            'monthly_savings': round(monthly_savings, 2) if monthly_savings > 0 else 0,
+            # Within this command; attribute_savings() settles the figures
+            # across services before any report is written.
+            'monthly_savings': total_savings_of(item for item in data if isinstance(item, dict)),
         }
+
+    def attribute_savings(self) -> None:
+        """Set each service/command's monthly_savings so they add up to the total.
+
+        One physical resource priced by several checks (ec2-002 and ec2-003 on
+        one instance; ec2-001 pricing a stopped instance's volume and ebs-002
+        the same volume) counts once, in the row of its largest saving. The
+        per-account totals, the top-savings list and the CSV rows then agree
+        with the deduplicated headline (models.total_savings_of).
+        """
+        best = {}
+        for account_id, account_data in self.results.items():
+            for service, service_data in account_data.items():
+                for command, command_data in service_data.items():
+                    for item in command_data.get('items', []):
+                        if not isinstance(item, dict):
+                            continue
+                        for key, value in savings_entries(item):
+                            value = value or 0
+                            if value > 0 and value > best.get(key, (0, None))[0]:
+                                best[key] = (value, (account_id, service, command))
+        owned = {}
+        for value, owner in best.values():
+            owned[owner] = owned.get(owner, 0) + value
+        for account_id, account_data in self.results.items():
+            for service, service_data in account_data.items():
+                for command, command_data in service_data.items():
+                    savings = round(owned.get((account_id, service, command), 0), 2)
+                    command_data['monthly_savings'] = savings if savings > 0 else 0
 
     def generate_summary_report(self) -> str:
         """Build the console summary printed at the end of every scan.
@@ -129,6 +154,7 @@ class CostOptimizationReporter:
         worst critical/high security findings — deduplicated by issue text
         so you don't see the same finding listed 50 times for 50 resources.
         """
+        self.attribute_savings()
         report = []
         report.append("\n" + "=" * 80)
         report.append("KOSTY - AWS AUDIT REPORT")
@@ -332,6 +358,7 @@ class CostOptimizationReporter:
                 scope = list(self.results.keys())[0] if self.results else "unknown"
             filename = f"kosty_full_{scope}_{timestamp}.csv"
 
+        self.attribute_savings()
         output = StringIO()
         writer = csv.writer(output)
         writer.writerow(['Account', 'Service', 'Command', 'Resource Count',
