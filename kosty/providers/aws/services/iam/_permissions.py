@@ -8,6 +8,7 @@ Statement, and policies inherited from groups.
 """
 
 import fnmatch
+import re
 
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import statements
@@ -180,32 +181,66 @@ def _as_list(value):
 
 
 def _is_broad_resource(resource) -> bool:
-    """True for '*' and for resource patterns containing a wildcard.
+    """True when *resource* covers more than one resource (see _resource_services)."""
+    return bool(_resource_services([resource]))
 
-    Escalation needs broad permissions; 'arn:aws:iam::*:role/*' or
-    'arn:aws:iam::123456789012:user/*' are as dangerous as '*' for these
-    patterns. A fully specified ARN is not counted. Which actions a broad
-    resource covers is decided by _resource_services.
-    """
-    return isinstance(resource, str) and ('*' in resource or '?' in resource)
+
+def _wild(text: str) -> bool:
+    return '*' in text or '?' in text
+
+
+# Policy variables naming the caller itself (case-insensitive): user/${aws:username}
+# is the user's own ARN, not every user.
+_SELF_VARIABLE = re.compile(r'\$\{aws:(username|userid)\}', re.IGNORECASE)
 
 
 def _resource_services(resources) -> set:
     """Services whose resources *resources* cover broadly ('*' = every service).
 
     ``*`` and ``arn:aws:*:...`` cover every service; ``arn:aws:s3:::bucket/*``
-    only S3; a fully specified ARN nothing.
+    only S3; a fully specified ARN nothing. Broadness is read on the resource
+    part of the ARN: ``arn:aws:iam::*:user/${aws:username}`` (the IAM guide's
+    self-service policy) and ``arn:aws:iam::*:role/orders-exec`` name one
+    resource. A role name in every account is still broad for sts:AssumeRole,
+    which crosses accounts ('sts').
     """
     services = set()
     for resource in resources:
-        if not _is_broad_resource(resource):
+        if not isinstance(resource, str):
             continue
         parts = resource.split(':', 5)
-        if resource == '*' or len(parts) < 3 or parts[0] != 'arn':
-            services.add('*')
+        if resource == '*' or len(parts) < 6 or parts[0] != 'arn':
+            if _wild(resource):
+                services.add('*')
             continue
         service = parts[2].lower()
-        services.add('*' if (not service or '*' in service or '?' in service) else service)
+        if not service or _wild(service):
+            services.add('*')
+        elif _wild(_SELF_VARIABLE.sub('self', parts[5])):
+            services.add(service)
+        elif service == 'iam' and _wild(parts[4]):
+            services.add('sts')
+    return services
+
+
+def _denies_everywhere(stmt) -> set:
+    """Services on which a Deny statement removes its actions for every resource.
+
+    A Deny protecting some resources only (arn:aws:iam::*:role/admin-*)
+    leaves the action allowed on the others, so it is not subtracted. Counted:
+    Resource ``*`` (or an ARN whose resource part is ``*``), and NotResource
+    listing exact ARNs only (everything but those few resources).
+    """
+    if 'NotResource' in stmt:
+        return set() if _resource_services(_as_list(stmt['NotResource'])) else {'*'}
+    services = set()
+    for resource in _as_list(stmt.get('Resource', [])):
+        if resource == '*':
+            services.add('*')
+            continue
+        parts = str(resource).split(':', 5)
+        if len(parts) == 6 and parts[0] == 'arn' and parts[5] == '*':
+            services.add('*' if (not parts[2] or _wild(parts[2])) else parts[2].lower())
     return services
 
 
@@ -213,18 +248,21 @@ def _extract(doc, perms):
     """Add the grants and denials of a policy document on broad resources to *perms*.
 
     Handles Action given as a string or list, partial wildcards (iam:Put*),
-    NotAction and NotResource, and Deny statements (an unconditional Deny on a
-    broad resource removes the actions it names; a conditional one is not
-    counted). Statements limited to specific resources are ignored because
-    escalation patterns require broad permissions.
+    NotAction and NotResource, and Deny statements (an unconditional Deny
+    covering every resource removes the actions it names; a conditional one,
+    or one limited to some resources, is not counted). Statements limited to
+    specific resources are ignored because escalation patterns require broad
+    permissions.
     """
     for stmt in statements(doc):
         effect = stmt.get('Effect')
         if effect not in ('Allow', 'Deny'):
             continue
-        if effect == 'Deny' and stmt.get('Condition'):
-            continue
-        if 'NotResource' in stmt:
+        if effect == 'Deny':
+            if stmt.get('Condition'):
+                continue
+            services = _denies_everywhere(stmt)
+        elif 'NotResource' in stmt:
             services = {'*'}  # everything except the listed resources
         else:
             services = _resource_services(_as_list(stmt.get('Resource', [])))

@@ -1,5 +1,37 @@
 # Kosty Release Notes
 
+## Version 3.11.1 — IAM Deny scope, expired SSO, `--profiles` parity (2026)
+
+Patch release fixing the high-severity findings of a fifth audit and the 3.11.0 fixes that
+only reached `kosty audit`. No check ID or option change.
+
+### Fixes
+- **A Deny on some resources no longer hides an escalation path** (iam-008, iam-014, iam-015,
+  iam-018). Since 3.11.0 any unconditional Deny was subtracted: `iam:PassRole` on `*` plus a
+  Deny on `role/admin-*` was reported as safe, although every other role can still be passed.
+  Only a Deny covering every resource (`*`, an ARN ending in `:*`, or `NotResource` on exact
+  ARNs) now removes an action.
+- **The AWS self-service credentials policy is no longer a CRITICAL escalation** (iam-018,
+  iam-014). `arn:aws:iam::*:user/${aws:username}` names the user itself, and a role name in
+  any account (`arn:aws:iam::*:role/orders-exec`) names one role for `iam:` actions; it stays
+  broad for `sts:AssumeRole`, which crosses accounts.
+- **An expired SSO login exits 3 before the scan.** It passed the startup check, every check
+  failed, the report said "0 issues" and the exit code was 1. Expired tokens (`ExpiredToken`)
+  also stop before the scan now. The message suggests `aws sso login`.
+- **`audit --profiles` matches `audit`:**
+  - `--save-to` without `--output` writes JSON (it wrote nothing);
+  - rejected keys or expired credentials stop that profile and the run exits 3 (it reported
+    the profile as successful with 0 issues and exited 4);
+  - Ctrl-C cancels the profiles already running (they used to finish their whole scan).
+- **`--save-to reports`** (an existing directory, no trailing slash) is validated where the
+  report is written; a read-only directory now fails before the scan, not after it.
+- **`kosty ai … --days` must be at least 1** (exit 2), as for the other commands: `--days 0`
+  made sagemaker-001 report busy endpoints as idle. An empty metric window is now unknown,
+  never "no traffic", for every check.
+- **Dashboard:** a service card whose savings all belong to another card showed them again
+  (the header said $60, the cards $60 + $10); with a severity filter, cards are re-attributed
+  so they still add up.
+
 ## Version 3.11.0 — Fourth audit: policy semantics, honest exit codes, consistent savings (2026)
 
 Minor release fixing the findings of a fourth full audit (about 60). No check ID changes.

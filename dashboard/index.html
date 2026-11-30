@@ -72,7 +72,8 @@
                 Security: 'border-red-500'
             };
 
-            const groupSavings = totalMonthlySavings || (items ? items.reduce((sum, item) => sum + (item.monthly_savings || 0), 0) : 0);
+            // Attributed savings (getGroupedIssues / filterGroups): 0 when another card owns them.
+            const groupSavings = Number(totalMonthlySavings) || 0;
 
             return (
                 <div className={`bg-white rounded-lg p-4 border-l-4 ${typeColors[type] || typeColors.cost} card-shadow hover:shadow-lg transition-shadow`}>
@@ -440,15 +441,24 @@
 
             // Service and severity filters. The severity filter keeps the
             // matching findings of each group (it used to keep whole groups).
-            const filterGroups = (groups, filters) => groups
-                .filter(group => filters.service === 'all' || group.service.toLowerCase() === filters.service.toLowerCase())
-                .map(group => {
-                    if (filters.severity === 'all') return group;
-                    const wanted = filters.severity.toLowerCase();
-                    const items = group.items.filter(item => severityLabel(item).toLowerCase() === wanted);
-                    return { ...group, items, count: items.length, totalMonthlySavings: dedupSavings(items) };
-                })
-                .filter(group => group.count > 0);
+            // A severity filter re-attributes the savings of the findings it keeps
+            // (each resource once, in the card of its largest kept saving).
+            const filterGroups = (groups, filters) => {
+                const kept = groups
+                    .filter(group => filters.service === 'all' || group.service.toLowerCase() === filters.service.toLowerCase())
+                    .map(group => {
+                        if (filters.severity === 'all') return group;
+                        const wanted = filters.severity.toLowerCase();
+                        const items = group.items.filter(item => severityLabel(item).toLowerCase() === wanted);
+                        return { ...group, items, count: items.length };
+                    })
+                    .filter(group => group.count > 0);
+                if (filters.severity === 'all') return kept;
+                const owner = new Map();
+                kept.forEach((group, index) => group.items.forEach(item => owner.set(item, index)));
+                const savings = attributedSavings(kept.flatMap(group => group.items), item => owner.get(item));
+                return kept.map((group, index) => ({ ...group, totalMonthlySavings: savings[index] || 0 }));
+            };
             // kosty:data-end
 
             const getFilteredIssues = (issues) => filterGroups(issues, filters);
