@@ -1,4 +1,6 @@
 #!/bin/bash
+# Stop at the first failing step: "Installation complete!" used to follow a failed pip.
+set -e
 
 echo "Installing Kosty - AWS Cost Optimization Tool..."
 

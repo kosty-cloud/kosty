@@ -60,25 +60,32 @@ def check_wildcard_policies(session: 'boto3.Session', region: str, **kwargs) -> 
                 handle_check_error(_exc)
         return findings
 
+    # Explicit calls (not operation names in variables): scripts/check_iam_policy.py
+    # maps each one to the IAM action the documented policy must grant.
     inline_sources = (
-        ('list_users', 'Users', 'UserName', 'list_user_policies', 'get_user_policy'),
-        ('list_roles', 'Roles', 'RoleName', 'list_role_policies', 'get_role_policy'),
-        ('list_groups', 'Groups', 'GroupName', 'list_group_policies', 'get_group_policy'),
+        (lambda: iter_items(iam, 'list_users', 'Users'), 'UserName',
+         lambda n: iter_items(iam, 'list_user_policies', 'PolicyNames', UserName=n),
+         lambda n, p: iam.get_user_policy(UserName=n, PolicyName=p)),
+        (lambda: iter_items(iam, 'list_roles', 'Roles'), 'RoleName',
+         lambda n: iter_items(iam, 'list_role_policies', 'PolicyNames', RoleName=n),
+         lambda n, p: iam.get_role_policy(RoleName=n, PolicyName=p)),
+        (lambda: iter_items(iam, 'list_groups', 'Groups'), 'GroupName',
+         lambda n: iter_items(iam, 'list_group_policies', 'PolicyNames', GroupName=n),
+         lambda n, p: iam.get_group_policy(GroupName=n, PolicyName=p)),
     )
-    for list_op, key, name_key, list_policies_op, get_policy_op in inline_sources:
+    for list_principals, name_key, list_policies, get_policy in inline_sources:
         try:
-            for page in iam.get_paginator(list_op).paginate():
-                for principal in page[key]:
-                    name = principal[name_key]
-                    try:
-                        for pname in iter_items(iam, list_policies_op, 'PolicyNames', **{name_key: name}):
-                            doc = getattr(iam, get_policy_op)(**{name_key: name, 'PolicyName': pname})['PolicyDocument']
-                            finding = _wildcard_finding(doc)
-                            if finding[0]:
-                                flag(name, principal['Arn'], f"Policy '{pname}'", finding)
-                    except Exception as _exc:
-                        handle_check_error(_exc)
-                        continue
+            for principal in list_principals():
+                name = principal[name_key]
+                try:
+                    for pname in list_policies(name):
+                        doc = get_policy(name, pname)['PolicyDocument']
+                        finding = _wildcard_finding(doc)
+                        if finding[0]:
+                            flag(name, principal['Arn'], f"Policy '{pname}'", finding)
+                except Exception as _exc:
+                    handle_check_error(_exc)
+                    continue
         except Exception as _exc:
             handle_check_error(_exc)
 

@@ -1,0 +1,12 @@
+# Pinned versions (actions by commit SHA, Docker base images by digest) are
+# only safe if they are kept up to date: Dependabot proposes the updates.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
