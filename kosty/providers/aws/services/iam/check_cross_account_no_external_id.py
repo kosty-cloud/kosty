@@ -57,8 +57,7 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                             if trusted_account and trusted_account != account_id:
                                 # ExternalId, or a condition pinning the caller
                                 # (aws:PrincipalOrgID within your organization ...).
-                                if (not any('ExternalId' in str(c) for c in condition.values())
-                                        and not restricts_caller(condition)):
+                                if not _has_external_id(condition) and not restricts_caller(condition):
                                     findings.append(Finding(
                                         check_id="aws-iam-012", service="IAM",
                                         resource_id=role['RoleName'], region=region, account_id=account_id,
@@ -96,3 +95,25 @@ def _principal_account_id(principal) -> str:
         return value
     match = _ARN_ACCOUNT_RE.match(value)
     return match.group(1) if match else ''
+
+
+def _has_external_id(condition) -> bool:
+    """True for a condition requiring a literal sts:ExternalId.
+
+    Only a positive operator with a value that is not a wildcard protects the
+    role: ``StringLike sts:ExternalId "*"``, ``Null`` or ``StringNotEquals``
+    accept any caller of the trusted account.
+    """
+    if not isinstance(condition, dict):
+        return False
+    for operator, block in condition.items():
+        op = str(operator).lower()
+        if op not in ('stringequals', 'stringequalsignorecase', 'stringlike') or not isinstance(block, dict):
+            continue
+        for key, values in block.items():
+            if str(key).lower() != 'sts:externalid':
+                continue
+            items = [str(v) for v in (values if isinstance(values, list) else [values])]
+            if items and all(v and '*' not in v and '?' not in v for v in items):
+                return True
+    return False
