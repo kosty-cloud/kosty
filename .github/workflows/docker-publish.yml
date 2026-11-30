@@ -18,6 +18,20 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history: the "on main" check below needs origin/main
+
+      - name: Released commit is on main
+        id: on_main
+        # `latest` must only move for a release whose commit is on main (not a
+        # patch release cut from an older branch). release.target_commitish
+        # cannot tell: it is ignored when the tag already exists.
+        run: |
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "on_main=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "on_main=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Tag matches the package version
         run: |
@@ -44,12 +58,16 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # The default (latest=auto) adds `latest` to every stable semver tag,
+          # which would bypass the rule below.
+          flavor: |
+            latest=false
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            # latest: stable releases cut from main only (not prereleases, not
-            # a patch release of an older branch)
-            type=raw,value=latest,enable=${{ !github.event.release.prerelease && github.event.release.target_commitish == 'main' }}
+            # latest: stable releases whose commit is on main only (not
+            # prereleases, not a patch release of an older branch)
+            type=raw,value=latest,enable=${{ !github.event.release.prerelease && steps.on_main.outputs.on_main == 'true' }}
 
       - name: Build and push
         uses: docker/build-push-action@v5
