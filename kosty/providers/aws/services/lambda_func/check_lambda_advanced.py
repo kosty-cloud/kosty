@@ -24,16 +24,22 @@ def check_over_provisioned_memory(session: 'boto3.Session', region: str, days=30
         start = end - timedelta(days=days)
         functions = [f for page in lam.get_paginator('list_functions').paginate() for f in page['Functions']
                      if f.get('MemorySize', 128) > memory_threshold]
-        durations = metric_values(cw, [(f['FunctionName'], 'AWS/Lambda', 'Duration',
-                                        [{'Name': 'FunctionName', 'Value': f['FunctionName']}]) for f in functions],
-                                  start, end, 86400, 'Average') if functions else {}
+        # Sum of durations / sum of invocations: averaging the daily Averages
+        # gave a quiet day as much weight as a busy one.
+        queries = []
+        for f in functions:
+            dims = [{'Name': 'FunctionName', 'Value': f['FunctionName']}]
+            queries.append(((f['FunctionName'], 'duration'), 'AWS/Lambda', 'Duration', dims))
+            queries.append(((f['FunctionName'], 'invocations'), 'AWS/Lambda', 'Invocations', dims))
+        sums = metric_values(cw, queries, start, end, 86400, 'Sum') if functions else {}
         for func in functions:
             memory = func.get('MemorySize', 128)
             timeout = func.get('Timeout', 3)
             try:
-                values = durations.get(func['FunctionName'], [])
-                if values:
-                    avg_ms = sum(values) / len(values)
+                duration = sums.get((func['FunctionName'], 'duration'))
+                invocations = sum(sums.get((func['FunctionName'], 'invocations')) or [])
+                if duration and invocations:
+                    avg_ms = sum(duration) / invocations
                     if avg_ms < (timeout * 1000 * 0.2):
                         findings.append(Finding(
                             check_id="aws-lambda-004", service="Lambda",

@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+from kosty.providers.aws.services._age import created_after
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
@@ -21,6 +23,8 @@ def check_orphan_volumes(session: 'boto3.Session', region: str, **kwargs) -> Lis
         for vol in iter_items(ec2, 'describe_volumes', 'Volumes', Filters=[{'Name': 'status', 'Values': ['available']}]):
             if excluded_by_tags(vol, kwargs):
                 continue
+            if created_after(vol.get('CreateTime'), datetime.now(timezone.utc) - timedelta(hours=1)):
+                continue  # created minutes ago, probably about to be attached
             name = next((t['Value'] for t in vol.get('Tags', []) if t['Key'] == 'Name'), vol['VolumeId'])
             monthly = ebs_volume_monthly(vol)
             findings.append(Finding(

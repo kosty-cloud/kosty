@@ -360,6 +360,7 @@ resource's tags inline:
 - NAT Gateways
 - Security Groups
 - Elastic IPs
+- Secrets Manager secrets (unused secrets, aws-secretsmanager-001)
 
 **Not covered:** services whose tags require a separate API call are not
 tag-excluded — S3 buckets, Lambda functions, IAM users/roles, DynamoDB tables, API
