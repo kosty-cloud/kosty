@@ -66,7 +66,8 @@ def common_options(f):
                      help='Scan the entire AWS organization (default: organization in kosty.yaml)')(f)
     f = click.option('--cross-account-role', default=None,
                      help='Role name for cross-account access (default: cross_account_role in kosty.yaml, else OrganizationAccountAccessRole)')(f)
-    f = click.option('--org-admin-account-id', help='Organization admin account ID (if different from current account)')(f)
+    f = click.option('--org-admin-account-id', callback=account_id_option,
+                     help='Organization admin account ID (if different from current account)')(f)
     f = click.option('--verbose', is_flag=True, expose_value=False, callback=_verbose_callback, is_eager=False,
                      help='Show full finding details (ARN, risk, savings, check ID)')(f)
     f = click.option('--debug', is_flag=True, expose_value=False, callback=_debug_callback, is_eager=False,
@@ -128,6 +129,16 @@ def settings_or_exit(ctx, config_manager, cli_args, group):
         return resolve_run_settings(config_manager, cli_args, group)
     except ConfigValidationError as e:
         raise click.BadParameter(str(e), param_hint="'--region' / '--regions'")
+
+
+def account_id_option(ctx, param, value):
+    """--org-admin-account-id: a 12-digit AWS account id (as kosty.yaml requires)."""
+    if value is None:
+        return value
+    value = str(value).strip()
+    if not (len(value) == 12 and value.isdigit()):
+        raise click.BadParameter(f"'{value}' is not a 12-digit AWS account id")
+    return value
 
 
 def scanned_regions_or_exit(ctx, config_manager, regions):
@@ -197,7 +208,9 @@ def _resolve_scan_params(ctx, profile, organization, region, max_workers, region
         'max_workers': max_workers, 'cross_account_role': cross_account_role,
         'org_admin_account_id': org_admin_account_id,
     }, group_args(ctx))
-    session = session_or_exit(ctx, config_manager, region=settings['regions'][0])
+    # First region actually scanned (exclude.regions applied), like `kosty audit`.
+    scanned = [r for r in settings['regions'] if not config_manager.should_exclude_region(r)]
+    session = session_or_exit(ctx, config_manager, region=(scanned or settings['regions'])[0])
     org = {
         'organization': settings['organization'],
         'cross_account_role': settings['cross_account_role'],
@@ -292,6 +305,11 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
         allow_outside_cwd = True
 
     reg_list = scanned_regions_or_exit(ctx, config_manager, reg_list)
+
+    if config_manager and service_name and config_manager.should_exclude_service(service_name):
+        # Documented as "completely skipped": per-service commands too.
+        print(f"\n⏭️  {service_name} is excluded by kosty.yaml (exclude.services): nothing to scan.")
+        return
 
     validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=session)
 

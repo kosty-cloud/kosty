@@ -140,6 +140,13 @@ THRESHOLD_ALIASES = {
 }
 
 
+def _tag_text(value: Any) -> str:
+    """A tag value from kosty.yaml as AWS returns it (YAML true -> 'true')."""
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    return str(value)
+
+
 def resolve_threshold(kwargs: Dict[str, Any], kwarg_name: str, canonical_key: str, default: Any) -> Any:
     """Resolve a check cutoff with precedence: CLI kwarg > kosty.yaml > default.
 
@@ -299,6 +306,8 @@ _MFA_PROMPT_LOCK = threading.Lock()
 _OUTPUT_FORMATS = ('console', 'json', 'csv', 'all')
 _TOP_LEVEL_KEYS = {'default', 'profiles', 'exclude', 'thresholds'}
 _BLOCK_KEYS = set(DEFAULT_CONFIG) | {'region', 'exclude', 'thresholds', 'external_id'}
+_EXCLUDE_KEYS = {'accounts', 'regions', 'services', 'arns', 'tags'}
+_THRESHOLD_KEYS = set(DEFAULT_THRESHOLDS) | set(THRESHOLD_ALIASES.values())
 
 
 def _account_id(value: Any, where: str) -> str:
@@ -384,6 +393,7 @@ class ConfigManager:
 
         if not isinstance(self.raw_config, dict):
             raise ConfigValidationError(f"{config_path}: top level must be a mapping")
+        self._merge_profiles_default(config_path)
         self._hoist_default_sections(config_path)
         self._warn_unknown_keys(config_path)
         # An empty block (`default:` / `exclude:` / a profile with no body) is
@@ -429,6 +439,29 @@ class ConfigManager:
             else:
                 self._raise_unknown_profile(config_path)
     
+    def _merge_profiles_default(self, config_path: str) -> None:
+        """Apply a `profiles: default:` block as the default profile.
+
+        It was silently ignored: `kosty audit` then ran with the ambient
+        credentials, without the block's role_arn or regions. It is merged
+        into `default:`; a key set differently in both is an error.
+        """
+        profiles = self.raw_config.get('profiles')
+        if not isinstance(profiles, dict) or 'default' not in profiles:
+            return
+        block = profiles.pop('default') or {}
+        if not isinstance(block, dict):
+            raise ConfigValidationError(f"{config_path}: 'profiles: default:' must be a mapping")
+        default = self.raw_config.get('default') or {}
+        if not isinstance(default, dict):
+            return  # reported by the usual `default:` validation
+        for key, value in block.items():
+            if key in default and default[key] != value:
+                raise ConfigValidationError(
+                    f"{config_path}: '{key}' is set differently in 'default:' and 'profiles: default:'; "
+                    f"keep one of them")
+        self.raw_config['default'] = {**default, **block}
+
     def _hoist_default_sections(self, config_path: str) -> None:
         """Honour `exclude:` / `thresholds:` written inside `default:`.
 
@@ -466,6 +499,16 @@ class ConfigManager:
         for where, block in blocks:
             if isinstance(block, dict):
                 unknown += [f"'{k}' in {where}" for k in block if k not in _BLOCK_KEYS]
+        # `exclude:` / `thresholds:` at the top level, under default: or a profile
+        sections = [('', self.raw_config)] + [(f" of {where}", block) for where, block in blocks]
+        for suffix, block in sections:
+            if not isinstance(block, dict):
+                continue
+            exclude, thresholds = block.get('exclude'), block.get('thresholds')
+            if isinstance(exclude, dict):
+                unknown += [f"'exclude.{k}'{suffix}" for k in exclude if k not in _EXCLUDE_KEYS]
+            if isinstance(thresholds, dict):
+                unknown += [f"'thresholds.{k}'{suffix}" for k in thresholds if k not in _THRESHOLD_KEYS]
         if unknown:
             print(f"⚠️  {config_path}: unknown key(s) ignored: {', '.join(unknown)}", file=sys.stderr)
 
@@ -521,6 +564,10 @@ class ConfigManager:
         if 'region' in self.config and not is_valid_region_name(self.config['region']):
             errors.append(f"Invalid region: {self.config['region']}")
 
+        for region in self.get_exclusions().get('regions', []):
+            if not is_valid_region_name(region):
+                errors.append(f"Invalid excluded region: {region}")
+
         excluded_services = self.get_exclusions().get('services', [])
         for service in excluded_services:
             if normalize_service_name(service) not in _VALID_SERVICES_NORMALIZED:
@@ -528,8 +575,8 @@ class ConfigManager:
         
         excluded_arns = self.get_exclusions().get('arns', [])
         for arn in excluded_arns:
-            # Any partition: arn:aws:, arn:aws-us-gov:, arn:aws-cn:, arn:aws-iso-b: ...
-            if not isinstance(arn, str) or not re.match(r'^arn:aws(-[a-z]+)*:', arn):
+            # Any partition: arn:aws:, arn:aws-us-gov:, arn:aws-cn:, arn:aws-iso-b: ... or arn:*:
+            if not isinstance(arn, str) or not re.match(r'^arn:(aws(-[a-z]+)*|\*):', arn):
                 errors.append(f"Invalid ARN: {arn}")
         
         excluded_tags = self.get_exclusions().get('tags', [])
@@ -559,8 +606,8 @@ class ConfigManager:
             if (not isinstance(self.config['duration_seconds'], int) or isinstance(self.config['duration_seconds'], bool)
                     or self.config['duration_seconds'] <= 0):
                 errors.append("'duration_seconds' must be positive integer")
-            elif self.config['duration_seconds'] > 43200:
-                errors.append("'duration_seconds' must be <= 43200 (12h AWS maximum)")
+            elif not 900 <= self.config['duration_seconds'] <= 43200:
+                errors.append("'duration_seconds' must be between 900 (AWS minimum) and 43200 (12h AWS maximum)")
 
         for timeout_key in ('connect_timeout', 'read_timeout'):
             if timeout_key in self.config:
@@ -688,7 +735,8 @@ class ConfigManager:
         """
         excluded_arns = self.get_exclusions().get('arns', [])
         for pattern in excluded_arns:
-            if fnmatch.fnmatch(arn, pattern):
+            # ARNs are case-sensitive; fnmatch.fnmatch ignores case on Windows.
+            if fnmatch.fnmatchcase(arn, pattern):
                 return True
         return False
     
@@ -723,7 +771,8 @@ class ConfigManager:
                 if tag_key == key:
                     if value is None:
                         return True
-                    if tag_value == value:
+                    # `value: true` / `value: 1234` load as bool / int; AWS tag values are strings.
+                    if tag_value == _tag_text(value):
                         return True
         
         return False

@@ -9,8 +9,10 @@ Single account: one bar advancing check by check.
 Multi-account:  one bar per account, stacked vertically.
 """
 
+import shutil
 import sys
 import threading
+import time
 from typing import Dict, List
 
 _RESET  = "\033[0m"
@@ -103,28 +105,49 @@ class MultiAccountProgress:
       987654321098  [####################----------]   89/151   58%
     """
 
+    # At most one redraw per interval: every bar is redrawn each time, so
+    # 100 accounts x 200 check runs wrote hundreds of MB to the terminal.
+    REDRAW_INTERVAL = 0.2
+
     def __init__(self, accounts: List[str], total_checks: int, debug: bool = False):
         self._accounts = list(accounts)
         self._total = total_checks
         self._done: Dict[str, int] = {a: 0 for a in accounts}
         self._lock = threading.Lock()
         self._active = _is_tty() and not debug
+        self._last_draw = 0.0
+        # More bars than the screen has lines: the cursor-up redraw breaks,
+        # so show one aggregate line instead.
+        self._aggregate = len(self._accounts) > max(shutil.get_terminal_size((80, 24)).lines - 2, 1)
         if self._active:
-            sys.stderr.write("\n" * len(self._accounts))
+            sys.stderr.write("\n" * self._lines())
             sys.stderr.flush()
 
+    def _lines(self) -> int:
+        return 1 if self._aggregate else len(self._accounts)
+
     def update(self, account_id: str):
-        """Increment the counter for one account and redraw all bars."""
+        """Count one finished check for an account; redraw at most every REDRAW_INTERVAL."""
         if not self._active:
             return
         with self._lock:
             self._done[account_id] = self._done.get(account_id, 0) + 1
-            self._draw()
+            now = time.monotonic()
+            if now - self._last_draw >= self.REDRAW_INTERVAL:
+                self._last_draw = now
+                self._draw()
 
     def _draw(self):
-        n = len(self._accounts)
-        # Move cursor up to overwrite reserved lines
-        sys.stderr.write(_UP * n)
+        sys.stderr.write(_UP * self._lines())
+        if self._aggregate:
+            finished = sum(1 for a in self._accounts if self._done.get(a, 0) >= self._total)
+            done = sum(self._done.values())
+            total = self._total * len(self._accounts)
+            pct = int(100 * done / total) if total else 0
+            sys.stderr.write(f"\r{_CLEAR}{_BOLD}{finished}/{len(self._accounts)}{_RESET} accounts done  "
+                             f"[{_GREEN}{_bar(done, total)}{_RESET}]  {_DIM}{pct:>3}%{_RESET}\n")
+            sys.stderr.flush()
+            return
         for acc in self._accounts:
             done = self._done.get(acc, 0)
             bar = _bar(done, self._total)
