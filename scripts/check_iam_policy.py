@@ -54,6 +54,9 @@ NON_API_METHODS = {'get_paginator', 'get_waiter', 'can_paginate', 'close', 'gene
 # Helpers that call an API operation named by their second argument.
 PAGINATION_HELPERS = {'iter_items', 'iter_pages', 'iter_instances'}
 
+# Functions that return a client: _sts(session).get_caller_identity().
+HELPER_CLIENTS = {'_sts': 'sts'}
+
 # Helper calls whose client could not be mapped to a service: their API calls
 # would escape the coverage check, so main() reports them as a failure.
 UNRESOLVED: List[str] = []
@@ -252,7 +255,22 @@ def find_calls(services_dir: str = SERVICES_DIR, helpers_dir: str = HELPERS_DIR,
             # Pagination helpers (kosty/providers/aws/pagination.py):
             # iter_items(client, 'op', ...), iter_pages(client, 'op', ...),
             # iter_instances(ec2, ...) -> describe_instances.
+            # A client method passed as a value (run_in_executor(None, org.list_accounts)).
+            for arg in node.args:
+                if isinstance(arg, ast.Attribute) and arg.attr not in NON_API_METHODS:
+                    ref_service = resolve(arg.value, path, arg.attr)
+                    if ref_service and _operation(ref_service, arg.attr):
+                        calls.append((ref_service, arg.attr, rel, node.lineno))
             helper = _receiver_name(node.func)
+            # getattr(client, name): the operation is not known statically.
+            if (isinstance(node.func, ast.Name) and node.func.id == 'getattr' and len(node.args) >= 2
+                    and not isinstance(node.args[1], ast.Constant) and resolve(node.args[0], path)):
+                UNRESOLVED.append(f"{rel}:{node.lineno}: getattr(<client>, <variable>): operation not resolved")
+                continue
+            if helper in PAGINATION_HELPERS and len(node.args) > 1 and helper != 'iter_instances' \
+                    and not isinstance(node.args[1], ast.Constant):
+                UNRESOLVED.append(f"{rel}:{node.lineno}: {helper}(<client>, <variable>): operation not resolved")
+                continue
             if helper in PAGINATION_HELPERS and node.args:
                 op_arg = node.args[1].value if (len(node.args) > 1 and isinstance(node.args[1], ast.Constant)) else None
                 service = resolve(node.args[0], path, 'describe_instances' if helper == 'iter_instances' else op_arg)
@@ -267,6 +285,20 @@ def find_calls(services_dir: str = SERVICES_DIR, helpers_dir: str = HELPERS_DIR,
             if not isinstance(node.func, ast.Attribute):
                 continue
             method = node.func.attr
+            receiver = node.func.value
+            if (isinstance(receiver, ast.Call) and isinstance(receiver.func, ast.Name)
+                    and receiver.func.id in HELPER_CLIENTS):
+                calls.append((HELPER_CLIENTS[receiver.func.id], method, rel, node.lineno))
+                continue
+            if (isinstance(receiver, ast.Call) and not _client_service(receiver)
+                    and _API_VERB.match(method)):
+                UNRESOLVED.append(f"{rel}:{node.lineno}: <call>(...).{method}(...): client returned by a helper"
+                                  " not resolved (add it to HELPER_CLIENTS)")
+                continue
+            if method == 'get_paginator' and node.args and not isinstance(node.args[0], ast.Constant) \
+                    and resolve(receiver, path):
+                UNRESOLVED.append(f"{rel}:{node.lineno}: get_paginator(<variable>): operation not resolved")
+                continue
             op_name = (node.args[0].value if method == 'get_paginator' and node.args
                        and isinstance(node.args[0], ast.Constant) else method)
             service = resolve(node.func.value, path, op_name if op_name not in NON_API_METHODS else None)

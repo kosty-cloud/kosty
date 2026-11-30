@@ -90,6 +90,28 @@ jobs:
             # prereleases, not a patch release of an older branch)
             type=raw,value=latest,enable=${{ !github.event.release.prerelease && steps.on_main.outputs.on_main == 'true' }}
 
+      # The image is run before anything is pushed: a broken entrypoint or a
+      # missing plugin manifest must not reach the registry.
+      - name: Build image for the smoke test
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25  # v5
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: kosty:smoke
+          cache-from: type=gha
+      - name: Smoke test the image
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' kosty/__init__.py)
+          docker run --rm kosty:smoke --version | grep -F "version $version"
+          # no credentials: exit 3 (the CLI, the plugins and the manifest all load)
+          set +e
+          docker run --rm -e AWS_EC2_METADATA_DISABLED=true kosty:smoke ec2 audit > /dev/null 2>&1
+          code=$?
+          set -e
+          test "$code" -eq 3
+
       - name: Build and push
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25  # v5
         with:

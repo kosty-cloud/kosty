@@ -15,7 +15,10 @@ Two response modes:
 
 * ``empty`` — every list is empty, every optional member present;
 * ``one``   — every list holds one generated element, so the check walks its
-  per-resource logic (loops, nested lookups, finding construction).
+  per-resource logic (loops, nested lookups). Generated values (enums at
+  their first value, old dates) rarely meet a check's condition, so this does
+  not prove the finding path runs: each check needs a flagged / not-flagged
+  test of its own (see tests/test_regress_lot30_check_coverage.py).
 
 Generated values follow simple, realistic rules (ARNs look like ARNs, policy
 documents are JSON, dates are old timestamps, enums take their first value)

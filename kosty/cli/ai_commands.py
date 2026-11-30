@@ -1,6 +1,6 @@
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 import click
 
@@ -54,6 +54,10 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
     all_errors = [f"plugin loader: {e}" for e in plugin_errors]
     saved = True
     for service_name in ['Bedrock', 'SageMaker']:
+        if config_manager and config_manager.should_exclude_service(service_name):
+            # Documented as "completely skipped", as for `kosty ai bedrock audit`.
+            print(f"\n⏭️  {service_name} is excluded by kosty.yaml (exclude.services): not scanned.")
+            continue
         result = _run_scan(
             session, reg_list, workers, config_manager, org, debug=debug,
             service=service_name,
@@ -99,7 +103,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
                         print(f"     Check: {item['check']}")
 
     if output in ['json', 'all']:
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
         account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_ai_{account_id}_{timestamp}.json"
         # AI report shape is preserved (method + results keyed by account);
@@ -108,7 +112,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         by_account = {}
         for item in items:
             by_account.setdefault(item.get('AccountId') or 'unknown', []).append(item)
-        report = {'scan_timestamp': datetime.now().isoformat(), 'method': f'ai_{method}', 'total_issues': total,
+        report = {'scan_timestamp': datetime.now(timezone.utc).isoformat(), 'method': f'ai_{method}', 'total_issues': total,
                   'results': by_account or {account_id: []}}
         content = json.dumps(report, indent=2, default=str)
         try:
@@ -119,7 +123,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             saved = False
 
     if output in ['csv', 'all']:
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
         account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_ai_{account_id}_{timestamp}.csv"
         content = _serialize_findings_csv(items) if items else _empty_findings_csv()

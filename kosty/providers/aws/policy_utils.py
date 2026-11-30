@@ -49,6 +49,8 @@ CALLER_RESTRICTING_KEYS = (
     'aws:principalarn', 'aws:sourceaccount', 'aws:sourcearn', 'aws:sourceorgid',
     'aws:sourceorgpaths', 'aws:sourceidentity', 'aws:sourcevpce', 'aws:sourcevpc',
     'aws:sourceip', 'aws:sourceowner',  # SNS's legacy owner key (default topic policy)
+    # S3 access-point delegation ("the meaning of public" in the S3 guide)
+    's3:dataaccesspointaccount', 's3:dataaccesspointarn',
 )
 
 # Operators that only match the listed values. Negated operators
@@ -65,7 +67,7 @@ _NEGATED_OPERATORS = {
     'stringnotlike': 'stringlike', 'arnnotequals': 'arnequals', 'arnnotlike': 'arnlike',
     'notipaddress': 'ipaddress',
 }
-_ARN_KEYS = ('aws:principalarn', 'aws:sourcearn')
+_ARN_KEYS = ('aws:principalarn', 'aws:sourcearn', 's3:dataaccesspointarn')
 _ORG_PATH_KEYS = ('aws:principalorgpaths', 'aws:sourceorgpaths')
 _WORLDS = {4: '0.0.0.0/0', 6: '::/0'}
 

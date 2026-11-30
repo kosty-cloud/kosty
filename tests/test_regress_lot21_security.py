@@ -173,6 +173,8 @@ def test_open_ports_match_the_instance_address_family(v4, v6, instance, expected
     ({"Effect": "Allow", "Action": "s3:PutObject", "NotResource": "arn:aws:s3:::audit/*"},
      "Policy 'p' allows write actions on every resource (NotResource)"),
     ({"Effect": "Allow", "Action": "s3:*", "Resource": "arn:aws:s3:::one-bucket/*"},
+     "Policy 'p' uses a service-wide action (s3:*) on specific resources"),
+    ({"Effect": "Allow", "Action": "s3:*", "Resource": "*"},
      "Policy 'p' uses a service-wide action (s3:*)"),
     ({"Effect": "Allow", "Action": "*", "Resource": "*"}, "Policy 'p' uses Action:*"),
     ({"Effect": "Allow", "NotAction": "iam:*", "Resource": "*"},
@@ -197,7 +199,8 @@ def test_iam_009_wording_and_not_resource(statement, issue):
         "GroupDetailList": [], "RoleDetailList": [], "Policies": [], "IsTruncated": False}, FILTER)
     with aws:
         findings = check_wildcard_policies(session=aws.session, region=aws.region)
-    assert [(f.issue, f.severity.value) for f in findings] == [(issue, "high")]
+    expected = "medium" if issue.endswith("on specific resources") else "high"   # 3.12.0
+    assert [(f.issue, f.severity.value) for f in findings] == [(issue, expected)]
 
 
 # --------------------------------------------------------------------------
