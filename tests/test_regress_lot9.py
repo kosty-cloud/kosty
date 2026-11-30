@@ -235,7 +235,7 @@ def test_iam_escalation_policies_read_single_statement(check_name, action):
     iam = aws.stub("iam")
     arn = f"arn:aws:iam::{ACCOUNT_ID}:policy/p"
     iam.add_response("list_policies", {"Policies": [{"PolicyName": "p", "Arn": arn, "DefaultVersionId": "v1"}]},
-                     {"Scope": "Local"})
+                     {"Scope": "Local", "OnlyAttached": True})  # unattached policies grant nothing (lot 21)
     iam.add_response("get_policy_version",
                      _policy_version({"Statement": {"Effect": "Allow", "Action": action, "Resource": "*"}}),
                      {"PolicyArn": arn, "VersionId": "v1"})
