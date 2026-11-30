@@ -10,8 +10,9 @@ catches, for all 151 checks at once and without AWS:
 * any exception a check raises or contains while handling ordinary data.
 
 Mode ``empty`` (every list empty) and mode ``one`` (one generated element per
-list, so per-resource code paths and finding construction run) are both
-exercised. A new check is covered automatically.
+list, so per-resource code paths run) are both exercised. A new check is
+covered automatically. This test asserts no error, not that a finding is
+built: generated data rarely meets a check's condition.
 """
 
 import pytest

@@ -99,7 +99,7 @@ Each finding is classified:
 
 ### 🔐 Security Audit
 
-151 checks across 32 services. Highlights:
+105 security checks (151 checks in all, 46 of them cost checks). Highlights:
 
 - **IAM Privilege Escalation** — detects 21 known escalation patterns with optional `--deep` confirmation via SimulatePrincipalPolicy
 - **WAF Hardening** — managed rules, rate limiting, bot control, logging, action mode

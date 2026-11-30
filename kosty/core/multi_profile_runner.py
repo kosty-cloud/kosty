@@ -276,6 +276,8 @@ class MultiProfileRunner:
                     'total_issues': result['total_issues'],
                     'total_savings': result['total_savings'],
                     'results': reporter.results,
+                    # checks / accounts that could not complete (see save_json_report)
+                    'errors': list(getattr(reporter, 'scan_errors', []) or []),
                 }
                 _write_with_hash(json.dumps(report_data, indent=2, default=str), filename)
                 saved_files.append(filename)

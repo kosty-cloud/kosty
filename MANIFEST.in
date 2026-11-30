@@ -5,13 +5,15 @@ include pyproject.toml
 recursive-include kosty *.py
 recursive-include kosty *.sha256
 recursive-include docs *.md
-recursive-include dashboard *.html *.png *.json *.md
+# no *.png: the README screenshots (2.5 MB) are not needed to build, install or test
+recursive-include dashboard *.html *.json *.md
 # The sdist runs its own tests: helpers (conftest, aws_stubs, contract) and tests/checks too.
 recursive-include tests *.py
 include requirements.txt kosty.yaml.example
 # files some tests read (policy checker, install script, Dockerfile)
 recursive-include scripts *.py
 recursive-include .github/workflows *.yml
+include .github/dependabot.yml
 include install.sh Dockerfile setup.py
 # README screenshots are not needed to build, install or test
 prune dashboard/kosty-screenshot

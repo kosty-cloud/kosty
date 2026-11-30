@@ -1,6 +1,6 @@
 {
   "scan_timestamp": "2025-01-15T10:00:00+00:00",
-  "total_issues": 22,
+  "total_issues": 23,
   "results": {
     "123456789012": [
       {
@@ -216,7 +216,7 @@
         "type": "security",
         "severity": "critical",
         "Risk": "Database endpoint resolvable and reachable from the internet",
-        "check": "aws-rds-004",
+        "check": "aws-rds-008",
         "monthly_savings": 0.0
       },
       {
@@ -340,11 +340,29 @@
         "resource_name": "/demo/app/logs",
         "ARN": "",
         "Issue": "Log group with no retention policy (never expires)",
-        "type": "cost",
+        "type": "security",
         "severity": "low",
         "Risk": "Logs accumulate and bill indefinitely",
         "check": "aws-cloudwatch-001",
-        "monthly_savings": 12.8
+        "monthly_savings": 0.0
+      },
+      {
+        "AccountId": "123456789012",
+        "Region": "us-east-1",
+        "region": "us-east-1",
+        "Service": "CloudWatch",
+        "service": "CloudWatch",
+        "ResourceId": "Demo/App/OrdersProcessed",
+        "resource_id": "Demo/App/OrdersProcessed",
+        "ResourceName": "Demo/App/OrdersProcessed",
+        "resource_name": "Demo/App/OrdersProcessed",
+        "ARN": "",
+        "Issue": "Custom metric published but not used by any alarm",
+        "type": "cost",
+        "severity": "low",
+        "Risk": "$0.30/mo per custom metric \u2014 check dashboards before you stop publishing it",
+        "check": "aws-cloudwatch-003",
+        "monthly_savings": 0.3
       },
       {
         "AccountId": "123456789012",
@@ -404,6 +422,6 @@
   },
   "summary": {
     "total_accounts": 1,
-    "total_issues": 22
+    "total_issues": 23
   }
 }

@@ -836,8 +836,9 @@ report's directory (`cd reports && sha256sum -c kosty_full_*.json.sha256`).
 - `5` - Service unavailable: an AWS endpoint could not be reached, or a check / account failed on a timeout or on throttling after retries
 
 When several apply, `3` wins over `4`, `4` over `5`, and `5` over `1`. Errors a check
-contained (it continued with the other resources) are listed as warnings and leave the
-code unchanged.
+contained (it continued with the other resources) are listed as warnings; they never
+make the code `1` or `5`, but a contained permission error (AccessDenied on one bucket)
+still gives `4` and a contained credentials error `3`: the results are partial.
 
 ---
 
