@@ -76,8 +76,9 @@ def _write_with_hash(content: str, filename: str) -> None:
     with open(filename, 'wb') as f:
         f.write(data)
     digest = hashlib.sha256(data).hexdigest()
-    with open(f'{filename}.sha256', 'w') as f:
-        f.write(f'{digest}  {os.path.basename(filename)}\n')
+    # UTF-8 too: a profile name such as 审计 cannot be written in cp1252.
+    with open(f'{filename}.sha256', 'wb') as f:
+        f.write(f'{digest}  {os.path.basename(filename)}\n'.encode('utf-8'))
 
 
 class CostOptimizationReporter:
@@ -98,6 +99,12 @@ class CostOptimizationReporter:
         # are counted) and the scan's errors, written to the JSON report.
         self.accounts_scanned = None
         self.scan_errors: List[str] = []
+
+    def _report_scope(self) -> str:
+        """Account named in report file names: the account scanned, even when clean."""
+        if self.accounts_scanned:
+            return self.accounts_scanned[0] if len(self.accounts_scanned) == 1 else "org"
+        return list(self.results.keys())[0] if self.results else "unknown"
 
     def set_scan_context(self, organization: bool = False, org_admin_account_id: str = None):
         """Store org context so filenames reflect the scan scope."""
@@ -305,7 +312,7 @@ class CostOptimizationReporter:
             if organization:
                 scope = f"org_{org_admin_account_id}" if org_admin_account_id else "org"
             else:
-                scope = list(self.results.keys())[0] if self.results else "unknown"
+                scope = self._report_scope()
             filename = f"kosty_full_{scope}_{timestamp}.json"
 
         standardized_results = {}
@@ -366,7 +373,7 @@ class CostOptimizationReporter:
             if organization:
                 scope = f"org_{org_admin_account_id}" if org_admin_account_id else "org"
             else:
-                scope = list(self.results.keys())[0] if self.results else "unknown"
+                scope = self._report_scope()
             filename = f"kosty_full_{scope}_{timestamp}.csv"
 
         self.attribute_savings()
