@@ -5,6 +5,7 @@ branch disabled or inverted) left the whole suite green.
 """
 
 import os
+import sys
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
@@ -30,6 +31,7 @@ def test_iam_008_fallback_admin_through_a_group(group_policies, flagged):
     administrator only through a group, without MFA."""
     from kosty.providers.aws.services.iam import _authz
     from kosty.providers.aws.services.iam.check_admin_no_mfa import check_admin_no_mfa
+    module = sys.modules[check_admin_no_mfa.__module__]   # patch.object: see the elasticache test
     _authz.clear_cache()
     aws = StubbedAWS()
     iam = aws.stub("iam")
@@ -44,8 +46,8 @@ def test_iam_008_fallback_admin_through_a_group(group_policies, flagged):
     iam.add_response("list_attached_group_policies", {"AttachedPolicies": group_policies}, {"GroupName": "admins"})
     if flagged:
         iam.add_response("list_mfa_devices", {"MFADevices": []}, {"UserName": "bob"})
-    with aws, patch("kosty.providers.aws.services.iam.check_admin_no_mfa.grants_everything", return_value=False), \
-            patch("kosty.providers.aws.services.iam.check_admin_no_mfa._get_actions", return_value=MagicMock()):
+    with aws, patch.object(module, "grants_everything", return_value=False), \
+            patch.object(module, "_get_actions", return_value=MagicMock()):
         findings = check_admin_no_mfa(session=aws.session, region=aws.region)
     assert [f.resource_id for f in findings] == (["bob"] if flagged else [])
 
@@ -53,13 +55,15 @@ def test_iam_008_fallback_admin_through_a_group(group_policies, flagged):
 @pytest.mark.parametrize("encrypted,flagged", [(False, True), (True, False)])
 def test_elasticache_001_replication_group_encryption(encrypted, flagged):
     from kosty.providers.aws.services.elasticache.check_no_encryption_at_rest import check_no_encryption_at_rest
+    # patch.object on the module: on Python 3.10, patch("pkg.mod.name") looks the plugin
+    # module up as an attribute of its package, which the plugin loader may not have set.
+    module = sys.modules[check_no_encryption_at_rest.__module__]
     aws = StubbedAWS()
     ec = aws.stub("elasticache")
     ec.add_response("describe_replication_groups", {"ReplicationGroups": [
         {"ReplicationGroupId": "rg", "AtRestEncryptionEnabled": encrypted}]})
     ec.add_response("describe_cache_clusters", {"CacheClusters": []}, {"ShowCacheNodeInfo": False})
-    with aws, patch("kosty.providers.aws.services.elasticache.check_no_encryption_at_rest.standalone_clusters",
-                    return_value=[]):
+    with aws, patch.object(module, "standalone_clusters", return_value=[]):
         ec.assert_no_pending_responses = lambda: None
         findings = check_no_encryption_at_rest(session=aws.session, region=aws.region)
     assert [(f.resource_id, f.severity.value) for f in findings] == ([("rg", "high")] if flagged else [])
