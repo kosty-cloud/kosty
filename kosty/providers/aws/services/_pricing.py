@@ -170,6 +170,12 @@ def _family_monthly(table: dict, family: str, size: str, family_of) -> float:
     return 0.0
 
 
+# Families the letter rule gets wrong: AMD 7th/8th-gen and a1 start at medium,
+# Graviton storage families at large.
+_SMALLEST_EXCEPTIONS = {'m7a': 'medium', 'c7a': 'medium', 'r7a': 'medium', 'm8a': 'medium', 'a1': 'medium',
+                        'i4g': 'large', 'im4gn': 'large', 'i8g': 'large'}
+
+
 def smallest_size(family: str) -> str:
     """Smallest size of an EC2 instance family.
 
@@ -178,6 +184,8 @@ def smallest_size(family: str) -> str:
     Used to avoid recommending a downsize that does not exist.
     """
     bare = str(family).split('.')[-1]
+    if bare in _SMALLEST_EXCEPTIONS:
+        return _SMALLEST_EXCEPTIONS[bare]
     if bare.startswith('t'):
         return 'nano'
     generation = bare.lstrip('abcdefghijklmnopqrstuvwxyz')
