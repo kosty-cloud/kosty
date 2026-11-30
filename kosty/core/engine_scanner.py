@@ -481,6 +481,10 @@ class EngineScanner:
             return session
         return await self._assume_role(session, self.org_admin_account_id)
 
+    def cancel(self) -> None:
+        """Stop scheduling checks (Ctrl-C from a caller running this scan in a thread)."""
+        self._engine.cancel()
+
     def _org_failure_suffix(self) -> str:
         """': <cause>' of the last organization failure, so exit codes 3 / 4 apply."""
         failure = getattr(self, '_org_failure', None)

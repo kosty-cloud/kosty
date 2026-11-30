@@ -170,34 +170,14 @@ def session_or_exit(ctx, config_manager, region=None):
         print("\n❌ No AWS credentials found (environment, ~/.aws, SSO or instance role)."
               " Configure credentials or set aws_profile / role_arn in kosty.yaml.", file=sys.stderr)
         ctx.exit(3)
-    rejected = rejected_credentials(session)
-    if rejected:
-        # Wrong keys used to surface per check as "permission denied" (exit 4)
-        # with a "0 issues" report.
-        print(f"\n❌ AWS rejected the credentials ({rejected}). Check the access key / secret"
-              " or the profile in use.", file=sys.stderr)
+    from kosty.providers.aws import session_utils
+    problem = session_utils.rejected_credentials(session)
+    if problem:
+        # Wrong keys used to surface per check as "permission denied" (exit 4),
+        # an expired SSO login as 148 failed checks (exit 1), with a "0 issues" report.
+        print(f"\n❌ {session_utils.credentials_problem_message(problem)}", file=sys.stderr)
         ctx.exit(3)
     return session
-
-
-# Answers of STS GetCallerIdentity that mean "these keys are not valid".
-_REJECTED_KEY_CODES = ('InvalidClientTokenId', 'SignatureDoesNotMatch', 'UnrecognizedClientException')
-
-
-def rejected_credentials(session):
-    """The error code when STS rejects the credentials, else ''.
-
-    One GetCallerIdentity (cached and reused by every check). Other failures
-    (network, throttling) are left to the scan, which reports them.
-    """
-    from kosty.providers.aws.error_utils import error_code
-    from kosty.providers.aws.session_utils import get_account_id
-    try:
-        get_account_id(session)
-    except Exception as exc:
-        code = error_code(exc)
-        return code if code in _REJECTED_KEY_CODES else ''
-    return ''
 
 
 def has_credentials(session):
@@ -418,15 +398,16 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
     exit_with_status(ctx, result.errors, plugin_errors=plugin_errors, saved=saved)
 
 
-def exit_with_status(ctx, errors, plugin_errors=(), saved=True):
+def exit_with_status(ctx, errors, plugin_errors=(), saved=True, credentials_failed=False):
     """Exit with the documented code (docs/CLI_REFERENCE.md, "Exit Codes").
 
     Credentials (3) > permission denied (4) > service unavailable (5) >
     general error (1: refused plugins, report not saved). Findings alone
-    never change the exit code.
+    never change the exit code. *credentials_failed*: a profile of
+    `audit --profiles` stopped on its credentials (3).
     """
-    from ..core.exit_codes import GENERAL_ERROR, exit_code_for_errors
-    code = exit_code_for_errors(errors)
+    from ..core.exit_codes import CREDENTIALS_ERROR, GENERAL_ERROR, exit_code_for_errors
+    code = CREDENTIALS_ERROR if credentials_failed else exit_code_for_errors(errors)
     if not code and (plugin_errors or saved is False):
         code = GENERAL_ERROR
     if code:
