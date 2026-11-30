@@ -50,10 +50,23 @@ class MultiProfileRunner:
             if raw.get('profiles') and 'default' not in raw:
                 self.profiles = [p for p in self.profiles if p != 'default']
         self._group_args: Dict[str, Any] = {}
+        self._warn_ignored_profile_keys()
         # Scanners of the profiles running now, cancelled on Ctrl-C.
         self._running = set()
         self._running_lock = threading.Lock()
         self._cancelled = False
+
+    def _warn_ignored_profile_keys(self) -> None:
+        """--profiles writes every profile's reports in one format and place:
+        output / save_to of a profile block are not used (default: and the
+        command line are)."""
+        for name, block in ((self.base_config.raw_config or {}).get('profiles') or {}).items():
+            if name == 'default':
+                continue  # profiles: default: is the default block (applied)
+            ignored = [key for key in ('output', 'save_to') if isinstance(block, dict) and key in block]
+            if ignored:
+                print(f"⚠️  profile '{name}': {' and '.join(ignored)} ignored by --profiles"
+                      " (set them under default: or on the command line)", file=sys.stderr)
 
     def _run_profile_audit(self, profile: str, cli_args: Dict[str, Any]) -> Dict[str, Any]:
         """Run a full audit for one profile and return a result dict.
@@ -106,6 +119,10 @@ class MultiProfileRunner:
             finally:
                 with self._running_lock:
                     self._running.discard(scanner)
+            aborted = [e for e in getattr(scanner, 'errors', []) or [] if str(e).startswith('organization:')]
+            if aborted:
+                # The organization scan never started: a failed profile, no report.
+                raise RuntimeError(aborted[0])
 
             total_issues = sum(
                 sum(cmd['count'] for cmd in svc.values())
