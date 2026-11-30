@@ -133,6 +133,25 @@ def is_spot(instance) -> bool:
 
 SPOT_NOTE = " (Spot instance: price varies, On-Demand price not applicable)"
 
+
+def billing_note(instance) -> str:
+    """Why an instance's On-Demand price is not what stopping it saves ('' when it is).
+
+    Spot (price varies), Capacity Blocks (prepaid when reserved) and instances
+    on a Dedicated Host (the host is billed, not the instance).
+    """
+    instance = instance or {}
+    if is_spot(instance):
+        return SPOT_NOTE
+    if instance.get('InstanceLifecycle') == 'capacity-block':
+        return " (Capacity Block: prepaid when reserved, no On-Demand saving)"
+    if (instance.get('Placement') or {}).get('Tenancy') == 'host':
+        return " (Dedicated Host: the host is billed, not the instance)"
+    return ''
+
+
+ACCELERATED_NOTE = "GPU/accelerator use not measured (CPU only): check the accelerators before stopping it"
+
 _SIZE_ORDER = ('nano', 'micro', 'small', 'medium', 'large', 'xlarge')
 
 

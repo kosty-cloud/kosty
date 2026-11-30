@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.services._pricing import SPOT_NOTE, ec2_monthly, is_spot
+from kosty.providers.aws.services._pricing import ACCELERATED_NOTE, billing_note, ec2_monthly, is_accelerated
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
@@ -41,17 +41,23 @@ def check_idle_instances(session: 'boto3.Session', region: str, days=7, cpu_thre
                     if avg < cpu_threshold:
                         instance_type = inst['InstanceType']
                         # Idle instances are candidates for termination — full cost is the saving
-                        monthly = 0 if is_spot(inst) else ec2_monthly(instance_type)
-                        risk = "80-95% of instance cost wasted"
-                        if is_spot(inst):
-                            risk += SPOT_NOTE
-                        elif not monthly:
-                            risk += f" (price unknown for {instance_type})"
+                        note = billing_note(inst)
+                        # A GPU busy on its accelerators leaves the CPU at 1-3%:
+                        # low CPU does not show the instance is unused.
+                        accelerated = is_accelerated(instance_type)
+                        monthly = 0 if (note or accelerated) else ec2_monthly(instance_type)
+                        if accelerated:
+                            risk = ACCELERATED_NOTE + note
+                        else:
+                            risk = "80-95% of instance cost wasted" + note
+                            if not note and not monthly:
+                                risk += f" (price unknown for {instance_type})"
                         findings.append(Finding(
                             check_id="aws-ec2-002", service="EC2",
                             resource_id=inst['InstanceId'], region=region, account_id=account_id,
                             issue=f"Idle ({round(avg, 1)}% CPU over {days} days, {instance_type})",
-                            severity=Severity.HIGH, finding_type=FindingType.COST,
+                            severity=Severity.MEDIUM if accelerated else Severity.HIGH,
+                            finding_type=FindingType.COST,
                             risk=risk,
                             monthly_savings=monthly,
                             details={'instance_type': instance_type, 'avg_cpu': round(avg, 1)},

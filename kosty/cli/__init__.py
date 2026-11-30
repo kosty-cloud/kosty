@@ -181,6 +181,10 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         # Check errors of every profile count (AccessDenied -> 4, ...); a
         # profile that failed outright is a general error (1).
         scan_errors = [err for result in runner.results.values() for err in result.get('errors', [])]
+        # An aborted organization scan failed its profile; its cause still
+        # decides the code (AccessDenied 4, throttling 5), as for `audit`.
+        scan_errors += [str(err.get('error', '')) for err in runner.errors.values()
+                        if str(err.get('error', '')).startswith('organization:')]
         refused = [err for result in runner.results.values() for err in result.get('loader_errors', [])]
         credentials_failed = any(err.get('credentials') for err in runner.errors.values())
         exit_with_status(ctx, scan_errors, plugin_errors=list(runner.errors) + refused,
