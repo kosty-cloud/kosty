@@ -1,6 +1,8 @@
 """Helpers for reading resource-based policy documents in check plugins."""
 
+import fnmatch
 import json
+import re
 from typing import Any, Dict, List
 
 
@@ -56,20 +58,71 @@ _POSITIVE_OPERATORS = ('stringequals', 'stringequalsignorecase', 'stringlike', '
 # Operators whose values may hold wildcards ("*" matches anything). ArnEquals
 # behaves like ArnLike. StringEquals compares literally: "*" matches only "*".
 _WILDCARD_OPERATORS = ('stringlike', 'arnequals', 'arnlike')
-_OPEN_NETWORKS = ('0.0.0.0/0', '::/0')
+# Negated operator -> the positive operator whose values it negates. Used for
+# "Deny unless <caller condition>" statements.
+_NEGATED_OPERATORS = {
+    'stringnotequals': 'stringequals', 'stringnotequalsignorecase': 'stringequalsignorecase',
+    'stringnotlike': 'stringlike', 'arnnotequals': 'arnequals', 'arnnotlike': 'arnlike',
+    'notipaddress': 'ipaddress',
+}
+_ARN_KEYS = ('aws:principalarn', 'aws:sourcearn')
+_ORG_PATH_KEYS = ('aws:principalorgpaths', 'aws:sourceorgpaths')
+_WORLDS = {4: '0.0.0.0/0', 6: '::/0'}
 
 
-def _restricting_values(operator: str, values: Any) -> bool:
+def _covers_the_internet(values: List[str]) -> bool:
+    """True when the CIDRs, together, cover every IPv4 or every IPv6 address."""
+    import ipaddress
+    by_version = {4: [], 6: []}
+    for value in values:
+        try:
+            network = ipaddress.ip_network(value, strict=False)
+        except ValueError:
+            continue
+        by_version[network.version].append(network)
+    return any(str(n) == _WORLDS[version]
+               for version, networks in by_version.items()
+               for n in ipaddress.collapse_addresses(networks))
+
+
+def _pinned(key: str, value: str, wildcard: bool) -> bool:
+    """True when *value* only matches callers of one account / org / endpoint.
+
+    With a wildcard operator, ``arn:aws:iam::*:role/*``, ``o-*`` or
+    ``vpce-*`` match callers in every AWS account: they pin nothing. An ARN is
+    pinned by a literal 12-digit account field; an ARN without account field
+    (S3) by a literal bucket name (``arn:aws:s3:::my-bucket/*``; bucket names
+    are globally unique), not ``arn:aws:s3:::logs-*``.
+    """
+    if not value:
+        return False
+    if not wildcard:
+        return True
+    has_wildcard = '*' in value or '?' in value
+    if key in _ARN_KEYS:
+        parts = value.split(':', 5)
+        if len(parts) != 6:
+            return not has_wildcard
+        if parts[4]:
+            return bool(re.fullmatch(r'\d{12}', parts[4]))
+        name = parts[5].split('/', 1)[0]
+        return bool(name) and '*' not in name and '?' not in name
+    if key in _ORG_PATH_KEYS:
+        return bool(re.fullmatch(r'o-[a-z0-9]+', value.split('/', 1)[0]))
+    return not has_wildcard
+
+
+def _restricting_values(operator: str, values: Any, key: str = '') -> bool:
     """True when the condition values actually narrow the callers down."""
     items = values if isinstance(values, list) else [values]
     items = [str(v).strip() for v in items]
     if not items:
         return False
     if operator == 'ipaddress':
-        return not any(v in _OPEN_NETWORKS for v in items)
-    if operator in _WILDCARD_OPERATORS:
-        return not any(v.replace('*', '').replace('?', '').strip(':/') == '' for v in items)
-    return True
+        return not _covers_the_internet(items)
+    wildcard = operator in _WILDCARD_OPERATORS
+    # Matching any one value is enough: every value must be pinned.
+    return all(_pinned(key, v, wildcard) for v in items)
 
 
 def restricts_caller(condition: Any) -> bool:
@@ -78,10 +131,11 @@ def restricts_caller(condition: Any) -> bool:
     A wildcard-principal statement guarded by e.g. ``StringEquals
     aws:PrincipalOrgID`` or ``AWS:SourceAccount`` is not public. Only positive
     operators count (``StringNotEquals``, ``NotIpAddress``, ``Null``, ``Bool``
-    do not), with values that are not wildcards (``StringLike "*"``,
-    ``IpAddress 0.0.0.0/0``). ``...IfExists`` passes when the key is absent and
-    ``ForAllValues:`` when the key has no value, so neither restricts. Keys are
-    case-insensitive, as in IAM.
+    do not), with values pinned to an account, org or endpoint (not
+    ``arn:aws:iam::*:role/*``, ``o-*``, ``IpAddress 0.0.0.0/0``).
+    ``...IfExists`` passes when the key is absent and ``ForAllValues:`` when
+    the key has no value, so neither restricts. Keys are case-insensitive, as
+    in IAM.
     """
     if not isinstance(condition, dict):
         return False
@@ -95,7 +149,8 @@ def restricts_caller(condition: Any) -> bool:
         if op not in _POSITIVE_OPERATORS:
             continue
         for key, values in block.items():
-            if str(key).lower() in CALLER_RESTRICTING_KEYS and _restricting_values(op, values):
+            key = str(key).lower()
+            if key in CALLER_RESTRICTING_KEYS and _restricting_values(op, values, key):
                 return True
     return False
 
@@ -103,6 +158,81 @@ def restricts_caller(condition: Any) -> bool:
 def is_public_statement(statement: Any) -> bool:
     """Allow open to every principal, with no caller-restricting condition."""
     return is_public_allow_statement(statement) and not restricts_caller(statement.get('Condition'))
+
+
+def _is_deny_unless(statement: Any) -> bool:
+    """True for ``Deny`` to everyone unless the caller matches pinned values.
+
+    E.g. ``Deny Principal * ... StringNotEquals aws:SourceVpce vpce-1a2b``:
+    only calls through that endpoint get past it. Every condition must be such
+    a negated caller condition (an extra ``Bool aws:SecureTransport`` would
+    only deny plain HTTP); ``...IfExists`` / ``ForAnyValue:`` forms let a
+    caller without the key through, so they do not count.
+    """
+    if not isinstance(statement, dict) or statement.get('Effect') != 'Deny':
+        return False
+    if not is_wildcard_principal(statement.get('Principal')):
+        return False
+    condition = statement.get('Condition')
+    if not isinstance(condition, dict) or not condition:
+        return False
+    for operator, block in condition.items():
+        positive = _NEGATED_OPERATORS.get(str(operator).lower())
+        if positive is None or not isinstance(block, dict) or not block:
+            return False
+        for key, values in block.items():
+            key = str(key).lower()
+            if key not in CALLER_RESTRICTING_KEYS or not _restricting_values(positive, values, key):
+                return False
+    return True
+
+
+def _as_list(value: Any) -> List[Any]:
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def _covered(granted: List[Any], denied: List[Any]) -> bool:
+    """True when every granted pattern falls under one of the denied patterns."""
+    denied = [str(d).lower() for d in denied]
+    return bool(granted) and all(
+        any(fnmatch.fnmatchcase(str(g).lower(), d) for d in denied) for g in granted)
+
+
+def _denied_by(allow: Dict[str, Any], deny: Dict[str, Any]) -> bool:
+    """True when *deny* applies to every action and resource *allow* grants."""
+    if 'NotAction' in deny or 'NotResource' in deny:
+        return False
+    deny_actions, deny_resources = _as_list(deny.get('Action')), _as_list(deny.get('Resource'))
+    if 'NotAction' in allow:
+        actions_ok = '*' in deny_actions
+    else:
+        actions_ok = _covered(_as_list(allow.get('Action')), deny_actions)
+    if 'NotResource' in allow:
+        resources_ok = '*' in deny_resources
+    else:
+        resources_ok = _covered(_as_list(allow.get('Resource')), deny_resources)
+    return actions_ok and resources_ok
+
+
+def public_statements(doc: Any) -> List[Dict[str, Any]]:
+    """The statements of *doc* that open it to every principal.
+
+    A wildcard Allow is public unless a condition pins the caller, or a
+    "Deny unless <caller condition>" statement covers its actions and
+    resources (the policy AWS documents for private APIs: Allow * plus Deny
+    unless aws:SourceVpce is mine).
+    """
+    stmts = statements(doc)
+    deny_unless = [s for s in stmts if _is_deny_unless(s)]
+    return [s for s in stmts
+            if is_public_statement(s) and not any(_denied_by(s, d) for d in deny_unless)]
+
+
+def has_deny_unless(doc: Any) -> bool:
+    """True when *doc* holds a "Deny unless <pinned caller>" statement."""
+    return any(_is_deny_unless(s) for s in statements(doc))
 
 
 def statements(doc: Any) -> List[Dict[str, Any]]:
