@@ -34,7 +34,7 @@ import hashlib
 import json
 import csv
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from io import StringIO
 from typing import Dict, List, Any
 
@@ -90,7 +90,8 @@ class CostOptimizationReporter:
 
     def __init__(self):
         self.results: Dict[str, Any] = {}
-        self.scan_timestamp = datetime.now()
+        # UTC, like --profiles reports: file names of one run share one clock
+        self.scan_timestamp = datetime.now(timezone.utc)
         self.organization = False
         self.org_admin_account_id = None
         # Accounts actually scanned (None: unknown, the accounts with findings
@@ -163,7 +164,7 @@ class CostOptimizationReporter:
         report.append("\n" + "=" * 80)
         report.append("KOSTY - AWS AUDIT REPORT")
         report.append("=" * 80)
-        report.append(f"Scan Date: {self.scan_timestamp.strftime('%Y-%m-%d %H:%M:%S')}")
+        report.append(f"Scan Date: {self.scan_timestamp.strftime('%Y-%m-%d %H:%M:%S')} UTC")
 
         total_issues = sum(
             sum(cmd['count'] for cmd in svc.values())

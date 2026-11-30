@@ -21,11 +21,6 @@ Create a config file with multiple profiles:
 
 ```yaml
 # kosty.yaml
-default:
-  regions:
-    - us-east-1
-  max_workers: 5
-
 profiles:
   customer01:
     regions:
@@ -50,6 +45,12 @@ profiles:
     role_arn: "arn:aws:iam::123456789012:role/AuditRole"
 ```
 
+With only `profiles:`, the profiles listed run (3 here). A top-level `default:` block
+is a profile too: add one and `default` is audited as well, with the ambient
+credentials. `output:` and `save_to:` are read from `default:` and the command line
+only (one format and one folder for every profile); set in a profile block, they are
+reported as ignored.
+
 ## Output Structure
 
 When using `--profiles`, Kosty generates:
@@ -65,10 +66,10 @@ output/
 ### Individual Profile Reports
 
 Each profile gets its own report with:
-- Profile name and timestamp
-- Configuration used (regions, thresholds, exclusions)
-- All issues found
-- Total savings calculated
+- Profile name and timestamp (UTC)
+- All issues found, per account and service
+- Total savings calculated (each resource counted once)
+- The checks or accounts that could not complete (`errors`)
 
 ```json
 {
@@ -76,7 +77,8 @@ Each profile gets its own report with:
   "timestamp": "2025-01-15T10:30:00Z",
   "total_issues": 15,
   "total_savings": 1234.56,
-  "results": { ... }
+  "results": { ... },
+  "errors": []
 }
 ```
 

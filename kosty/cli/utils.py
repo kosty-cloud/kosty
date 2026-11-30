@@ -8,7 +8,7 @@ execution, and output in one place so individual command files stay thin.
 import click
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from ..core.config import ConfigManager, DEFAULT_MAX_WORKERS, resolve_run_settings
 
 # Bounds shared by every --max-workers option (kosty.yaml enforces the same).
@@ -499,7 +499,7 @@ def _serialize_findings_json(items, service_name, total):
     StorageManager.
     """
     report = {
-        'scan_timestamp': datetime.now().isoformat(),
+        'scan_timestamp': datetime.now(timezone.utc).isoformat(),
         'service': service_name,
         'total_issues': total,
         'results': items,
@@ -596,7 +596,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
                     print(line)
 
     if output in ['json', 'all']:
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
         account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.json"
         content = _serialize_findings_json(items, service_name, total)
@@ -609,7 +609,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
             saved = False
 
     if output in ['csv', 'all']:
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
         account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.csv"
         # Zero findings still produce a (header-only) file so scripts that

@@ -191,7 +191,7 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         risk="Right-size to db.r5.large for the observed load",
     ))
     f.append(finding(
-        check_id="aws-rds-004", service="RDS", resource_id="demo-db-public",
+        check_id="aws-rds-008", service="RDS", resource_id="demo-db-public",
         resource_name="demo-db-public", finding_type="security", severity="critical",
         issue="RDS instance is publicly accessible",
         risk="Database endpoint resolvable and reachable from the internet",
@@ -252,9 +252,16 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     f.append(finding(
         check_id="aws-cloudwatch-001", service="CloudWatch",
         resource_id="/demo/app/logs", resource_name="/demo/app/logs",
-        finding_type="cost", severity="low", monthly_savings=12.80,
+        finding_type="security", severity="low",
         issue="Log group with no retention policy (never expires)",
         risk="Logs accumulate and bill indefinitely",
+    ))
+    f.append(finding(
+        check_id="aws-cloudwatch-003", service="CloudWatch",
+        resource_id="Demo/App/OrdersProcessed", resource_name="Demo/App/OrdersProcessed",
+        finding_type="cost", severity="low", monthly_savings=0.30,
+        issue="Custom metric published but not used by any alarm",
+        risk="$0.30/mo per custom metric — check dashboards before you stop publishing it",
     ))
 
     # --- Bedrock ---
