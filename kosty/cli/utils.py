@@ -52,7 +52,7 @@ def common_options(f):
     across all 30+ commands without repeating the definitions.
     """
     f = click.option('--profile', help='Configuration profile to use')(f)
-    f = click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv']),
+    f = click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
                      help='Output format (default: output in kosty.yaml, else console)')(f)
     f = click.option('--save-to', help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')(f)
     f = click.option('--allow-outside-cwd', is_flag=True, expose_value=False,
@@ -170,7 +170,34 @@ def session_or_exit(ctx, config_manager, region=None):
         print("\n❌ No AWS credentials found (environment, ~/.aws, SSO or instance role)."
               " Configure credentials or set aws_profile / role_arn in kosty.yaml.", file=sys.stderr)
         ctx.exit(3)
+    rejected = rejected_credentials(session)
+    if rejected:
+        # Wrong keys used to surface per check as "permission denied" (exit 4)
+        # with a "0 issues" report.
+        print(f"\n❌ AWS rejected the credentials ({rejected}). Check the access key / secret"
+              " or the profile in use.", file=sys.stderr)
+        ctx.exit(3)
     return session
+
+
+# Answers of STS GetCallerIdentity that mean "these keys are not valid".
+_REJECTED_KEY_CODES = ('InvalidClientTokenId', 'SignatureDoesNotMatch', 'UnrecognizedClientException')
+
+
+def rejected_credentials(session):
+    """The error code when STS rejects the credentials, else ''.
+
+    One GetCallerIdentity (cached and reused by every check). Other failures
+    (network, throttling) are left to the scan, which reports them.
+    """
+    from kosty.providers.aws.error_utils import error_code
+    from kosty.providers.aws.session_utils import get_account_id
+    try:
+        get_account_id(session)
+    except Exception as exc:
+        code = error_code(exc)
+        return code if code in _REJECTED_KEY_CODES else ''
+    return ''
 
 
 def has_credentials(session):
@@ -220,16 +247,33 @@ def _resolve_scan_params(ctx, profile, organization, region, max_workers, region
 
 
 def resolve_output(ctx, config_manager, output, save_to):
-    """--output / --save-to, falling back to `output:` / `save_to:` in kosty.yaml."""
+    """--output / --save-to, falling back to `output:` / `save_to:` in kosty.yaml.
+
+    --save-to on the command line with no output format anywhere implies
+    JSON: it used to write nothing at all, silently (the default output is the
+    console).
+    """
     import sys
-    output = (output or group_args(ctx).get('output')
-              or (config_manager.get('output') if config_manager else None) or 'console')
+    # file_config: only an `output:` actually written in kosty.yaml (not the built-in default)
+    chosen = (output or group_args(ctx).get('output')
+              or (getattr(config_manager, 'file_config', {}).get('output') if config_manager else None))
+    output = implied_output(chosen, save_to)
     if output not in ('console', 'json', 'csv', 'all'):
         print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
               file=sys.stderr)
         ctx.exit(1)
     save_to = save_to or (config_manager.get('save_to') if config_manager else None)
     return output, save_to
+
+
+def implied_output(chosen, cli_save_to):
+    """The output format: *chosen*, else JSON when --save-to was given, else console."""
+    if chosen:
+        return chosen
+    if cli_save_to:
+        print("ℹ️  --save-to given without --output: writing a JSON report (use --output csv or all to change).")
+        return 'json'
+    return 'console'
 
 
 def check_overrides(mapping):

@@ -1,5 +1,81 @@
 # Kosty Release Notes
 
+## Version 3.11.0 — Fourth audit: policy semantics, honest exit codes, consistent savings (2026)
+
+Minor release fixing the findings of a fourth full audit (about 60). No check ID changes.
+Several **behaviours change on purpose**; read the upgrade notes before updating a CI job.
+
+### Upgrade notes (behaviour changes)
+- **Incomplete scans no longer exit 0.** A check that failed outright (not a contained error)
+  or an organization account that could not be scanned now exits **5** when AWS could not
+  answer (timeout, throttling after retries) and **1** otherwise (a plugin bug, a disabled
+  region ...). Contained errors (the check went on) still leave the code unchanged.
+- **Rejected access keys exit 3 before the scan** (one STS GetCallerIdentity at start-up,
+  reused by every check), instead of "permission denied" (4) on every check.
+- **New IAM action** in the documented policy: `s3:ListBucketVersions` (s3-001 / s3-003 read
+  noncurrent versions). Without it those two checks record a permission error.
+- **More security findings**: resource policies whose caller condition only matches
+  wildcards (`arn:aws:iam::*:role/*`, `o-*`, `vpce-*`, two IP halves covering the internet)
+  are now public; customer roles named `aws-...` are audited (only `/aws-service-role/` roles
+  are skipped); Allow + NotResource is reported by iam-009.
+- **Fewer false findings**: "Deny unless from my VPC endpoint / CloudFront" policies are not
+  public; IAM Deny statements and permissions boundaries are applied; `Action *` on one S3
+  bucket is not administrator access; unattached policies (iam-014/015), private APIs
+  (apigateway-003), READ_ACP-only ACLs, IPv4-only instances behind `::/0` rules, busy NLBs,
+  tables read through a GSI, versioned buckets holding old versions are no longer reported.
+- **Config**: `profiles: default:` is applied as the default profile; `duration_seconds` must
+  be 900–43200; unknown keys under `exclude:` / `thresholds:` and invalid excluded regions
+  are reported; tag values written unquoted (`true`, `1234`) match.
+- **CLI**: `--save-to` without any output format writes JSON (it wrote nothing);
+  per-service commands accept `--output all` and honour `exclude.services`; `--days`,
+  `--cpu-threshold`, `--max-metrics` must be >= 1; `--org-admin-account-id` must be 12 digits.
+- **Packaging**: building from source needs setuptools >= 77 (SPDX license); PyYAML >= 6.0.1.
+
+### Security checks
+- `restricts_caller` only accepts values pinned to an account, an organization or an endpoint;
+  `public_statements()` honours "Deny unless" statements (s3-009, public exposure, lambda-002,
+  apigateway-006/010, bedrock-010, iam-012).
+- IAM effective permissions: unconditional Deny subtracted, permissions boundary intersected
+  (snapshot path), resources only broad for actions of their own service (iam-008/014/015/018,
+  bedrock-004). iam-012 requires a literal `sts:ExternalId` with a positive operator.
+- s3-006 no longer swallows AccessDenied and keeps scanning after one bucket's location error;
+  lb-004 detects FIPS / post-quantum TLS 1.0/1.1 policies; the IAM fallback path paginates.
+
+### Cost checks
+- nat-002 keeps the busiest gateway (an idle extra one is counted once with nat-001).
+- Prices for instance-storage, network-optimised, Graviton 4, flex and accelerated families;
+  an unpriced type says "price unknown" instead of $0; ec2-003 skips GPU / accelerator
+  instances; io2 IOPS tiered; gp2 -> gp3 saving buys the gp2 throughput.
+- CloudWatch fallback splits windows longer than 1440 periods; lambda-004 averages per
+  invocation; rds-002 records an orderable-options error; ebs-001 skips volumes created within
+  the hour; BYOIP addresses are not priced; route53-001 keeps public and private zones apart;
+  secretsmanager-001 honours tag exclusions; `ec2 audit --cpu-threshold` reaches ec2-013.
+
+### Core, CLI
+- The session / STS region is the first region actually scanned; Ctrl-C stops
+  `audit --profiles`; refused plugins exit 1 with `--profiles`; output no longer crashes on a
+  non-UTF-8 console (Windows redirection); short AssumeRole sessions do not re-assume on every
+  request; no report is written after an aborted organization scan; the organization admin
+  account is not assumed into when it is the caller; multi-account progress is throttled;
+  `--save-to reports/2026.11` is a directory; ARN exclusions accept `arn:*:` and are
+  case-sensitive on every OS.
+
+### Dashboard, docs, tests, packaging
+- Dashboard: severity colours follow the label, Info is its own category (with a filter), the
+  severity filter filters the findings of each group, per-service and `--profiles` reports read
+  correctly, string savings no longer crash.
+- The suite ignores the developer's AWS environment; new cases for CRITICAL / HIGH branches
+  that a mutation left green; the packaging test fails on a broken build; the policy checker
+  reports client calls it cannot attribute; the sdist ships what its tests read (and no
+  screenshots).
+- Workflows: actions pinned by commit, read-only token for the tests, the Docker image is
+  only pushed after the tests pass.
+
+### Not changed
+- rds-007 (Performance Insights) and bedrock-009 (TPM throttling) stay typed `cost`: findings
+  only have the `cost` / `security` types.
+- `ai audit --organization` still lists the accounts once per service (Bedrock, SageMaker).
+
 ## Version 3.10.1 — Organization accounts, consistent savings, Docker `latest` (2026)
 
 Patch release. No check, option or exit-code change beyond the fixes below.

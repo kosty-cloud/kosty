@@ -184,6 +184,8 @@ def test_cli_survives_a_non_utf8_stdout(tmp_path):
                                          + ", ".join(sorted(_VALID_SERVICES)) + "]\n")
     env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONPATH=ROOT, HOME=str(tmp_path),
                AWS_ACCESS_KEY_ID="AKIAFAKE", AWS_SECRET_ACCESS_KEY="fake",
+               # no network: the start-up STS check hits a closed local port, once
+               AWS_ENDPOINT_URL_STS="http://127.0.0.1:9", AWS_MAX_ATTEMPTS="1",
                AWS_CONFIG_FILE=str(tmp_path / "none"), AWS_SHARED_CREDENTIALS_FILE=str(tmp_path / "none"))
     env.pop("AWS_PROFILE", None)
     out = subprocess.run([sys.executable, "-m", "kosty.cli", "audit"], cwd=tmp_path, env=env,

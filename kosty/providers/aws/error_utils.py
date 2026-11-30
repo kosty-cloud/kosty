@@ -70,7 +70,6 @@ PERMISSION_ERROR_CODES = frozenset({
     "AuthorizationErrorException",
     "InvalidClientTokenId",          # also: region not enabled (opt-in regions)
     "UnrecognizedClientException",
-    "SignatureDoesNotMatch",
 })
 
 # Codes/exception names meaning the credentials themselves are missing or
@@ -83,6 +82,7 @@ CREDENTIAL_ERROR_CODES = frozenset({
     "PartialCredentialsError",
     "CredentialRetrievalError",
     "TokenRetrievalError",
+    "SignatureDoesNotMatch",         # wrong secret key, whatever the region
 })
 
 # The service could not be reached or is failing (exit code 5).
