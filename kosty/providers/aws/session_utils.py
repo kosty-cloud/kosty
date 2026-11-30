@@ -102,3 +102,36 @@ def _sts(session: Any):
     if isinstance(region, str) and region:
         return session.client('sts', region_name=region)
     return session.client('sts')
+
+
+# Answers of STS GetCallerIdentity that mean "these keys are not valid".
+_REJECTED_KEY_CODES = ('InvalidClientTokenId', 'SignatureDoesNotMatch', 'UnrecognizedClientException')
+
+
+def rejected_credentials(session: Any) -> str:
+    """Why the credentials cannot be used ('' when they can, or when unsure).
+
+    One GetCallerIdentity (cached and reused by every check). Rejected keys
+    and expired or unusable credentials (ExpiredToken, an expired SSO login)
+    return their error code or name; other failures (network, throttling)
+    are left to the scan, which reports them.
+    """
+    from kosty.providers.aws.error_utils import error_code, is_credential_error
+    try:
+        get_account_id(session)
+    except Exception as exc:
+        code = error_code(exc)
+        if code in _REJECTED_KEY_CODES:
+            return code
+        if is_credential_error(exc):
+            return code or type(exc).__name__
+    return ''
+
+
+def credentials_problem_message(problem: str) -> str:
+    """The user-facing sentence for a rejected_credentials() answer."""
+    if problem in _REJECTED_KEY_CODES:
+        return (f"AWS rejected the credentials ({problem}). Check the access key / secret"
+                " or the profile in use.")
+    return (f"The AWS credentials are expired or unusable ({problem}). For an SSO profile,"
+            " run `aws sso login`; otherwise refresh the credentials in use.")

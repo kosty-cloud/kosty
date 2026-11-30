@@ -58,11 +58,11 @@ def test_metric_values_merges_paginated_results():
                     {"MetricDataQueries": ANY, "StartTime": ANY, "EndTime": ANY})
     cw.add_response("get_metric_data", {"MetricDataResults": [{"Id": "q0", "Values": [2.0]}]},
                     {"MetricDataQueries": ANY, "StartTime": ANY, "EndTime": ANY, "NextToken": "t"})
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
     now = datetime.now(timezone.utc)
-    with aws:
+    with aws:   # a real window: start == end is now "unknown" without any call (lot 26)
         values = metric_values(aws.client("cloudwatch"), [("vol-1", "AWS/EBS", "VolumeReadOps", [])],
-                               now, now, 3600, "Sum")
+                               now - timedelta(hours=1), now, 3600, "Sum")
     assert values == {"vol-1": [1.0, 2.0]}
 
 
