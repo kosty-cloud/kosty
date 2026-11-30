@@ -9,7 +9,7 @@ recursive-include docs *.md
 recursive-include dashboard *.html *.json *.md
 # The sdist runs its own tests: helpers (conftest, aws_stubs, contract) and tests/checks too.
 recursive-include tests *.py
-include requirements.txt kosty.yaml.example
+include requirements.txt requirements-docker.txt kosty.yaml.example
 # files some tests read (policy checker, install script, Dockerfile)
 recursive-include scripts *.py
 recursive-include .github/workflows *.yml

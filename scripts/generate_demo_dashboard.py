@@ -96,7 +96,9 @@ def build_report(
     if extra_top_level:
         report.update(extra_top_level)
     report["results"] = {DEMO_ACCOUNT: findings}
-    report["summary"] = {"total_accounts": 1, "total_issues": total}
+    report["summary"] = {"total_accounts": 1, "accounts_with_findings": 1 if findings else 0,
+                         "total_issues": total}
+    report["errors"] = []
     return report
 
 

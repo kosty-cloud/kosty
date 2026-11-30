@@ -249,7 +249,8 @@ def test_apigateway_003_skips_private_apis():
 # public exposure: S3 ACL permissions, IPv6 instances
 # --------------------------------------------------------------------------
 
-@pytest.mark.parametrize("permission,public", [("READ_ACP", False), ("WRITE_ACP", False), ("READ", True)])
+# WRITE_ACP lets anyone grant themselves FULL_CONTROL: public since 3.13.0
+@pytest.mark.parametrize("permission,public", [("READ_ACP", False), ("WRITE_ACP", True), ("READ", True)])
 def test_exposure_s3_acl_counts_data_permissions_only(permission, public):
     """Bug: any AllUsers grant made the bucket public, READ_ACP included
     (which only exposes the ACL)."""

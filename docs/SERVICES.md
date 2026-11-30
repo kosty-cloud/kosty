@@ -202,7 +202,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
-| `aws-exposure-001` | `kosty public-exposure` | security | regional | Map external attack surface across 15 resource types |
+| `aws-exposure-001` | `kosty public-exposure` | security | regional | Map external attack surface across 16 resource types |
 
 ### RDS (16 checks)
 
@@ -328,7 +328,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 
 ## Public Exposure Audit (1 check)
 
-`kosty public-exposure` scans 15 resource types and evaluates protection layers for each:
+`kosty public-exposure` scans 16 resource types and evaluates protection layers for each:
 
 | Resource | Exposed if... | Protections Checked |
 |----------|--------------|---------------------|
@@ -337,6 +337,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | S3 | public ACL or bucket policy | CloudFront, PublicAccessBlock |
 | RDS | PubliclyAccessible=true | SG restrictions, encryption |
 | RDS Snapshots | restore=all | — (always critical) |
+| Aurora cluster snapshots | restore=all | — (always critical) |
 | EBS Snapshots | createVolumePermission=all | — (always critical) |
 | API Gateway | public endpoint | WAF, throttling, auth |
 | Lambda URLs | function URL configured | auth type, CORS |

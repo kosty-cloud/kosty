@@ -25,6 +25,12 @@ def _session():
                               "PolicyArn": "arn:aws:iam::aws:policy/AmazonBedrockFullAccess"}],
     }
     iam.list_role_tags.return_value = {"Tags": []}
+    # Read by content since 3.13.0 (not by its name): AmazonBedrockFullAccess grants bedrock:*.
+    iam.can_paginate.return_value = False
+    iam.list_role_policies.return_value = {"PolicyNames": []}
+    iam.get_policy.return_value = {"Policy": {"DefaultVersionId": "v1"}}
+    iam.get_policy_version.return_value = {"PolicyVersion": {"Document": {
+        "Statement": [{"Effect": "Allow", "Action": "bedrock:*", "Resource": "*"}]}}}
     sts = MagicMock()
     sts.get_caller_identity.return_value = {"Account": ACCOUNT_ID}
     clients = {"iam": iam, "sts": sts}

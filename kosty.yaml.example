@@ -1,7 +1,7 @@
 # Kosty Configuration File Example
 # Copy this file to kosty.yaml and customize for your needs
 
-# Global exclusions (applied to all profiles unless overridden)
+# Global exclusions (applied to all profiles; a profile's own exclusions are added to them)
 exclude:
   # Exclude specific AWS accounts
   accounts:

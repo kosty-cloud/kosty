@@ -12,7 +12,7 @@ from kosty.core.models import Finding, FindingType, Severity
     service="PublicExposure",
     provider="aws",
     finding_type=FindingType.SECURITY,
-    description="Map external attack surface across 15 resource types",
+    description="Map external attack surface across 16 resource types",
 )
 def check_public_exposure(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Scan all publicly exposed resources and classify protection level."""
