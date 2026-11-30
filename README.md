@@ -7,7 +7,7 @@
 [![AWS](https://img.shields.io/badge/AWS-Compatible-orange?style=flat-square&logo=amazon-aws)](https://aws.amazon.com)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
-> 🧩 **v3.11.1 — Modular Platform** — Plugin-based engine. 151 checks, 32 services, fully extensible. Every command — full audit and per-service — runs through one scan engine. [Architecture guide →](docs/ARCHITECTURE_V3.md)
+> 🧩 **v3.12.0 — Modular Platform** — Plugin-based engine. 151 checks, 32 services, fully extensible. Every command — full audit and per-service — runs through one scan engine. [Architecture guide →](docs/ARCHITECTURE_V3.md)
 
 **Scan 32 AWS services. Find cost waste. Detect security gaps. Audit GenAI workloads. One command.**
 
@@ -99,7 +99,7 @@ Each finding is classified:
 
 ### 🔐 Security Audit
 
-151 checks across 32 services. Highlights:
+105 security checks (151 checks in all, 46 of them cost checks). Highlights:
 
 - **IAM Privilege Escalation** — detects 21 known escalation patterns with optional `--deep` confirmation via SimulatePrincipalPolicy
 - **WAF Hardening** — managed rules, rate limiting, bot control, logging, action mode
