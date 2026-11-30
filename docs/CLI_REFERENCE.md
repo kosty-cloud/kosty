@@ -126,9 +126,9 @@ kosty acm check-expiring  # Find certificates expiring within 30 days
 **Audit commands**
 
 ```bash
-kosty ai audit [--days INTEGER]       # Run full AI audit (Bedrock + SageMaker)
-kosty ai cost-audit [--days INTEGER]  # Run AI cost audit (Bedrock + SageMaker)
-kosty ai security-audit               # Run AI security audit (Bedrock + SageMaker)
+kosty ai audit [--days INTEGER RANGE]       # Run full AI audit (Bedrock + SageMaker)
+kosty ai cost-audit [--days INTEGER RANGE]  # Run AI cost audit (Bedrock + SageMaker)
+kosty ai security-audit                     # Run AI security audit (Bedrock + SageMaker)
 ```
 
 #### AI/ML (Bedrock + SageMaker) / bedrock — `kosty ai bedrock` (15 commands)
@@ -144,18 +144,18 @@ kosty ai bedrock security-audit  # Run Bedrock security audit
 **Individual checks**
 
 ```bash
-kosty ai bedrock check-batch-eligible [--deep] [--days INTEGER]  # Detect On-Demand workloads eligible for Batch Inference API (requires --deep)
-kosty ai bedrock check-cross-account-model-access                # Check S3 bucket policies on custom model training data for cross-account access
-kosty ai bedrock check-custom-model-no-kms                       # Check if custom models are encrypted with customer-managed KMS
-kosty ai bedrock check-model-sizing [--deep] [--days INTEGER]    # Detect premium models used for simple tasks (requires --deep)
-kosty ai bedrock check-no-budget-limits                          # Check if AWS Budget exists for Bedrock spend
-kosty ai bedrock check-no-guardrails                             # Check if Bedrock Guardrails are configured
-kosty ai bedrock check-no-inference-profiles                     # Check if Application Inference Profiles are configured
-kosty ai bedrock check-no-logging                                # Check if Bedrock invocation logging is enabled
-kosty ai bedrock check-no-prompt-caching                         # Check if prompt caching is being used
-kosty ai bedrock check-no-vpc-endpoint                           # Check if VPC endpoint exists for Bedrock
-kosty ai bedrock check-shadow-ai                                 # Find IAM roles with AI permissions not tagged as approved
-kosty ai bedrock check-tpm-quota                                 # Check if Bedrock TPM quota usage is above 80%
+kosty ai bedrock check-batch-eligible [--deep] [--days INTEGER RANGE]  # Detect On-Demand workloads eligible for Batch Inference API (requires --deep)
+kosty ai bedrock check-cross-account-model-access                      # Check S3 bucket policies on custom model training data for cross-account access
+kosty ai bedrock check-custom-model-no-kms                             # Check if custom models are encrypted with customer-managed KMS
+kosty ai bedrock check-model-sizing [--deep] [--days INTEGER RANGE]    # Detect premium models used for simple tasks (requires --deep)
+kosty ai bedrock check-no-budget-limits                                # Check if AWS Budget exists for Bedrock spend
+kosty ai bedrock check-no-guardrails                                   # Check if Bedrock Guardrails are configured
+kosty ai bedrock check-no-inference-profiles                           # Check if Application Inference Profiles are configured
+kosty ai bedrock check-no-logging                                      # Check if Bedrock invocation logging is enabled
+kosty ai bedrock check-no-prompt-caching                               # Check if prompt caching is being used
+kosty ai bedrock check-no-vpc-endpoint                                 # Check if VPC endpoint exists for Bedrock
+kosty ai bedrock check-shadow-ai                                       # Find IAM roles with AI permissions not tagged as approved
+kosty ai bedrock check-tpm-quota                                       # Check if Bedrock TPM quota usage is above 80%
 ```
 
 #### AI/ML (Bedrock + SageMaker) / sagemaker — `kosty ai sagemaker` (11 commands)
@@ -163,22 +163,22 @@ kosty ai bedrock check-tpm-quota                                 # Check if Bedr
 **Audit commands**
 
 ```bash
-kosty ai sagemaker audit [--days INTEGER]       # Run full SageMaker audit
-kosty ai sagemaker cost-audit [--days INTEGER]  # Run SageMaker cost audit
-kosty ai sagemaker security-audit               # Run SageMaker security audit
+kosty ai sagemaker audit [--days INTEGER RANGE]       # Run full SageMaker audit
+kosty ai sagemaker cost-audit [--days INTEGER RANGE]  # Run SageMaker cost audit
+kosty ai sagemaker security-audit                     # Run SageMaker security audit
 ```
 
 **Individual checks**
 
 ```bash
-kosty ai sagemaker check-idle-endpoints [--days INTEGER]  # Find endpoints with zero invocations
-kosty ai sagemaker check-no-checkpointing                 # Find Spot training jobs without checkpointing
-kosty ai sagemaker check-no-inference-components          # Find GPU endpoints not using Inference Components (multi-model packing)
-kosty ai sagemaker check-no-spot-training                 # Find training jobs not using Spot instances
-kosty ai sagemaker check-no-vpc-endpoint                  # Check if VPC endpoint exists for SageMaker
-kosty ai sagemaker check-notebook-direct-internet         # Find notebooks with direct internet access
-kosty ai sagemaker check-notebook-root-access             # Find notebooks with root access enabled
-kosty ai sagemaker check-zombie-notebooks                 # Find running notebook instances
+kosty ai sagemaker check-idle-endpoints [--days INTEGER RANGE]  # Find endpoints with zero invocations
+kosty ai sagemaker check-no-checkpointing                       # Find Spot training jobs without checkpointing
+kosty ai sagemaker check-no-inference-components                # Find GPU endpoints not using Inference Components (multi-model packing)
+kosty ai sagemaker check-no-spot-training                       # Find training jobs not using Spot instances
+kosty ai sagemaker check-no-vpc-endpoint                        # Check if VPC endpoint exists for SageMaker
+kosty ai sagemaker check-notebook-direct-internet               # Find notebooks with direct internet access
+kosty ai sagemaker check-notebook-root-access                   # Find notebooks with root access enabled
+kosty ai sagemaker check-zombie-notebooks                       # Find running notebook instances
 ```
 
 ### API Gateway — `kosty apigateway` (13 commands)
@@ -827,7 +827,7 @@ report's directory (`cd reports && sha256sum -c kosty_full_*.json.sha256`).
 - `0` - Success (findings never change the exit code)
 - `1` - General error: invalid configuration, refused plugins (strict mode), a report that could not be saved, a failed profile with `--profiles`, a check that failed outright (e.g. a plugin bug), an organization account that could not be scanned
 - `2` - Invalid arguments (unknown command/option, `--max-workers` out of 1–200, `--days` / `--cpu-threshold` below 1, `--all` with a subcommand)
-- `3` - AWS credentials error: no or expired credentials, failed `role_arn` / `aws_profile`
+- `3` - AWS credentials error: no, expired or rejected credentials (an expired SSO login included), failed `role_arn` / `aws_profile`; with `--profiles`, in any profile
 - `4` - Permission denied: at least one check was refused by IAM (results are partial)
 - `5` - Service unavailable: an AWS endpoint could not be reached, or a check / account failed on a timeout or on throttling after retries
 

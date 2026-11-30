@@ -144,7 +144,9 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             print_config_error(e)
             ctx.exit(1)
         # Same precedence as a single run: command, group, kosty.yaml, console.
-        output = output or group_args(ctx).get('output') or runner.base_config.get('output') or 'console'
+        # --save-to on the command line alone writes JSON, as for `kosty audit`.
+        output = implied_output(output or group_args(ctx).get('output')
+                                or getattr(runner.base_config, 'file_config', {}).get('output'), save_to)
         if output not in ('console', 'json', 'csv', 'all'):
             print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
                   file=sys.stderr)
@@ -180,7 +182,9 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         # profile that failed outright is a general error (1).
         scan_errors = [err for result in runner.results.values() for err in result.get('errors', [])]
         refused = [err for result in runner.results.values() for err in result.get('loader_errors', [])]
-        exit_with_status(ctx, scan_errors, plugin_errors=list(runner.errors) + refused)
+        credentials_failed = any(err.get('credentials') for err in runner.errors.values())
+        exit_with_status(ctx, scan_errors, plugin_errors=list(runner.errors) + refused,
+                         credentials_failed=credentials_failed)
         return
 
     profile_name = profile or ctx.obj.get('profile') or 'default'

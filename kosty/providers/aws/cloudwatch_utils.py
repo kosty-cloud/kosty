@@ -37,6 +37,10 @@ def metric_values(cw: Any, queries: Iterable[MetricQuery], start, end, period: i
     """
     queries = list(queries)
     values: Dict[Hashable, List[float]] = {}
+    if _empty_window(start, end):
+        # GetMetricData rejects it and the fallback would read "no datapoint"
+        # as no traffic: every metric stays unknown.
+        return values
     for start_index in range(0, len(queries), MAX_QUERIES_PER_CALL):
         batch = queries[start_index:start_index + MAX_QUERIES_PER_CALL]
         ids = {f"q{start_index + i}": key for i, (key, *_rest) in enumerate(batch)}
@@ -74,6 +78,11 @@ def metric_values(cw: Any, queries: Iterable[MetricQuery], start, end, period: i
                                             f" (StatusCode {', '.join(sorted(statuses))})"))
         values.update({key: v for key, v in batch_values.items() if key not in failed})
     return values
+
+
+def _empty_window(start, end) -> bool:
+    from datetime import datetime
+    return isinstance(start, datetime) and isinstance(end, datetime) and start >= end
 
 
 # PartialData only means "more on the next page" (the paginator follows it).
