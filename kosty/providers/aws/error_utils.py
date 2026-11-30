@@ -83,6 +83,9 @@ CREDENTIAL_ERROR_CODES = frozenset({
     "CredentialRetrievalError",
     "TokenRetrievalError",
     "SignatureDoesNotMatch",         # wrong secret key, whatever the region
+    "UnauthorizedSSOTokenError",     # expired SSO login (botocore, no AWS error code)
+    "SSOTokenLoadError",
+    "SSOError",
 })
 
 # The service could not be reached or is failing (exit code 5).

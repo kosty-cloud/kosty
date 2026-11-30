@@ -48,6 +48,16 @@ def confine_local_path(file_path: str, allow_outside_cwd: bool = False) -> Path:
 _REPORT_SUFFIXES = ('.json', '.csv')
 
 
+def _is_directory_target(path, file_path: str) -> bool:
+    """True when a local --save-to value names a directory, not a report file.
+
+    A path is a file name only with a report extension: reports/2026.11 (a
+    directory not created yet) is a directory, not "2026" + ".11".
+    """
+    return (path.is_dir() or file_path.endswith('/') or file_path.endswith('\\')
+            or path.suffix.lower() not in _REPORT_SUFFIXES)
+
+
 def _s3_directory(key_prefix: str) -> str:
     """The "directory" part of an s3:// key prefix (an object name is dropped)."""
     prefix = key_prefix.rstrip('/')
@@ -155,10 +165,9 @@ class StorageManager:
             resolved = confine_local_path(file_path, allow_outside_cwd=allow_outside_cwd)
             path = resolved
 
-            if file_path.endswith('/') or file_path.endswith('\\'):
-                directory = path
-            else:
-                directory = path.parent
+            # Same rule as the write (_save_to_local_path): without a report
+            # suffix the target is a directory, and the report goes inside it.
+            directory = path if _is_directory_target(path, file_path) else path.parent
             # A unique name: path.with_suffix('.test') overwrote and then
             # deleted a user's file of that name.
             import uuid
@@ -310,8 +319,7 @@ class StorageManager:
 
         # A path is a file name only with a report extension: reports/2026.11
         # (a directory not created yet) is a directory, not "2026" + ".11".
-        if (path.is_dir() or file_path.endswith('/') or file_path.endswith('\\')
-                or path.suffix.lower() not in _REPORT_SUFFIXES):
+        if _is_directory_target(path, file_path):
             final_path = path / filename
         else:
             # An explicit file name serves every requested format: the JSON

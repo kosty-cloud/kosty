@@ -14,6 +14,7 @@ import hashlib
 import json
 import re
 import sys
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -49,6 +50,10 @@ class MultiProfileRunner:
             if raw.get('profiles') and 'default' not in raw:
                 self.profiles = [p for p in self.profiles if p != 'default']
         self._group_args: Dict[str, Any] = {}
+        # Scanners of the profiles running now, cancelled on Ctrl-C.
+        self._running = set()
+        self._running_lock = threading.Lock()
+        self._cancelled = False
 
     def _run_profile_audit(self, profile: str, cli_args: Dict[str, Any]) -> Dict[str, Any]:
         """Run a full audit for one profile and return a result dict.
@@ -69,9 +74,16 @@ class MultiProfileRunner:
                 from .exceptions import ConfigValidationError
                 raise ConfigValidationError(f"profile '{profile}': every region is excluded, nothing to scan")
             session = config_manager.get_aws_session(region=regions[0])
+            from .exceptions import AuthenticationError
             if session.get_credentials() is None:
-                from .exceptions import AuthenticationError
                 raise AuthenticationError(f"profile '{profile}': no AWS credentials found")
+            from kosty.providers.aws import session_utils
+            problem = session_utils.rejected_credentials(session)
+            if problem:
+                # As for `kosty audit`: rejected keys or an expired SSO login
+                # stop the profile before its scan (exit 3).
+                raise AuthenticationError(
+                    f"profile '{profile}': {session_utils.credentials_problem_message(problem)}")
             scanner = EngineScanner(
                 settings['organization'],
                 settings['regions'],
@@ -85,7 +97,15 @@ class MultiProfileRunner:
                 max_accounts=settings.get('max_accounts'),
             )
 
-            reporter = asyncio.run(scanner.run_comprehensive_scan())
+            with self._running_lock:
+                if self._cancelled:
+                    raise KeyboardInterrupt
+                self._running.add(scanner)
+            try:
+                reporter = asyncio.run(scanner.run_comprehensive_scan())
+            finally:
+                with self._running_lock:
+                    self._running.discard(scanner)
 
             total_issues = sum(
                 sum(cmd['count'] for cmd in svc.values())
@@ -118,11 +138,15 @@ class MultiProfileRunner:
         except (Exception, SystemExit) as e:
             # SystemExit too: a credentials failure must fail this profile only,
             # never the whole multi-profile run.
+            from .exceptions import AuthenticationError
+            from kosty.providers.aws.error_utils import is_credential_error
             print(f"[{profile}] ✗ Failed: {e or type(e).__name__}", file=sys.stderr)
             return {
                 'profile': profile,
                 'status': 'error',
                 'error': str(e),
+                # exit code 3 (credentials) rather than 1 (failed profile)
+                'credentials': isinstance(e, AuthenticationError) or is_credential_error(e),
                 'timestamp': datetime.now(timezone.utc).isoformat(),
             }
 
@@ -163,12 +187,23 @@ class MultiProfileRunner:
                         'timestamp': datetime.now(timezone.utc).isoformat(),
                     }
         except BaseException:
-            # Ctrl-C: queued profiles never start; running ones are abandoned.
+            # Ctrl-C: queued profiles never start; running ones are cancelled
+            # (their worker threads would otherwise scan every check before
+            # the interpreter could exit).
+            self.cancel()
             executor.shutdown(wait=False, cancel_futures=True)
             raise
         executor.shutdown(wait=True)
 
         return self._generate_summary()
+
+    def cancel(self) -> None:
+        """Stop the profiles being scanned and keep any other from starting."""
+        with self._running_lock:
+            self._cancelled = True
+            running = list(self._running)
+        for scanner in running:
+            scanner.cancel()
 
     def _generate_summary(self) -> Dict[str, Any]:
         """Aggregate totals across all successful profiles."""
