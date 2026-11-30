@@ -4,6 +4,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from typing import List, TYPE_CHECKING
+from kosty.providers.aws.services._pricing import LB_LABEL, LB_MONTHLY
 
 if TYPE_CHECKING:  # annotations only
     import boto3
@@ -28,13 +29,15 @@ def check_no_healthy_targets(session: 'boto3.Session', region: str, **kwargs) ->
                         has_healthy = True
                         break
                 if not has_healthy:
+                    lb_type = str(lb.get('Type') or 'application').lower()
+                    monthly = LB_MONTHLY.get(lb_type, LB_MONTHLY['application'])
                     findings.append(Finding(
                         check_id="aws-lb-001", service="LB",
                         resource_id=lb['LoadBalancerName'], region=region, account_id=account_id,
                         issue="No healthy targets",
                         severity=Severity.HIGH, finding_type=FindingType.COST,
-                        risk="$16.43/mo per ALB with no traffic served",
-                        arn=lb['LoadBalancerArn'], monthly_savings=16.43,
+                        risk=f"${monthly:.2f}/mo per {LB_LABEL.get(lb_type, 'load balancer')} with no traffic served",
+                        arn=lb['LoadBalancerArn'], monthly_savings=monthly,
                     ))
             except Exception as _exc:
                 handle_check_error(_exc)

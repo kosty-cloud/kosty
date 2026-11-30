@@ -37,8 +37,10 @@ def check_unused_hosted_zones(session: 'boto3.Session', region: str, **kwargs) -
                 if not non_default:
                     findings.append(Finding(
                         check_id="aws-route53-001", service="Route53",
-                        # a public and a private zone can share a name: keep them apart
-                        resource_id=zone['Name'].rstrip('.') + (' (private)' if (zone.get('Config') or {}).get('PrivateZone') else ''),
+                        # Zones can share a name (public and private, or a zone
+                        # re-created): the zone id tells them apart.
+                        resource_id=str(zone['Id']).rsplit('/', 1)[-1],
+                        resource_name=zone['Name'].rstrip('.') + (' (private)' if (zone.get('Config') or {}).get('PrivateZone') else ''),
                         region='global', account_id=account_id,
                         issue=f"Hosted zone with no custom records",
                         severity=Severity.LOW, finding_type=FindingType.COST,
