@@ -84,14 +84,21 @@ def check_no_cross_region_replication(session: 'boto3.Session', region: str, **k
                 loc = bucket_location(session, s3, bucket)
                 bucket_region = loc['LocationConstraint'] or 'us-east-1'
                 try:
-                    s3.get_bucket_replication(Bucket=bucket['Name'])
+                    replication = s3.get_bucket_replication(Bucket=bucket['Name'])
+                    rules = (replication.get('ReplicationConfiguration') or {}).get('Rules', []) or []
+                    # A configuration whose rules are all Disabled replicates nothing.
+                    # (The destination's region is not checked: it may be another account's bucket.)
+                    issue = (None if any(r.get('Status') == 'Enabled' for r in rules)
+                             else "Replication configured but no rule is enabled")
                 except Exception as repl_exc:
                     if error_code(repl_exc) != 'ReplicationConfigurationNotFoundError':
                         raise
+                    issue = "No cross-region replication"
+                if issue:
                     findings.append(Finding(
                         check_id="aws-s3-012", service="S3",
                         resource_id=bucket['Name'], region=bucket_region, account_id=account_id,
-                        issue="No cross-region replication",
+                        issue=issue,
                         severity=Severity.LOW, finding_type=FindingType.SECURITY,
                         risk="No disaster recovery for regional outage",
                     ))
