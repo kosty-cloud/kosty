@@ -64,6 +64,14 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             finding_type=finding_type_filter,
             **kwargs,
         )
+        aborted = [e for e in result.errors if str(e).startswith('organization:')]
+        if aborted:
+            # The organization scan never started (the same for every service):
+            # no (empty) report, as for the other commands.
+            for err in aborted:
+                print(f"❌ {err}", file=sys.stderr)
+            exit_with_status(ctx, all_errors + list(result.errors), plugin_errors=plugin_errors)
+            return
         print(f"\n🤖 {service_name} Audit: {len(result.findings)} issues")
         all_findings.extend(result.findings)
         all_errors.extend(result.errors)

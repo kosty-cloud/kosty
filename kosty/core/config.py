@@ -841,9 +841,11 @@ class ConfigManager:
 
             # aws_profile, when set, supplies the credentials used to assume
             # the role (it used to be ignored).
-            base = boto3.Session(profile_name=aws_profile) if aws_profile else boto3.Session()
             from kosty.providers.aws.assume import assumed_session
             try:
+                # Inside the try: a missing aws_profile (ProfileNotFound) is a
+                # credentials error (exit 3), not a traceback.
+                base = boto3.Session(profile_name=aws_profile) if aws_profile else boto3.Session()
                 session = assumed_session(
                     base, role_arn, role_session_name(self.profile), region, duration,
                     external_id=self.get('external_id'), serial_number=mfa_serial, token_code=mfa_token)

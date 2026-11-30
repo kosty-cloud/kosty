@@ -1,5 +1,38 @@
 # Kosty Release Notes
 
+## Version 3.12.1 — Administrator detection, GPU instances, organization failures (2026)
+
+Patch release fixing the high findings of a sixth audit and regressions of 3.11.1 / 3.12.0.
+No check ID or option change.
+
+### Fixes
+- **Administrators without MFA are reported again** (iam-008, iam-018). 3.12.0 required
+  `s3:GetObject`, `ec2:RunInstances` and `lambda:CreateFunction` to call a principal
+  administrator, so `Allow *` with a guardrail Deny (for example on `ec2:RunInstances`)
+  was missed although the principal keeps `iam:*`; and `Allow NotAction X` was never
+  administrator while the equivalent `Allow *` + `Deny X` was. Administrator now means
+  everything allowed with the IAM write actions not denied, within no narrower boundary.
+- **A Deny on every role is honoured.** `Deny iam:PassRole` on `role/*` (any account or
+  this one) covers every role: iam-014/018 no longer report the wildcard PassRole it
+  neutralises. A `NotResource` Deny on the caller's own user is kept.
+- **GPU instances are no longer priced as idle** (ec2-002). A GPU busy on its accelerators
+  runs at 1-3% CPU: those instances are kept at **$0**, MEDIUM, "GPU/accelerator use not
+  measured" (a p3.16xlarge was reported at $17,870/mo).
+- **Capacity Blocks and Dedicated Host instances** (ec2-002/003) carry no On-Demand saving:
+  the block is prepaid, the host is billed. They are kept at $0 with a note, like Spot.
+- **SageMaker endpoints scaled to zero instances** (sagemaker-001) are no longer reported
+  "billed 24/7".
+- **`role_arn` with a missing `aws_profile`** exits 3 (it crashed with a traceback, exit 1),
+  with `--profiles` too.
+- **`kosty ai audit --organization`** writes no report when the organization scan never
+  started (3.12.0 fixed the other commands only).
+- **Organizations unreachable or throttled exits 5**, as documented (it exited 1); with
+  `--profiles`, an organization AccessDenied exits 4, as for `audit --organization`.
+- **Dashboard:** a banner shows the report's `errors` ("N checks or accounts could not
+  complete"): an account that was not scanned no longer looks clean.
+- **Dependabot** no longer proposes Python base-image upgrades the distroless runtime
+  (Python 3.11) cannot run; up to 10 open PRs per ecosystem.
+
 ## Version 3.12.0 — Fifth audit: IAM accuracy, Spot and GWLB pricing, honest reports (2026)
 
 Minor release fixing the medium and low findings of a fifth full audit. No check ID or
