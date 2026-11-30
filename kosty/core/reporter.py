@@ -93,6 +93,10 @@ class CostOptimizationReporter:
         self.scan_timestamp = datetime.now()
         self.organization = False
         self.org_admin_account_id = None
+        # Accounts actually scanned (None: unknown, the accounts with findings
+        # are counted) and the scan's errors, written to the JSON report.
+        self.accounts_scanned = None
+        self.scan_errors: List[str] = []
 
     def set_scan_context(self, organization: bool = False, org_admin_account_id: str = None):
         """Store org context so filenames reflect the scan scope."""
@@ -326,9 +330,15 @@ class CostOptimizationReporter:
             'total_issues': total,
             'results': standardized_results,
             'summary': {
-                'total_accounts': len(self.results),
+                # accounts scanned, not only those with findings
+                'total_accounts': (len(self.accounts_scanned) if self.accounts_scanned is not None
+                                   else len(self.results)),
+                'accounts_with_findings': len(self.results),
                 'total_issues': total,
             },
+            # checks or accounts that could not complete: an empty account is
+            # not necessarily a clean one
+            'errors': list(self.scan_errors),
         }
 
         content = json.dumps(report_data, indent=2, default=str)
