@@ -4,7 +4,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_pages, iter_items
-from kosty.providers.aws.policy_utils import restricts_caller, statements
+from kosty.providers.aws.policy_utils import has_deny_unless, restricts_caller, statements
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -54,7 +54,7 @@ def check_cloudfront_bypass(session: 'boto3.Session', region: str, **kwargs) -> 
                     restricts_caller(s.get('Condition'))
                     or 'aws:referer' in json.dumps(s.get('Condition', {})).lower()
                     for s in statements(policy)
-                )
+                ) or has_deny_unless(policy)
                 if not has_restriction:
                     findings.append(Finding(
                         check_id="aws-apigateway-010", service="APIGateway",
