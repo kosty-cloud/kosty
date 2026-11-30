@@ -7,7 +7,7 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import error_code, handle_check_error
 from kosty.providers.aws.sg_utils import WORLD_IPV4, covered_ports, security_groups_contained, world_sources
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services._pricing import PUBLIC_IPV4_MONTHLY
+from kosty.providers.aws.services._pricing import PUBLIC_IPV4_MONTHLY, is_byoip
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -38,8 +38,9 @@ def check_eips_on_stopped_instances(session: 'boto3.Session', region: str, **kwa
                 region=region, account_id=account_id,
                 issue=f"EIP on stopped instance {addr['InstanceId']}",
                 severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                risk="$3.65/mo — the public IPv4 is billed while the instance is stopped",
-                monthly_savings=PUBLIC_IPV4_MONTHLY,
+                risk=("BYOIP address: no IPv4 charge, but held by a stopped instance" if is_byoip(addr)
+                      else "$3.65/mo — the public IPv4 is billed while the instance is stopped"),
+                monthly_savings=0 if is_byoip(addr) else PUBLIC_IPV4_MONTHLY,
             ))
     except Exception as _exc:
         handle_check_error(_exc)

@@ -3,7 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.services._pricing import PUBLIC_IPV4_MONTHLY
+from kosty.providers.aws.services._pricing import PUBLIC_IPV4_MONTHLY, is_byoip
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -29,7 +29,7 @@ def check_unattached_eips(session: 'boto3.Session', region: str, **kwargs) -> Li
                 continue
             if not addr.get('AssociationId'):
                 # BYOIP addresses (your own pool) carry no public IPv4 charge.
-                byoip = addr.get('PublicIpv4Pool') not in (None, 'amazon')
+                byoip = is_byoip(addr)
                 findings.append(Finding(
                     check_id="aws-eip-001", service="EIP",
                     resource_id=addr.get('AllocationId', addr.get('PublicIp', '')),

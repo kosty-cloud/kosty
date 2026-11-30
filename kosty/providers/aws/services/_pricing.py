@@ -116,6 +116,23 @@ EBS_GB_MONTHLY = 0.10
 # Public IPv4 address (in use or not), $0.005/hour since February 2024.
 PUBLIC_IPV4_MONTHLY = 3.65
 
+# Load balancer hours, us-east-1 ($/month, 730 h): ALB / NLB $0.0225/h, GWLB $0.0125/h.
+LB_MONTHLY = {'application': 16.43, 'network': 16.43, 'gateway': 9.13}
+LB_LABEL = {'application': 'ALB', 'network': 'NLB', 'gateway': 'Gateway Load Balancer'}
+
+
+def is_byoip(address) -> bool:
+    """True for an Elastic IP from your own pool (BYOIP): no public IPv4 charge."""
+    return (address or {}).get('PublicIpv4Pool') not in (None, 'amazon')
+
+
+def is_spot(instance) -> bool:
+    """True for a Spot instance: its price varies and is far below On-Demand."""
+    return (instance or {}).get('InstanceLifecycle') == 'spot'
+
+
+SPOT_NOTE = " (Spot instance: price varies, On-Demand price not applicable)"
+
 _SIZE_ORDER = ('nano', 'micro', 'small', 'medium', 'large', 'xlarge')
 
 
