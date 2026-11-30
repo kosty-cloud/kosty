@@ -144,7 +144,7 @@ def ai_audit(ctx):
 # --- Top-level ai commands (runs both services) ---
 
 @ai_audit.command('audit')
-@click.option('--days', default=None, type=int, help='Days threshold for idle SageMaker endpoints (default: 7)')
+@click.option('--days', default=None, type=click.IntRange(min=1), help='Days threshold for idle SageMaker endpoints (default: 7)')
 @common_options
 @click.pass_context
 def ai_full_audit(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -154,7 +154,7 @@ def ai_full_audit(ctx, days, profile, organization, region, max_workers, regions
 
 
 @ai_audit.command('cost-audit')
-@click.option('--days', default=None, type=int, help='Days threshold for idle SageMaker endpoints (default: 7)')
+@click.option('--days', default=None, type=click.IntRange(min=1), help='Days threshold for idle SageMaker endpoints (default: 7)')
 @common_options
 @click.pass_context
 def ai_cost_audit(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -286,7 +286,7 @@ def bedrock_check_cross_account(ctx, profile, organization, region, max_workers,
 
 @bedrock.command('check-model-sizing')
 @click.option('--deep', is_flag=True, help='Analyze CloudWatch Logs to detect premium models used for simple tasks')
-@click.option('--days', default=None, type=int, help='Days of logs to analyze (default: 7)')
+@click.option('--days', default=None, type=click.IntRange(min=1), help='Days of logs to analyze (default: 7)')
 @common_options
 @click.pass_context
 def bedrock_check_model_sizing(ctx, deep, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -296,7 +296,7 @@ def bedrock_check_model_sizing(ctx, deep, days, profile, organization, region, m
 
 @bedrock.command('check-batch-eligible')
 @click.option('--deep', is_flag=True, help='Analyze CloudWatch Logs to detect batch-eligible workloads')
-@click.option('--days', default=None, type=int, help='Days of logs to analyze (default: 7)')
+@click.option('--days', default=None, type=click.IntRange(min=1), help='Days of logs to analyze (default: 7)')
 @common_options
 @click.pass_context
 def bedrock_check_batch(ctx, deep, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -314,7 +314,7 @@ def sagemaker(ctx):
 
 
 @sagemaker.command('audit')
-@click.option('--days', default=None, type=int, help='Days threshold for idle SageMaker endpoints (default: 7)')
+@click.option('--days', default=None, type=click.IntRange(min=1), help='Days threshold for idle SageMaker endpoints (default: 7)')
 @common_options
 @click.pass_context
 def sagemaker_audit(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -324,7 +324,7 @@ def sagemaker_audit(ctx, days, profile, organization, region, max_workers, regio
 
 
 @sagemaker.command('cost-audit')
-@click.option('--days', default=None, type=int, help='Days threshold for idle SageMaker endpoints (default: 7)')
+@click.option('--days', default=None, type=click.IntRange(min=1), help='Days threshold for idle SageMaker endpoints (default: 7)')
 @common_options
 @click.pass_context
 def sagemaker_cost(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -342,7 +342,7 @@ def sagemaker_security(ctx, profile, organization, region, max_workers, regions,
 
 
 @sagemaker.command('check-idle-endpoints')
-@click.option('--days', default=None, type=int, help='Days threshold for idle SageMaker endpoints (default: 7)')
+@click.option('--days', default=None, type=click.IntRange(min=1), help='Days threshold for idle SageMaker endpoints (default: 7)')
 @common_options
 @click.pass_context
 def sagemaker_check_idle(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
