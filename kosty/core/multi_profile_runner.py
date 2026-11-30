@@ -201,6 +201,7 @@ class MultiProfileRunner:
                 continue
 
             reporter = result['reporter']
+            reporter.attribute_savings()  # per-command figures add up to total_savings
             # Sanitise profile name for use in filenames — profiles can contain
             # arbitrary characters from kosty.yaml including path separators.
             safe_profile = self._safe_filename(profile)
@@ -259,6 +260,7 @@ class MultiProfileRunner:
         writer = csv.writer(buf)
         writer.writerow(['Profile', 'Account', 'Service', 'Command', 'Count', 'Monthly Savings',
                          'Annual Savings', 'Resource IDs'])
+        reporter.attribute_savings()  # rows add up to the deduplicated total
         for account_id, services in reporter.results.items():
             for service, checks in services.items():
                 for check_name, check_data in checks.items():
