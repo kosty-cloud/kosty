@@ -6,7 +6,7 @@ from typing import List, Dict, Any
 import json
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error, is_permission_error, record_check_error
-from kosty.providers.aws.policy_utils import is_public_statement, statements
+from kosty.providers.aws.policy_utils import public_statements
 from kosty.providers.aws.sg_utils import format_ranges, ranges_within, security_groups_contained, world_open_ranges
 
 
@@ -278,10 +278,8 @@ class PublicExposureService:
                     if not is_public and not restrict_policy:
                         try:
                             policy = json.loads(s3.get_bucket_policy(Bucket=bucket_name)['Policy'])
-                            for stmt in statements(policy):
-                                if is_public_statement(stmt):
-                                    is_public = True
-                                    break
+                            if public_statements(policy):
+                                is_public = True
                         except Exception as _exc:
                             handle_check_error(_exc)
 
@@ -568,7 +566,7 @@ class PublicExposureService:
                     try:
                         policy = json.loads(access_policy)
                         # A wildcard pinned by aws:SourceIp / aws:SourceVpce ... is not open.
-                        has_wildcard = any(is_public_statement(stmt) for stmt in statements(policy))
+                        has_wildcard = bool(public_statements(policy))
                         protections.append('Access Policy ✗ (wildcard)' if has_wildcard else 'Access Policy ✓')
                     except Exception as _exc:
                         handle_check_error(_exc)
@@ -701,7 +699,7 @@ class PublicExposureService:
                     # Every statement counts: AWS's own default statement
                     # (AWS:* limited by AWS:SourceOwner) comes first on every
                     # topic, so stopping at the first wildcard hid open ones.
-                    if any(is_public_statement(stmt) for stmt in statements(policy)):
+                    if public_statements(policy):
                         topic_name = topic['TopicArn'].split(':')[-1]
                         results.append(self._build_finding(
                             account_id, region, topic_name, 'SNS Topic', [],
@@ -729,7 +727,7 @@ class PublicExposureService:
                 try:
                     attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=['Policy'])
                     policy = attrs.get('Attributes', {}).get('Policy', '{}')
-                    if any(is_public_statement(stmt) for stmt in statements(policy)):
+                    if public_statements(policy):
                         queue_name = queue_url.split('/')[-1]
                         results.append(self._build_finding(
                             account_id, region, queue_name, 'SQS Queue', [],
