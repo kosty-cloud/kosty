@@ -275,9 +275,10 @@ class PublicExposureService:
                         acl = s3.get_bucket_acl(Bucket=bucket_name)
                         for grant in acl['Grants']:
                             uri = grant.get('Grantee', {}).get('URI', '')
-                            # READ_ACP / WRITE_ACP expose the ACL, not the data.
+                            # READ_ACP exposes the ACL, not the data; WRITE_ACP lets
+                            # anyone grant themselves FULL_CONTROL.
                             if (('AllUsers' in uri or 'AuthenticatedUsers' in uri)
-                                    and grant.get('Permission') in ('READ', 'WRITE', 'FULL_CONTROL')):
+                                    and grant.get('Permission') in ('READ', 'WRITE', 'FULL_CONTROL', 'WRITE_ACP')):
                                 is_public = True
                                 break
 
@@ -379,6 +380,24 @@ class PublicExposureService:
                         if attr.get('AttributeName') == 'restore' and 'all' in attr.get('AttributeValues', []):
                             results.append(self._build_finding(
                                 account_id, region, snap['DBSnapshotIdentifier'], 'RDS Snapshot', [],
+                                {'Engine': snap.get('Engine'),
+                                 'SnapshotCreateTime': str(snap.get('SnapshotCreateTime', ''))}
+                            ))
+                            break
+                except Exception as _exc:
+                    handle_check_error(_exc)
+                    continue
+            # Aurora: cluster snapshots are a separate API (DescribeDBSnapshots
+            # does not list them).
+            for snap in iter_items(rds, 'describe_db_cluster_snapshots', 'DBClusterSnapshots', SnapshotType='manual'):
+                try:
+                    attrs = rds.describe_db_cluster_snapshot_attributes(
+                        DBClusterSnapshotIdentifier=snap['DBClusterSnapshotIdentifier'])
+                    result = attrs.get('DBClusterSnapshotAttributesResult', {})
+                    for attr in result.get('DBClusterSnapshotAttributes', []):
+                        if attr.get('AttributeName') == 'restore' and 'all' in attr.get('AttributeValues', []):
+                            results.append(self._build_finding(
+                                account_id, region, snap['DBClusterSnapshotIdentifier'], 'RDS Cluster Snapshot', [],
                                 {'Engine': snap.get('Engine'),
                                  'SnapshotCreateTime': str(snap.get('SnapshotCreateTime', ''))}
                             ))

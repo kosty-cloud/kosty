@@ -56,7 +56,7 @@ kosty audit --organization --verbose --output json
 ---
 
 #### `kosty public-exposure`
-External attack surface audit. Maps all publicly exposed resources across 15 resource types and evaluates protection layers (WAF, SG, TLS, auth, encryption).
+External attack surface audit. Maps all publicly exposed resources across 16 resource types and evaluates protection layers (WAF, SG, TLS, auth, encryption).
 
 **Usage:**
 ```bash
@@ -70,7 +70,7 @@ kosty public-exposure --organization --output json
 kosty public-exposure --regions us-east-1,eu-west-1 --output json
 ```
 
-**Resources scanned:** ALB/NLB, EC2, S3, RDS, RDS Snapshots, EBS Snapshots, API Gateway, Lambda URLs, CloudFront, OpenSearch, Redshift, EKS, ECR Public, SNS, SQS
+**Resources scanned:** ALB/NLB, EC2, S3, RDS, RDS Snapshots, Aurora cluster snapshots, EBS Snapshots, API Gateway, Lambda URLs, CloudFront, OpenSearch, Redshift, EKS, ECR Public, SNS, SQS
 
 **Classification:**
 - 🔴 Exposed & Unprotected (critical)

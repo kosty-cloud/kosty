@@ -47,7 +47,7 @@ def is_public_allow_statement(statement: Any) -> bool:
 CALLER_RESTRICTING_KEYS = (
     'aws:principalorgid', 'aws:principalorgpaths', 'aws:principalaccount',
     'aws:principalarn', 'aws:sourceaccount', 'aws:sourcearn', 'aws:sourceorgid',
-    'aws:sourceorgpaths', 'aws:sourceidentity', 'aws:sourcevpce', 'aws:sourcevpc',
+    'aws:sourceorgpaths', 'aws:sourcevpce', 'aws:sourcevpc',
     'aws:sourceip', 'aws:sourceowner',  # SNS's legacy owner key (default topic policy)
     # S3 access-point delegation ("the meaning of public" in the S3 guide)
     's3:dataaccesspointaccount', 's3:dataaccesspointarn',
@@ -70,6 +70,28 @@ _NEGATED_OPERATORS = {
 _ARN_KEYS = ('aws:principalarn', 'aws:sourcearn', 's3:dataaccesspointarn')
 _ORG_PATH_KEYS = ('aws:principalorgpaths', 'aws:sourceorgpaths')
 _WORLDS = {4: '0.0.0.0/0', 6: '::/0'}
+
+
+# S3 "meaning of public": aws:SourceIp ranges broader than /8 (IPv4) or /32
+# (IPv6), excluding the RFC1918 private ranges, are public. The ranges are
+# listed explicitly: ipaddress.is_private changed meaning across Python versions.
+_BROADEST_PREFIX = {4: 8, 6: 32}
+_RFC1918 = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')
+
+
+def _too_broad(values: List[str]) -> bool:
+    """True when one CIDR is broader than /8 (IPv4) or /32 (IPv6), outside RFC1918."""
+    import ipaddress
+    private = [ipaddress.ip_network(cidr) for cidr in _RFC1918]
+    for value in values:
+        try:
+            network = ipaddress.ip_network(value, strict=False)
+        except ValueError:
+            continue
+        in_rfc1918 = network.version == 4 and any(network.subnet_of(p) for p in private)
+        if network.prefixlen < _BROADEST_PREFIX[network.version] and not in_rfc1918:
+            return True
+    return False
 
 
 def _covers_the_internet(values: List[str]) -> bool:
@@ -105,6 +127,12 @@ def _pinned(key: str, value: str, wildcard: bool) -> bool:
         parts = value.split(':', 5)
         if len(parts) != 6:
             return not has_wildcard
+        if (parts[2].lower() == 's3' and parts[4] in ('', '*')
+                and not parts[5].lower().startswith(('accesspoint/', 'job/', 'storage-lens/'))):
+            # arn:aws:s3:*:*:my-bucket (the S3 notification docs' form) names one
+            # bucket, whatever its region and account fields: names are global.
+            name = parts[5].split('/', 1)[0]
+            return bool(name) and '*' not in name and '?' not in name
         if parts[4]:
             return bool(re.fullmatch(r'\d{12}', parts[4]))
         name = parts[5].split('/', 1)[0]
@@ -121,7 +149,7 @@ def _restricting_values(operator: str, values: Any, key: str = '') -> bool:
     if not items:
         return False
     if operator == 'ipaddress':
-        return not _covers_the_internet(items)
+        return not _covers_the_internet(items) and not _too_broad(items)
     wildcard = operator in _WILDCARD_OPERATORS
     # Matching any one value is enough: every value must be pinned.
     return all(_pinned(key, v, wildcard) for v in items)

@@ -19,7 +19,7 @@
 
 ## ⚡ Why Kosty
 
-🌐 **External Attack Surface Mapping** — scan 15 resource types, classify exposure as unprotected / partially protected / protected
+🌐 **External Attack Surface Mapping** — scan 16 resource types, classify exposure as unprotected / partially protected / protected
 
 🔐 **IAM Privilege Escalation Detection** — 21 known escalation patterns with optional `--deep` confirmation via SimulatePrincipalPolicy
 
