@@ -305,8 +305,8 @@ kosty audit --save-to /home/user/aws-reports/ --allow-outside-cwd
 # Save to specific file
 kosty ec2 audit --save-to /home/user/ec2-audit.json --allow-outside-cwd
 
-# Windows local path
-kosty audit --save-to C:\\Reports\\AWS\\
+# Windows local path (outside the working directory)
+kosty audit --save-to C:\\Reports\\AWS\\ --allow-outside-cwd
 
 # Relative path
 kosty s3 audit --save-to ./reports/s3/
@@ -548,7 +548,7 @@ CI log or a signed message) and compare against that copy.
 29. **SSM** — non-compliant patches
 30. **Bedrock** — no guardrails, shadow AI, no VPC endpoint, no prompt caching (12 checks)
 31. **SageMaker** — idle endpoints, zombie notebooks, no Spot training (8 checks)
-32. **PublicExposure** — 15 resource types, 3-tier classification
+32. **PublicExposure** — 16 resource types, 3-tier classification
 
 ## 💡 Usage Examples
 

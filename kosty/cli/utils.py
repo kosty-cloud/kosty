@@ -567,6 +567,14 @@ def validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=None)
         ctx.exit(1)
 
 
+def _report_account(items) -> str:
+    """Account in a per-service report name: the one account, or 'org' for several."""
+    accounts = {item.get('AccountId') for item in items if item.get('AccountId')}
+    if len(accounts) > 1:
+        return 'org'
+    return next(iter(accounts)) if accounts else 'unknown'
+
+
 def _output_findings(findings, service_name, output, save_to=None, verbose=False,
                      allow_outside_cwd=False, errors=None, session=None):
     """Display findings in the requested format.
@@ -597,7 +605,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
 
     if output in ['json', 'all']:
         timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-        account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
+        account_id = _report_account(items)
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.json"
         content = _serialize_findings_json(items, service_name, total)
         try:
@@ -610,7 +618,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
 
     if output in ['csv', 'all']:
         timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-        account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
+        account_id = _report_account(items)
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.csv"
         # Zero findings still produce a (header-only) file so scripts that
         # expect one do not break.

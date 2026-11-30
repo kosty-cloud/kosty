@@ -9,19 +9,29 @@ Usage: python scripts/check_static.py [PATH ...]   (default: kosty)
 """
 
 import io
+import os
 import sys
 
 from pyflakes.api import checkRecursive
 from pyflakes.reporter import Reporter
 
-GATED = ('undefined name', 'syntax', 'invalid syntax', 'unexpected indent', 'problem decoding source')
+GATED = ('undefined name',)
 
 
 def main(paths) -> int:
+    from pyflakes.api import iterSourceCode
+    missing = [path for path in paths if not os.path.exists(path)]
+    files = list(iterSourceCode([path for path in paths if os.path.exists(path)]))
+    if missing or not files:
+        print(f"check_static: nothing to check ({', '.join(missing) or 'no Python file'})")
+        return 1
     out, err = io.StringIO(), io.StringIO()
     checkRecursive(paths, Reporter(out, err))
-    problems = [line for line in (out.getvalue() + err.getvalue()).splitlines()
-                if any(marker in line.lower() for marker in GATED)]
+    # pyflakes writes syntax errors (and files it cannot decode) to the error
+    # stream, with Python's own wording ("expected ':'", "'(' was never
+    # closed" ...): any of them fails. Warnings: undefined names only.
+    problems = [line for line in err.getvalue().splitlines() if line.strip()]
+    problems += [line for line in out.getvalue().splitlines() if any(marker in line for marker in GATED)]
     for line in problems:
         print(line)
     if problems:

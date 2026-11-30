@@ -7,7 +7,6 @@ from kosty.providers.aws.services.iam import _authz as authz
 from kosty.providers.aws.services.iam._permissions import (_get_actions, is_service_linked_role,
                                                            permissions_from_snapshot)
 from typing import List, TYPE_CHECKING
-from kosty.providers.aws.pagination import iter_items
 
 if TYPE_CHECKING:  # annotations only
     import boto3
@@ -40,11 +39,9 @@ def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Fin
             try:  # one unexpected role must not abort the whole account
                 if is_service_linked_role(role):
                     continue
-                has_ai = any(any(s in str(p.get('PolicyName', '')).lower() for s in ('bedrock', 'sagemaker'))
-                             for p in role.get('AttachedManagedPolicies', []) or [])
-                if not has_ai:
-                    # Inline, customer-managed and AWS-managed documents.
-                    has_ai = _ai_grant(permissions_from_snapshot(snap, 'Role', role, iam))
+                # Inline, customer-managed and AWS-managed documents, by content:
+                # a policy named "DenyBedrockAll" or "BedrockReadOnly" is not AI use.
+                has_ai = _ai_grant(permissions_from_snapshot(snap, 'Role', role, iam))
                 if has_ai and not _approved(role.get('Tags', []) or []):
                     flag(role)
             except Exception as _exc:
@@ -56,14 +53,8 @@ def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Fin
             for role in page['Roles']:
                 if is_service_linked_role(role):
                     continue
-                has_ai = False
                 try:
-                    for p in iter_items(iam, 'list_attached_role_policies', 'AttachedPolicies', RoleName=role['RoleName']):
-                        if any(s in p['PolicyName'].lower() for s in ['bedrock', 'sagemaker']):
-                            has_ai = True
-                            break
-                    if not has_ai:
-                        has_ai = _ai_grant(_get_actions(iam, 'Role', role['RoleName']))
+                    has_ai = _ai_grant(_get_actions(iam, 'Role', role['RoleName']))
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue

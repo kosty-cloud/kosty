@@ -34,13 +34,16 @@ def check_public_write(session: 'boto3.Session', region: str, **kwargs) -> List[
                 for grant in acl['Grants']:
                     uri = grant.get('Grantee', {}).get('URI', '')
                     # FULL_CONTROL implies WRITE; AuthenticatedUsers means any AWS account.
-                    if uri in PUBLIC_GRANTEES and grant.get('Permission') in ('WRITE', 'FULL_CONTROL'):
+                    # WRITE_ACP lets anyone grant themselves FULL_CONTROL.
+                    permission = grant.get('Permission')
+                    if uri in PUBLIC_GRANTEES and permission in ('WRITE', 'FULL_CONTROL', 'WRITE_ACP'):
                         loc = bucket_location(session, s3, bucket)
                         findings.append(Finding(
                             check_id="aws-s3-005", service="S3",
                             resource_id=bucket['Name'], region=loc['LocationConstraint'] or 'us-east-1',
                             account_id=account_id,
-                            issue="Public write access via ACL",
+                            issue=("Public ACL write access (WRITE_ACP)" if permission == 'WRITE_ACP'
+                                   else "Public write access via ACL"),
                             severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
                             risk="Malware injection and crypto mining",
                         ))

@@ -63,11 +63,21 @@ class _Permissions:
         not for escalation. A Deny on every resource and the boundary still apply.
         """
         action = action.lower()
-        if self.boundary is not None and not self.boundary.names(action):
+        if self.boundary is not None and not self.boundary._permits(action):
             return False
         if self._matches(action, self.denies, self.not_action_denies):
             return False
         return any(fnmatch.fnmatchcase(action, p) for p in self.named)
+
+    def _permits(self, action: str) -> bool:
+        """An Allow (Action or NotAction form) covers *action*, on any resource.
+
+        A boundary shaped like PowerUserAccess (Allow NotAction iam:*) names no
+        action but permits everything outside IAM.
+        """
+        return (any(fnmatch.fnmatchcase(action, p) for p in self.named)
+                or any(not any(fnmatch.fnmatchcase(action, p) for p in excluded)
+                       for excluded, _services in self.not_action_grants))
 
     def allows(self, action: str) -> bool:
         action = action.lower()
@@ -256,10 +266,17 @@ def _resource_services(resources) -> set:
                 services.add('*')
             continue
         service = parts[2].lower()
+        name = _SELF_VARIABLE.sub('self', parts[5])
         if not service or _wild(service):
             services.add('*')
-        elif _wild(_SELF_VARIABLE.sub('self', parts[5])):
-            services.add(service)
+        elif _wild(name):
+            # IAM: broad for one resource type only (role/app-* covers roles,
+            # not users, groups or policies); a wildcard type covers them all.
+            kind, slash, _rest = name.partition('/')
+            if service == 'iam' and slash and kind and not _wild(kind):
+                services.add(f'iam/{kind.lower()}')
+            else:
+                services.add(service)
         elif service == 'iam' and _wild(parts[4]):
             services.add('sts')
     return services

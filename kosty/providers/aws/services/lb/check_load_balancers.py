@@ -3,6 +3,8 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from datetime import datetime, timedelta, timezone
+from kosty.providers.aws.services._age import created_after
 from typing import List, TYPE_CHECKING
 from kosty.providers.aws.services._pricing import LB_LABEL, LB_MONTHLY
 
@@ -17,7 +19,10 @@ def check_no_healthy_targets(session: 'boto3.Session', region: str, **kwargs) ->
     account_id = get_account_id(session)
     findings = []
     try:
+        recent = datetime.now(timezone.utc) - timedelta(hours=1)
         for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers'):
+            if created_after(lb.get('CreatedTime'), recent):
+                continue  # created within the hour: its targets may still be registering
             try:
                 tgs = elb.describe_target_groups(LoadBalancerArn=lb['LoadBalancerArn'])['TargetGroups']
                 if not tgs and _only_static_actions(elb, lb):
@@ -79,10 +84,11 @@ def check_http_without_redirect(session: 'boto3.Session', region: str, **kwargs)
 
 
 def _in_service(target_health):
-    """Healthy, or serving with health checks disabled (Lambda targets default)."""
+    """Healthy, still registering (initial), or serving with health checks
+    disabled (Lambda targets default)."""
     state = target_health.get('State')
-    return state == 'healthy' or (state == 'unavailable'
-                                  and target_health.get('Reason') == 'Target.HealthCheckDisabled')
+    return state in ('healthy', 'initial') or (state == 'unavailable'
+                                               and target_health.get('Reason') == 'Target.HealthCheckDisabled')
 
 
 def _only_static_actions(elb, lb):

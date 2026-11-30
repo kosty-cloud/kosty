@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import click
 import asyncio
+import os
 import sys
 from .. import __version__
 from ..core.config import DEFAULT_MAX_WORKERS
@@ -151,9 +152,18 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
                   file=sys.stderr)
             ctx.exit(1)
+        cli_save_to = save_to
         save_to = save_to or group_args(ctx).get('save_to') or runner.base_config.get('save_to')
         output_dir = 'output'
-        if save_to:
+        # Only when a file is written: console output saves nothing.
+        if save_to and output in ('json', 'csv', 'all'):
+            if (not save_to.endswith(('/', '\\'))
+                    and os.path.splitext(save_to)[1].lower() in ('.json', '.csv')):
+                message = "--profiles writes one report per profile: --save-to must be a directory"
+                if cli_save_to:
+                    raise click.BadParameter(message, param_hint="'--save-to'")
+                print(f"\n❌ Configuration error: save_to: {message}", file=sys.stderr)
+                ctx.exit(1)
             if save_to.startswith('s3://'):
                 print("\n❌ --save-to s3:// is not supported with --profiles; use a local directory",
                       file=sys.stderr)
