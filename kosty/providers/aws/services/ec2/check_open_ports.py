@@ -4,7 +4,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_instances, iter_items
-from kosty.providers.aws.sg_utils import covered_ports, is_world_open, world_sources
+from kosty.providers.aws.sg_utils import covered_ports, is_world_open, public_families, world_sources
 from typing import Dict, Iterable, List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -50,14 +50,8 @@ def _instances_behind(ec2, open_groups, kwargs):
 
 
 def _public_families(inst):
-    """The internet sources that can reach *inst*: '0.0.0.0/0' and/or '::/0'."""
-    enis = inst.get('NetworkInterfaces', []) or []
-    families = set()
-    if inst.get('PublicIpAddress') or any((eni.get('Association') or {}).get('PublicIp') for eni in enis):
-        families.add('0.0.0.0/0')
-    if inst.get('Ipv6Address') or any(eni.get('Ipv6Addresses') for eni in enis):
-        families.add('::/0')
-    return families
+    """The internet sources that can reach *inst* (sg_utils.public_families)."""
+    return public_families(inst)
 
 
 def _reachable(inst) -> bool:

@@ -356,10 +356,10 @@ exclude:
 Tag exclusion is applied for services whose describe response already includes the
 resource's tags inline:
 
-- EC2 instances
+- EC2 instances (public exposure included)
 - EBS volumes
 - EBS/EC2 snapshots
-- RDS databases
+- RDS databases (public exposure included)
 - NAT Gateways
 - Security Groups
 - Elastic IPs

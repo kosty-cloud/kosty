@@ -1,5 +1,87 @@
 # Kosty Release Notes
 
+## Version 3.12.0 — Fifth audit: IAM accuracy, Spot and GWLB pricing, honest reports (2026)
+
+Minor release fixing the medium and low findings of a fifth full audit. No check ID or
+option change.
+
+### Upgrade notes (behaviour changes)
+- **IAM findings change.**
+  - **Reported again:** an `Allow *` administrator with a narrow Deny (for example
+    `organizations:LeaveOrganization`) is administrator again for iam-008 and iam-018.
+  - **No longer administrator:**
+    - an attached `AdministratorAccess` inside a read-only permissions boundary;
+    - a *customer* policy named `AdministratorAccess`, which is now read by its content.
+  - **iam-009:** `s3:*` (or `Action *`) on named resources is **MEDIUM**, no longer HIGH.
+  - **iam-012:** only an `ExternalId` or a pinned organization (`aws:PrincipalOrgID`,
+    `aws:PrincipalOrgPaths`) protects a cross-account trust; other caller conditions no
+    longer do.
+- **Fewer false positives:**
+  - **Public buckets:** S3 access-point delegation (`s3:DataAccessPointAccount`,
+    `s3:DataAccessPointArn`) is not public.
+  - **Address families:** IPv6 rules no longer count against IPv4-only instances in
+    public exposure and eip-003.
+- **More findings:**
+  - apigateway-010 reports an API while any statement still opens it to everyone;
+  - bedrock-004 reports a role allowed to invoke one model;
+  - s3-012 reports a replication whose rules are all disabled.
+- **Costs:**
+  - Spot instances (ec2-002/003) keep their finding at **$0**, with "price varies"
+    (they were priced On-Demand);
+  - Gateway Load Balancers (lb-001) are **$9.13/mo**;
+  - BYOIP addresses on stopped instances (eip-002) are **$0**.
+- **Reports:**
+  - `summary.total_accounts` counts the accounts **scanned**; the new
+    `accounts_with_findings` holds the old meaning;
+  - the JSON report (and each `--profiles` report) has an `errors` list;
+  - file names and `scan_timestamp` are **UTC** everywhere.
+  - **route53-001:** the resource id is the hosted zone id; the name is in `ResourceName`.
+- **Configuration:**
+  - public exposure honours `exclude.tags` for EC2 instances and RDS databases;
+  - `output:` / `save_to:` in a profile block are reported as ignored by `--profiles`.
+
+### Fixes
+- **`kosty ai audit` honours `exclude.services`.**
+- **No reports after an aborted organization scan:**
+  - an organization scan that never started writes no report on the per-service commands;
+  - with `--profiles`, it fails that profile.
+- **`<service> … --organization` loads the plugins once:** loader warnings were printed twice.
+- **The S3 legacy location `EU` is reported as `eu-west-1`.**
+
+### Tests, CI and packaging
+- **Finding paths now tested:**
+  - **Checks:** kms-001, iam-010, iam-011, iam-013, ec2-004, ec2-010, s3-001, s3-008,
+    s3-011, s3-012, sg-003, sg-006, cloudtrail-003, apigateway-009, rds-004, rds-006,
+    backup-002 and bedrock-007.
+  - **Public-exposure sections:** CloudFront, OpenSearch, Redshift and EKS.
+  - **Proof:** 49 mutations of these conditions now fail the suite; before, inverting
+    them left it green.
+- **Credentials and exit codes:**
+  - a failed `role_arn` or `aws_profile` exits 3 and never scans with the ambient
+    credentials (now tested);
+  - so does the 3 > 4 > 5 > 1 precedence.
+- **CI static gate:** `scripts/check_static.py` fails if pyflakes is missing or crashes.
+- **`check_iam_policy.py`:** operation names held in variables are reported as unresolved,
+  and the pytest suite asserts there are none.
+- **Packaging:**
+  - the sdist no longer ships the README screenshots;
+  - `install.sh` stops at the first error.
+- **Docker:**
+  - base images are pinned by digest, and Dependabot keeps them and the actions current;
+  - the image is run before it is pushed.
+- **Docs:**
+  - a contained AccessDenied still exits 4;
+  - the README breaks the 151 checks into 105 security and 46 cost;
+  - MULTI_PROFILE_GUIDE fixes.
+- **Dashboard:**
+  - "Accounts scanned" comes from `summary.total_accounts`;
+  - the demo data uses real check IDs with their real types.
+
+### Not changed
+- **Cross-region replication (s3-012):** the region of the destination bucket is not
+  checked (it may belong to another account).
+- **iam-010:** does not require lowercase characters.
+
 ## Version 3.11.1 — IAM Deny scope, expired SSO, `--profiles` parity (2026)
 
 Patch release fixing the high-severity findings of a fifth audit and the 3.11.0 fixes that

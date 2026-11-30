@@ -212,7 +212,9 @@ def _exposure_ec2(rule):
     stub = aws.stub("ec2")
     stub.add_response(
         "describe_instances",
-        _instances(dict(_inst("i-1", "sg-1", public_ip="1.2.3.4"),
+        # dual-stack: an IPv6-only rule exposes it too (3.12.0 counts the
+        # families the instance has)
+        _instances(dict(_inst("i-1", "sg-1", public_ip="1.2.3.4"), Ipv6Address="2001:db8::1",
                         MetadataOptions={"HttpTokens": "required"})),
         {"Filters": [{"Name": "instance-state-name", "Values": ["running"]}]})
     stub.add_response("describe_security_groups", {"SecurityGroups": [_sg("sg-1", rule)]},

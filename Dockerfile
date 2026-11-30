@@ -1,5 +1,6 @@
 # Stage 1: Builder
-FROM python:3.11-slim AS builder
+# Base images pinned by digest (reproducible builds); Dependabot proposes updates.
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS builder
 
 WORKDIR /build
 
@@ -19,7 +20,7 @@ RUN pip install --no-cache-dir . && \
     python -c "import os, kosty; p = os.path.join(os.path.dirname(kosty.__file__), 'providers', 'aws', 'services', 'plugins.sha256'); assert os.path.exists(p), 'plugins.sha256 missing from the image'"
 
 # Stage 2: Runner (Distroless)
-FROM gcr.io/distroless/python3-debian12:nonroot
+FROM gcr.io/distroless/python3-debian12:nonroot@sha256:7d1042ce588ab97019fe95c24ffca7bc5a82ccdac572511d5e09bda4435c89c5
 
 
 COPY --from=builder --chown=nonroot:nonroot /opt/venv /opt/venv

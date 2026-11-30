@@ -7,7 +7,9 @@ import json
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error, is_permission_error, record_check_error
 from kosty.providers.aws.policy_utils import public_statements
-from kosty.providers.aws.sg_utils import format_ranges, ranges_within, security_groups_contained, world_open_ranges
+from kosty.core.tag_utils import excluded_by_tags
+from kosty.providers.aws.sg_utils import (format_ranges, public_families, ranges_within, security_groups_contained,
+                                          world_open_ranges)
 
 
 class PublicExposureService:
@@ -21,14 +23,17 @@ class PublicExposureService:
         engine's primary region (each bucket is reported once, under its own
         location). Called without primary_region, every call scans S3.
         """
+        # Tag exclusions (kosty.yaml exclude.tags), for the resources whose
+        # describe call returns their tags: EC2 instances and RDS databases.
+        tags = {'config_manager': config_manager}
         sections = [
             lambda: self._check_load_balancers(session, region),
-            lambda: self._check_ec2_public_ips(session, region),
+            lambda: self._check_ec2_public_ips(session, region, tags),
         ]
         if primary_region is None or region == primary_region:
             sections.append(lambda: self._check_s3_public(session, region))
         sections += [
-            lambda: self._check_rds_public(session, region),
+            lambda: self._check_rds_public(session, region, tags),
             lambda: self._check_rds_snapshots_public(session, region),
             lambda: self._check_ebs_snapshots_public(session, region),
             lambda: self._check_apigateway(session, region),
@@ -161,7 +166,7 @@ class PublicExposureService:
         return results
 
     # --- EC2 Public IPs ---
-    def _check_ec2_public_ips(self, session: boto3.Session, region: str) -> List[Dict[str, Any]]:
+    def _check_ec2_public_ips(self, session: boto3.Session, region: str, tags=None) -> List[Dict[str, Any]]:
         results = []
         try:
             ec2 = session.client('ec2', region_name=region)
@@ -169,7 +174,7 @@ class PublicExposureService:
 
             instances = [i for res in iter_items(ec2, 'describe_instances', 'Reservations',
                                                  Filters=[{'Name': 'instance-state-name', 'Values': ['running']}])
-                         for i in res['Instances'] if _public_address(i)]
+                         for i in res['Instances'] if _public_address(i) and not excluded_by_tags(i, tags or {})]
             # One batched DescribeSecurityGroups instead of one per instance and group.
             groups = security_groups_contained(ec2, [sg['GroupId'] for i in instances for sg in i.get('SecurityGroups', [])])
             for inst in instances:
@@ -181,8 +186,10 @@ class PublicExposureService:
                     try:
                         if sg['GroupId'] not in groups:
                             continue
-                        # IPv4 + IPv6, port ranges and all-traffic rules.
-                        open_ranges.extend(world_open_ranges(groups[sg['GroupId']].get('IpPermissions', [])))
+                        # IPv4 + IPv6 (the families the instance has), port
+                        # ranges and all-traffic rules.
+                        open_ranges.extend(world_open_ranges(groups[sg['GroupId']].get('IpPermissions', []),
+                                                             public_families(inst)))
                     except Exception as _exc:
                         handle_check_error(_exc)
                         continue
@@ -320,7 +327,7 @@ class PublicExposureService:
         return results
 
     # --- RDS Public ---
-    def _check_rds_public(self, session: boto3.Session, region: str) -> List[Dict[str, Any]]:
+    def _check_rds_public(self, session: boto3.Session, region: str, tags=None) -> List[Dict[str, Any]]:
         results = []
         try:
             rds = session.client('rds', region_name=region)
@@ -328,7 +335,7 @@ class PublicExposureService:
             account_id = self._get_account_id(session)
 
             dbs = [db for db in iter_items(rds, 'describe_db_instances', 'DBInstances')
-                   if db.get('PubliclyAccessible', False)]
+                   if db.get('PubliclyAccessible', False) and not excluded_by_tags(db, tags or {})]
             groups = security_groups_contained(ec2, [sg['VpcSecurityGroupId'] for db in dbs
                                                  for sg in db.get('VpcSecurityGroups', [])])
             for db in dbs:

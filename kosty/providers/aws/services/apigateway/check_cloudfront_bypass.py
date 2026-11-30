@@ -4,7 +4,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_pages, iter_items
-from kosty.providers.aws.policy_utils import has_deny_unless, restricts_caller, statements
+from kosty.providers.aws.policy_utils import public_statements
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -50,12 +50,12 @@ def check_cloudfront_bypass(session: 'boto3.Session', region: str, **kwargs) -> 
                 continue
             try:
                 policy = json.loads(policy_str.replace('\\', ''))
-                has_restriction = any(
-                    restricts_caller(s.get('Condition'))
-                    or 'aws:referer' in json.dumps(s.get('Condition', {})).lower()
-                    for s in statements(policy)
-                ) or has_deny_unless(policy)
-                if not has_restriction:
+                # Every statement open to everyone must be restricted: one
+                # pinned route (or a deny-unless on one route) left the others
+                # open. A Referer condition (CloudFront custom header) counts.
+                open_statements = [s for s in public_statements(policy)
+                                   if 'aws:referer' not in json.dumps(s.get('Condition', {})).lower()]
+                if open_statements:
                     findings.append(Finding(
                         check_id="aws-apigateway-010", service="APIGateway",
                         resource_id=api['name'], region=region, account_id=account_id,

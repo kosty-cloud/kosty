@@ -96,9 +96,10 @@ def _ai_grant(perms) -> bool:
     'sagemaker:InvokeEndpoint'): an administrator role ('*', NotAction) can do
     anything, which is not "shadow AI".
     """
-    return any(perms.allows(probe)
+    # Any resource: a least-privilege role (InvokeModel on one model) uses AI too.
+    return any(perms.names(probe)
                and any(str(p).split(':', 1)[0] in ('bedrock', 'sagemaker') and fnmatch.fnmatchcase(probe, p)
-                       for p in perms.patterns)
+                       for p in perms.named)
                for probe in _AI_PROBES)
 
 

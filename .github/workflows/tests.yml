@@ -32,10 +32,8 @@ jobs:
 
       - name: Static checks (undefined names, syntax errors)
         # Annotation-only imports use TYPE_CHECKING, so nothing is filtered out.
-        run: |
-          if python -m pyflakes kosty | grep -E "undefined name|syntax"; then
-            echo "pyflakes found undefined names or syntax errors"; exit 1
-          fi
+        # A missing or crashing pyflakes fails the step (a grep on its output passed).
+        run: python scripts/check_static.py kosty
 
       - name: Plugin manifest is up to date
         run: |
