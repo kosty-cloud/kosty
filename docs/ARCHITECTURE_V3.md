@@ -290,7 +290,7 @@ After adding or editing a plugin file, run `python scripts/generate_manifest.py`
 refuses files whose SHA-256 differs from `plugins.sha256`) and `python scripts/check_iam_policy.py`
 (the documented IAM policy must grant every new API call).
 
-## Current State (v3.12.0)
+## Current State (v3.12.1)
 
 - **151 native plugin checks** across 32 services
 - **CLI fully wired to engine** — zero legacy execution paths. `kosty audit` uses `ScanEngine.run()`; every per-service command (and `kosty ai …`) uses `ScanEngine.run_service()`. There is a single executor and a single file-write path (`StorageManager`).
