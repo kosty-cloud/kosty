@@ -143,9 +143,11 @@ def test_nlb_uses_network_metrics_and_gwlb_is_skipped():
     aws = StubbedAWS()
     aws.stub("elbv2").add_response("describe_load_balancers", {"LoadBalancers": [
         _lb("nlb", "network"), _lb("gwlb", "gateway")]})
-    stub_metric_data(aws.stub("cloudwatch"), [(
-        "AWS/NetworkELB", "NewFlowCount", [{"Name": "LoadBalancer", "Value": "net/nlb/abc"}])],
-        [[5000.0]], 86400, "Sum")
+    nlb = [{"Name": "LoadBalancer", "Value": "net/nlb/abc"}]
+    # NLBs are judged on new flows and processed bytes (lot 22)
+    stub_metric_data(aws.stub("cloudwatch"), [("AWS/NetworkELB", "NewFlowCount", nlb),
+                                              ("AWS/NetworkELB", "ProcessedBytes", nlb)],
+                     [[5000.0], [1e12]], 86400, "Sum")
     with aws:
         assert check_underutilized_lbs(session=aws.session, region=aws.region) == []
 
