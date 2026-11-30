@@ -44,11 +44,15 @@ def confine_local_path(file_path: str, allow_outside_cwd: bool = False) -> Path:
     return resolved
 
 
+# Extensions that make the last path part a file name (others are directories).
+_REPORT_SUFFIXES = ('.json', '.csv')
+
+
 def _s3_directory(key_prefix: str) -> str:
     """The "directory" part of an s3:// key prefix (an object name is dropped)."""
     prefix = key_prefix.rstrip('/')
     last = prefix.rsplit('/', 1)[-1]
-    if prefix and not key_prefix.endswith('/') and '.' in last:
+    if prefix and not key_prefix.endswith('/') and last.lower().endswith(_REPORT_SUFFIXES):
         return prefix.rsplit('/', 1)[0] if '/' in prefix else ''
     return prefix
 
@@ -269,7 +273,7 @@ class StorageManager:
         """Upload content to S3 with AES256 SSE and return the s3:// URL."""
         bucket, key_prefix = self._parse_s3_path(s3_path)
         last = key_prefix.rstrip('/').rsplit('/', 1)[-1]
-        if key_prefix and not key_prefix.endswith('/') and '.' in last:
+        if key_prefix and not key_prefix.endswith('/') and last.lower().endswith(_REPORT_SUFFIXES):
             # An explicit object name, as with a local path: report.json, with
             # the extension of each requested format (report.csv for CSV).
             stem = key_prefix.rsplit('.', 1)[0]
@@ -304,8 +308,10 @@ class StorageManager:
         path = confine_local_path(file_path, allow_outside_cwd=allow_outside_cwd)
         is_network = self._is_network_path(file_path)
 
-        # Treat paths without a file extension as directories
-        if path.is_dir() or file_path.endswith('/') or file_path.endswith('\\') or not path.suffix:
+        # A path is a file name only with a report extension: reports/2026.11
+        # (a directory not created yet) is a directory, not "2026" + ".11".
+        if (path.is_dir() or file_path.endswith('/') or file_path.endswith('\\')
+                or path.suffix.lower() not in _REPORT_SUFFIXES):
             final_path = path / filename
         else:
             # An explicit file name serves every requested format: the JSON

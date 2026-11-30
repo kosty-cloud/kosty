@@ -11,20 +11,21 @@ def _ec2_cost_overrides(days, cpu_threshold):
     """Route the service-level flags to the checks they describe, and only those.
 
     --days      -> stopped (aws-ec2-001) and idle (aws-ec2-002) instance windows
-    --cpu-threshold -> oversized instances (aws-ec2-003)
+    --cpu-threshold -> oversized instances (aws-ec2-003, and aws-ec2-013 IMDSv1 + oversized)
     Every other EC2 check keeps its own default / kosty.yaml threshold.
     """
     return check_overrides({
         'aws-ec2-001': {'days': days},
         'aws-ec2-002': {'days': days},
         'aws-ec2-003': {'cpu_threshold': cpu_threshold},
+        'aws-ec2-013': {'cpu_threshold': cpu_threshold},
     })
 
 
 @ec2.command('audit')
-@click.option('--days', type=int, default=None,
+@click.option('--days', type=click.IntRange(min=1), default=None,
               help='Days threshold for stopped and idle instances (default: stopped_days in kosty.yaml for stopped, 7 for idle)')
-@click.option('--cpu-threshold', type=int, default=None,
+@click.option('--cpu-threshold', type=click.IntRange(min=1), default=None,
               help='CPU % below which an instance is oversized (default: ec2_cpu in kosty.yaml, else 20)')
 @common_options
 @click.pass_context
@@ -34,9 +35,9 @@ def ec2_audit(ctx, days, cpu_threshold, profile, organization, region, max_worke
                            check_overrides=_ec2_cost_overrides(days, cpu_threshold))
 
 @ec2.command('cost-audit')
-@click.option('--days', type=int, default=None,
+@click.option('--days', type=click.IntRange(min=1), default=None,
               help='Days threshold for stopped and idle instances (default: stopped_days in kosty.yaml for stopped, 7 for idle)')
-@click.option('--cpu-threshold', type=int, default=None,
+@click.option('--cpu-threshold', type=click.IntRange(min=1), default=None,
               help='CPU % below which an instance is oversized (default: ec2_cpu in kosty.yaml, else 20)')
 @common_options
 @click.pass_context
@@ -46,7 +47,7 @@ def ec2_cost_audit(ctx, days, cpu_threshold, profile, organization, region, max_
                            check_overrides=_ec2_cost_overrides(days, cpu_threshold))
 
 @ec2.command('security-audit')
-@click.option('--days', type=int, default=None,
+@click.option('--days', type=click.IntRange(min=1), default=None,
               help='AMI age threshold in days (default: ami_days in kosty.yaml, else 180)')
 @common_options
 @click.pass_context
@@ -57,8 +58,8 @@ def ec2_security_audit(ctx, days, profile, organization, region, max_workers, re
 
 
 @ec2.command('check-oversized-instances')
-@click.option('--cpu-threshold', type=int, default=None, help='CPU utilization threshold (default: ec2_cpu in kosty.yaml, else 20)')
-@click.option('--days', type=int, default=None, help='Days to analyze (default: 14)')
+@click.option('--cpu-threshold', type=click.IntRange(min=1), default=None, help='CPU utilization threshold (default: ec2_cpu in kosty.yaml, else 20)')
+@click.option('--days', type=click.IntRange(min=1), default=None, help='Days to analyze (default: 14)')
 @common_options
 @click.pass_context
 def ec2_check_oversized(ctx, cpu_threshold, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -66,7 +67,7 @@ def ec2_check_oversized(ctx, cpu_threshold, days, profile, organization, region,
     execute_engine_command(ctx, 'EC2', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-ec2-003', cpu_threshold=cpu_threshold, days=days)
 
 @ec2.command('check-stopped-instances')
-@click.option('--days', type=int, default=None, help='Days threshold for stopped instances (default: stopped_days in kosty.yaml, else 7)')
+@click.option('--days', type=click.IntRange(min=1), default=None, help='Days threshold for stopped instances (default: stopped_days in kosty.yaml, else 7)')
 @common_options
 @click.pass_context
 def ec2_check_stopped(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -74,8 +75,8 @@ def ec2_check_stopped(ctx, days, profile, organization, region, max_workers, reg
     execute_engine_command(ctx, 'EC2', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-ec2-001', days=days)
 
 @ec2.command('check-idle-instances')
-@click.option('--cpu-threshold', type=int, default=None, help='CPU utilization threshold (default: 5)')
-@click.option('--days', type=int, default=None, help='Days to analyze (default: 7)')
+@click.option('--cpu-threshold', type=click.IntRange(min=1), default=None, help='CPU utilization threshold (default: 5)')
+@click.option('--days', type=click.IntRange(min=1), default=None, help='Days to analyze (default: 7)')
 @common_options
 @click.pass_context
 def ec2_check_idle(ctx, cpu_threshold, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -118,7 +119,7 @@ def ec2_check_public_non_web(ctx, profile, organization, region, max_workers, re
     execute_engine_command(ctx, 'EC2', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-ec2-008')
 
 @ec2.command('check-old-ami')
-@click.option('--days', type=int, default=None, help='Days threshold for AMI age (default: ami_days in kosty.yaml, else 180)')
+@click.option('--days', type=click.IntRange(min=1), default=None, help='Days threshold for AMI age (default: ami_days in kosty.yaml, else 180)')
 @common_options
 @click.pass_context
 def ec2_check_old_ami(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -140,7 +141,7 @@ def ec2_check_unencrypted_ebs(ctx, profile, organization, region, max_workers, r
     execute_engine_command(ctx, 'EC2', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-ec2-011')
 
 @ec2.command('check-no-recent-backup')
-@click.option('--days', type=int, default=None, help='Days threshold for backup age (default: 30)')
+@click.option('--days', type=click.IntRange(min=1), default=None, help='Days threshold for backup age (default: 30)')
 @common_options
 @click.pass_context
 def ec2_check_no_backup(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):

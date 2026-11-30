@@ -37,13 +37,27 @@ def _instances_behind(ec2, open_groups, kwargs):
     for inst in iter_instances(ec2):
         if excluded_by_tags(inst, kwargs) or not _reachable(inst):
             continue
+        # A rule for an address family the instance does not have exposes
+        # nothing: ::/0 on an IPv4-only instance, 0.0.0.0/0 on an IPv6-only one.
+        reachable_from = _public_families(inst)
         sources = []
         for sg in inst.get('SecurityGroups', []):
             for source in open_groups.get(sg['GroupId'], []):
-                if source not in sources:
+                if source not in sources and source in reachable_from:
                     sources.append(source)
         if sources:
             yield inst, ' and '.join(sources)
+
+
+def _public_families(inst):
+    """The internet sources that can reach *inst*: '0.0.0.0/0' and/or '::/0'."""
+    enis = inst.get('NetworkInterfaces', []) or []
+    families = set()
+    if inst.get('PublicIpAddress') or any((eni.get('Association') or {}).get('PublicIp') for eni in enis):
+        families.add('0.0.0.0/0')
+    if inst.get('Ipv6Address') or any(eni.get('Ipv6Addresses') for eni in enis):
+        families.add('::/0')
+    return families
 
 
 def _reachable(inst) -> bool:

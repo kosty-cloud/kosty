@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from tests.aws_stubs import ACCOUNT_ID, StubbedAWS
+from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_metric_data
 
 NOW = datetime.now(timezone.utc)
 OLD = NOW - timedelta(days=400)
@@ -33,7 +33,7 @@ def test_iam_014_015_read_policies_like_iam_018(check_name, statement):
     iam = aws.stub("iam")
     arn = f"arn:aws:iam::{ACCOUNT_ID}:policy/p"
     iam.add_response("list_policies", {"Policies": [{"PolicyName": "p", "Arn": arn, "DefaultVersionId": "v1"}]},
-                     {"Scope": "Local"})
+                     {"Scope": "Local", "OnlyAttached": True})  # unattached policies grant nothing (lot 21)
     iam.add_response("get_policy_version", _version({"Statement": [statement]}), {"PolicyArn": arn, "VersionId": "v1"})
     with aws:
         assert len(getattr(mod, check_name)(session=aws.session, region=aws.region)) == 1
@@ -160,6 +160,10 @@ def test_redundant_nat_gateways_grouped_by_az_not_subnet():
     ec2.add_response("describe_subnets", {"Subnets": [
         {"SubnetId": "subnet-a", "AvailabilityZone": "us-east-1a"},
         {"SubnetId": "subnet-b", "AvailabilityZone": "us-east-1a"}]}, {"SubnetIds": ["subnet-a", "subnet-b"]})
+    # the busiest gateway is kept (lot 22): nat-1 carries the traffic
+    stub_metric_data(aws.stub("cloudwatch"), [("AWS/NATGateway", "BytesOutToDestination",
+                                               [{"Name": "NatGatewayId", "Value": g}]) for g in ("nat-1", "nat-2")],
+                     [[5e9], [1e6]], 86400, "Sum")
     with aws:
         findings = check_redundant_nat_gateways(session=aws.session, region=aws.region)
     assert [(f.resource_id, f.monthly_savings) for f in findings] == [("nat-2", 32.85)]

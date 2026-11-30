@@ -9,7 +9,7 @@ from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
-from kosty.providers.aws.services._pricing import is_smallest_size
+from kosty.providers.aws.services._pricing import is_accelerated, is_smallest_size
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -32,7 +32,9 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                      for inst in res['Instances'] if not excluded_by_tags(inst, kwargs)
                      # launched inside the window: not enough history to judge
                      and not created_after(inst.get('LaunchTime'), start)
-                     and not is_smallest_size(inst.get('InstanceType', ''))]  # nothing smaller to move to
+                     and not is_smallest_size(inst.get('InstanceType', ''))  # nothing smaller to move to
+                     # GPU / accelerator instances: low CPU says nothing about their size
+                     and not is_accelerated(inst.get('InstanceType', ''))]
         # One GetMetricData call per 500 instances instead of one call per instance.
         cpu = metric_values(cw, [(i['InstanceId'], 'AWS/EC2', 'CPUUtilization',
                                   [{'Name': 'InstanceId', 'Value': i['InstanceId']}]) for i in instances],
@@ -46,12 +48,15 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                         instance_type = inst['InstanceType']
                         # Downsizing to the next smaller type saves roughly 50% of the current cost
                         savings = round(ec2_monthly(instance_type) * 0.5, 2)
+                        risk = "30-60% waste — downsize to next smaller type"
+                        if not savings:
+                            risk += f" (price unknown for {instance_type})"
                         findings.append(Finding(
                             check_id="aws-ec2-003", service="EC2",
                             resource_id=inst['InstanceId'], region=region, account_id=account_id,
                             issue=f"Oversized ({round(avg, 1)}% CPU, {instance_type})",
                             severity=Severity.HIGH, finding_type=FindingType.COST,
-                            risk="30-60% waste — downsize to next smaller type",
+                            risk=risk,
                             monthly_savings=savings,
                             details={'instance_type': instance_type, 'avg_cpu': round(avg, 1)},
                         ))

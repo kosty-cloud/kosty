@@ -28,14 +28,17 @@ def check_unattached_eips(session: 'boto3.Session', region: str, **kwargs) -> Li
             if excluded_by_tags(addr, kwargs):
                 continue
             if not addr.get('AssociationId'):
+                # BYOIP addresses (your own pool) carry no public IPv4 charge.
+                byoip = addr.get('PublicIpv4Pool') not in (None, 'amazon')
                 findings.append(Finding(
                     check_id="aws-eip-001", service="EIP",
                     resource_id=addr.get('AllocationId', addr.get('PublicIp', '')),
                     region=region, account_id=account_id,
                     issue=f"Unattached EIP ({addr.get('PublicIp', '')})",
                     severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                    risk="$3.65/mo per unattached EIP",
-                    monthly_savings=PUBLIC_IPV4_MONTHLY,
+                    risk=("BYOIP address: no IPv4 charge, but unused" if byoip
+                          else "$3.65/mo per unattached EIP"),
+                    monthly_savings=0 if byoip else PUBLIC_IPV4_MONTHLY,
                 ))
     except Exception as _exc:
         handle_check_error(_exc)

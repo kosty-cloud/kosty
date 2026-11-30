@@ -6,7 +6,7 @@ from typing import List, Dict, Any
 import json
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error, is_permission_error, record_check_error
-from kosty.providers.aws.policy_utils import is_public_statement, statements
+from kosty.providers.aws.policy_utils import public_statements
 from kosty.providers.aws.sg_utils import format_ranges, ranges_within, security_groups_contained, world_open_ranges
 
 
@@ -169,13 +169,11 @@ class PublicExposureService:
 
             instances = [i for res in iter_items(ec2, 'describe_instances', 'Reservations',
                                                  Filters=[{'Name': 'instance-state-name', 'Values': ['running']}])
-                         for i in res['Instances'] if i.get('PublicIpAddress')]
+                         for i in res['Instances'] if _public_address(i)]
             # One batched DescribeSecurityGroups instead of one per instance and group.
             groups = security_groups_contained(ec2, [sg['GroupId'] for i in instances for sg in i.get('SecurityGroups', [])])
             for inst in instances:
-                public_ip = inst.get('PublicIpAddress')
-                if not public_ip:
-                    continue
+                public_ip = _public_address(inst)
 
                 protections = []
                 open_ranges = []
@@ -270,7 +268,9 @@ class PublicExposureService:
                         acl = s3.get_bucket_acl(Bucket=bucket_name)
                         for grant in acl['Grants']:
                             uri = grant.get('Grantee', {}).get('URI', '')
-                            if 'AllUsers' in uri or 'AuthenticatedUsers' in uri:
+                            # READ_ACP / WRITE_ACP expose the ACL, not the data.
+                            if (('AllUsers' in uri or 'AuthenticatedUsers' in uri)
+                                    and grant.get('Permission') in ('READ', 'WRITE', 'FULL_CONTROL')):
                                 is_public = True
                                 break
 
@@ -278,10 +278,8 @@ class PublicExposureService:
                     if not is_public and not restrict_policy:
                         try:
                             policy = json.loads(s3.get_bucket_policy(Bucket=bucket_name)['Policy'])
-                            for stmt in statements(policy):
-                                if is_public_statement(stmt):
-                                    is_public = True
-                                    break
+                            if public_statements(policy):
+                                is_public = True
                         except Exception as _exc:
                             handle_check_error(_exc)
 
@@ -568,7 +566,7 @@ class PublicExposureService:
                     try:
                         policy = json.loads(access_policy)
                         # A wildcard pinned by aws:SourceIp / aws:SourceVpce ... is not open.
-                        has_wildcard = any(is_public_statement(stmt) for stmt in statements(policy))
+                        has_wildcard = bool(public_statements(policy))
                         protections.append('Access Policy ✗ (wildcard)' if has_wildcard else 'Access Policy ✓')
                     except Exception as _exc:
                         handle_check_error(_exc)
@@ -701,7 +699,7 @@ class PublicExposureService:
                     # Every statement counts: AWS's own default statement
                     # (AWS:* limited by AWS:SourceOwner) comes first on every
                     # topic, so stopping at the first wildcard hid open ones.
-                    if any(is_public_statement(stmt) for stmt in statements(policy)):
+                    if public_statements(policy):
                         topic_name = topic['TopicArn'].split(':')[-1]
                         results.append(self._build_finding(
                             account_id, region, topic_name, 'SNS Topic', [],
@@ -729,7 +727,7 @@ class PublicExposureService:
                 try:
                     attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=['Policy'])
                     policy = attrs.get('Attributes', {}).get('Policy', '{}')
-                    if any(is_public_statement(stmt) for stmt in statements(policy)):
+                    if public_statements(policy):
                         queue_name = queue_url.split('/')[-1]
                         results.append(self._build_finding(
                             account_id, region, queue_name, 'SQS Queue', [],
@@ -742,3 +740,14 @@ class PublicExposureService:
             handle_check_error(e)
             print(f"Error checking SQS exposure: {e}", file=sys.stderr)
         return results
+
+
+def _public_address(inst) -> str:
+    """The instance's public IPv4, else its first IPv6 address ('' if neither)."""
+    if inst.get('PublicIpAddress'):
+        return inst['PublicIpAddress']
+    for eni in inst.get('NetworkInterfaces', []) or []:
+        for address in eni.get('Ipv6Addresses', []) or []:
+            if address.get('Ipv6Address'):
+                return address['Ipv6Address']
+    return inst.get('Ipv6Address') or ''

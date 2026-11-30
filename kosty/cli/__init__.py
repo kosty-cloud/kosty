@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 import click
 import asyncio
+import sys
 from .. import __version__
 from ..core.config import DEFAULT_MAX_WORKERS
-from .utils import (MAX_WORKERS_RANGE, exit_with_status, explicit_option, group_args,
+from .utils import (MAX_WORKERS_RANGE, account_id_option, exit_with_status, implied_output, explicit_option, group_args,
                     load_config_or_exit, print_config_error, scanned_regions_or_exit,
                     session_or_exit, settings_or_exit)
 
@@ -39,6 +40,21 @@ from .ecs_commands import ecs
 from .ssm_commands import ssm
 from .ai_commands import ai_audit
 
+def _tolerate_narrow_encodings():
+    """Never crash on an emoji the console encoding cannot show.
+
+    On Windows, stdout redirected to a file uses the locale code page
+    (cp1252): the first emoji raised UnicodeEncodeError and the scan died.
+    Unencodable characters are replaced instead.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if (getattr(stream, 'encoding', '') or '').lower().replace('-', '') != 'utf8':
+                stream.reconfigure(errors='replace')
+        except (AttributeError, ValueError, OSError):
+            pass  # not a TextIOWrapper (test runners, pipes wrapped by tools)
+
+
 @click.group(invoke_without_command=True)
 @click.option('--config-file', help='Path to configuration file (default: ./kosty.yaml or ~/.kosty/config.yaml)')
 @click.option('--profile', default='default', help='Configuration profile to use')
@@ -51,11 +67,12 @@ from .ai_commands import ai_audit
 @click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
               help='Output format for --all')
 @click.option('--cross-account-role', default=None, help='Role name for cross-account access')
-@click.option('--org-admin-account-id', help='Organization admin account ID (if different from current account)')
+@click.option('--org-admin-account-id', callback=account_id_option, help='Organization admin account ID (if different from current account)')
 @click.version_option(version=__version__, prog_name='Kosty')
 @click.pass_context
 def cli(ctx, config_file, profile, run_all, organization, region, max_workers, output, cross_account_role, org_admin_account_id):
     """Kosty - AWS Cost Optimization Tool"""
+    _tolerate_narrow_encodings()
     ctx.ensure_object(dict)
     ctx.obj['config_file'] = config_file
     ctx.obj['profile'] = profile
@@ -91,7 +108,7 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
 @click.option('--allow-outside-cwd', is_flag=True, default=False,
               help='Permit --save-to local paths outside the current working directory')
 @click.option('--cross-account-role', help='Role name for cross-account access')
-@click.option('--org-admin-account-id', help='Organization admin account ID')
+@click.option('--org-admin-account-id', callback=account_id_option, help='Organization admin account ID')
 @click.option('--profiles', is_flag=True, help='Run audit on all profiles from config file')
 @click.option('--max-parallel-profiles', type=click.IntRange(1, 50), default=3, help='Max profiles to run in parallel (default: 3)')
 @click.option('--max-accounts', type=click.IntRange(1, 50), default=None,
@@ -162,14 +179,18 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         # Check errors of every profile count (AccessDenied -> 4, ...); a
         # profile that failed outright is a general error (1).
         scan_errors = [err for result in runner.results.values() for err in result.get('errors', [])]
-        exit_with_status(ctx, scan_errors, plugin_errors=list(runner.errors))
+        refused = [err for result in runner.results.values() for err in result.get('loader_errors', [])]
+        exit_with_status(ctx, scan_errors, plugin_errors=list(runner.errors) + refused)
         return
 
     profile_name = profile or ctx.obj.get('profile') or 'default'
     config_manager = load_config_or_exit(ctx, profile_name)
     settings = settings_or_exit(ctx, config_manager, cli_args, group_args(ctx))
-    scanned_regions_or_exit(ctx, config_manager, settings['regions'])
-    output = output or group_args(ctx).get('output') or config_manager.get('output') or 'console'
+    # STS and the session use the first region actually scanned: an excluded
+    # region (often an opt-in one not enabled) would fail before any scan.
+    session_region = scanned_regions_or_exit(ctx, config_manager, settings['regions'])[0]
+    output = implied_output(output or group_args(ctx).get('output')
+                            or getattr(config_manager, 'file_config', {}).get('output'), save_to)
     if output not in ('console', 'json', 'csv', 'all'):
         print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
               file=sys.stderr)
@@ -180,7 +201,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     if config_manager.get('save_to_allow_outside', False):
         allow_outside_cwd = True
 
-    session = session_or_exit(ctx, config_manager, region=settings['regions'][0])
+    session = session_or_exit(ctx, config_manager, region=session_region)
 
     if save_to and output in ['json', 'csv', 'all']:
         from ..core.storage import StorageManager
@@ -203,6 +224,12 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         max_accounts=settings['max_accounts'],
     )
     reporter = asyncio.run(scanner.run_comprehensive_scan())
+    scan_errors = list(getattr(scanner, 'errors', None) or [])
+    if any(str(e).startswith('organization:') for e in scan_errors):
+        # The organization scan never started: no (empty) report, no "All
+        # reports generated", only the error and its exit code.
+        exit_with_status(ctx, scan_errors, plugin_errors=list(getattr(scanner, 'loader_errors', None) or []))
+        return
 
     if output in ['console', 'all']:
         print("\n" + reporter.generate_summary_report())

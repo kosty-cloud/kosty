@@ -11,29 +11,65 @@ import fnmatch
 
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import statements
+from kosty.providers.aws.pagination import iter_items
 
 
 class _Permissions:
-    """Allow-grants a principal holds on broad resources.
+    """What a principal may do on broad resources.
 
-    ``patterns`` holds lower-cased Action patterns (may contain * and ?), and
-    ``not_action_sets`` one entry per ``Allow`` + ``NotAction`` statement: such a
-    statement grants every action *except* the listed patterns.
+    Each grant is ``(action pattern, resource services)``: the lower-cased
+    Action pattern (may contain * and ?) and the services whose resources the
+    statement covers broadly ('*' for Resource "*" / NotResource). Action "*"
+    on ``arn:aws:s3:::bucket/*`` only covers S3 actions, not IAM ones.
+
+    ``not_action_grants`` holds one ``(excluded patterns, services)`` per
+    Allow + NotAction statement. ``denies`` / ``not_action_denies`` are the
+    unconditional Deny statements on broad resources, subtracted from the
+    grants. ``boundary`` is the permissions boundary (another _Permissions):
+    an action must be allowed by both.
     """
 
     def __init__(self):
-        self.patterns = set()
-        self.not_action_sets = []
+        self.grants = []
+        self.not_action_grants = []
+        self.denies = []
+        self.not_action_denies = []
+        self.boundary = None
 
     def __bool__(self):
-        return bool(self.patterns or self.not_action_sets)
+        return bool(self.grants or self.not_action_grants)
+
+    @property
+    def patterns(self):
+        """Allowed Action patterns (any resource service)."""
+        return {pattern for pattern, _ in self.grants}
+
+    @property
+    def not_action_sets(self):
+        return [excluded for excluded, _ in self.not_action_grants]
+
+    @staticmethod
+    def _matches(action, entries, not_action_entries):
+        return (any(fnmatch.fnmatchcase(action, p) and _applies(action, services) for p, services in entries)
+                or any(not any(fnmatch.fnmatchcase(action, p) for p in excluded) and _applies(action, services)
+                       for excluded, services in not_action_entries))
 
     def allows(self, action: str) -> bool:
         action = action.lower()
-        if any(fnmatch.fnmatchcase(action, p) for p in self.patterns):
-            return True
-        return any(not any(fnmatch.fnmatchcase(action, p) for p in excluded)
-                   for excluded in self.not_action_sets)
+        if self.boundary is not None and not self.boundary.allows(action):
+            return False
+        if self._matches(action, self.denies, self.not_action_denies):
+            return False
+        return self._matches(action, self.grants, self.not_action_grants)
+
+
+def _applies(action: str, services) -> bool:
+    """True when a statement covering *services* applies to *action* broadly."""
+    if '*' in services:
+        return True
+    prefix = action.split(':', 1)[0]
+    # sts:AssumeRole acts on IAM role ARNs (arn:aws:iam::*:role/*).
+    return prefix in services or (prefix == 'sts' and 'iam' in services)
 
 
 def _get_actions(iam, ptype, name):
@@ -47,20 +83,20 @@ def _get_actions(iam, ptype, name):
     perms = _Permissions()
     try:
         if ptype == 'User':
-            for pn in iam.list_user_policies(UserName=name).get('PolicyNames', []):
+            for pn in iter_items(iam, 'list_user_policies', 'PolicyNames', UserName=name):
                 _extract(iam.get_user_policy(UserName=name, PolicyName=pn)['PolicyDocument'], perms)
-            for p in iam.list_attached_user_policies(UserName=name).get('AttachedPolicies', []):
+            for p in iter_items(iam, 'list_attached_user_policies', 'AttachedPolicies', UserName=name):
                 _extract_attached(iam, p['PolicyArn'], perms)
-            for group in iam.list_groups_for_user(UserName=name).get('Groups', []):
+            for group in iter_items(iam, 'list_groups_for_user', 'Groups', UserName=name):
                 gname = group['GroupName']
-                for pn in iam.list_group_policies(GroupName=gname).get('PolicyNames', []):
+                for pn in iter_items(iam, 'list_group_policies', 'PolicyNames', GroupName=gname):
                     _extract(iam.get_group_policy(GroupName=gname, PolicyName=pn)['PolicyDocument'], perms)
-                for p in iam.list_attached_group_policies(GroupName=gname).get('AttachedPolicies', []):
+                for p in iter_items(iam, 'list_attached_group_policies', 'AttachedPolicies', GroupName=gname):
                     _extract_attached(iam, p['PolicyArn'], perms)
         else:
-            for pn in iam.list_role_policies(RoleName=name).get('PolicyNames', []):
+            for pn in iter_items(iam, 'list_role_policies', 'PolicyNames', RoleName=name):
                 _extract(iam.get_role_policy(RoleName=name, PolicyName=pn)['PolicyDocument'], perms)
-            for p in iam.list_attached_role_policies(RoleName=name).get('AttachedPolicies', []):
+            for p in iter_items(iam, 'list_attached_role_policies', 'AttachedPolicies', RoleName=name):
                 _extract_attached(iam, p['PolicyArn'], perms)
     except Exception as _exc:
         handle_check_error(_exc)
@@ -93,7 +129,42 @@ def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissio
             document = snap.policy_document(arn)
             if document is not None:
                 _extract(document, perms)
+    boundary_arn = (detail.get('PermissionsBoundary') or {}).get('PermissionsBoundaryArn')
+    if boundary_arn:
+        perms.boundary = _boundary(snap, boundary_arn, iam)
     return perms
+
+
+def _boundary(snap, arn, iam):
+    """The permissions boundary *arn* as a _Permissions, or None when unreadable.
+
+    An unreadable boundary is ignored (the grants are reported as if there
+    were none) rather than assumed to block everything. The fallback path
+    (_get_actions, without GetAccountAuthorizationDetails) does not read
+    boundaries: it would need a GetUser / GetRole per principal.
+    """
+    bounded = _Permissions()
+    if _is_aws_managed(arn):
+        if iam is None:
+            return None
+        _extract_attached(iam, arn, bounded)
+        return bounded
+    document = snap.policy_document(arn)
+    if document is None:
+        return None
+    _extract(document, bounded)
+    return bounded
+
+
+def is_service_linked_role(role) -> bool:
+    """True for a service-linked role (created and owned by an AWS service).
+
+    They live under the /aws-service-role/ path (names AWSServiceRoleFor...).
+    A customer role named "aws-deploy" or "aws-elasticbeanstalk-ec2-role" is
+    not one, and is audited like any other role.
+    """
+    path = str(role.get('Path') or '')
+    return path.startswith('/aws-service-role/') or str(role.get('RoleName', '')).startswith('AWSServiceRole')
 
 
 def _is_aws_managed(arn: str) -> bool:
@@ -113,32 +184,59 @@ def _is_broad_resource(resource) -> bool:
 
     Escalation needs broad permissions; 'arn:aws:iam::*:role/*' or
     'arn:aws:iam::123456789012:user/*' are as dangerous as '*' for these
-    patterns. A fully specified ARN is not counted.
+    patterns. A fully specified ARN is not counted. Which actions a broad
+    resource covers is decided by _resource_services.
     """
-    return isinstance(resource, str) and '*' in resource
+    return isinstance(resource, str) and ('*' in resource or '?' in resource)
+
+
+def _resource_services(resources) -> set:
+    """Services whose resources *resources* cover broadly ('*' = every service).
+
+    ``*`` and ``arn:aws:*:...`` cover every service; ``arn:aws:s3:::bucket/*``
+    only S3; a fully specified ARN nothing.
+    """
+    services = set()
+    for resource in resources:
+        if not _is_broad_resource(resource):
+            continue
+        parts = resource.split(':', 5)
+        if resource == '*' or len(parts) < 3 or parts[0] != 'arn':
+            services.add('*')
+            continue
+        service = parts[2].lower()
+        services.add('*' if (not service or '*' in service or '?' in service) else service)
+    return services
 
 
 def _extract(doc, perms):
-    """Add the Allow grants on broad resources of a policy document to *perms*.
+    """Add the grants and denials of a policy document on broad resources to *perms*.
 
     Handles Action given as a string or list, partial wildcards (iam:Put*),
-    and Allow + NotAction statements. Statements limited to specific resources
-    are ignored because escalation patterns require broad permissions.
+    NotAction and NotResource, and Deny statements (an unconditional Deny on a
+    broad resource removes the actions it names; a conditional one is not
+    counted). Statements limited to specific resources are ignored because
+    escalation patterns require broad permissions.
     """
     for stmt in statements(doc):
-        if stmt.get('Effect') != 'Allow':
+        effect = stmt.get('Effect')
+        if effect not in ('Allow', 'Deny'):
             continue
-        resources = _as_list(stmt.get('Resource', stmt.get('NotResource', [])))
+        if effect == 'Deny' and stmt.get('Condition'):
+            continue
         if 'NotResource' in stmt:
-            broad = True  # Allow on everything except the listed resources
+            services = {'*'}  # everything except the listed resources
         else:
-            broad = any(_is_broad_resource(r) for r in resources)
-        if not broad:
+            services = _resource_services(_as_list(stmt.get('Resource', [])))
+        if not services:
             continue
+        frozen = frozenset(services)
         if 'NotAction' in stmt:
-            perms.not_action_sets.append({str(a).lower() for a in _as_list(stmt['NotAction'])})
+            target = perms.not_action_grants if effect == 'Allow' else perms.not_action_denies
+            target.append(({str(a).lower() for a in _as_list(stmt['NotAction'])}, frozen))
         else:
-            perms.patterns.update(str(a).lower() for a in _as_list(stmt.get('Action', [])))
+            target = perms.grants if effect == 'Allow' else perms.denies
+            target.extend((str(a).lower(), frozen) for a in _as_list(stmt.get('Action', [])))
 
 
 def _extract_managed(iam, arn, perms):
@@ -157,7 +255,7 @@ def _extract_attached(iam, arn, perms):
         _extract_managed(iam, arn, perms)
         return
     if str(arn).endswith(':policy/AdministratorAccess'):
-        perms.patterns.add('*')  # well-known document: Allow * on *, no call needed
+        perms.grants.append(('*', frozenset({'*'})))  # well-known document: Allow * on *, no call needed
         return
     try:
         from kosty.providers.aws.services.iam._authz import aws_managed_document
@@ -172,5 +270,9 @@ def admin_policy_attached(attached) -> bool:
 
 
 def grants_everything(perms) -> bool:
-    """Allow Action '*' on a broad resource (inline or customer-managed admin)."""
-    return '*' in perms.patterns or any(not excluded for excluded in perms.not_action_sets)
+    """Allow Action '*' on every resource, with no Deny and no narrower boundary."""
+    full = (any(p == '*' and '*' in services for p, services in perms.grants)
+            or any(not excluded and '*' in services for excluded, services in perms.not_action_grants))
+    if not full or perms.denies or perms.not_action_denies:
+        return False
+    return perms.boundary is None or grants_everything(perms.boundary)

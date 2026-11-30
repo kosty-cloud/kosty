@@ -270,9 +270,9 @@ kosty cloudwatch security-audit  # Run CloudWatch security audit
 **Individual checks**
 
 ```bash
-kosty cloudwatch check-no-retention                            # Find log groups without retention policy
-kosty cloudwatch check-stale-alarms                            # Find alarms with no state changes
-kosty cloudwatch check-unused-metrics [--max-metrics INTEGER]  # Find unused custom metrics
+kosty cloudwatch check-no-retention                                  # Find log groups without retention policy
+kosty cloudwatch check-stale-alarms                                  # Find alarms with no state changes
+kosty cloudwatch check-unused-metrics [--max-metrics INTEGER RANGE]  # Find unused custom metrics
 ```
 
 ### DynamoDB — `kosty dynamodb` (4 commands)
@@ -318,26 +318,26 @@ kosty ebs check-unencrypted-detached  # Find unencrypted detached volumes
 **Audit commands**
 
 ```bash
-kosty ec2 audit [--days INTEGER] [--cpu-threshold INTEGER]       # Run complete EC2 audit (cost + security)
-kosty ec2 cost-audit [--days INTEGER] [--cpu-threshold INTEGER]  # Run EC2 cost optimization audit only
-kosty ec2 security-audit [--days INTEGER]                        # Run EC2 security audit only
+kosty ec2 audit [--days INTEGER RANGE] [--cpu-threshold INTEGER RANGE]       # Run complete EC2 audit (cost + security)
+kosty ec2 cost-audit [--days INTEGER RANGE] [--cpu-threshold INTEGER RANGE]  # Run EC2 cost optimization audit only
+kosty ec2 security-audit [--days INTEGER RANGE]                              # Run EC2 security audit only
 ```
 
 **Individual checks**
 
 ```bash
-kosty ec2 check-database-ports-open                                             # Find instances with database ports open to internet
-kosty ec2 check-idle-instances [--cpu-threshold INTEGER] [--days INTEGER]       # Find idle EC2 instances
-kosty ec2 check-imdsv1                                                          # Find instances using IMDSv1
-kosty ec2 check-no-recent-backup [--days INTEGER]                               # Find instances with no recent AMI backup
-kosty ec2 check-old-ami [--days INTEGER]                                        # Find instances using old AMIs
-kosty ec2 check-oversized-instances [--cpu-threshold INTEGER] [--days INTEGER]  # Find oversized EC2 instances
-kosty ec2 check-previous-generation                                             # Find previous generation instance types
-kosty ec2 check-public-non-web                                                  # Find public IPs on non-web instances
-kosty ec2 check-rdp-open                                                        # Find instances with RDP open to internet
-kosty ec2 check-ssh-open                                                        # Find instances with SSH open to internet
-kosty ec2 check-stopped-instances [--days INTEGER]                              # Find stopped EC2 instances
-kosty ec2 check-unencrypted-ebs                                                 # Find instances with unencrypted EBS volumes
+kosty ec2 check-database-ports-open                                                         # Find instances with database ports open to internet
+kosty ec2 check-idle-instances [--cpu-threshold INTEGER RANGE] [--days INTEGER RANGE]       # Find idle EC2 instances
+kosty ec2 check-imdsv1                                                                      # Find instances using IMDSv1
+kosty ec2 check-no-recent-backup [--days INTEGER RANGE]                                     # Find instances with no recent AMI backup
+kosty ec2 check-old-ami [--days INTEGER RANGE]                                              # Find instances using old AMIs
+kosty ec2 check-oversized-instances [--cpu-threshold INTEGER RANGE] [--days INTEGER RANGE]  # Find oversized EC2 instances
+kosty ec2 check-previous-generation                                                         # Find previous generation instance types
+kosty ec2 check-public-non-web                                                              # Find public IPs on non-web instances
+kosty ec2 check-rdp-open                                                                    # Find instances with RDP open to internet
+kosty ec2 check-ssh-open                                                                    # Find instances with SSH open to internet
+kosty ec2 check-stopped-instances [--days INTEGER RANGE]                                    # Find stopped EC2 instances
+kosty ec2 check-unencrypted-ebs                                                             # Find instances with unencrypted EBS volumes
 ```
 
 ### ECS — `kosty ecs` (4 commands)
@@ -527,22 +527,22 @@ kosty rds security-audit  # Run RDS security audit
 **Individual checks**
 
 ```bash
-kosty rds check-default-username                      # Find default master usernames
-kosty rds check-gp2-storage                           # Find gp2 storage (should be gp3)
-kosty rds check-idle-instances [--days INTEGER]       # Find idle RDS instances
-kosty rds check-long-backup-retention                 # Find long backup retention on dev/test
-kosty rds check-multi-az-dev                          # Find Multi-AZ on dev/test
-kosty rds check-no-auto-upgrade                       # Find instances without auto minor version upgrade
-kosty rds check-no-backups                            # Find databases with backups disabled
-kosty rds check-no-event-subscriptions                # Find missing RDS event subscriptions
-kosty rds check-no-performance-insights               # Find instances without Performance Insights
-kosty rds check-no-ssl                                # Find databases without SSL enforcement
-kosty rds check-outdated-engine                       # Find outdated engine versions
-kosty rds check-oversized-instances [--days INTEGER]  # Find oversized RDS instances
-kosty rds check-public-databases                      # Find publicly accessible databases
-kosty rds check-unencrypted                           # Find unencrypted RDS storage
-kosty rds check-unused-replicas                       # Find unused read replicas
-kosty rds check-wide-cidr                             # Find wide CIDR in RDS security groups
+kosty rds check-default-username                            # Find default master usernames
+kosty rds check-gp2-storage                                 # Find gp2 storage (should be gp3)
+kosty rds check-idle-instances [--days INTEGER RANGE]       # Find idle RDS instances
+kosty rds check-long-backup-retention                       # Find long backup retention on dev/test
+kosty rds check-multi-az-dev                                # Find Multi-AZ on dev/test
+kosty rds check-no-auto-upgrade                             # Find instances without auto minor version upgrade
+kosty rds check-no-backups                                  # Find databases with backups disabled
+kosty rds check-no-event-subscriptions                      # Find missing RDS event subscriptions
+kosty rds check-no-performance-insights                     # Find instances without Performance Insights
+kosty rds check-no-ssl                                      # Find databases without SSL enforcement
+kosty rds check-outdated-engine                             # Find outdated engine versions
+kosty rds check-oversized-instances [--days INTEGER RANGE]  # Find oversized RDS instances
+kosty rds check-public-databases                            # Find publicly accessible databases
+kosty rds check-unencrypted                                 # Find unencrypted RDS storage
+kosty rds check-unused-replicas                             # Find unused read replicas
+kosty rds check-wide-cidr                                   # Find wide CIDR in RDS security groups
 ```
 
 ### Route 53 — `kosty route53` (4 commands)
@@ -640,7 +640,7 @@ kosty snapshots security-audit  # Run Snapshots security audit
 **Individual checks**
 
 ```bash
-kosty snapshots check-old-snapshots [--days INTEGER]  # Find old EBS snapshots (default: older than 30 days)
+kosty snapshots check-old-snapshots [--days INTEGER RANGE]  # Find old EBS snapshots (default: older than 30 days)
 ```
 
 ### SNS — `kosty sns` (4 commands)
@@ -825,13 +825,15 @@ report's directory (`cd reports && sha256sum -c kosty_full_*.json.sha256`).
 ## 🚀 Exit Codes
 
 - `0` - Success (findings never change the exit code)
-- `1` - General error: invalid configuration, refused plugins (strict mode), a report that could not be saved, a failed profile with `--profiles`
-- `2` - Invalid arguments (unknown command/option, `--max-workers` out of 1–200, `--all` with a subcommand)
+- `1` - General error: invalid configuration, refused plugins (strict mode), a report that could not be saved, a failed profile with `--profiles`, a check that failed outright (e.g. a plugin bug), an organization account that could not be scanned
+- `2` - Invalid arguments (unknown command/option, `--max-workers` out of 1–200, `--days` / `--cpu-threshold` below 1, `--all` with a subcommand)
 - `3` - AWS credentials error: no or expired credentials, failed `role_arn` / `aws_profile`
 - `4` - Permission denied: at least one check was refused by IAM (results are partial)
-- `5` - Service unavailable: an AWS endpoint could not be reached
+- `5` - Service unavailable: an AWS endpoint could not be reached, or a check / account failed on a timeout or on throttling after retries
 
-When several apply, `3` wins over `4`, and `4` over `5`.
+When several apply, `3` wins over `4`, `4` over `5`, and `5` over `1`. Errors a check
+contained (it continued with the other resources) are listed as warnings and leave the
+code unchanged.
 
 ---
 

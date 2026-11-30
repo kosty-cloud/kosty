@@ -104,3 +104,22 @@ def _reset_kosty_caches():
     _authz.clear_cache()
     _regions.clear_cache()
     _usage.clear_cache()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_aws_environment(monkeypatch, tmp_path_factory):
+    """The developer's AWS environment must not leak into the offline suite.
+
+    An exported AWS_PROFILE naming a profile absent from the AWS config made
+    every boto3.Session() raise ProfileNotFound (639 failures). Profiles,
+    config / credentials files and retry settings are neutralised; a test that
+    needs them sets its own with monkeypatch.
+    """
+    empty = tmp_path_factory.getbasetemp() / "aws-empty"
+    empty.mkdir(exist_ok=True)
+    (empty / "config").touch()
+    (empty / "credentials").touch()
+    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_RETRY_MODE", "AWS_MAX_ATTEMPTS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(empty / "config"))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(empty / "credentials"))
