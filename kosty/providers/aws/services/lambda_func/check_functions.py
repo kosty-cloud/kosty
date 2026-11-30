@@ -4,7 +4,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.policy_utils import is_public_statement, statements
+from kosty.providers.aws.policy_utils import public_statements
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.pagination import iter_items
 from typing import List, TYPE_CHECKING
@@ -93,7 +93,7 @@ def check_public_functions(session: 'boto3.Session', region: str, **kwargs) -> L
                         # Public = Allow open to every principal without a
                         # condition pinning the caller (SourceAccount/SourceArn/
                         # PrincipalOrgID...).
-                        if any(is_public_statement(st) for st in statements(policy)):
+                        if public_statements(policy):
                             findings.append(Finding(
                                 check_id="aws-lambda-002", service="Lambda",
                                 resource_id=resource_id, region=region, account_id=account_id,

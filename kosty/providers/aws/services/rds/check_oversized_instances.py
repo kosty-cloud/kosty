@@ -55,9 +55,13 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                             if rank < smallest.get(family, (999, None))[0]:
                                 smallest[family] = (rank, opt['DBInstanceClass'])
                     min_cache[cache_key] = {family: klass for family, (_, klass) in smallest.items()}
-                except Exception:
-                    min_cache[cache_key] = {}
-            if min_cache[cache_key].get(instance_class.rpartition('.')[0]) == instance_class:
+                except Exception as _exc:
+                    handle_check_error(_exc)  # recorded; fall back to the family rule below
+                    min_cache[cache_key] = None
+            smallest_of_family = (min_cache[cache_key] or {}).get(instance_class.rpartition('.')[0])
+            if smallest_of_family == instance_class:
+                continue
+            if min_cache[cache_key] is None and _smallest_rds_size(instance_class):
                 continue
             candidates.append(db)
         cpu = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'CPUUtilization',
@@ -77,7 +81,8 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                             resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
                             issue=f"Oversized ({round(avg, 1)}% CPU, {instance_class})",
                             severity=Severity.HIGH, finding_type=FindingType.COST,
-                            risk="30-60% waste — downsize to next smaller class",
+                            risk="30-60% waste — downsize to next smaller class"
+                                 + ("" if savings else f" (price unknown for {instance_class})"),
                             arn=db['DBInstanceArn'],
                             monthly_savings=savings,
                             details={'instance_class': instance_class, 'avg_cpu': round(avg, 1)},
@@ -88,3 +93,12 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _smallest_rds_size(instance_class: str) -> bool:
+    """Smallest size of an RDS family when the orderable options are unknown.
+
+    Burstable classes (db.t3, db.t4g) start at micro, the others at large.
+    """
+    family, _, size = str(instance_class).rpartition('.')
+    return size == ('micro' if family.startswith('db.t') else 'large')

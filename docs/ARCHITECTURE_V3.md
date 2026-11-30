@@ -235,7 +235,9 @@ def myservice_check_something(ctx, profile, ...):
 ### Rules
 
 1. Always return `List[Finding]`, even if empty
-2. Never raise exceptions — wrap in try/except, return `[]`
+2. Never let an error escape directly — wrap AWS calls in try/except and pass the exception to
+   `handle_check_error(exc)`: it records permission errors (the check continues with the other
+   resources, exit code 4) and re-raises credential errors, as described below
 3. Use `get_account_id(session)` — never call STS directly
 4. Check ID format: `aws-{service}-{number:03d}`
 5. One check per file (or closely related checks in one file)
@@ -288,7 +290,7 @@ After adding or editing a plugin file, run `python scripts/generate_manifest.py`
 refuses files whose SHA-256 differs from `plugins.sha256`) and `python scripts/check_iam_policy.py`
 (the documented IAM policy must grant every new API call).
 
-## Current State (v3.10.1)
+## Current State (v3.11.0)
 
 - **151 native plugin checks** across 32 services
 - **CLI fully wired to engine** — zero legacy execution paths. `kosty audit` uses `ScanEngine.run()`; every per-service command (and `kosty ai …`) uses `ScanEngine.run_service()`. There is a single executor and a single file-write path (`StorageManager`).

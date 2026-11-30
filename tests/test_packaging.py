@@ -50,7 +50,13 @@ def wheel(tmp_path_factory):
         [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "-q", "-w", str(out), src],
         capture_output=True, text=True)
     if result.returncode != 0:
-        pytest.skip(f"cannot build a wheel offline here: {result.stderr.strip()[-300:]}")
+        # Skipped only when the build tools are missing (offline, no
+        # build isolation); a broken setup.py / pyproject.toml must fail.
+        import importlib.util
+        missing = [m for m in ("setuptools", "wheel") if importlib.util.find_spec(m) is None]
+        if missing:
+            pytest.skip(f"not installed: {', '.join(missing)}")
+        pytest.fail(f"the wheel does not build:\n{result.stderr.strip()[-2000:]}")
     wheels = list(out.glob("kosty-*.whl"))
     assert len(wheels) == 1
     return zipfile.ZipFile(wheels[0])

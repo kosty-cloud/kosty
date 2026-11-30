@@ -3,7 +3,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.policy_utils import is_public_statement
+from kosty.providers.aws.policy_utils import public_statements, statements
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.policy_utils import statements
 from typing import List, TYPE_CHECKING
@@ -33,8 +33,9 @@ def check_cross_account_model_access(session: 'boto3.Session', region: str, **kw
                 checked.add(bucket)
                 try:
                     policy = json.loads(s3.get_bucket_policy(Bucket=bucket)['Policy'])
+                    public = public_statements(policy)
                     for stmt in statements(policy):
-                        if is_public_statement(stmt):
+                        if stmt in public:
                             issue = "Training data bucket has wildcard principal"
                         else:
                             external = _external_accounts(stmt, account_id)

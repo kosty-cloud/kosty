@@ -17,6 +17,10 @@ def check_no_authorization(session: 'boto3.Session', region: str, **kwargs) -> L
     findings = []
     try:
         for api in iter_items(apigw, 'get_rest_apis', 'items'):
+            if 'PRIVATE' in ((api.get('endpointConfiguration') or {}).get('types') or []):
+                # Reachable only through the VPC endpoints its resource policy
+                # allows (audited by apigateway-006), not from the internet.
+                continue
             try:
                 # embed=methods returns each method's settings with its resource,
                 # so no GetMethod call is made per method.

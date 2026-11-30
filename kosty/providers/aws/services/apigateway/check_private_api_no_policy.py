@@ -4,7 +4,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.policy_utils import is_public_statement, statements
+from kosty.providers.aws.policy_utils import public_statements
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -41,7 +41,7 @@ def check_private_api_no_policy(session: 'boto3.Session', region: str, **kwargs)
                     continue
                 # REST API policies come back as JSON with escaped quotes.
                 policy = json.loads(policy_str.replace('\\', ''))
-                if any(is_public_statement(stmt) for stmt in statements(policy)):
+                if public_statements(policy):
                     findings.append(Finding(
                         check_id="aws-apigateway-006", service="APIGateway",
                         resource_id=api['name'], region=region, account_id=account_id,

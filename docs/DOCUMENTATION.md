@@ -78,6 +78,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "s3:ListAllMyBuckets",
                 "s3:ListBucket",
                 "s3:ListBucketMultipartUploads",
+                "s3:ListBucketVersions",
                 "s3:GetAccountPublicAccessBlock",
                 "s3:GetBucketAcl",
                 "s3:GetBucketLocation",

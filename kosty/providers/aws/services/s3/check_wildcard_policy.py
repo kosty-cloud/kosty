@@ -3,7 +3,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.policy_utils import is_public_statement, statements
+from kosty.providers.aws.policy_utils import public_statements
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.s3._pab import account_pab, bucket_pab, policies_restricted
 from kosty.providers.aws.services.s3._regions import bucket_location
@@ -26,24 +26,21 @@ def check_wildcard_policy(session: 'boto3.Session', region: str, **kwargs) -> Li
                 if account_block.get('RestrictPublicBuckets'):
                     break  # account-wide: public policies are not honoured
                 policy = json.loads(s3.get_bucket_policy(Bucket=bucket['Name'])['Policy'])
-                if not any(is_public_statement(stmt) for stmt in statements(policy)):
+                # A wildcard principal pinned by a Condition (aws:SourceVpce,
+                # aws:PrincipalOrgID, ...) or by a "Deny unless" is not open.
+                if not public_statements(policy):
                     continue
                 if policies_restricted(account_block, bucket_pab(s3, bucket['Name'])):
                     continue  # RestrictPublicBuckets neutralises the public policy
-                for stmt in statements(policy):
-                    # A wildcard principal pinned by a Condition (aws:SourceVpce,
-                    # aws:PrincipalOrgID, ...) is not open to everyone.
-                    if is_public_statement(stmt):
-                        loc = bucket_location(session, s3, bucket)
-                        findings.append(Finding(
-                            check_id="aws-s3-009", service="S3",
-                            resource_id=bucket['Name'], region=loc['LocationConstraint'] or 'us-east-1',
-                            account_id=account_id,
-                            issue="Bucket policy allows wildcard principal (*)",
-                            severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                            risk="Overly permissive access",
-                        ))
-                        break
+                loc = bucket_location(session, s3, bucket)
+                findings.append(Finding(
+                    check_id="aws-s3-009", service="S3",
+                    resource_id=bucket['Name'], region=loc['LocationConstraint'] or 'us-east-1',
+                    account_id=account_id,
+                    issue="Bucket policy allows wildcard principal (*)",
+                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                    risk="Overly permissive access",
+                ))
             except Exception as _exc:
                 handle_check_error(_exc)
                 continue

@@ -70,7 +70,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 |----------|-------------|------|-------|-------------|
 | `aws-cloudwatch-001` | `kosty cloudwatch check-no-retention` | security | regional | Find log groups without retention policy |
 | `aws-cloudwatch-002` | `kosty cloudwatch check-stale-alarms` | security | regional | Find alarms with no state changes in 30+ days |
-| `aws-cloudwatch-003` | `kosty cloudwatch check-unused-metrics` | cost | regional | Find unused custom metrics (no data in 30 days) |
+| `aws-cloudwatch-003` | `kosty cloudwatch check-unused-metrics` | cost | regional | Find custom metrics that no alarm uses |
 
 ### Config (1 check)
 

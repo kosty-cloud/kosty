@@ -89,9 +89,29 @@ def _per_query(cw, batch, values, start, end, period, stat) -> None:
             handle_check_error(exc)  # permission errors propagate, as before 3.9.0
 
 
+# GetMetricStatistics returns at most 1440 datapoints per call.
+MAX_DATAPOINTS_PER_STATISTICS_CALL = 1440
+
+
 def _statistics(cw, namespace, metric_name, dimensions, start, end, period, stat) -> List[float]:
-    """One GetMetricStatistics query (fallback when a GetMetricData batch fails)."""
-    answer = cw.get_metric_statistics(Namespace=namespace, MetricName=metric_name,
-                                      Dimensions=list(dimensions), StartTime=start, EndTime=end,
-                                      Period=period, Statistics=[stat])
-    return [dp[stat] for dp in answer.get('Datapoints', []) or [] if stat in dp]
+    """GetMetricStatistics for one metric (fallback when a GetMetricData batch fails).
+
+    The window is split into chunks of at most 1440 periods: an hourly
+    90-day window (2160 periods) is rejected as a whole.
+    """
+    from datetime import datetime, timedelta
+    if not (isinstance(start, datetime) and isinstance(end, datetime)):
+        bounds = [(start, end)]
+    else:
+        chunk = timedelta(seconds=period * MAX_DATAPOINTS_PER_STATISTICS_CALL)
+        bounds, cursor = [], start
+        while cursor < end:
+            bounds.append((cursor, min(cursor + chunk, end)))
+            cursor = bounds[-1][1]
+    values: List[float] = []
+    for chunk_start, chunk_end in bounds:
+        answer = cw.get_metric_statistics(Namespace=namespace, MetricName=metric_name,
+                                          Dimensions=list(dimensions), StartTime=chunk_start, EndTime=chunk_end,
+                                          Period=period, Statistics=[stat])
+        values += [dp[stat] for dp in answer.get('Datapoints', []) or [] if stat in dp]
+    return values

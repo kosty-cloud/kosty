@@ -4,8 +4,10 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 import fnmatch
 from kosty.providers.aws.services.iam import _authz as authz
-from kosty.providers.aws.services.iam._permissions import _get_actions, permissions_from_snapshot
+from kosty.providers.aws.services.iam._permissions import (_get_actions, is_service_linked_role,
+                                                           permissions_from_snapshot)
 from typing import List, TYPE_CHECKING
+from kosty.providers.aws.pagination import iter_items
 
 if TYPE_CHECKING:  # annotations only
     import boto3
@@ -36,7 +38,7 @@ def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Fin
     if snap is not None:
         for role in snap.roles:
             try:  # one unexpected role must not abort the whole account
-                if role['RoleName'].startswith(('aws-', 'AWSServiceRole')):
+                if is_service_linked_role(role):
                     continue
                 has_ai = any(any(s in str(p.get('PolicyName', '')).lower() for s in ('bedrock', 'sagemaker'))
                              for p in role.get('AttachedManagedPolicies', []) or [])
@@ -52,11 +54,11 @@ def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Fin
         paginator = iam.get_paginator('list_roles')
         for page in paginator.paginate():
             for role in page['Roles']:
-                if role['RoleName'].startswith('aws-') or role['RoleName'].startswith('AWSServiceRole'):
+                if is_service_linked_role(role):
                     continue
                 has_ai = False
                 try:
-                    for p in iam.list_attached_role_policies(RoleName=role['RoleName']).get('AttachedPolicies', []):
+                    for p in iter_items(iam, 'list_attached_role_policies', 'AttachedPolicies', RoleName=role['RoleName']):
                         if any(s in p['PolicyName'].lower() for s in ['bedrock', 'sagemaker']):
                             has_ai = True
                             break
@@ -94,8 +96,10 @@ def _ai_grant(perms) -> bool:
     'sagemaker:InvokeEndpoint'): an administrator role ('*', NotAction) can do
     anything, which is not "shadow AI".
     """
-    return any(str(p).split(':', 1)[0] in ('bedrock', 'sagemaker') and fnmatch.fnmatchcase(probe, p)
-               for p in perms.patterns for probe in _AI_PROBES)
+    return any(perms.allows(probe)
+               and any(str(p).split(':', 1)[0] in ('bedrock', 'sagemaker') and fnmatch.fnmatchcase(probe, p)
+                       for p in perms.patterns)
+               for probe in _AI_PROBES)
 
 
 def _approved(tags) -> bool:
