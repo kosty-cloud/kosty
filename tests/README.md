@@ -112,14 +112,13 @@ Regression tests added in 3.7.0, one file per fix:
 
 ## What is NOT covered
 
-- **Not all 151 checks.** The suite tests the shared mechanisms plus one
-  representative sample per pattern (cost, security, permission-denied), plus the
-  checks touched by the 3.7.0 fixes. Adding
-  a per-check Stubber test for every check is out of scope; checks share the same
-  execution and error-handling paths, which the samples exercise.
+- **Not every branch of every check.** All 151 checks run in the contract test
+  (`tests/contract.py`, synthetic inventory), and every CRITICAL / HIGH branch has a
+  positive and a negative case; lower-severity branches are covered by sample.
 - **No live AWS.** Nothing here contacts a real account, region, or endpoint.
-- **The web dashboard JS is not part of this Python suite.** `dashboard/` is a
-  single-file vanilla-JS page and is validated separately.
+- **The dashboard is only partly covered.** `dashboard/index.html` is a single-file
+  React page; its data helpers (between the `kosty:data-begin` / `kosty:data-end`
+  markers) are run with node by the suite, the rendering is checked in a browser.
 
 ## How to run
 
@@ -133,8 +132,10 @@ pytest -k regress -q        # only the regression tests (tests/test_regress_*.py
 ```
 
 No credentials or network access are required. CI (`.github/workflows/tests.yml`)
-runs the same suite on Python 3.10 → 3.13 for every push and pull request, and
-fails if `plugins.sha256` is out of date.
+runs the same suite on Python 3.10 → 3.13 for pull requests and for pushes to
+`main`, `release/**` and `fix/**`, plus a job at the minimum declared dependency
+versions, and fails if `plugins.sha256` is out of date. The suite neutralises the
+developer's AWS environment (`AWS_PROFILE`, config and credentials files).
 
 ## Writing a check test with `tests/aws_stubs.py`
 

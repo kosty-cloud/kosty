@@ -78,8 +78,12 @@ The dashboard consumes the `save_json_report` output:
 }
 ```
 
+Per-service reports (`kosty ec2 audit --output json`) have `results` as a flat
+list of findings, and `--profiles` reports nest `results` per account and service
+with a `timestamp`; the dashboard reads all three shapes.
+
 Each finding carries `type` (`cost` | `security`), `severity`
-(`critical` | `high` | `medium` | `low`), `Service`, `Region`, `ResourceId`,
+(`critical` | `high` | `medium` | `low` | `info`), `Service`, `Region`, `ResourceId`,
 `ResourceName`, `ARN`, `Issue`, `Risk`, `check` (the check ID), and, for cost
 findings, `monthly_savings`. The cost/security split is a filter on the `type`
 field; no extra report field is required.

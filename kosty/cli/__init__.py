@@ -4,7 +4,7 @@ import asyncio
 import sys
 from .. import __version__
 from ..core.config import DEFAULT_MAX_WORKERS
-from .utils import (MAX_WORKERS_RANGE, account_id_option, exit_with_status, explicit_option, group_args,
+from .utils import (MAX_WORKERS_RANGE, account_id_option, exit_with_status, implied_output, explicit_option, group_args,
                     load_config_or_exit, print_config_error, scanned_regions_or_exit,
                     session_or_exit, settings_or_exit)
 
@@ -189,7 +189,8 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     # STS and the session use the first region actually scanned: an excluded
     # region (often an opt-in one not enabled) would fail before any scan.
     session_region = scanned_regions_or_exit(ctx, config_manager, settings['regions'])[0]
-    output = output or group_args(ctx).get('output') or config_manager.get('output') or 'console'
+    output = implied_output(output or group_args(ctx).get('output')
+                            or getattr(config_manager, 'file_config', {}).get('output'), save_to)
     if output not in ('console', 'json', 'csv', 'all'):
         print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
               file=sys.stderr)

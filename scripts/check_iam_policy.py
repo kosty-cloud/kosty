@@ -162,6 +162,20 @@ def _receiver_name(node: ast.AST):
     return None
 
 
+# AWS read operations (describe_instances, list_buckets, get_bucket_acl ...).
+_API_VERB = re.compile(r'^(describe|list|get|batch_get|head|lookup|search|query|scan|simulate)_[a-z0-9_]+$')
+# Parameters that are not AWS clients.
+_NOT_CLIENTS = {'self', 'cls', 'session', 'config_manager', 'kwargs', 'snap', 'reporter', 'registry',
+                'loader', 'engine', 'scanner', 'ctx', 'manager', 'item', 'finding', 'perms'}
+
+
+def _looks_like_unresolved_client_call(node: ast.Call, params: Set[str]) -> bool:
+    """A read API call on a function parameter whose client was never resolved."""
+    receiver = node.func.value
+    return (isinstance(receiver, ast.Name) and receiver.id in params and receiver.id not in _NOT_CLIENTS
+            and bool(_API_VERB.match(node.func.attr)))
+
+
 def find_calls(services_dir: str = SERVICES_DIR, helpers_dir: str = HELPERS_DIR,
                core_dirs=CORE_DIRS) -> List[Tuple[str, str, str, int]]:
     """Return (service, method, file, line) for every client call in the plugins.
@@ -220,6 +234,15 @@ def find_calls(services_dir: str = SERVICES_DIR, helpers_dir: str = HELPERS_DIR,
                                   f"({', '.join(sorted(candidates))})")
         return None
 
+    # Parameters of every function: a call on one of them whose client cannot
+    # be resolved was silently skipped (helper receiving the client).
+    param_names: Dict[str, Set[str]] = {}
+    for path, tree in trees.items():
+        names = param_names.setdefault(path, set())
+        for fn in ast.walk(tree):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                names.update(a.arg for a in fn.args.args + fn.args.kwonlyargs)
+
     calls = []
     for path, tree in trees.items():
         rel = os.path.relpath(path, ROOT)
@@ -248,6 +271,9 @@ def find_calls(services_dir: str = SERVICES_DIR, helpers_dir: str = HELPERS_DIR,
                        and isinstance(node.args[0], ast.Constant) else method)
             service = resolve(node.func.value, path, op_name if op_name not in NON_API_METHODS else None)
             if not service:
+                if _looks_like_unresolved_client_call(node, param_names.get(path, set())):
+                    UNRESOLVED.append(f"{rel}:{node.lineno}: {_receiver_name(node.func.value)}.{method}(...) "
+                                      f"client not resolved (a parameter never assigned from .client('...'))")
                 continue
             if method == 'get_paginator' and node.args and isinstance(node.args[0], ast.Constant):
                 calls.append((service, node.args[0].value, rel, node.lineno))
