@@ -55,9 +55,10 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                         for p in aws_p:
                             trusted_account = _principal_account_id(p)
                             if trusted_account and trusted_account != account_id:
-                                # ExternalId, or a condition pinning the caller
-                                # (aws:PrincipalOrgID within your organization ...).
-                                if not _has_external_id(condition) and not restricts_caller(condition):
+                                # ExternalId, or a pinned organization. Other caller
+                                # conditions do not stop a confused deputy:
+                                # aws:PrincipalAccount = the trusted account is a no-op.
+                                if not _has_external_id(condition) and not _org_pinned(condition):
                                     findings.append(Finding(
                                         check_id="aws-iam-012", service="IAM",
                                         resource_id=role['RoleName'], region=region, account_id=account_id,
@@ -117,3 +118,19 @@ def _has_external_id(condition) -> bool:
             if items and all(v and '*' not in v and '?' not in v for v in items):
                 return True
     return False
+
+
+_ORG_KEYS = ('aws:principalorgid', 'aws:principalorgpaths')
+
+
+def _org_pinned(condition) -> bool:
+    """True when *condition* pins the caller to one organization (or an OU of it)."""
+    if not isinstance(condition, dict):
+        return False
+    org_only = {}
+    for operator, pairs in condition.items():
+        if isinstance(pairs, dict):
+            kept = {k: v for k, v in pairs.items() if str(k).lower() in _ORG_KEYS}
+            if kept:
+                org_only[operator] = kept
+    return bool(org_only) and restricts_caller(org_only)

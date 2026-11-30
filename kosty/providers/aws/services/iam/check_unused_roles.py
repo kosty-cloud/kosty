@@ -3,7 +3,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.services.iam._permissions import is_service_linked_role
+from kosty.providers.aws.services.iam._permissions import admin_policy_attached, is_service_linked_role
 from typing import List, TYPE_CHECKING
 from kosty.providers.aws.pagination import iter_items
 
@@ -32,10 +32,8 @@ def check_unused_roles(session: 'boto3.Session', region: str, days=30, **kwargs)
                     if reference and _utc(reference) >= cutoff:
                         continue
                     has_admin = False
-                    for p in iter_items(iam, 'list_attached_role_policies', 'AttachedPolicies', RoleName=role['RoleName']):
-                        if p['PolicyArn'].endswith('/AdministratorAccess'):
-                            has_admin = True
-                            break
+                    has_admin = admin_policy_attached(
+                        iter_items(iam, 'list_attached_role_policies', 'AttachedPolicies', RoleName=role['RoleName']))
                     findings.append(Finding(
                         check_id="aws-iam-001", service="IAM",
                         resource_id=role['RoleName'], region=region, account_id=account_id,

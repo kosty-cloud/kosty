@@ -29,11 +29,10 @@ def check_admin_no_mfa(session: 'boto3.Session', region: str, **kwargs) -> List[
                 # A name containing "Administrator" (AWSCloud9Administrator,
                 # AdministratorAccess-Amplify) is not admin.
                 if snap is not None:
-                    sources = [user] + snap.user_groups(user)
-                    has_admin = any(admin_policy_attached(s.get('AttachedManagedPolicies'))
-                                    for s in sources)
-                    if not has_admin:
-                        has_admin = grants_everything(permissions_from_snapshot(snap, 'User', user, iam))
+                    # Every policy the user has, AdministratorAccess included,
+                    # through the boundary (an attached AdministratorAccess
+                    # within a read-only boundary is not admin).
+                    has_admin = grants_everything(permissions_from_snapshot(snap, 'User', user, iam))
                 else:
                     has_admin = admin_policy_attached(
                         iter_items(iam, 'list_attached_user_policies', 'AttachedPolicies', UserName=user['UserName']))
