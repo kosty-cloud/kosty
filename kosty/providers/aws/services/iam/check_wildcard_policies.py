@@ -1,4 +1,5 @@
 import fnmatch
+import re
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
@@ -126,7 +127,12 @@ _RANK = {None: 0, 'low': 1, 'medium': 2, 'high': 3}
 
 
 def _on_every_resource(stmt) -> bool:
-    """Resource "*", NotResource, or an ARN with a wildcard service or resource part ``*``."""
+    """Resource "*", NotResource, or an ARN naming every resource of its service.
+
+    ``arn:aws:s3:::*`` / ``arn:aws:s3:::*/*`` (every bucket / object; in S3 the
+    first segment is the bucket), ``arn:aws:secretsmanager:*:*:secret:*`` or
+    ``arn:aws:iam::*:role/*`` (a resource type, then only wildcards).
+    """
     if 'NotResource' in stmt:
         return True
     resources = stmt.get('Resource', [])
@@ -135,7 +141,12 @@ def _on_every_resource(stmt) -> bool:
         if resource == '*':
             return True
         parts = resource.split(':', 5)
-        if len(parts) == 6 and ('*' in parts[2] or parts[5] == '*'):
+        if len(parts) != 6:
+            continue
+        service, name = parts[2], parts[5]
+        if '*' in service or set(name) <= {'*', '/'}:
+            return True
+        if service.lower() != 's3' and re.fullmatch(r'[A-Za-z][\w-]*[:/][*/]+', name):
             return True
     return False
 
@@ -178,9 +189,13 @@ def _wildcard_finding(doc):
             resources = stmt.get('Resource', [])
             if not isinstance(resources, list):
                 resources = [resources]
-            if '*' not in resources:
+            if '*' in resources:
+                on_every = 'Resource:*'
+            elif _on_every_resource(stmt):
+                # arn:aws:s3:::*/*, ...:secret:*: every resource, written as an ARN
+                on_every = 'every resource (' + next(str(r) for r in resources if _on_every_resource({'Resource': r})) + ')'
+            else:
                 continue
-            on_every = 'Resource:*'
         verbs = [a.split(':', 1)[-1].lower() for a in actions]
         if any(fnmatch.fnmatchcase(sensitive, a.lower()) for a in actions for sensitive in _SENSITIVE_READS):
             return 'high', f'allows sensitive reads on {on_every}'
