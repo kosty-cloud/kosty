@@ -62,7 +62,8 @@ def exit_code_for_errors(errors: Iterable[str]) -> int:
       after retries), 1 otherwise (a plugin bug, a disabled region ...): the
       scan is incomplete, it must not pass as a success;
     - an organization scan that could not start (access validation failed, no
-      account to scan) is a general error (1);
+      account to scan): 5 when AWS could not answer, 4 / 3 for a denial or
+      credentials, otherwise a general error (1);
     - other contained errors (a resource that vanished, a malformed response)
       leave the code at 0: they are already reported as warnings.
     """
@@ -73,7 +74,9 @@ def exit_code_for_errors(errors: Iterable[str]) -> int:
         return PERMISSION_DENIED
     if any(_mentions(e, UNAVAILABLE_ERROR_CODES) and CONTAINED_MARKER not in e for e in errors):
         return SERVICE_UNAVAILABLE
-    failed = [e for e in errors if _failed_outright(e)]
+    # An organization scan that could not start failed outright too: throttled
+    # or unreachable Organizations is "service unavailable" (5), as for an account.
+    failed = [e for e in errors if _failed_outright(e) or e.startswith(ORGANIZATION_MARKER)]
     if any(_mentions(e, _TRANSIENT_CODES) for e in failed):
         return SERVICE_UNAVAILABLE
     if failed or any(e.startswith(ORGANIZATION_MARKER) for e in errors):

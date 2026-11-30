@@ -465,6 +465,17 @@
                 const savings = attributedSavings(kept.flatMap(group => group.items), item => owner.get(item));
                 return kept.map((group, index) => ({ ...group, totalMonthlySavings: savings[index] || 0 }));
             };
+            // Checks or accounts that could not complete (report `errors`, 3.12.0+):
+            // an account that was not scanned has no findings but is not clean.
+            // A --profiles summary keeps one entry per failed profile.
+            const scanErrors = (currentData) => {
+                const errors = (currentData || {}).errors;
+                if (Array.isArray(errors)) return errors.map(String);
+                if (errors && typeof errors === 'object') {
+                    return Object.entries(errors).map(([name, e]) => `${name}: ${(e && e.error) || e}`);
+                }
+                return [];
+            };
             // kosty:data-end
 
             const getFilteredIssues = (issues) => filterGroups(issues, filters);
@@ -666,6 +677,7 @@
             const securityStats = getStats(data, 'security');
             const costStats = getStats(data, 'cost');
             const totalAccounts = accountCount(data);
+            const incomplete = scanErrors(data);
 
             // --- Header (shared across views) ---
 
@@ -693,6 +705,18 @@
                                 </label>
                             </div>
                         </div>
+                        {incomplete.length > 0 && (
+                            <div role="alert" className="mt-4 bg-yellow-100 text-yellow-900 rounded-lg px-4 py-3 text-sm">
+                                <i className="fas fa-triangle-exclamation mr-2" aria-hidden="true"></i>
+                                {incomplete.length} check(s) or account(s) could not complete: the results are partial.
+                                <details className="mt-1">
+                                    <summary className="cursor-pointer">Details</summary>
+                                    <ul className="list-disc ml-6">
+                                        {incomplete.slice(0, 50).map((e, i) => <li key={i}>{e}</li>)}
+                                    </ul>
+                                </details>
+                            </div>
+                        )}
                     </div>
                 </div>
             );

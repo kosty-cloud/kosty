@@ -451,7 +451,9 @@ class EngineScanner:
             return True
         except Exception as e:
             error_msg = str(e)
-            self._org_failure = error_msg
+            # The type too: str(EndpointConnectionError) carries no code, and the
+            # exit code (5 when AWS could not answer) is read from this text.
+            self._org_failure = f"{type(e).__name__}: {e}"
             print(f"\n❌ Organization access validation failed:")
             if "AWSOrganizationsNotInUseException" in error_msg:
                 print("   • Your account is not a member of an organization")
@@ -476,7 +478,7 @@ class EngineScanner:
                         accounts.append(acc['Id'])
             return accounts
         except Exception as e:
-            self._org_failure = str(e)
+            self._org_failure = f"{type(e).__name__}: {e}"
             print(f"❌ Failed to list accounts: {e}")
             return []
 
