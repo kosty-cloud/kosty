@@ -260,6 +260,23 @@
                 }));
                 return Math.round(Object.values(best).reduce((a, b) => a + b, 0) * 100) / 100;
             };
+            // Savings per group (service card, chart bar) that add up to
+            // dedupSavings: a resource priced by several findings counts once,
+            // in the group of its largest saving (like the CLI reports).
+            const attributedSavings = (items, groupOf) => {
+                const best = {};
+                items.forEach(item => {
+                    const group = groupOf(item);
+                    savingsEntries(item).forEach(([key, value]) => {
+                        if (value > 0 && value > (best[key] ? best[key][0] : 0)) best[key] = [value, group];
+                    });
+                });
+                const out = {};
+                Object.values(best).forEach(([value, group]) => { out[group] = (out[group] || 0) + value; });
+                Object.keys(out).forEach(group => { out[group] = Math.round(out[group] * 100) / 100; });
+                return out;
+            };
+            const serviceOf = (item) => (item.Service || item.service || 'unknown').toUpperCase();
             const itemSeverity = (item) => (item.severity || item.Severity || '').toLowerCase();
 
             // Normalize both the flat (results.<account>:[items]) and legacy nested
@@ -330,13 +347,7 @@
             };
 
             const getSavingsByService = (currentData) => {
-                const byService = {};
-                getItems(currentData, 'cost').forEach(item => {
-                    const svc = (item.Service || item.service || 'unknown').toUpperCase();
-                    (byService[svc] = byService[svc] || []).push(item);
-                });
-                const services = {};
-                Object.entries(byService).forEach(([svc, items]) => { services[svc] = dedupSavings(items); });
+                const services = attributedSavings(getItems(currentData, 'cost'), serviceOf);
                 const sorted = Object.entries(services).filter(([,v]) => v > 0).sort(([,a], [,b]) => b - a);
                 return { labels: sorted.map(([s]) => s), values: sorted.map(([,v]) => Number(v.toFixed(2))) };
             };
@@ -362,7 +373,6 @@
 
                 const items = getItems(currentData, typeFilter);
                 const services = new Set();
-                const costByService = {};
                 let costIssues = 0, securityIssues = 0, criticalIssues = 0, highIssues = 0, mediumIssues = 0, lowIssues = 0;
 
                 items.forEach(item => {
@@ -370,10 +380,7 @@
                     const sev = itemSeverity(item);
                     const svc = (item.Service || item.service || 'unknown').toUpperCase();
                     services.add(svc);
-                    if (type === 'cost') {
-                        costIssues++;
-                        (costByService[svc] = costByService[svc] || []).push(item);
-                    }
+                    if (type === 'cost') costIssues++;
                     if (type === 'security') securityIssues++;
                     if (sev === 'critical') criticalIssues++;
                     else if (sev === 'high') highIssues++;
@@ -382,8 +389,7 @@
                 });
 
                 const totalMonthlySavings = dedupSavings(items.filter(item => itemType(item) === 'cost'));
-                const savingsByService = {};
-                Object.entries(costByService).forEach(([svc, list]) => { savingsByService[svc] = dedupSavings(list); });
+                const savingsByService = attributedSavings(items.filter(item => itemType(item) === 'cost'), serviceOf);
                 let topSavingsService = null;
                 let topVal = 0;
                 Object.entries(savingsByService).forEach(([svc, v]) => { if (v > topVal) { topVal = v; topSavingsService = svc; } });
@@ -396,24 +402,32 @@
                     topSavingsService
                 };
             };
-            // kosty:data-end
 
-            // Group findings by service for the given view type.
+            // Group findings by service for the given view type. A card's
+            // savings are attributed (see attributedSavings), so the cards add
+            // up to the header total.
             const getGroupedIssues = (currentData, typeFilter) => {
                 const grouped = {};
-                getItems(currentData, typeFilter).forEach(item => {
+                const groupKey = (item) => {
+                    const service = (item.Service || item.service || 'unknown').toLowerCase();
+                    return `${service}-${itemType(item) === 'cost' ? 'cost' : 'security'}`;
+                };
+                const items = getItems(currentData, typeFilter);
+                items.forEach(item => {
                     const service = (item.Service || item.service || 'unknown').toLowerCase();
                     const type = itemType(item) === 'cost' ? 'Cost' : 'Security';
-                    const key = `${service}-${type.toLowerCase()}`;
+                    const key = groupKey(item);
                     if (!grouped[key]) {
                         grouped[key] = { service, type, items: [], count: 0, totalMonthlySavings: 0 };
                     }
                     grouped[key].items.push(item);
                     grouped[key].count++;
-                    grouped[key].totalMonthlySavings += item.monthly_savings || 0;
                 });
+                const savings = attributedSavings(items, groupKey);
+                Object.entries(savings).forEach(([key, value]) => { grouped[key].totalMonthlySavings = value; });
                 return Object.values(grouped).sort((a, b) => b.count - a.count);
             };
+            // kosty:data-end
 
             const getFilteredIssues = (issues) => {
                 return issues.filter(issue => {

@@ -1,5 +1,34 @@
 # Kosty Release Notes
 
+## Version 3.10.1 — Organization accounts, consistent savings, Docker `latest` (2026)
+
+Patch release. No check, option or exit-code change beyond the fixes below.
+
+### Fixes
+- **Organization scans list accounts by `State`.** AWS Organizations retires the account
+  `Status` field (September 9, 2026) in favour of `State`. Kosty read `Status` only: once it is
+  gone, `audit --organization` and `<service> ... --organization` found no account to scan.
+  `State` is now read, `Status` kept as a fallback.
+- **Organization failures keep their cause.** A failed access validation or account listing was
+  recorded as a fixed message and always exited 1; the AWS error is now part of it, so expired
+  credentials exit 3 and a denied ListAccounts exits 4, as documented.
+- **Savings add up everywhere.** The headline total counted each resource once, but the
+  per-account "Total", the "Top cost savings" list, the CSV rows (including `--profiles`
+  reports) and the dashboard's service cards still added the same resource twice (an instance
+  flagged idle and oversized; a stopped instance's volume and ebs-002 on that volume). A resource
+  now counts once, in the row or card of its largest saving, so every breakdown adds up to the
+  total.
+- **Docker `latest`.** `docker/metadata-action` adds `latest` to every stable version by
+  default, so the 3.10.0 rule meant to keep it to releases from main had no effect. The default
+  is disabled and `latest` is set only when the released commit is on main.
+
+### Corrections to the 3.10.0 notes
+- "counted once … in the dashboard" held for the header total and the savings chart, not for
+  the per-service cards (fixed above).
+- "Docker `latest` only for stable releases from main" did not hold (fixed above).
+- The sdist ships the test helpers, but not every file some tests read (`scripts/`,
+  `install.sh`, `Dockerfile`); running the full suite from the sdist needs the repository.
+
 ## Version 3.10.0 — Third audit: missed findings, robust scans, narrower IAM policy (2026)
 
 Minor release fixing the findings of a third full audit of 3.9.0. No check ID changes; several
