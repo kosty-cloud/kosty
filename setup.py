@@ -1,11 +1,17 @@
+import re
+
 from setuptools import setup, find_packages
+
+# Single source of truth: kosty/__init__.py (also read by pyproject.toml).
+with open("kosty/__init__.py", encoding="utf-8") as fh:
+    VERSION = re.search(r'__version__ = "([^"]+)"', fh.read()).group(1)
 
 with open("README.md", "r", encoding="utf-8") as fh:
     long_description = fh.read()
 
 setup(
     name='kosty',
-    version='3.9.0',
+    version=VERSION,
     author='Yassir Kachri',
     author_email='yassir@kosty.cloud',
     description='AWS Cost Optimization & Security Audit CLI Tool - Identify cost waste, security vulnerabilities, and compliance issues across 32 AWS services',
@@ -35,7 +41,7 @@ setup(
     keywords='aws cost optimization security audit cloud infrastructure compliance finops devops',
     install_requires=[
         'click>=8.0.0',
-        'boto3>=1.26.0',
+        'boto3>=1.41.2',  # bedrock ListEnforcedGuardrailsConfiguration (aws-bedrock-003)
         'PyYAML>=6.0',
     ],
     entry_points={

@@ -6,8 +6,11 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services._pricing import SNAPSHOT_GB_MONTHLY
-from typing import List
+from kosty.providers.aws.services._pricing import SNAPSHOT_ARCHIVE_GB_MONTHLY, SNAPSHOT_GB_MONTHLY
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 def _aware(value):
@@ -37,6 +40,13 @@ def _ami_snapshot_ids(ec2) -> set:
             if snap_id:
                 ids.add(snap_id)
     return ids
+
+
+def _backup_managed(snap) -> bool:
+    """True for a snapshot created and owned by AWS Backup."""
+    if any(str(t.get('Key', '')).startswith('aws:backup:') for t in snap.get('Tags', []) or []):
+        return True
+    return str(snap.get('Description', '')).startswith('This snapshot is created by the AWS Backup service')
 
 
 @register_check(
@@ -76,13 +86,16 @@ def check_old_snapshots(session: 'boto3.Session', region: str, **kwargs) -> List
                 continue
             if snap['SnapshotId'] in ami_snapshots:
                 continue  # backs a registered AMI; cannot be deleted on its own
+            if _backup_managed(snap):
+                continue  # AWS Backup owns it (retention = the backup plan); EC2 refuses to delete it
             start_time = _aware(snap['StartTime'])
             if start_time >= cutoff:
                 continue
             vol = _chain_key(snap)
             newest_time, newest_id = newest_by_volume[vol]
             whole_chain_old = newest_time < cutoff
-            savings = (round(snap.get('VolumeSize', 0) * SNAPSHOT_GB_MONTHLY, 2)
+            price = SNAPSHOT_ARCHIVE_GB_MONTHLY if snap.get('StorageTier') == 'archive' else SNAPSHOT_GB_MONTHLY
+            savings = (round(snap.get('VolumeSize', 0) * price, 2)
                        if whole_chain_old and newest_id == snap['SnapshotId'] else 0.0)
             risk = ("Snapshot storage accumulating (upper-bound estimate: full volume size)"
                     if savings else

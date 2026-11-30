@@ -1,11 +1,14 @@
-import json
+import fnmatch
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import statements
 from kosty.providers.aws.services.iam import _authz as authz
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-iam-009", service="IAM", provider="aws", finding_type=FindingType.SECURITY, description="Find policies with Action:* or Resource:*", region_scope="global")
@@ -97,6 +100,14 @@ def check_wildcard_policies(session: 'boto3.Session', region: str, **kwargs) -> 
 
 _READ_ONLY_PREFIXES = ('describe', 'list', 'get', 'batchget', 'head', 'view', 'lookup', 'search')
 
+# Reads that return data, not metadata: on Resource * they expose every
+# secret / object / parameter of the account, so they are not "read-only".
+_SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobjectversion',
+                    'ssm:getparameter', 'ssm:getparameters', 'ssm:getparametersbypath',
+                    'ssm:getparameterhistory', 'kms:decrypt', 'lambda:getfunction',
+                    'ec2:getpassworddata', 'dynamodb:getitem', 'dynamodb:batchgetitem',
+                    'ecr:getdownloadurlforlayer', 'ecr:batchgetimage', 'logs:getlogevents')
+
 
 def _wildcard_level(doc):
     """'high' for Action * (or service:*) or write actions on Resource *,
@@ -108,6 +119,10 @@ def _wildcard_level(doc):
     for stmt in statements(doc):
         if stmt.get('Effect') != 'Allow':
             continue
+        if 'NotAction' in stmt:
+            # Allow everything except the listed actions: near administrator
+            # whatever the Resource (NotAction [iam:*] is PowerUser-like).
+            return 'high'
         actions = stmt.get('Action', [])
         resources = stmt.get('Resource', [])
         if not isinstance(actions, list):
@@ -119,6 +134,8 @@ def _wildcard_level(doc):
             return 'high'
         if '*' in resources:
             verbs = [a.split(':', 1)[-1].lower() for a in actions]
+            if any(fnmatch.fnmatchcase(sensitive, a.lower()) for a in actions for sensitive in _SENSITIVE_READS):
+                return 'high'
             if all(v.startswith(_READ_ONLY_PREFIXES) for v in verbs):
                 level = level or 'low'
             else:

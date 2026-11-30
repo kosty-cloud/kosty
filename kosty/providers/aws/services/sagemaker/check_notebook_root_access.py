@@ -3,7 +3,10 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-sagemaker-007", service="SageMaker", provider="aws", finding_type=FindingType.SECURITY, description="Find notebooks with root access enabled")

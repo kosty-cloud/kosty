@@ -31,7 +31,8 @@ class TimeoutClientSession:
     def client(self, *args, **kwargs):
         """Create a client, injecting the timeout Config unless one was given."""
         if 'config' not in kwargs:
-            kwargs['config'] = build_boto_config(self._config_manager, _profile_retry_mode(self._session))
+            kwargs['config'] = build_boto_config(self._config_manager, _profile_retry_mode(self._session),
+                                                 aws_max_attempts=_aws_max_attempts_set(self._session))
         return self._session.client(*args, **kwargs)
 
     def __getattr__(self, name: str) -> Any:
@@ -50,6 +51,18 @@ def _profile_retry_mode(session: Any):
     except Exception:
         return None
     return value if isinstance(value, str) else None
+
+
+def _aws_max_attempts_set(session: Any) -> bool:
+    """True when AWS_MAX_ATTEMPTS or the session profile's max_attempts is set."""
+    import os
+    if os.environ.get('AWS_MAX_ATTEMPTS'):
+        return True
+    try:
+        value = session._session.get_scoped_config().get('max_attempts')
+    except Exception:
+        return False
+    return isinstance(value, (str, int)) and str(value).strip() != ''
 
 
 def wrap_session(session: Any, config_manager: Any = None) -> Any:

@@ -2,7 +2,11 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from typing import List
+from kosty.providers.aws.services.bedrock._usage import bedrock_used
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-bedrock-001", service="Bedrock", provider="aws", finding_type=FindingType.SECURITY, description="Check if Bedrock model invocation logging is enabled")
@@ -11,6 +15,8 @@ def check_no_logging(session: 'boto3.Session', region: str, **kwargs) -> List[Fi
     bedrock = session.client('bedrock', region_name=region)
     account_id = get_account_id(session)
     findings = []
+    if not bedrock_used(session, region):
+        return findings  # Bedrock unused in this region: nothing to log
     try:
         config = bedrock.get_model_invocation_logging_configuration()
         lc = config.get('loggingConfig', {})

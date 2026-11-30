@@ -3,9 +3,12 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.services.sagemaker._endpoints import endpoint_instance_types, is_gpu_instance
+from kosty.providers.aws.services.sagemaker._endpoints import endpoint_config_variants, is_gpu_instance, is_idle_free
 from kosty.providers.aws.cloudwatch_utils import metric_values
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 def _idle_risk(instance_types: List[str], days: int) -> str:
@@ -61,7 +64,10 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
                     continue  # metric unknown (error recorded), not idle
                 total = sum(sum(invocations[(ep['EndpointName'], v)]) for v in variants)
                 if total == 0:
-                    itypes = endpoint_instance_types(sm, detail)
+                    config_variants = endpoint_config_variants(sm, detail)
+                    if is_idle_free(config_variants):
+                        continue  # serverless, no provisioned concurrency: no idle cost
+                    itypes = [v['InstanceType'] for v in config_variants or [] if v.get('InstanceType')]
                     itype = ', '.join(itypes) if itypes else 'unknown'
                     findings.append(Finding(
                         check_id="aws-sagemaker-001", service="SageMaker",

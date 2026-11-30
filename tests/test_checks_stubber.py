@@ -126,10 +126,12 @@ def test_sg_open_ssh_security_finding():
 # (3) AccessDenied: a permission error is re-raised into ScanResult.errors
 # ---------------------------------------------------------------------------
 
-def test_access_denied_surfaces_in_scan_errors():
+def test_access_denied_surfaces_in_scan_errors(monkeypatch):
     """A Bedrock AccessDenied is re-raised by handle_check_error and recorded."""
     # Import the check so it self-registers under its real check_id.
     from kosty.providers.aws.services.bedrock import check_no_guardrails  # noqa: F401
+    # Bedrock counts as used in the region (lot 15: account-level Bedrock checks only run there).
+    monkeypatch.setattr(check_no_guardrails, 'bedrock_used', lambda session, region: True)
 
     bedrock = boto3.client("bedrock", region_name=REGION,
                            aws_access_key_id="x", aws_secret_access_key="y")

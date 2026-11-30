@@ -88,6 +88,12 @@ class _RefusedPluginBlocker(importlib.abc.MetaPathFinder):
 
 
 _BLOCKER = _RefusedPluginBlocker()
+
+
+def _within(filepath: str, directory: str) -> bool:
+    """True when filepath is inside directory (or one of its subdirectories)."""
+    directory = os.path.abspath(directory)
+    return os.path.commonpath([os.path.abspath(filepath), directory]) == directory
 sys.meta_path.insert(0, _BLOCKER)
 
 
@@ -178,15 +184,27 @@ class PluginLoader:
         # helper module can be blocked before a sibling imports it natively.
         # Directories are walked in sorted order so which file wins a
         # duplicate check_id does not depend on the filesystem.
+        # Package __init__.py files are verified too: Python runs them as soon
+        # as a plugin imports a sibling module, so a modified one must refuse
+        # its whole package (and is blocked from native imports).
         candidates = []
+        refused_dirs = []
         for root, dirs, files in os.walk(path):
-            dirs.sort()
+            dirs[:] = sorted(d for d in dirs if d != '__pycache__')
             for filename in sorted(files):
-                if not filename.endswith('.py') or filename.startswith('__'):
+                if not filename.endswith('.py'):
                     continue
                 filepath = os.path.join(root, filename)
+                if filename.startswith('__'):
+                    if not self._verify_plugin(filepath) and filename == '__init__.py':
+                        refused_dirs.append(root)
+                        package = self._derive_module_name(filepath, path, package_prefix)
+                        _BLOCKER.refuse(package.rsplit('.', 1)[0], filepath)
+                    continue
                 module_name = self._derive_module_name(filepath, path, package_prefix)
-                if self._verify_plugin(filepath):
+                if any(_within(filepath, d) for d in refused_dirs):
+                    self._refuse(module_name, filepath)
+                elif self._verify_plugin(filepath):
                     _BLOCKER.allow(module_name, filepath)  # e.g. fixed since a previous load
                     candidates.append((filepath, module_name))
                 else:

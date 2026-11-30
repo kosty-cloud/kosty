@@ -187,7 +187,7 @@ def test_assume_role_uses_the_caller_partition():
         "AccessKeyId": "ASIAEXAMPLEEXAMPLE12", "SecretAccessKey": "s" * 40, "SessionToken": "t" * 20,
         "Expiration": "2030-01-01T00:00:00Z"}},
         {"RoleArn": "arn:aws-us-gov:iam::111111111111:role/OrganizationAccountAccessRole",
-         "RoleSessionName": "kosty-111111111111"})
+         "RoleSessionName": "kosty-111111111111", "DurationSeconds": 3600})
     session = MagicMock()
     session.client.return_value = sts
     with patch.object(EngineScanner, "_load_plugins"):
@@ -220,7 +220,8 @@ def test_role_arn_assumed_from_the_configured_aws_profile(tmp_path):
         created.append(kwargs)
         session = MagicMock()
         session.client.return_value.assume_role.return_value = {"Credentials": {
-            "AccessKeyId": "a", "SecretAccessKey": "b", "SessionToken": "c"}}
+            "AccessKeyId": "a", "SecretAccessKey": "b", "SessionToken": "c",
+            "Expiration": "2030-01-01T00:00:00Z"}}
         return session
 
     with patch("kosty.core.config.boto3.Session", side_effect=fake_session):
@@ -238,11 +239,11 @@ def test_network_timeout_returns_instead_of_hanging(tmp_path, monkeypatch):
     from pathlib import Path
     from kosty.core.storage import StorageManager
     release = threading.Event()
-    monkeypatch.setattr(Path, "mkdir", lambda self, *a, **k: release.wait(5))
+    monkeypatch.setattr(Path, "mkdir", lambda self, *a, **k: release.wait(10))
     start = time.monotonic()
     with pytest.raises(TimeoutError):
         asyncio.run(StorageManager()._create_directory_with_timeout(tmp_path / "x", timeout=0.3))
-    assert time.monotonic() - start < 1.5
+    assert time.monotonic() - start < 4  # hangs 10 s without the timeout; margin for a slow CI
     release.set()
 
 

@@ -187,7 +187,7 @@ before reading a report in a pipeline or after storing it:
 sha256sum -c kosty_full_123456789012_20260504_101014.json.sha256
 
 # Verify all reports in a directory
-sha256sum -c reports/kosty_full_*.json.sha256
+(cd reports && sha256sum -c kosty_full_*.json.sha256)  # the sidecar holds the file name only
 ```
 
 Reports saved to S3 via `--save-to` do not get a sidecar — S3 handles

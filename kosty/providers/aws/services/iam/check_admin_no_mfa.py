@@ -5,7 +5,10 @@ from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.iam import _authz as authz
 from kosty.providers.aws.services.iam._permissions import (_get_actions, admin_policy_attached, grants_everything,
                                                            permissions_from_snapshot)
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-iam-008", service="IAM", provider="aws", finding_type=FindingType.SECURITY, description="Find admin users without MFA", region_scope="global")
@@ -29,7 +32,7 @@ def check_admin_no_mfa(session: 'boto3.Session', region: str, **kwargs) -> List[
                     has_admin = any(admin_policy_attached(s.get('AttachedManagedPolicies'))
                                     for s in sources)
                     if not has_admin:
-                        has_admin = grants_everything(permissions_from_snapshot(snap, 'User', user))
+                        has_admin = grants_everything(permissions_from_snapshot(snap, 'User', user, iam))
                 else:
                     has_admin = admin_policy_attached(
                         iam.list_attached_user_policies(UserName=user['UserName']).get('AttachedPolicies', []))

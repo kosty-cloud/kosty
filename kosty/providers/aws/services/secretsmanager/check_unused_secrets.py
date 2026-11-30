@@ -3,7 +3,10 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(
@@ -24,6 +27,8 @@ def check_unused_secrets(session: 'boto3.Session', region: str, days=90, **kwarg
         paginator = sm.get_paginator('list_secrets')
         for page in paginator.paginate():
             for secret in page['SecretList']:
+                if secret.get('OwningService'):
+                    continue  # managed by a service (e.g. RDS master password): cannot be deleted
                 # Never accessed: judge by age, so a secret created yesterday is
                 # not reported as "unused for 90+ days".
                 last = secret.get('LastAccessedDate') or secret.get('CreatedDate')

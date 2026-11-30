@@ -4,7 +4,10 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 # Oldest engine major version still in RDS *standard* support, per exact
 # engine name (reviewed 2026-11 against the RDS / Aurora release calendars;

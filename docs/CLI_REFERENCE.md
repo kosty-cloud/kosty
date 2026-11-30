@@ -774,30 +774,51 @@ Human-readable table format with color coding:
 - 🔵 LOW issues
 
 ### JSON Output
-Structured data format for programmatic use:
+`kosty audit --output json` writes `kosty_full_<account>_<timestamp>.json` (in the current
+directory, or `--save-to`): findings grouped by account, each finding a flat object (the
+check's `details` are merged into it, e.g. `instance_type` below). Severity and type are
+lower case.
 ```json
 {
-  "service": "EC2",
-  "account_id": "123456789012",
-  "region": "us-east-1",
-  "resource_name": "i-1234567890abcdef0",
-  "resource_id": "i-1234567890abcdef0",
-  "arn": "arn:aws:ec2:us-east-1:123456789012:instance/i-1234567890abcdef0",
-  "issue": "Instance stopped for 7+ days",
-  "type": "cost",
-  "risk": "Waste $30-500/mo per instance",
-  "severity": "HIGH",
-  "details": {
-    "instance_type": "t3.medium",
-    "stopped_days": 14
-  }
+  "scan_timestamp": "2026-11-29T17:21:19.724396",
+  "total_issues": 1,
+  "results": {
+    "123456789012": [
+      {
+        "AccountId": "123456789012",
+        "Region": "us-east-1",
+        "Service": "EC2",
+        "ResourceId": "i-0abc",
+        "ResourceName": "i-0abc",
+        "ARN": "arn:aws:ec2:us-east-1:123456789012:instance/i-0abc",
+        "Issue": "Stopped for 14 days (t3.medium)",
+        "type": "cost",
+        "severity": "high",
+        "Risk": "EBS volumes still billed while instance is stopped",
+        "check": "aws-ec2-001",
+        "monthly_savings": 8.0,
+        "instance_type": "t3.medium",
+        "ebs_gb": 80
+      }
+    ]
+  },
+  "summary": {"total_accounts": 1, "total_issues": 1}
 }
 ```
+Each finding also carries lower-case aliases (`region`, `service`, `resource_id`,
+`resource_name`) for older consumers. Per-service commands (`kosty ec2 audit --output json`)
+write `kosty_<service>_<account>_<timestamp>.json` with `{scan_timestamp, service,
+total_issues, results}`, where `results` is the list of findings. The dashboard reads both.
 
 ### CSV Output
-Comma-separated values for spreadsheet analysis with columns:
-- Service, AccountId, Region, ResourceName, ResourceId, ARN
-- Issue, Type, Risk, Severity, Details
+- `kosty audit --output csv`: one row per account, service and command, with the columns
+  `Account, Service, Command, Resource Count, Monthly Cost (USD), Annual Cost (USD), Details`.
+- Per-service commands (`kosty ec2 audit --output csv`): one row per finding, with a column
+  per finding field (`ARN, AccountId, Issue, Region, ResourceId, ResourceName, Risk, Service,
+  check, monthly_savings, severity, type`, plus the check's details).
+
+Every report gets a `.sha256` sidecar holding the file name only: run `sha256sum -c` from the
+report's directory (`cd reports && sha256sum -c kosty_full_*.json.sha256`).
 
 ---
 

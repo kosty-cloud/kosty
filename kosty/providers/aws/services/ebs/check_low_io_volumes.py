@@ -6,12 +6,23 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
-from typing import List
+from kosty.providers.aws.services._age import created_after
+from kosty.core.config import resolve_threshold
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-ebs-007", service="EBS", provider="aws", finding_type=FindingType.COST, description="Find volumes with very low I/O")
-def check_low_io_volumes(session: 'boto3.Session', region: str, days=7, iops_threshold=10, **kwargs) -> List[Finding]:
-    """Flag in-use volumes barely doing any I/O — likely oversized."""
+def check_low_io_volumes(session: 'boto3.Session', region: str, days=7, **kwargs) -> List[Finding]:
+    """Flag in-use volumes barely doing any I/O — likely oversized.
+
+    Average IOPS over the window (read + write operations / seconds) below the
+    ``ebs_iops`` threshold (default 1). The 3.8 version compared 10 to IOPS
+    per GB, so a 1 TB gp3 volume sustaining 3000 IOPS was "low I/O".
+    """
+    iops_threshold = resolve_threshold(kwargs, 'iops_threshold', 'ebs_iops', 1)
     ec2 = session.client('ec2', region_name=region)
     cw = session.client('cloudwatch', region_name=region)
     account_id = get_account_id(session)
@@ -20,7 +31,7 @@ def check_low_io_volumes(session: 'boto3.Session', region: str, days=7, iops_thr
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
         volumes = [v for v in iter_items(ec2, 'describe_volumes', 'Volumes', Filters=[{'Name': 'status', 'Values': ['in-use']}])
-                   if not excluded_by_tags(v, kwargs)]
+                   if not excluded_by_tags(v, kwargs) and not created_after(v.get('CreateTime'), start)]
         ops = metric_values(cw, [((v['VolumeId'], m), 'AWS/EBS', m, [{'Name': 'VolumeId', 'Value': v['VolumeId']}])
                                  for v in volumes for m in ('VolumeReadOps', 'VolumeWriteOps')],
                             start, end, 3600, 'Sum') if volumes else {}
@@ -32,13 +43,11 @@ def check_low_io_volumes(session: 'boto3.Session', region: str, days=7, iops_thr
                          + sum(ops.get((vol['VolumeId'], 'VolumeWriteOps'), [])))
                 # total operations over the window / seconds = average IOPS
                 iops = total / (days * 86400)
-                iops_per_gb = iops / vol['Size'] if vol['Size'] > 0 else 0
-
-                if iops_per_gb < iops_threshold:
+                if iops < iops_threshold:
                     findings.append(Finding(
                         check_id="aws-ebs-007", service="EBS",
                         resource_id=vol['VolumeId'], region=region, account_id=account_id,
-                        issue=f"Low I/O volume ({iops_per_gb:.3g} IOPS/GB, {iops:.2f} IOPS average)",
+                        issue=f"Low I/O volume ({iops:.2g} IOPS average over {days} days)",
                         severity=Severity.MEDIUM, finding_type=FindingType.COST,
                         risk="Oversized — consider smaller volume or downgrade type",
                     ))

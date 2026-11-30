@@ -28,8 +28,9 @@ jobs:
           pip install -e '.[dev]'
 
       - name: Static checks (undefined names, syntax errors)
+        # Annotation-only imports use TYPE_CHECKING, so nothing is filtered out.
         run: |
-          if python -m pyflakes kosty | grep -E "undefined name|syntax" | grep -v -E "undefined name '(boto3|Config)'"; then
+          if python -m pyflakes kosty | grep -E "undefined name|syntax"; then
             echo "pyflakes found undefined names or syntax errors"; exit 1
           fi
 
@@ -44,10 +45,37 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ''
           AWS_DEFAULT_REGION: us-east-1
         # The floor only goes up: raise it when coverage improves.
-        run: python -m pytest -q --cov=kosty --cov-report=term-missing:skip-covered --cov-fail-under=82
+        run: python -m pytest -q --cov=kosty --cov-report=term-missing:skip-covered --cov-fail-under=84
 
       - name: IAM policy covers every API call
         run: python scripts/check_iam_policy.py
 
       - name: Generated docs are up to date
         run: python scripts/generate_cli_reference.py --check
+
+  minimum-versions:
+    # The lowest versions setup.py accepts: pip keeps an older installed boto3
+    # that satisfies the bound, so the suite must pass with it.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install the minimum dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install 'boto3==1.41.2' 'botocore==1.41.2' 'click==8.0.0' 'PyYAML==6.0.1'
+          pip install --no-deps -e .
+          pip install 'pytest>=7.0'
+
+      - name: Run test suite (offline, no AWS credentials)
+        env:
+          AWS_ACCESS_KEY_ID: ''
+          AWS_SECRET_ACCESS_KEY: ''
+          AWS_DEFAULT_REGION: us-east-1
+        run: python -m pytest -q --deselect tests/test_packaging.py

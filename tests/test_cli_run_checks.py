@@ -5,21 +5,13 @@ persist through StorageManager, so --save-to accepts both local paths and
 s3:// URLs. These tests exercise the output boundary (_output_findings) only;
 engine execution is covered in test_engine_run_service.py.
 
-No boto3/STS/network: boto3 is stubbed in sys.modules before importing the
-storage layer (storage.py imports boto3 at module top), and StorageManager is
-patched at its save_file boundary so no real S3 call is ever made.
+No STS / network: StorageManager is patched at its save_file boundary so no
+real S3 call is ever made. (Importing boto3 makes no call; an empty fake
+boto3 module used to be put in sys.modules here, which broke this file run
+alone and every later test that needed the real SDK.)
 """
 
-import sys
-import types
 from unittest.mock import AsyncMock, patch
-
-import pytest
-
-# Stub boto3 so importing kosty.core.storage (imported lazily by cli.utils)
-# never pulls the real SDK or triggers network/credential lookups.
-if 'boto3' not in sys.modules:
-    sys.modules['boto3'] = types.ModuleType('boto3')
 
 from kosty.cli.utils import _output_findings, _serialize_findings_json, _serialize_findings_csv
 from kosty.core.models import Finding, Severity, FindingType

@@ -6,7 +6,11 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
-from typing import List
+from kosty.providers.aws.services._age import created_after
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-rds-003", service="RDS", provider="aws", finding_type=FindingType.COST, description="Find unused read replicas")
@@ -22,6 +26,7 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
         # cross-region replicas (source is an ARN) are usually kept for disaster recovery
         replicas = [db for db in iter_items(rds, 'describe_db_instances', 'DBInstances')
                     if not excluded_by_tags(db, kwargs) and db.get('ReadReplicaSourceDBInstanceIdentifier')
+                    and not created_after(db.get('InstanceCreateTime'), start)
                     and not db['ReadReplicaSourceDBInstanceIdentifier'].startswith('arn:')]
         # ReadIOPS is disk I/O (a replica served from cache looks idle);
         # connections say whether any client uses the replica.

@@ -3,7 +3,10 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-sagemaker-002", service="SageMaker", provider="aws", finding_type=FindingType.COST, description="Find running notebook instances")
@@ -19,7 +22,7 @@ def check_zombie_notebooks(session: 'boto3.Session', region: str, **kwargs) -> L
                 resource_id=nb['NotebookInstanceName'], region=region, account_id=account_id,
                 issue=f"Running notebook ({nb.get('InstanceType', 'unknown')})",
                 severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                risk="~$48/mo per ml.t3.medium — billed even when idle",
+                risk="Billed every hour while running, even idle (ml.t3.medium ≈ $36.50/mo)",
                 arn=nb.get('NotebookInstanceArn', ''),
             ))
     except Exception as _exc:
