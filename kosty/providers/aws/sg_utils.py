@@ -105,11 +105,30 @@ def covered_ports(rule: Dict[str, Any], ports: Iterable[int], tcp_only: bool = T
     return [p for p in ports if rule_covers_port(rule, p, tcp_only=tcp_only)]
 
 
-def world_open_ranges(rules: Iterable[Dict[str, Any]]) -> List[Tuple[int, int]]:
-    """Port ranges opened to the internet by *rules* (ICMP-only rules skipped)."""
+def public_families(inst: Dict[str, Any]) -> set:
+    """The internet sources that can reach instance *inst*: '0.0.0.0/0' and/or '::/0'.
+
+    A rule for an address family the instance does not have exposes nothing:
+    ::/0 on an IPv4-only instance, 0.0.0.0/0 on an IPv6-only one.
+    """
+    enis = inst.get('NetworkInterfaces', []) or []
+    families = set()
+    if inst.get('PublicIpAddress') or any((eni.get('Association') or {}).get('PublicIp') for eni in enis):
+        families.add(WORLD_IPV4)
+    if inst.get('Ipv6Address') or any(eni.get('Ipv6Addresses') for eni in enis):
+        families.add(WORLD_IPV6)
+    return families
+
+
+def world_open_ranges(rules: Iterable[Dict[str, Any]], families=None) -> List[Tuple[int, int]]:
+    """Port ranges opened to the internet by *rules* (ICMP-only rules skipped).
+
+    *families*: only count rules open to these sources (see public_families).
+    """
     ranges = []
     for rule in rules or []:
-        if not is_world_open(rule):
+        sources = world_sources(rule)
+        if not sources or (families is not None and not set(sources) & set(families)):
             continue
         port_range = rule_port_range(rule)
         if port_range is not None:

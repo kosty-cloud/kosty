@@ -176,7 +176,9 @@ def test_read_only_wildcard_resource_is_low_not_high():
     assert _wildcard_level({"Statement": [{"Effect": "Allow", "Action": ["ec2:Describe*", "s3:ListAllMyBuckets"],
                                            "Resource": "*"}]}) == "low"
     assert _wildcard_level({"Statement": [{"Effect": "Allow", "Action": "iam:CreateUser", "Resource": "*"}]}) == "high"
-    assert _wildcard_level({"Statement": [{"Effect": "Allow", "Action": "s3:*", "Resource": "arn:aws:s3:::b"}]}) == "high"
+    # one bucket: every S3 action, on named resources only (3.12.0)
+    assert _wildcard_level({"Statement": [{"Effect": "Allow", "Action": "s3:*", "Resource": "arn:aws:s3:::b"}]}) == "medium"
+    assert _wildcard_level({"Statement": [{"Effect": "Allow", "Action": "s3:*", "Resource": "*"}]}) == "high"
     assert _wildcard_level({"Statement": [{"Effect": "Allow", "Action": "s3:GetObject",
                                            "Resource": "arn:aws:s3:::b/*"}]}) is None
 
