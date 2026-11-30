@@ -3,7 +3,9 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.iam import _authz as authz
+from kosty.providers.aws.services.iam._permissions import is_service_linked_role
 from typing import List, TYPE_CHECKING
+from kosty.providers.aws.pagination import iter_items
 
 if TYPE_CHECKING:  # annotations only
     import boto3
@@ -33,7 +35,7 @@ def check_inline_policies(session: 'boto3.Session', region: str, **kwargs) -> Li
                 ('role', snap.roles, 'RoleName', 'RolePolicyList')):
             for principal in items:
                 try:  # one unexpected entry must not abort the whole account
-                    if kind == 'role' and principal[name_key].startswith(('aws-', 'AWSServiceRole')):
+                    if kind == 'role' and is_service_linked_role(principal):
                         continue
                     for policy in principal.get(inline_key, []) or []:
                         flag(principal[name_key], principal['Arn'], policy.get('PolicyName'), kind)
@@ -45,7 +47,7 @@ def check_inline_policies(session: 'boto3.Session', region: str, **kwargs) -> Li
         for page in paginator_users.paginate():
             for user in page['Users']:
                 try:
-                    for pname in iam.list_user_policies(UserName=user['UserName']).get('PolicyNames', []):
+                    for pname in iter_items(iam, 'list_user_policies', 'PolicyNames', UserName=user['UserName']):
                         findings.append(Finding(
                             check_id="aws-iam-013", service="IAM",
                             resource_id=user['UserName'], region=region, account_id=account_id,
@@ -59,7 +61,7 @@ def check_inline_policies(session: 'boto3.Session', region: str, **kwargs) -> Li
         for page in iam.get_paginator('list_groups').paginate():
             for group in page['Groups']:
                 try:
-                    for pname in iam.list_group_policies(GroupName=group['GroupName']).get('PolicyNames', []):
+                    for pname in iter_items(iam, 'list_group_policies', 'PolicyNames', GroupName=group['GroupName']):
                         findings.append(Finding(
                             check_id="aws-iam-013", service="IAM",
                             resource_id=group['GroupName'], region=region, account_id=account_id,
@@ -73,10 +75,10 @@ def check_inline_policies(session: 'boto3.Session', region: str, **kwargs) -> Li
         paginator_roles = iam.get_paginator('list_roles')
         for page in paginator_roles.paginate():
             for role in page['Roles']:
-                if role['RoleName'].startswith('aws-') or role['RoleName'].startswith('AWSServiceRole'):
+                if is_service_linked_role(role):
                     continue
                 try:
-                    for pname in iam.list_role_policies(RoleName=role['RoleName']).get('PolicyNames', []):
+                    for pname in iter_items(iam, 'list_role_policies', 'PolicyNames', RoleName=role['RoleName']):
                         findings.append(Finding(
                             check_id="aws-iam-013", service="IAM",
                             resource_id=role['RoleName'], region=region, account_id=account_id,

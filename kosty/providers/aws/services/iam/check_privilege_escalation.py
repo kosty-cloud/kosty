@@ -4,7 +4,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.iam._permissions import (  # noqa: F401  (re-exported)
     _Permissions, _as_list, _extract, _extract_managed, _get_actions, _is_aws_managed, _is_broad_resource,
-    grants_everything, permissions_from_snapshot,
+    grants_everything, is_service_linked_role, permissions_from_snapshot,
 )
 from kosty.providers.aws.services.iam import _authz as authz
 from typing import List, TYPE_CHECKING
@@ -52,7 +52,7 @@ def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False
     principals = []
     if snap is not None:
         principals += [('User', u['UserName'], u['Arn'], u) for u in snap.users]
-        principals += [('Role', r['RoleName'], r['Arn'], r) for r in snap.roles if not _service_role(r['RoleName'])]
+        principals += [('Role', r['RoleName'], r['Arn'], r) for r in snap.roles if not is_service_linked_role(r)]
     else:
         try:
             for page in iam.get_paginator('list_users').paginate():
@@ -63,7 +63,7 @@ def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False
         try:
             for page in iam.get_paginator('list_roles').paginate():
                 for role in page['Roles']:
-                    if not _service_role(role['RoleName']):
+                    if not is_service_linked_role(role):
                         principals.append(('Role', role['RoleName'], role['Arn'], None))
         except Exception as _exc:
             handle_check_error(_exc)
@@ -103,10 +103,6 @@ def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False
             continue
 
     return findings
-
-
-def _service_role(name: str) -> bool:
-    return name.startswith('aws-') or name.startswith('AWSServiceRole')
 
 
 def _matches(perms, pattern):

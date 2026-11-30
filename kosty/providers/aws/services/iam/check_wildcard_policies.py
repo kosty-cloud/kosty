@@ -6,6 +6,7 @@ from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import statements
 from kosty.providers.aws.services.iam import _authz as authz
 from typing import List, TYPE_CHECKING
+from kosty.providers.aws.pagination import iter_items
 
 if TYPE_CHECKING:  # annotations only
     import boto3
@@ -22,13 +23,13 @@ def check_wildcard_policies(session: 'boto3.Session', region: str, **kwargs) -> 
     account_id = get_account_id(session)
     findings = []
 
-    def flag(resource_id, arn, label, level='high'):
+    def flag(resource_id, arn, label, finding):
+        level, predicate = finding
         read_only = level == 'low'
         findings.append(Finding(
             check_id="aws-iam-009", service="IAM",
             resource_id=resource_id, region=region, account_id=account_id,
-            issue=(f"{label} grants read-only actions on Resource:*" if read_only
-                   else f"{label} uses Action:* or Resource:*"),
+            issue=f"{label} {predicate}",
             severity=Severity.LOW if read_only else Severity.HIGH, finding_type=FindingType.SECURITY,
             risk="Broad read access" if read_only else "Privilege escalation risk", arn=arn,
         ))
@@ -43,18 +44,18 @@ def check_wildcard_policies(session: 'boto3.Session', region: str, **kwargs) -> 
             for principal in items:
                 try:  # one unexpected entry must not abort the whole account
                     for policy in principal.get(inline_key, []) or []:
-                        level = _wildcard_level(policy.get('PolicyDocument'))
-                        if level:
-                            flag(principal[name_key], principal['Arn'], f"Policy '{policy.get('PolicyName')}'", level)
+                        finding = _wildcard_finding(policy.get('PolicyDocument'))
+                        if finding[0]:
+                            flag(principal[name_key], principal['Arn'], f"Policy '{policy.get('PolicyName')}'", finding)
                 except Exception as _exc:
                     handle_check_error(_exc)
         for arn, policy in snap.policies.items():
             try:
                 if not policy.get('AttachmentCount'):
                     continue
-                level = _wildcard_level(snap.policy_document(arn))
-                if level:
-                    flag(policy['PolicyName'], arn, f"Managed policy '{policy['PolicyName']}'", level)
+                finding = _wildcard_finding(snap.policy_document(arn))
+                if finding[0]:
+                    flag(policy['PolicyName'], arn, f"Managed policy '{policy['PolicyName']}'", finding)
             except Exception as _exc:
                 handle_check_error(_exc)
         return findings
@@ -70,11 +71,11 @@ def check_wildcard_policies(session: 'boto3.Session', region: str, **kwargs) -> 
                 for principal in page[key]:
                     name = principal[name_key]
                     try:
-                        for pname in getattr(iam, list_policies_op)(**{name_key: name}).get('PolicyNames', []):
+                        for pname in iter_items(iam, list_policies_op, 'PolicyNames', **{name_key: name}):
                             doc = getattr(iam, get_policy_op)(**{name_key: name, 'PolicyName': pname})['PolicyDocument']
-                            level = _wildcard_level(doc)
-                            if level:
-                                flag(name, principal['Arn'], f"Policy '{pname}'", level)
+                            finding = _wildcard_finding(doc)
+                            if finding[0]:
+                                flag(name, principal['Arn'], f"Policy '{pname}'", finding)
                     except Exception as _exc:
                         handle_check_error(_exc)
                         continue
@@ -87,9 +88,9 @@ def check_wildcard_policies(session: 'boto3.Session', region: str, **kwargs) -> 
                 try:
                     version = iam.get_policy_version(PolicyArn=policy['Arn'],
                                                      VersionId=policy['DefaultVersionId'])
-                    level = _wildcard_level(version['PolicyVersion']['Document'])
-                    if level:
-                        flag(policy['PolicyName'], policy['Arn'], f"Managed policy '{policy['PolicyName']}'", level)
+                    finding = _wildcard_finding(version['PolicyVersion']['Document'])
+                    if finding[0]:
+                        flag(policy['PolicyName'], policy['Arn'], f"Managed policy '{policy['PolicyName']}'", finding)
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue
@@ -109,38 +110,56 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     'ecr:getdownloadurlforlayer', 'ecr:batchgetimage', 'logs:getlogevents')
 
 
-def _wildcard_level(doc):
-    """'high' for Action * (or service:*) or write actions on Resource *,
-    'low' when only read-only actions (Describe*/List*/Get*...) use Resource *,
-    None when the document has no wildcard. Read-only Describe calls only
-    accept Resource *, so they are not a privilege escalation risk.
+def _wildcard_finding(doc):
+    """(level, predicate) of the broadest grant in *doc*, or (None, None).
+
+    'high' for Action * / service:* / NotAction, for write actions or
+    sensitive reads on every resource; 'low' when only read-only actions
+    (Describe*/List*/Get*...) apply to every resource. Read-only Describe
+    calls only accept Resource *, so they are not a privilege escalation
+    risk. Allow + NotResource applies to every resource but the listed ones.
+    *predicate* says what was found, for the finding text.
     """
-    level = None
+    level, predicate = None, None
     for stmt in statements(doc):
         if stmt.get('Effect') != 'Allow':
             continue
         if 'NotAction' in stmt:
             # Allow everything except the listed actions: near administrator
             # whatever the Resource (NotAction [iam:*] is PowerUser-like).
-            return 'high'
+            return 'high', 'uses NotAction (every action except those listed)'
         actions = stmt.get('Action', [])
-        resources = stmt.get('Resource', [])
         if not isinstance(actions, list):
             actions = [actions]
-        if not isinstance(resources, list):
-            resources = [resources]
         actions = [str(a) for a in actions]
-        if '*' in actions or any(a.endswith(':*') for a in actions):
-            return 'high'
-        if '*' in resources:
-            verbs = [a.split(':', 1)[-1].lower() for a in actions]
-            if any(fnmatch.fnmatchcase(sensitive, a.lower()) for a in actions for sensitive in _SENSITIVE_READS):
-                return 'high'
-            if all(v.startswith(_READ_ONLY_PREFIXES) for v in verbs):
-                level = level or 'low'
-            else:
-                return 'high'
-    return level
+        if '*' in actions:
+            return 'high', 'uses Action:*'
+        service_wide = [a for a in actions if a.endswith(':*')]
+        if service_wide:
+            return 'high', f'uses a service-wide action ({service_wide[0]})'
+        if 'NotResource' in stmt:
+            on_every = 'every resource (NotResource)'
+        else:
+            resources = stmt.get('Resource', [])
+            if not isinstance(resources, list):
+                resources = [resources]
+            if '*' not in resources:
+                continue
+            on_every = 'Resource:*'
+        verbs = [a.split(':', 1)[-1].lower() for a in actions]
+        if any(fnmatch.fnmatchcase(sensitive, a.lower()) for a in actions for sensitive in _SENSITIVE_READS):
+            return 'high', f'allows sensitive reads on {on_every}'
+        if all(v.startswith(_READ_ONLY_PREFIXES) for v in verbs):
+            if level is None:
+                level, predicate = 'low', f'grants read-only actions on {on_every}'
+        else:
+            return 'high', f'allows write actions on {on_every}'
+    return level, predicate
+
+
+def _wildcard_level(doc):
+    """'high', 'low' or None (see _wildcard_finding)."""
+    return _wildcard_finding(doc)[0]
 
 
 def _has_wildcard(doc):
