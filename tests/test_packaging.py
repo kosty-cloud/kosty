@@ -81,7 +81,7 @@ def test_wheel_manifest_lists_every_shipped_plugin(wheel):
 
 def test_dockerfile_copies_manifest_before_install():
     dockerfile = open(os.path.join(ROOT, "Dockerfile")).read()
-    install = dockerfile.index("pip install --no-cache-dir .")
+    install = dockerfile.index("pip install --no-cache-dir --no-deps .")
     copied = re.search(r"^COPY [^\n]*\bMANIFEST\.in\b", dockerfile, re.M)
     assert copied and copied.start() < install
 

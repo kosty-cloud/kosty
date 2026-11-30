@@ -305,8 +305,8 @@ kosty audit --save-to /home/user/aws-reports/ --allow-outside-cwd
 # Save to specific file
 kosty ec2 audit --save-to /home/user/ec2-audit.json --allow-outside-cwd
 
-# Windows local path
-kosty audit --save-to C:\\Reports\\AWS\\
+# Windows local path (outside the working directory)
+kosty audit --save-to C:\\Reports\\AWS\\ --allow-outside-cwd
 
 # Relative path
 kosty s3 audit --save-to ./reports/s3/
