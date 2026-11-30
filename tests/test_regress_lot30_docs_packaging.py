@@ -149,8 +149,8 @@ def test_docker_image_is_smoke_tested_before_it_is_pushed():
     push = names.index("Build and push")
     assert smoke < push
     assert "--version" in steps[smoke]["run"] and "test \"$code\" -eq 3" in steps[smoke]["run"]
-    build = steps[names.index("Build image for the smoke test")]
-    assert build["with"]["load"] is True and build["with"]["push"] is False
+    builds = [s for s in steps if s.get("name", "").startswith("Build image for the smoke test")]
+    assert builds and all(b["with"]["load"] is True and b["with"]["push"] is False for b in builds)
 
 
 # --------------------------------------------------------------------------

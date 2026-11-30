@@ -5,13 +5,13 @@
 ![Kosty Logo](https://img.shields.io/badge/💰-Kosty-blue?style=for-the-badge)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=flat-square&logo=python)](https://python.org)
 [![AWS](https://img.shields.io/badge/AWS-Compatible-orange?style=flat-square&logo=amazon-aws)](https://aws.amazon.com)
-[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](https://github.com/kosty-cloud/kosty/blob/main/LICENSE)
 
-> 🧩 **v3.12.1 — Modular Platform** — Plugin-based engine. 151 checks, 32 services, fully extensible. Every command — full audit and per-service — runs through one scan engine. [Architecture guide →](docs/ARCHITECTURE_V3.md)
+> 🧩 **v3.13.0 — Modular Platform** — Plugin-based engine. 151 checks, 32 services, fully extensible. Every command — full audit and per-service — runs through one scan engine. [Architecture guide →](https://github.com/kosty-cloud/kosty/blob/main/docs/ARCHITECTURE_V3.md)
 
 **Scan 32 AWS services. Find cost waste. Detect security gaps. Audit GenAI workloads. One command.**
 
-[Quick Start](#-quick-start) • [Key Features](#-key-features) • [Service Coverage](#-service-coverage) • [Documentation](docs/DOCUMENTATION.md)
+[Quick Start](#-quick-start) • [Key Features](#-key-features) • [Service Coverage](#-service-coverage) • [Documentation](https://github.com/kosty-cloud/kosty/blob/main/docs/DOCUMENTATION.md)
 
 </div>
 
@@ -60,12 +60,12 @@ kosty audit --organization --max-workers 20 --output all
 
 ## 📊 Visual Dashboard
 
-![Kosty Dashboard](dashboard/kosty-dashboard-header.png)
+![Kosty Dashboard](https://raw.githubusercontent.com/kosty-cloud/kosty/main/dashboard/kosty-dashboard-header.png)
 
 <table>
 <tr>
-<td><img src="dashboard/kosty_dashboard.png" alt="Kosty Security Dashboard" width="400"/></td>
-<td><img src="dashboard/kosty-ai-audit-dashboard.png" alt="Kosty Cost Dashboard" width="400"/></td>
+<td><img src="https://raw.githubusercontent.com/kosty-cloud/kosty/main/dashboard/kosty_dashboard.png" alt="Kosty Security Dashboard" width="400"/></td>
+<td><img src="https://raw.githubusercontent.com/kosty-cloud/kosty/main/dashboard/kosty-ai-audit-dashboard.png" alt="Kosty Cost Dashboard" width="400"/></td>
 </tr>
 <tr>
 <td align="center"><em>Security View</em></td>
@@ -78,7 +78,7 @@ build step). It opens on an Overview page with two cards — Security and Cost �
 that drill down into dedicated views with interactive charts, severity and
 service filtering, and per-finding detail. Two generated demo reports
 (`demo_full_audit.json`, `demo_ai_audit.json`) are included; see
-[`dashboard/README.md`](dashboard/README.md) for details.
+[`dashboard/README.md`](https://github.com/kosty-cloud/kosty/blob/main/dashboard/README.md) for details.
 
 ---
 
@@ -169,7 +169,7 @@ open dashboard/index.html   # visualize savings
 | **Containers** | ECS | Privileged task definitions |
 | **Patch Mgmt** | SSM | Patch compliance |
 
-Full check list per service → [docs/SERVICES.md](docs/SERVICES.md)
+Full check list per service → [docs/SERVICES.md](https://github.com/kosty-cloud/kosty/blob/main/docs/SERVICES.md)
 
 ---
 
@@ -222,7 +222,7 @@ sha256sum -c kosty_full_*.json.sha256
 ```
 The sidecar detects corruption. It shows tampering only if you keep the digest somewhere the report's writer cannot change, e.g. a CI log.
 
-Full configuration guide → [docs/CONFIGURATION.md](docs/CONFIGURATION.md)
+Full configuration guide → [docs/CONFIGURATION.md](https://github.com/kosty-cloud/kosty/blob/main/docs/CONFIGURATION.md)
 
 ---
 
@@ -230,21 +230,21 @@ Full configuration guide → [docs/CONFIGURATION.md](docs/CONFIGURATION.md)
 
 | Guide | Description |
 |-------|-------------|
-| [Full Documentation](docs/DOCUMENTATION.md) | Complete user guide |
-| [Service Coverage](docs/SERVICES.md) | All 32 services and their checks |
-| [CLI Reference](docs/CLI_REFERENCE.md) | Every command and option |
-| [Examples](docs/EXAMPLES.md) | Detailed usage examples |
-| [Configuration](docs/CONFIGURATION.md) | YAML config, profiles, exclusions |
-| [Multi-Profile Guide](docs/MULTI_PROFILE_GUIDE.md) | Parallel multi-customer audits |
-| [Release Notes](docs/RELEASE_NOTES.md) | Version history |
-| [Architecture (v3)](docs/ARCHITECTURE_V3.md) | Plugin system, writing checks |
+| [Full Documentation](https://github.com/kosty-cloud/kosty/blob/main/docs/DOCUMENTATION.md) | Complete user guide |
+| [Service Coverage](https://github.com/kosty-cloud/kosty/blob/main/docs/SERVICES.md) | All 32 services and their checks |
+| [CLI Reference](https://github.com/kosty-cloud/kosty/blob/main/docs/CLI_REFERENCE.md) | Every command and option |
+| [Examples](https://github.com/kosty-cloud/kosty/blob/main/docs/EXAMPLES.md) | Detailed usage examples |
+| [Configuration](https://github.com/kosty-cloud/kosty/blob/main/docs/CONFIGURATION.md) | YAML config, profiles, exclusions |
+| [Multi-Profile Guide](https://github.com/kosty-cloud/kosty/blob/main/docs/MULTI_PROFILE_GUIDE.md) | Parallel multi-customer audits |
+| [Release Notes](https://github.com/kosty-cloud/kosty/blob/main/docs/RELEASE_NOTES.md) | Version history |
+| [Architecture (v3)](https://github.com/kosty-cloud/kosty/blob/main/docs/ARCHITECTURE_V3.md) | Plugin system, writing checks |
 
 ---
 
 ## 🤝 Contributing
 
 1. **Report Issues** — [Open an issue](https://github.com/kosty-cloud/kosty/issues)
-2. **Add Checks** — Follow the plugin pattern in [`kosty/providers/aws/services/`](docs/ARCHITECTURE_V3.md). After adding a plugin, run `python scripts/generate_manifest.py` to update the integrity manifest.
+2. **Add Checks** — Follow the plugin pattern in [`kosty/providers/aws/services/`](https://github.com/kosty-cloud/kosty/blob/main/docs/ARCHITECTURE_V3.md). After adding a plugin, run `python scripts/generate_manifest.py` to update the integrity manifest.
 3. **Star the Repo** — Show your support
 
 ---
@@ -259,7 +259,7 @@ Free 30-minute assessment to discuss your AWS setup.
 
 ## 📄 License
 
-MIT License — see [LICENSE](LICENSE)
+MIT License — see [LICENSE](https://github.com/kosty-cloud/kosty/blob/main/LICENSE)
 
 <div align="center">
 

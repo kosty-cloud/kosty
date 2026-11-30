@@ -422,6 +422,8 @@
   },
   "summary": {
     "total_accounts": 1,
+    "accounts_with_findings": 1,
     "total_issues": 23
-  }
+  },
+  "errors": []
 }
