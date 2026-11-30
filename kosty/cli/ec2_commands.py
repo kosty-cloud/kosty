@@ -11,13 +11,14 @@ def _ec2_cost_overrides(days, cpu_threshold):
     """Route the service-level flags to the checks they describe, and only those.
 
     --days      -> stopped (aws-ec2-001) and idle (aws-ec2-002) instance windows
-    --cpu-threshold -> oversized instances (aws-ec2-003)
+    --cpu-threshold -> oversized instances (aws-ec2-003, and aws-ec2-013 IMDSv1 + oversized)
     Every other EC2 check keeps its own default / kosty.yaml threshold.
     """
     return check_overrides({
         'aws-ec2-001': {'days': days},
         'aws-ec2-002': {'days': days},
         'aws-ec2-003': {'cpu_threshold': cpu_threshold},
+        'aws-ec2-013': {'cpu_threshold': cpu_threshold},
     })
 
 

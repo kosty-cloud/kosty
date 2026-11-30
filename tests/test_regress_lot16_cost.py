@@ -263,8 +263,10 @@ def test_lambda_memory_check_says_what_it_measures():
     aws.stub("lambda").add_response("list_functions", {"Functions": [{
         "FunctionName": "fn", "FunctionArn": f"arn:aws:lambda:us-east-1:{ACCOUNT_ID}:function:fn",
         "MemorySize": 1024, "Timeout": 30}]})
-    stub_metric_data(aws.stub("cloudwatch"), [("AWS/Lambda", "Duration", [{"Name": "FunctionName", "Value": "fn"}])],
-                     [[100.0]], 86400, "Average")
+    dims = [{"Name": "FunctionName", "Value": "fn"}]
+    # invocation-weighted average: Sum(Duration) / Sum(Invocations) (lot 22)
+    stub_metric_data(aws.stub("cloudwatch"), [("AWS/Lambda", "Duration", dims), ("AWS/Lambda", "Invocations", dims)],
+                     [[1000.0], [10.0]], 86400, "Sum")
     with aws:
         issue = check_over_provisioned_memory(session=aws.session, region=aws.region)[0].issue
     assert "Over-provisioned" not in issue and "1024MB" in issue and "verify memory" in issue
@@ -319,7 +321,8 @@ def test_large_gp2_saving_includes_gp3_extras():
     """Bug: ebs-002 claimed Size*0.02; a gp2 volume over 1 TB needs gp3 IOPS
     above 3000 (and throughput) to match, which costs extra."""
     from kosty.providers.aws.services._pricing import gp2_to_gp3_monthly_saving
-    assert gp2_to_gp3_monthly_saving(500) == 10.0
+    # 500 GB: $50 - $40 - 125 MiB/s of throughput to match gp2 ($5) (lot 22)
+    assert gp2_to_gp3_monthly_saving(500) == 5.0
     assert gp2_to_gp3_monthly_saving(2000) < 40.0
 
 

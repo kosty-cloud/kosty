@@ -13,6 +13,9 @@ if TYPE_CHECKING:  # annotations only
     import boto3
 
 # Load balancer type -> (namespace, metric, unit label) used to measure traffic.
+# Below this many bytes over the window, an NLB with few new flows is idle.
+NLB_IDLE_BYTES = 1e9
+
 _TRAFFIC_METRICS = {
     'application': ('AWS/ApplicationELB', 'RequestCount', 'requests'),
     'network': ('AWS/NetworkELB', 'NewFlowCount', 'new flows'),
@@ -65,15 +68,24 @@ def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwa
             if created_after(lb.get('CreatedTime'), start):
                 continue  # created inside the window: too new to judge
             measured.append((lb, metric, arn_suffix))
-        traffic = metric_values(cw, [(lb['LoadBalancerArn'], metric[0], metric[1],
-                                      [{'Name': 'LoadBalancer', 'Value': suffix}])
-                                     for lb, metric, suffix in measured], start, end, 86400, 'Sum') if measured else {}
+        queries = []
+        for lb, metric, suffix in measured:
+            dims = [{'Name': 'LoadBalancer', 'Value': suffix}]
+            queries.append((lb['LoadBalancerArn'], metric[0], metric[1], dims))
+            if metric[0] == 'AWS/NetworkELB':
+                # A few long-lived connections (database, MQTT) open few new
+                # flows but move a lot of data: bytes must be low too.
+                queries.append(((lb['LoadBalancerArn'], 'bytes'), metric[0], 'ProcessedBytes', dims))
+        traffic = metric_values(cw, queries, start, end, 86400, 'Sum') if measured else {}
         for lb, metric, _suffix in measured:
             namespace, metric_name, unit = metric
             try:
-                if lb['LoadBalancerArn'] not in traffic:
+                arn = lb['LoadBalancerArn']
+                if arn not in traffic or (namespace == 'AWS/NetworkELB' and (arn, 'bytes') not in traffic):
                     continue  # metric unknown (error recorded), not zero traffic
-                total = sum(traffic[lb['LoadBalancerArn']])
+                total = sum(traffic[arn])
+                if namespace == 'AWS/NetworkELB' and sum(traffic[(arn, 'bytes')]) >= NLB_IDLE_BYTES:
+                    continue
                 if total < 100:
                     findings.append(Finding(
                         check_id="aws-lb-003", service="LB",
