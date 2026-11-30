@@ -79,12 +79,40 @@ class _Permissions:
 
 
 def _applies(action: str, services) -> bool:
-    """True when a statement covering *services* applies to *action* broadly."""
+    """True when a statement covering *services* applies to *action* broadly.
+
+    Entries are a service ('iam', 's3', '*') or a typed IAM entry ('iam/role':
+    every role, from arn:aws:iam::*:role/*), which covers the actions acting
+    on that resource type.
+    """
     if '*' in services:
         return True
     prefix = action.split(':', 1)[0]
+    if prefix in services:
+        return True
     # sts:AssumeRole acts on IAM role ARNs (arn:aws:iam::*:role/*).
-    return prefix in services or (prefix == 'sts' and 'iam' in services)
+    if prefix == 'sts' and ('iam' in services or 'iam/role' in services):
+        return True
+    kind = iam_resource_type(action)
+    return kind is not None and prefix in ('iam', 'sts') and f'iam/{kind}' in services
+
+
+def iam_resource_type(action: str):
+    """The IAM resource type an action acts on ('role', 'user', 'group', 'policy',
+    'instance-profile'), or None when unknown or not IAM."""
+    action = action.lower()
+    if action == 'sts:assumerole' or action.startswith('sts:assumerolewith'):
+        return 'role'
+    if not action.startswith('iam:'):
+        return None
+    name = action.split(':', 1)[1]
+    for marker, kind in (('instanceprofile', 'instance-profile'), ('group', 'group'), ('role', 'role'),
+                         ('user', 'user'), ('loginprofile', 'user'), ('accesskey', 'user'),
+                         ('mfadevice', 'user'), ('sshpublickey', 'user'), ('password', 'user'),
+                         ('policy', 'policy')):
+        if marker in name:
+            return kind
+    return None
 
 
 def _get_actions(iam, ptype, name):
@@ -246,7 +274,11 @@ def _denies_everywhere(stmt) -> set:
     listing exact ARNs only (everything but those few resources).
     """
     if 'NotResource' in stmt:
-        return set() if _resource_services(_as_list(stmt['NotResource'])) else {'*'}
+        # "Everything but these": counted when the exceptions name single
+        # resources. A role name in any account is broad for sts only: it does
+        # not make "every user but me" broad for iam: actions.
+        broad = _resource_services(_as_list(stmt['NotResource'])) - {'sts'}
+        return set() if broad else {'*'}
     services = set()
     for resource in _as_list(stmt.get('Resource', [])):
         if resource == '*':
@@ -255,6 +287,11 @@ def _denies_everywhere(stmt) -> set:
         parts = str(resource).split(':', 5)
         if len(parts) == 6 and parts[0] == 'arn' and parts[5] == '*':
             services.add('*' if (not parts[2] or _wild(parts[2])) else parts[2].lower())
+        elif len(parts) == 6 and parts[0] == 'arn' and parts[2].lower() == 'iam':
+            # role/* (any account or this one): every role, so every action on roles.
+            kind, _, name = parts[5].partition('/')
+            if name == '*' and kind and not _wild(kind) and (parts[4] == '*' or parts[4].isdigit()):
+                services.add(f'iam/{kind.lower()}')
     return services
 
 
@@ -329,17 +366,28 @@ def admin_policy_attached(attached) -> bool:
                for p in attached or [])
 
 
-# What an administrator can do that a "PowerUser built with a Deny" cannot.
+# IAM writes: whoever keeps them can grant themselves anything else (and
+# remove a guardrail Deny), which a "PowerUser built with a Deny" cannot.
 _ADMIN_PROBES = ('iam:attachuserpolicy', 'iam:putrolepolicy', 'iam:createaccesskey', 'iam:passrole',
-                 'sts:assumerole', 'ec2:runinstances', 's3:getobject', 'lambda:createfunction')
+                 'iam:updateassumerolepolicy')
+
+
+def _full_grant(perms) -> bool:
+    """Allow on every action and resource: Action '*', or NotAction leaving the IAM writes."""
+    return (any(p == '*' and '*' in services for p, services in perms.grants)
+            or any('*' in services and not any(fnmatch.fnmatchcase(probe, pattern)
+                                               for pattern in excluded for probe in _ADMIN_PROBES)
+                   for excluded, services in perms.not_action_grants))
 
 
 def grants_everything(perms) -> bool:
-    """Allow Action '*' on every resource, still an administrator after Deny and boundary.
+    """Administrator: everything allowed, the IAM writes not denied, no narrower boundary.
 
-    A narrow Deny (organizations:LeaveOrganization) leaves an administrator;
-    a Deny on iam:* or a boundary limited to some services does not.
+    A guardrail Deny (organizations:LeaveOrganization, ec2:RunInstances) leaves
+    an administrator, who keeps iam:* and can remove it; a Deny on iam:*, a
+    NotAction iam:* grant (PowerUserAccess) or a boundary limited to some
+    services does not.
     """
-    full = (any(p == '*' and '*' in services for p, services in perms.grants)
-            or any(not excluded and '*' in services for excluded, services in perms.not_action_grants))
-    return full and all(perms.allows(probe) for probe in _ADMIN_PROBES)
+    if not _full_grant(perms) or not all(perms.allows(probe) for probe in _ADMIN_PROBES):
+        return False
+    return perms.boundary is None or _full_grant(perms.boundary)
