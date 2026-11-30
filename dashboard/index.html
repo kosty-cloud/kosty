@@ -277,7 +277,16 @@
                 return out;
             };
             const serviceOf = (item) => (item.Service || item.service || 'unknown').toUpperCase();
-            const itemSeverity = (item) => (item.severity || item.Severity || '').toLowerCase();
+            const itemSeverity = (item) => String(item.severity || item.Severity || '').toLowerCase();
+            // monthly_savings may arrive as a string ("12.5") from hand-made or older reports.
+            const withNumericSavings = (item) => {
+                if (item.monthly_savings === undefined || item.monthly_savings === null
+                    || typeof item.monthly_savings === 'number') return item;
+                return { ...item, monthly_savings: Number(item.monthly_savings) || 0 };
+            };
+            // Report shapes: kosty audit (scan_timestamp, results per account),
+            // per-service (results is a flat list), --profiles (timestamp).
+            const scanTimestamp = (currentData) => (currentData && (currentData.scan_timestamp || currentData.timestamp)) || null;
 
             // Normalize both the flat (results.<account>:[items]) and legacy nested
             // formats into results.<account>.<service>.audit.{count,items}.
@@ -326,7 +335,7 @@
                             if (cmd.items) {
                                 cmd.items.forEach(item => {
                                     if (typeFilter === 'all' || itemType(item) === typeFilter) {
-                                        out.push(item);
+                                        out.push(withNumericSavings(item));
                                     }
                                 });
                             }
@@ -352,28 +361,27 @@
                 return { labels: sorted.map(([s]) => s), values: sorted.map(([,v]) => Number(v.toFixed(2))) };
             };
 
+            // Colours follow the label, not the position: with no critical
+            // finding, High must not take the critical red.
+            const SEVERITY_COLORS = { Critical: '#DC2626', High: '#EA580C', Medium: '#D97706', Low: '#059669', Info: '#6B7280' };
+            const severityLabel = (item) => {
+                const sev = itemSeverity(item);
+                return { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' }[sev] || 'Info';
+            };
             const getSeverityData = (currentData, typeFilter) => {
-                const severities = { Critical: 0, High: 0, Medium: 0, Low: 0 };
-                getItems(currentData, typeFilter).forEach(item => {
-                    const sev = itemSeverity(item);
-                    if (sev === 'critical') severities.Critical++;
-                    else if (sev === 'high') severities.High++;
-                    else if (sev === 'medium') severities.Medium++;
-                    else severities.Low++;
-                });
-                return {
-                    labels: Object.keys(severities).filter(k => severities[k] > 0),
-                    values: Object.values(severities).filter(v => v > 0)
-                };
+                const severities = { Critical: 0, High: 0, Medium: 0, Low: 0, Info: 0 };
+                getItems(currentData, typeFilter).forEach(item => { severities[severityLabel(item)]++; });
+                const labels = Object.keys(severities).filter(k => severities[k] > 0);
+                return { labels, values: labels.map(k => severities[k]), colors: labels.map(k => SEVERITY_COLORS[k]) };
             };
 
             const getStats = (currentData, typeFilter = 'all') => {
-                const empty = { total: 0, costIssues: 0, securityIssues: 0, criticalIssues: 0, highIssues: 0, mediumIssues: 0, lowIssues: 0, servicesWithIssues: 0, totalMonthlySavings: 0, topSavingsService: null };
+                const empty = { total: 0, costIssues: 0, securityIssues: 0, criticalIssues: 0, highIssues: 0, mediumIssues: 0, lowIssues: 0, infoIssues: 0, servicesWithIssues: 0, totalMonthlySavings: 0, topSavingsService: null };
                 if (!currentData) return empty;
 
                 const items = getItems(currentData, typeFilter);
                 const services = new Set();
-                let costIssues = 0, securityIssues = 0, criticalIssues = 0, highIssues = 0, mediumIssues = 0, lowIssues = 0;
+                let costIssues = 0, securityIssues = 0, criticalIssues = 0, highIssues = 0, mediumIssues = 0, lowIssues = 0, infoIssues = 0;
 
                 items.forEach(item => {
                     const type = itemType(item);
@@ -385,7 +393,8 @@
                     if (sev === 'critical') criticalIssues++;
                     else if (sev === 'high') highIssues++;
                     else if (sev === 'medium') mediumIssues++;
-                    else lowIssues++;
+                    else if (sev === 'low') lowIssues++;
+                    else infoIssues++;  // info, or a severity the dashboard does not know
                 });
 
                 const totalMonthlySavings = dedupSavings(items.filter(item => itemType(item) === 'cost'));
@@ -396,7 +405,7 @@
 
                 return {
                     total: items.length,
-                    costIssues, securityIssues, criticalIssues, highIssues, mediumIssues, lowIssues,
+                    costIssues, securityIssues, criticalIssues, highIssues, mediumIssues, lowIssues, infoIssues,
                     servicesWithIssues: services.size,
                     totalMonthlySavings,
                     topSavingsService
@@ -427,20 +436,22 @@
                 Object.entries(savings).forEach(([key, value]) => { grouped[key].totalMonthlySavings = value; });
                 return Object.values(grouped).sort((a, b) => b.count - a.count);
             };
+            const accountCount = (currentData) => Object.keys(normalizeData(currentData).results || {}).length;
+
+            // Service and severity filters. The severity filter keeps the
+            // matching findings of each group (it used to keep whole groups).
+            const filterGroups = (groups, filters) => groups
+                .filter(group => filters.service === 'all' || group.service.toLowerCase() === filters.service.toLowerCase())
+                .map(group => {
+                    if (filters.severity === 'all') return group;
+                    const wanted = filters.severity.toLowerCase();
+                    const items = group.items.filter(item => severityLabel(item).toLowerCase() === wanted);
+                    return { ...group, items, count: items.length, totalMonthlySavings: dedupSavings(items) };
+                })
+                .filter(group => group.count > 0);
             // kosty:data-end
 
-            const getFilteredIssues = (issues) => {
-                return issues.filter(issue => {
-                    if (filters.service !== 'all' && issue.service.toLowerCase() !== filters.service.toLowerCase()) {
-                        return false;
-                    }
-                    if (filters.severity !== 'all') {
-                        const hasSeverity = issue.items.some(item => itemSeverity(item) === filters.severity.toLowerCase());
-                        if (!hasSeverity) return false;
-                    }
-                    return true;
-                });
-            };
+            const getFilteredIssues = (issues) => filterGroups(issues, filters);
 
             const getAvailableServices = (currentData, typeFilter) => {
                 const services = new Set();
@@ -506,7 +517,7 @@
                             type: 'doughnut',
                             data: {
                                 labels: severityData.labels,
-                                datasets: [{ data: severityData.values, backgroundColor: ['#DC2626', '#EA580C', '#D97706', '#059669'], borderWidth: 0 }]
+                                datasets: [{ data: severityData.values, backgroundColor: severityData.colors, borderWidth: 0 }]
                             },
                             options: {
                                 responsive: true, maintainAspectRatio: false,
@@ -525,7 +536,7 @@
                             datasets: [{
                                 label: 'Findings by severity',
                                 data: severityData.values,
-                                backgroundColor: ['#DC2626', '#EA580C', '#D97706', '#059669'],
+                                backgroundColor: severityData.colors,
                                 borderRadius: 8
                             }]
                         },
@@ -638,7 +649,7 @@
 
             const securityStats = getStats(data, 'security');
             const costStats = getStats(data, 'cost');
-            const totalAccounts = Object.keys(data.results || {}).length;
+            const totalAccounts = accountCount(data);
 
             // --- Header (shared across views) ---
 
@@ -654,7 +665,7 @@
                                 <p className="text-blue-100 mt-2">AWS Cost &amp; Security Audit Analysis</p>
                                 <p className="text-sm text-blue-200 mt-1">
                                     <i className="fas fa-clock mr-1" aria-hidden="true"></i>
-                                    Last scan: {formatDate(data.scan_timestamp)}
+                                    Last scan: {formatDate(scanTimestamp(data))}
                                 </p>
                             </div>
                             <div className="text-right">
@@ -729,6 +740,9 @@
                                                     <p className="text-xs uppercase tracking-wide">Low</p>
                                                 </div>
                                             </div>
+                                            {securityStats.infoIssues > 0 && (
+                                                <p className="text-xs mt-3 opacity-90">+ {securityStats.infoIssues} informational</p>
+                                            )}
                                         </button>
 
                                         {/* Cost card */}
@@ -1092,6 +1106,7 @@
                                             <option value="high">High</option>
                                             <option value="medium">Medium</option>
                                             <option value="low">Low</option>
+                                            <option value="info">Info</option>
                                         </select>
                                     </div>
 

@@ -149,7 +149,7 @@ def test_the_extractor_finds_commands():
     ("kosty --config-file k.yaml audit --profile prod", True),
     ("kosty audit --config-file k.yaml", False),
     ("kosty s3 check-public-read-access", False),
-    ("kosty ec2 audit --output all", False),
+    ("kosty ec2 audit --output all", True),   # accepted by every command since 3.11.0
     ("kosty <service> [OPTIONS]", True),
 ])
 def test_checker_itself(cmd, ok):

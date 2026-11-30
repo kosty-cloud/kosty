@@ -243,8 +243,10 @@ def test_sigint_stops_the_scan(mode):
     Expected: the process exits within ~2 s of SIGINT (scan: ~5 s)."""
     proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "tests", "_sigint_scan.py"), mode],
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=ROOT)
-    proc.stderr.readline()  # "started"
+    assert proc.stderr.readline().strip() == b"started"
     time.sleep(1.0)
+    # Still scanning: a crash before the signal would otherwise pass as "stopped".
+    assert proc.poll() is None, f"{mode}: the scan ended before SIGINT: {proc.stderr.read()[-500:]}"
     sent = time.monotonic()
     proc.send_signal(signal.SIGINT)
     try:
