@@ -21,7 +21,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -62,7 +62,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Set up Python 3.10
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.10'
 
@@ -79,3 +79,52 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ''
           AWS_DEFAULT_REGION: us-east-1
         run: python -m pytest -q --deselect tests/test_packaging.py
+
+  docker-build:
+    # The Docker actions and base images (both updated by Dependabot) used to
+    # run only when a release was published: build and run the image on every
+    # PR, with the same actions as docker-publish.yml, without pushing it.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3
+      # Same tag rules as the release, on a sample version: 1.2.3 and 1.2,
+      # and no `latest` when its rule is disabled.
+      - name: Tag rules (metadata-action)
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
+        with:
+          images: kosty
+          flavor: |
+            latest=false
+          tags: |
+            type=semver,pattern={{version}},value=v1.2.3
+            type=semver,pattern={{major}}.{{minor}},value=v1.2.3
+            type=raw,value=latest,enable=false
+      - name: Check the tags
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          echo "$TAGS"
+          test "$(echo "$TAGS" | sort | tr '\n' ' ')" = "kosty:1.2 kosty:1.2.3 "
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: kosty:ci
+      - name: Smoke test the image
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' kosty/__init__.py)
+          docker run --rm kosty:ci --version | grep -F "version $version"
+          set +e
+          docker run --rm -e AWS_EC2_METADATA_DISABLED=true kosty:ci ec2 audit > /dev/null 2>&1
+          code=$?
+          set -e
+          test "$code" -eq 3
