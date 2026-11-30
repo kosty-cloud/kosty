@@ -93,7 +93,7 @@ jobs:
       # The image is run before anything is pushed: a broken entrypoint or a
       # missing plugin manifest must not reach the registry.
       - name: Build image for the smoke test
-        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25  # v5
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
           platforms: linux/amd64
@@ -113,7 +113,7 @@ jobs:
           test "$code" -eq 3
 
       - name: Build and push
-        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25  # v5
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
