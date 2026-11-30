@@ -548,7 +548,7 @@ CI log or a signed message) and compare against that copy.
 29. **SSM** — non-compliant patches
 30. **Bedrock** — no guardrails, shadow AI, no VPC endpoint, no prompt caching (12 checks)
 31. **SageMaker** — idle endpoints, zombie notebooks, no Spot training (8 checks)
-32. **PublicExposure** — 15 resource types, 3-tier classification
+32. **PublicExposure** — 16 resource types, 3-tier classification
 
 ## 💡 Usage Examples
 

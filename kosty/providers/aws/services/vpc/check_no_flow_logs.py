@@ -28,6 +28,10 @@ def check_no_flow_logs(session: 'boto3.Session', region: str, **kwargs) -> List[
         logged = {fl['ResourceId'] for fl in flow_logs if fl.get('ResourceId', '').startswith('vpc-')}
 
         for vpc in vpcs:
+            # A VPC shared through RAM: participants can describe it but cannot
+            # see or create its flow logs (the owner account is checked).
+            if vpc.get('OwnerId') and vpc['OwnerId'] != account_id:
+                continue
             if vpc['VpcId'] not in logged:
                 name = next((t['Value'] for t in vpc.get('Tags', []) if t['Key'] == 'Name'), vpc['VpcId'])
                 findings.append(Finding(
