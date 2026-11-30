@@ -58,9 +58,9 @@ When using `--profiles`, Kosty generates:
 ```
 output/
 ├── kosty_audit_customer01_20250115_103000.json
-├── kosty_audit_customer02_20250115_103030.json
-├── kosty_audit_production_20250115_103100.json
-└── kosty_summary_20250115_103100.json
+├── kosty_audit_customer02_20250115_103000.json
+├── kosty_audit_production_20250115_103000.json
+└── kosty_summary_20250115_103000.json
 ```
 
 ### Individual Profile Reports
@@ -74,7 +74,7 @@ Each profile gets its own report with:
 ```json
 {
   "profile": "customer01",
-  "timestamp": "2025-01-15T10:30:00Z",
+  "timestamp": "2025-01-15T10:30:00+00:00",
   "total_issues": 15,
   "total_savings": 1234.56,
   "results": { ... },
@@ -88,7 +88,7 @@ Aggregated view across all profiles:
 
 ```json
 {
-  "timestamp": "2025-01-15T10:31:00Z",
+  "timestamp": "2025-01-15T10:31:00+00:00",
   "total_profiles": 3,
   "successful_profiles": 3,
   "failed_profiles": 0,
@@ -98,7 +98,7 @@ Aggregated view across all profiles:
     "customer01": {
       "issues": 15,
       "savings": 1234.56,
-      "timestamp": "2025-01-15T10:30:00Z"
+      "timestamp": "2025-01-15T10:30:00+00:00"
     },
     "customer02": { ... },
     "production": { ... }
@@ -275,7 +275,7 @@ Failed profiles are tracked in the summary report:
       "profile": "customer02",
       "status": "error",
       "error": "Access denied for role assumption",
-      "timestamp": "2025-01-15T10:30:45Z"
+      "timestamp": "2025-01-15T10:30:45+00:00"
     }
   }
 }
