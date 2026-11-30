@@ -199,8 +199,8 @@ class EngineScanner:
 
         progress.finish()
 
-        findings = result.findings
-        self._feed_reporter(findings)
+        # Counted after exclude.arns, like the summary report.
+        findings = self._feed_reporter(result.findings)
 
         self.errors = list(result.errors)
         self.reporter.scan_errors = list(self.errors)
@@ -304,7 +304,7 @@ class EngineScanner:
             if isinstance(r, list):
                 all_findings.extend(r)
 
-        self._feed_reporter(all_findings)
+        all_findings = self._feed_reporter(all_findings)
         self.reporter.accounts_scanned = sorted(scanned)
         self.reporter.scan_errors = list(self.errors)
 
@@ -439,6 +439,7 @@ class EngineScanner:
 
         for (account_id, service), items in grouped.items():
             self.reporter.add_results(service, 'audit', items, account_id)
+        return findings
 
     async def _validate_organization_access(self) -> bool:
         """Validate organization access before starting scan."""

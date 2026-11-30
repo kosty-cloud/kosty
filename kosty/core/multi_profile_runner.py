@@ -276,6 +276,13 @@ class MultiProfileRunner:
                     'total_issues': result['total_issues'],
                     'total_savings': result['total_savings'],
                     'results': reporter.results,
+                    # as in save_json_report: accounts scanned, not only those with findings
+                    'summary': {
+                        'total_accounts': (len(reporter.accounts_scanned) if reporter.accounts_scanned is not None
+                                           else len(reporter.results)),
+                        'accounts_with_findings': len(reporter.results),
+                        'total_issues': result['total_issues'],
+                    },
                     # checks / accounts that could not complete (see save_json_report)
                     'errors': list(getattr(reporter, 'scan_errors', []) or []),
                 }

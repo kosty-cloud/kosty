@@ -327,6 +327,10 @@ def _account_id(value: Any, where: str) -> str:
     return text
 
 
+# Configuration warnings already printed by this process.
+_WARNED: set = set()
+
+
 class ConfigManager:
     """Loads, merges, and validates Kosty configuration.
 
@@ -510,7 +514,11 @@ class ConfigManager:
             if isinstance(thresholds, dict):
                 unknown += [f"'thresholds.{k}'{suffix}" for k in thresholds if k not in _THRESHOLD_KEYS]
         if unknown:
-            print(f"⚠️  {config_path}: unknown key(s) ignored: {', '.join(unknown)}", file=sys.stderr)
+            message = f"⚠️  {config_path}: unknown key(s) ignored: {', '.join(unknown)}"
+            # --profiles loads the file once per profile: say it once.
+            if message not in _WARNED:
+                _WARNED.add(message)
+                print(message, file=sys.stderr)
 
     @staticmethod
     def _normalize_exclusions(block: Dict[str, Any]) -> Dict[str, Any]:
