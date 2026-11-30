@@ -3,7 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.iam import _authz as authz
-from kosty.providers.aws.services.iam._permissions import _Permissions, _extract
+from kosty.providers.aws.services.iam._permissions import _Permissions, _extract, is_service_linked_role
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -35,6 +35,8 @@ def _policies_granting(session, region, action, check_id, issue, risk):
     snap = authz.snapshot(session, iam)
     if snap is not None:
         for arn, policy in snap.policies.items():
+            if not policy.get('AttachmentCount'):
+                continue  # attached to nobody: grants nothing
             try:  # one unexpected policy must not abort the whole account
                 evaluate(policy['PolicyName'], arn, snap.policy_document(arn))
             except Exception as _exc:
@@ -45,7 +47,7 @@ def _policies_granting(session, region, action, check_id, issue, risk):
                 ('group', list(snap.groups.values()), 'GroupName', 'GroupPolicyList'),
                 ('role', snap.roles, 'RoleName', 'RolePolicyList')):
             for principal in items:
-                if kind == 'role' and principal[name_key].startswith(('aws-', 'AWSServiceRole')):
+                if kind == 'role' and is_service_linked_role(principal):
                     continue
                 for inline in principal.get(inline_key, []) or []:
                     try:
@@ -55,7 +57,7 @@ def _policies_granting(session, region, action, check_id, issue, risk):
                         handle_check_error(_exc)
         return findings
     try:
-        for page in iam.get_paginator('list_policies').paginate(Scope='Local'):
+        for page in iam.get_paginator('list_policies').paginate(Scope='Local', OnlyAttached=True):
             for policy in page['Policies']:
                 try:
                     doc = iam.get_policy_version(PolicyArn=policy['Arn'],

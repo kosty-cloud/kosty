@@ -3,7 +3,9 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.services.iam._permissions import is_service_linked_role
 from typing import List, TYPE_CHECKING
+from kosty.providers.aws.pagination import iter_items
 
 if TYPE_CHECKING:  # annotations only
     import boto3
@@ -20,7 +22,7 @@ def check_unused_roles(session: 'boto3.Session', region: str, days=30, **kwargs)
         paginator = iam.get_paginator('list_roles')
         for page in paginator.paginate():
             for role in page['Roles']:
-                if role['RoleName'].startswith('aws-') or role['RoleName'].startswith('AWSServiceRole'):
+                if is_service_linked_role(role):
                     continue
                 try:
                     detail = iam.get_role(RoleName=role['RoleName'])['Role']
@@ -30,7 +32,7 @@ def check_unused_roles(session: 'boto3.Session', region: str, days=30, **kwargs)
                     if reference and _utc(reference) >= cutoff:
                         continue
                     has_admin = False
-                    for p in iam.list_attached_role_policies(RoleName=role['RoleName']).get('AttachedPolicies', []):
+                    for p in iter_items(iam, 'list_attached_role_policies', 'AttachedPolicies', RoleName=role['RoleName']):
                         if p['PolicyArn'].endswith('/AdministratorAccess'):
                             has_admin = True
                             break
