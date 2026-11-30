@@ -31,7 +31,9 @@ def bucket_location(session: Any, s3: Any, bucket: Any) -> Dict[str, Any]:
         if cached is not None:
             return cached
     location = s3.get_bucket_location(Bucket=name)
-    answer = {'LocationConstraint': location.get('LocationConstraint')}
+    constraint = location.get('LocationConstraint')
+    # Buckets created long ago in Ireland answer the legacy "EU".
+    answer = {'LocationConstraint': 'eu-west-1' if constraint == 'EU' else constraint}
     if key is not None:
         with _LOCK:
             _CACHE[(key, name)] = answer

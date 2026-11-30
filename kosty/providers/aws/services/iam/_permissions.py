@@ -31,6 +31,7 @@ class _Permissions:
     """
 
     def __init__(self):
+        self.named = set()   # Action patterns of every Allow, whatever its Resource
         self.grants = []
         self.not_action_grants = []
         self.denies = []
@@ -54,6 +55,19 @@ class _Permissions:
         return (any(fnmatch.fnmatchcase(action, p) and _applies(action, services) for p, services in entries)
                 or any(not any(fnmatch.fnmatchcase(action, p) for p in excluded) and _applies(action, services)
                        for excluded, services in not_action_entries))
+
+    def names(self, action: str) -> bool:
+        """True when an Allow statement names *action*, on any resource (even one).
+
+        For "may this principal use the service at all" questions (bedrock-004),
+        not for escalation. A Deny on every resource and the boundary still apply.
+        """
+        action = action.lower()
+        if self.boundary is not None and not self.boundary.names(action):
+            return False
+        if self._matches(action, self.denies, self.not_action_denies):
+            return False
+        return any(fnmatch.fnmatchcase(action, p) for p in self.named)
 
     def allows(self, action: str) -> bool:
         action = action.lower()
@@ -258,6 +272,8 @@ def _extract(doc, perms):
         effect = stmt.get('Effect')
         if effect not in ('Allow', 'Deny'):
             continue
+        if effect == 'Allow' and 'Action' in stmt:
+            perms.named.update(str(a).lower() for a in _as_list(stmt['Action']))
         if effect == 'Deny':
             if stmt.get('Condition'):
                 continue
@@ -293,7 +309,9 @@ def _extract_attached(iam, arn, perms):
         _extract_managed(iam, arn, perms)
         return
     if str(arn).endswith(':policy/AdministratorAccess'):
-        perms.grants.append(('*', frozenset({'*'})))  # well-known document: Allow * on *, no call needed
+        # well-known document: Allow * on *, no call needed
+        perms.grants.append(('*', frozenset({'*'})))
+        perms.named.add('*')
         return
     try:
         from kosty.providers.aws.services.iam._authz import aws_managed_document
@@ -303,14 +321,25 @@ def _extract_attached(iam, arn, perms):
 
 
 def admin_policy_attached(attached) -> bool:
-    """True when the AWS-managed AdministratorAccess policy is in *attached*."""
-    return any(str(p.get('PolicyArn', '')).endswith(':policy/AdministratorAccess') for p in attached or [])
+    """True when the AWS-managed AdministratorAccess policy is in *attached*.
+
+    A customer-managed policy of the same name is read by its content instead.
+    """
+    return any(_is_aws_managed(p.get('PolicyArn', '')) and str(p.get('PolicyArn', '')).endswith(':policy/AdministratorAccess')
+               for p in attached or [])
+
+
+# What an administrator can do that a "PowerUser built with a Deny" cannot.
+_ADMIN_PROBES = ('iam:attachuserpolicy', 'iam:putrolepolicy', 'iam:createaccesskey', 'iam:passrole',
+                 'sts:assumerole', 'ec2:runinstances', 's3:getobject', 'lambda:createfunction')
 
 
 def grants_everything(perms) -> bool:
-    """Allow Action '*' on every resource, with no Deny and no narrower boundary."""
+    """Allow Action '*' on every resource, still an administrator after Deny and boundary.
+
+    A narrow Deny (organizations:LeaveOrganization) leaves an administrator;
+    a Deny on iam:* or a boundary limited to some services does not.
+    """
     full = (any(p == '*' and '*' in services for p, services in perms.grants)
             or any(not excluded and '*' in services for excluded, services in perms.not_action_grants))
-    if not full or perms.denies or perms.not_action_denies:
-        return False
-    return perms.boundary is None or grants_everything(perms.boundary)
+    return full and all(perms.allows(probe) for probe in _ADMIN_PROBES)

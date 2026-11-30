@@ -5,7 +5,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import error_code, handle_check_error
-from kosty.providers.aws.sg_utils import covered_ports, is_world_open, security_groups_contained
+from kosty.providers.aws.sg_utils import WORLD_IPV4, covered_ports, security_groups_contained, world_sources
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services._pricing import PUBLIC_IPV4_MONTHLY
 from typing import List, TYPE_CHECKING
@@ -107,7 +107,8 @@ def check_eips_with_dangerous_sg(session: 'boto3.Session', region: str, **kwargs
                     open_ports = []
                     for sg_detail in (groups[g] for g in group_ids if g in groups):
                         for rule in sg_detail.get('IpPermissions', []):
-                            if is_world_open(rule):
+                            # An Elastic IP is IPv4: ::/0 rules do not expose it.
+                            if WORLD_IPV4 in world_sources(rule):
                                 open_ports.extend(p for p in covered_ports(rule, (22, 3389))
                                                   if p not in open_ports)
                     if open_ports:
