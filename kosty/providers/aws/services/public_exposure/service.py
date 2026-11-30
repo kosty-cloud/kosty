@@ -7,7 +7,8 @@ import json
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error, is_permission_error, record_check_error
 from kosty.providers.aws.policy_utils import public_statements
-from kosty.providers.aws.sg_utils import format_ranges, ranges_within, security_groups_contained, world_open_ranges
+from kosty.providers.aws.sg_utils import (format_ranges, public_families, ranges_within, security_groups_contained,
+                                          world_open_ranges)
 
 
 class PublicExposureService:
@@ -181,8 +182,10 @@ class PublicExposureService:
                     try:
                         if sg['GroupId'] not in groups:
                             continue
-                        # IPv4 + IPv6, port ranges and all-traffic rules.
-                        open_ranges.extend(world_open_ranges(groups[sg['GroupId']].get('IpPermissions', [])))
+                        # IPv4 + IPv6 (the families the instance has), port
+                        # ranges and all-traffic rules.
+                        open_ranges.extend(world_open_ranges(groups[sg['GroupId']].get('IpPermissions', []),
+                                                             public_families(inst)))
                     except Exception as _exc:
                         handle_check_error(_exc)
                         continue

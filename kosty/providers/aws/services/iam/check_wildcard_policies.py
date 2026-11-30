@@ -25,13 +25,13 @@ def check_wildcard_policies(session: 'boto3.Session', region: str, **kwargs) -> 
 
     def flag(resource_id, arn, label, finding):
         level, predicate = finding
-        read_only = level == 'low'
+        severity, risk = _LEVELS[level]
         findings.append(Finding(
             check_id="aws-iam-009", service="IAM",
             resource_id=resource_id, region=region, account_id=account_id,
             issue=f"{label} {predicate}",
-            severity=Severity.LOW if read_only else Severity.HIGH, finding_type=FindingType.SECURITY,
-            risk="Broad read access" if read_only else "Privilege escalation risk", arn=arn,
+            severity=severity, finding_type=FindingType.SECURITY,
+            risk=risk, arn=arn,
         ))
 
     snap = authz.snapshot(session, iam)
@@ -110,11 +110,35 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     'ecr:getdownloadurlforlayer', 'ecr:batchgetimage', 'logs:getlogevents')
 
 
+_LEVELS = {
+    'low': (Severity.LOW, "Broad read access"),
+    'medium': (Severity.MEDIUM, "Every action of a service on specific resources"),
+    'high': (Severity.HIGH, "Privilege escalation risk"),
+}
+_RANK = {None: 0, 'low': 1, 'medium': 2, 'high': 3}
+
+
+def _on_every_resource(stmt) -> bool:
+    """Resource "*", NotResource, or an ARN with a wildcard service or resource part ``*``."""
+    if 'NotResource' in stmt:
+        return True
+    resources = stmt.get('Resource', [])
+    for resource in resources if isinstance(resources, list) else [resources]:
+        resource = str(resource)
+        if resource == '*':
+            return True
+        parts = resource.split(':', 5)
+        if len(parts) == 6 and ('*' in parts[2] or parts[5] == '*'):
+            return True
+    return False
+
+
 def _wildcard_finding(doc):
     """(level, predicate) of the broadest grant in *doc*, or (None, None).
 
-    'high' for Action * / service:* / NotAction, for write actions or
-    sensitive reads on every resource; 'low' when only read-only actions
+    'high' for Action * / service:* on every resource and NotAction, for write actions or
+    sensitive reads on every resource; 'medium' for Action * / service:* on
+    named resources (s3:* on one bucket); 'low' when only read-only actions
     (Describe*/List*/Get*...) apply to every resource. Read-only Describe
     calls only accept Resource *, so they are not a privilege escalation
     risk. Allow + NotResource applies to every resource but the listed ones.
@@ -132,11 +156,15 @@ def _wildcard_finding(doc):
         if not isinstance(actions, list):
             actions = [actions]
         actions = [str(a) for a in actions]
-        if '*' in actions:
-            return 'high', 'uses Action:*'
         service_wide = [a for a in actions if a.endswith(':*')]
-        if service_wide:
-            return 'high', f'uses a service-wide action ({service_wide[0]})'
+        if '*' in actions or service_wide:
+            what = 'uses Action:*' if '*' in actions else f'uses a service-wide action ({service_wide[0]})'
+            if _on_every_resource(stmt):
+                return 'high', what
+            # s3:* on one bucket: every action, but on named resources only.
+            if _RANK[level] < _RANK['medium']:
+                level, predicate = 'medium', f'{what} on specific resources'
+            continue
         if 'NotResource' in stmt:
             on_every = 'every resource (NotResource)'
         else:
@@ -158,7 +186,7 @@ def _wildcard_finding(doc):
 
 
 def _wildcard_level(doc):
-    """'high', 'low' or None (see _wildcard_finding)."""
+    """'high', 'medium', 'low' or None (see _wildcard_finding)."""
     return _wildcard_finding(doc)[0]
 
 
