@@ -78,6 +78,7 @@ ACTION_OVERRIDES = {
     ('s3', 'ListMultipartUploads'): 's3:ListBucketMultipartUploads',
     ('s3', 'ListObjectsV2'): 's3:ListBucket',
     ('s3', 'ListObjects'): 's3:ListBucket',
+    ('s3', 'ListObjectVersions'): 's3:ListBucketVersions',
     ('s3', 'HeadBucket'): 's3:ListBucket',
     ('s3control', 'GetPublicAccessBlock'): 's3:GetAccountPublicAccessBlock',
     ('budgets', 'DescribeBudgets'): 'budgets:ViewBudget',

@@ -14,6 +14,8 @@ Sources:
   https://aws.amazon.com/rds/mysql/pricing/
 """
 
+import re
+
 # EC2 Linux on-demand, us-east-1, $/hour
 EC2_HOURLY: dict = {
     # General purpose — current gen
@@ -55,7 +57,31 @@ EC2_HOURLY: dict = {
     'c7i.large': 0.08925, 'r5a.large': 0.113, 'r6a.large': 0.1134, 'r7a.large': 0.15215,
     'r6g.large': 0.1008, 'r7g.large': 0.1071, 'r7i.large': 0.1323, 'm4.large': 0.10, 'c4.large': 0.10,
     'r4.large': 0.133,
+    # Instance-storage, network-optimised, high-frequency, Graviton 4, flex
+    'm5d.large': 0.113, 'c5d.large': 0.096, 'r5d.large': 0.144, 'c5n.large': 0.108,
+    'm5n.large': 0.119, 'r5n.large': 0.149, 'm6id.large': 0.11865, 'r6id.large': 0.1512,
+    'm6gd.large': 0.0904, 'c6gd.large': 0.0768, 'r6gd.large': 0.1152, 'c6gn.large': 0.0864,
+    'i3.large': 0.156, 'i4i.large': 0.172, 'z1d.large': 0.186,
+    'm8g.large': 0.08976, 'c8g.large': 0.07976, 'r8g.large': 0.11782,
+    'm7i-flex.large': 0.09576, 'c7i-flex.large': 0.08479,
+    # Accelerated (GPU / Inferentia / Trainium): prices are not linear in size,
+    # so every size is listed and an unlisted one stays unpriced.
+    'g4dn.xlarge': 0.526, 'g4dn.2xlarge': 0.752, 'g4dn.4xlarge': 1.204, 'g4dn.8xlarge': 2.176,
+    'g4dn.12xlarge': 3.912, 'g4dn.16xlarge': 4.352,
+    'g5.xlarge': 1.006, 'g5.2xlarge': 1.212, 'g5.4xlarge': 1.624, 'g5.8xlarge': 2.448,
+    'g5.12xlarge': 5.672, 'g5.16xlarge': 4.096, 'g5.24xlarge': 8.144, 'g5.48xlarge': 16.288,
+    'p3.2xlarge': 3.06, 'p3.8xlarge': 12.24, 'p3.16xlarge': 24.48,
+    'inf2.xlarge': 0.7582, 'inf2.8xlarge': 1.9679, 'inf2.24xlarge': 6.4906, 'inf2.48xlarge': 12.9813,
+    'trn1.2xlarge': 1.34375, 'trn1.32xlarge': 21.50,
 }
+
+# GPU, Inferentia, Trainium, FPGA, video transcoding families.
+_ACCELERATED_FAMILY = re.compile(r'^(g|gr|p|f|inf|trn|dl|vt)\d')
+
+
+def is_accelerated(instance_type: str) -> bool:
+    """True for accelerated instance families (g4dn, p5, inf2, trn1, f1, dl1, vt1 ...)."""
+    return bool(_ACCELERATED_FAMILY.match(str(instance_type).split('.')[0]))
 
 # RDS MySQL Single-AZ on-demand, us-east-1, $/hour
 RDS_HOURLY: dict = {
@@ -141,6 +167,9 @@ def gp2_to_gp3_monthly_saving(size_gb: float) -> float:
     baseline_iops = min(3 * size_gb, 16000)
     gp2 = size_gb * EBS_GB_MONTHLY_BY_TYPE['gp2']
     gp3 = size_gb * EBS_GB_MONTHLY_BY_TYPE['gp3'] + max(baseline_iops - 3000, 0) * GP3_IOPS_MONTHLY
+    if size_gb >= GP2_LARGE_FROM_GB:
+        # gp2 delivers 250 MiB/s there; gp3 includes 125, the rest is billed.
+        gp3 += (GP2_LARGE_THROUGHPUT - 125) * GP3_THROUGHPUT_MONTHLY
     return round(max(gp2 - gp3, 0), 2)
 
 
@@ -158,9 +187,9 @@ def ec2_monthly(instance_type: str) -> float:
     # prices are linear in size within a family (xlarge = 2x large, 4xlarge =
     # 8x large ...), so c5.24xlarge is no longer priced as a c5.large.
     parts = instance_type.split('.')
-    if len(parts) == 2:
+    if len(parts) == 2 and not is_accelerated(instance_type):
         return _family_monthly(EC2_HOURLY, parts[0], parts[1], lambda t: t.split('.')[0])
-    return 0.0
+    return 0.0  # unknown: callers say "price unknown" rather than claim $0
 
 
 _NAMED_SIZES = {'nano': 1 / 16, 'micro': 1 / 8, 'small': 1 / 4, 'medium': 1 / 2,
@@ -183,6 +212,10 @@ EBS_GB_MONTHLY_BY_TYPE = {
     'st1': 0.045, 'sc1': 0.015, 'standard': 0.05,
 }
 EBS_PIOPS_MONTHLY = 0.065          # io1/io2 $/provisioned IOPS-month (first tier)
+# io2 tiers: up to 32,000 IOPS, 32,001-64,000, above 64,000 (io1 is flat).
+IO2_IOPS_TIERS = ((32000, 0.065), (32000, 0.0455), (float('inf'), 0.032))
+GP2_LARGE_THROUGHPUT = 250         # MiB/s delivered by gp2 volumes of 334 GiB and more
+GP2_LARGE_FROM_GB = 334
 GP3_IOPS_MONTHLY = 0.005           # above the 3000 free baseline
 GP3_THROUGHPUT_MONTHLY = 0.040     # $/MBps-month above the 125 MBps baseline
 SNAPSHOT_GB_MONTHLY = 0.05
@@ -204,12 +237,26 @@ def ebs_volume_monthly(volume: dict) -> float:
     size = volume.get('Size', 0) or 0
     cost = size * EBS_GB_MONTHLY_BY_TYPE.get(vtype, EBS_GB_MONTHLY)
     iops = volume.get('Iops') or 0
-    if vtype in ('io1', 'io2'):
+    if vtype == 'io2':
+        cost += _io2_iops_monthly(iops)
+    elif vtype == 'io1':
         cost += iops * EBS_PIOPS_MONTHLY
     elif vtype == 'gp3':
         cost += max(iops - 3000, 0) * GP3_IOPS_MONTHLY
         cost += max((volume.get('Throughput') or 125) - 125, 0) * GP3_THROUGHPUT_MONTHLY
     return round(cost, 2)
+
+
+def _io2_iops_monthly(iops: float) -> float:
+    """Provisioned IOPS of an io2 volume, billed per tier."""
+    cost, remaining = 0.0, iops or 0
+    for tier, price in IO2_IOPS_TIERS:
+        billed = min(remaining, tier)
+        cost += billed * price
+        remaining -= billed
+        if remaining <= 0:
+            break
+    return cost
 
 
 def rds_monthly(instance_class: str) -> float:

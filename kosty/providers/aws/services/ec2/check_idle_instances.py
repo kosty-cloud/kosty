@@ -41,13 +41,15 @@ def check_idle_instances(session: 'boto3.Session', region: str, days=7, cpu_thre
                     if avg < cpu_threshold:
                         instance_type = inst['InstanceType']
                         # Idle instances are candidates for termination — full cost is the saving
+                        monthly = ec2_monthly(instance_type)
                         findings.append(Finding(
                             check_id="aws-ec2-002", service="EC2",
                             resource_id=inst['InstanceId'], region=region, account_id=account_id,
                             issue=f"Idle ({round(avg, 1)}% CPU over {days} days, {instance_type})",
                             severity=Severity.HIGH, finding_type=FindingType.COST,
-                            risk="80-95% of instance cost wasted",
-                            monthly_savings=ec2_monthly(instance_type),
+                            risk=("80-95% of instance cost wasted" if monthly
+                                  else f"80-95% of instance cost wasted (price unknown for {instance_type})"),
+                            monthly_savings=monthly,
                             details={'instance_type': instance_type, 'avg_cpu': round(avg, 1)},
                         ))
             except Exception as _exc:

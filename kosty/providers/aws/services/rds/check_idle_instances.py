@@ -44,7 +44,9 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                             resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
                             issue=f"Idle ({round(avg, 1)}% CPU, {db['DBInstanceClass']})",
                             severity=Severity.HIGH, finding_type=FindingType.COST,
-                            risk="Idle database: its whole cost is the saving",
+                            risk=("Idle database: its whole cost is the saving"
+                                  + ("" if rds_monthly(db['DBInstanceClass'])
+                                     else f" (price unknown for {db['DBInstanceClass']})")),
                             arn=db['DBInstanceArn'],
                             monthly_savings=rds_monthly(db['DBInstanceClass']),
                         ))

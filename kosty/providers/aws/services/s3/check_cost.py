@@ -21,17 +21,17 @@ def check_empty_buckets(session: 'boto3.Session', region: str, **kwargs) -> List
     try:
         for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
-                objects = s3.list_objects_v2(Bucket=bucket['Name'], MaxKeys=1)
-                if 'Contents' not in objects:
-                    loc = bucket_location(session, s3, bucket)
-                    bucket_region = loc['LocationConstraint'] or 'us-east-1'
-                    findings.append(Finding(
-                        check_id="aws-s3-001", service="S3",
-                        resource_id=bucket['Name'], region=bucket_region, account_id=account_id,
-                        issue="Empty bucket",
-                        severity=Severity.LOW, finding_type=FindingType.COST,
-                        risk="Minimal cost but adds clutter",
-                    ))
+                if _holds_data(s3, bucket['Name']):
+                    continue
+                loc = bucket_location(session, s3, bucket)
+                bucket_region = loc['LocationConstraint'] or 'us-east-1'
+                findings.append(Finding(
+                    check_id="aws-s3-001", service="S3",
+                    resource_id=bucket['Name'], region=bucket_region, account_id=account_id,
+                    issue="Empty bucket",
+                    severity=Severity.LOW, finding_type=FindingType.COST,
+                    risk="Minimal cost but adds clutter",
+                ))
             except Exception as _exc:
                 handle_check_error(_exc)
                 continue
@@ -91,8 +91,7 @@ def check_no_lifecycle(session: 'boto3.Session', region: str, **kwargs) -> List[
                     # HIGH finding on every bucket.
                     if error_code(lc_exc) != 'NoSuchLifecycleConfiguration':
                         raise
-                    objects = s3.list_objects_v2(Bucket=bucket['Name'], MaxKeys=1)
-                    if 'Contents' in objects:
+                    if _holds_data(s3, bucket['Name']):
                         findings.append(Finding(
                             check_id="aws-s3-003", service="S3",
                             resource_id=bucket['Name'], region=bucket_region, account_id=account_id,
@@ -106,3 +105,16 @@ def check_no_lifecycle(session: 'boto3.Session', region: str, **kwargs) -> List[
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _holds_data(s3, bucket: str) -> bool:
+    """True when the bucket stores anything billed: objects, old versions or delete markers.
+
+    list_objects_v2 only sees current versions; a versioned bucket can hold
+    only noncurrent versions (billed, and exactly what a lifecycle rule
+    expires).
+    """
+    if 'Contents' in s3.list_objects_v2(Bucket=bucket, MaxKeys=1):
+        return True
+    versions = s3.list_object_versions(Bucket=bucket, MaxKeys=1)
+    return bool(versions.get('Versions') or versions.get('DeleteMarkers'))

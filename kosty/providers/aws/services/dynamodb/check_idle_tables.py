@@ -44,16 +44,27 @@ def check_idle_tables(session: 'boto3.Session', region: str, days=7, **kwargs) -
 
         # Reads and writes: a write-heavy table (logs, ingest) with few reads
         # is not idle. All tables in one batched GetMetricData.
-        consumed = metric_values(cw, [((name, metric), 'AWS/DynamoDB', metric, [{'Name': 'TableName', 'Value': name}])
-                                      for name, _ in provisioned
-                                      for metric in ('ConsumedReadCapacityUnits', 'ConsumedWriteCapacityUnits')],
-                                 start, end, 86400, 'Sum') if provisioned else {}
+        # Global secondary indexes publish their own consumption (a table
+        # queried through an index is not idle).
+        metrics = ('ConsumedReadCapacityUnits', 'ConsumedWriteCapacityUnits')
+        queries, keys_of = [], {}
+        for name, table in provisioned:
+            sources = [(None, [{'Name': 'TableName', 'Value': name}])] + [
+                (index['IndexName'], [{'Name': 'TableName', 'Value': name},
+                                      {'Name': 'GlobalSecondaryIndexName', 'Value': index['IndexName']}])
+                for index in table.get('GlobalSecondaryIndexes', []) or [] if index.get('IndexName')]
+            for index, dims in sources:
+                for metric in metrics:
+                    key = (name, index, metric)
+                    queries.append((key, 'AWS/DynamoDB', metric, dims))
+                    keys_of.setdefault(name, []).append(key)
+        consumed = metric_values(cw, queries, start, end, 86400, 'Sum') if provisioned else {}
         for table_name, table in provisioned:
             try:
-                if any((table_name, m) not in consumed for m in ('ConsumedReadCapacityUnits', 'ConsumedWriteCapacityUnits')):
+                if any(key not in consumed for key in keys_of[table_name]):
                     continue  # metric unknown (error recorded), not idle
-                total_rcu = sum(consumed.get((table_name, 'ConsumedReadCapacityUnits'), []))
-                total_wcu = sum(consumed.get((table_name, 'ConsumedWriteCapacityUnits'), []))
+                total_rcu = sum(sum(consumed[k]) for k in keys_of[table_name] if k[2] == metrics[0])
+                total_wcu = sum(sum(consumed[k]) for k in keys_of[table_name] if k[2] == metrics[1])
 
                 if total_rcu < 100 and total_wcu < 100:
                     findings.append(Finding(

@@ -14,7 +14,7 @@ if TYPE_CHECKING:  # annotations only
     service="CloudWatch",
     provider="aws",
     finding_type=FindingType.COST,
-    description="Find unused custom metrics (no data in 30 days)",
+    description="Find custom metrics that no alarm uses",
 )
 def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, **kwargs) -> List[Finding]:
     """Flag billed custom metrics that no alarm uses.

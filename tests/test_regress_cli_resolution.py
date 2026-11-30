@@ -394,6 +394,7 @@ def test_ec2_audit_days_only_targets_stopped_and_idle(no_local_config):
         'aws-ec2-001': {'days': 10},
         'aws-ec2-002': {'days': 10},
         'aws-ec2-003': {'cpu_threshold': 30},
+        'aws-ec2-013': {'cpu_threshold': 30},  # IMDSv1 + oversized uses the same threshold (lot 22)
     }
 
 
