@@ -11,6 +11,7 @@
 When several apply, the most fundamental wins: 3 > 4 > 5.
 """
 
+import re
 from typing import Iterable
 
 from kosty.providers.aws.error_utils import (
@@ -31,6 +32,22 @@ def _mentions(message: str, codes) -> bool:
 
 CONTAINED_MARKER = '(check continued'
 ORGANIZATION_MARKER = 'organization:'
+NOT_SCANNED_MARKER = 'account not scanned'
+# "<check-id> [<region>]: ..." optionally prefixed by "<account>: " (organization scans).
+_CHECK_FAILURE = re.compile(r'^(?:\d{12}: )?[a-z0-9]+-[a-z0-9]+-\d+ \[[^\]]*\]: ')
+# A check or account that failed for these reasons failed because AWS could
+# not answer (network, throttling after retries): "service unavailable" (5).
+_TRANSIENT_CODES = tuple(UNAVAILABLE_ERROR_CODES) + (
+    'ReadTimeoutError', 'Throttling', 'ThrottlingException', 'RequestLimitExceeded',
+    'TooManyRequestsException', 'RequestThrottled', 'SlowDown',
+)
+
+
+def _failed_outright(message: str) -> bool:
+    """A check that stopped (not contained), or an account that was not scanned."""
+    if CONTAINED_MARKER in message:
+        return False
+    return NOT_SCANNED_MARKER in message or bool(_CHECK_FAILURE.match(message))
 
 
 def exit_code_for_errors(errors: Iterable[str]) -> int:
@@ -40,6 +57,10 @@ def exit_code_for_errors(errors: Iterable[str]) -> int:
     - service unavailable (5) only counts for a check that *failed*: an
       endpoint error a check contained and continued past (e.g. Bedrock in a
       region without a Bedrock endpoint) leaves the code alone;
+    - a check that failed outright (not contained) or an organization account
+      that was not scanned: 5 when AWS could not answer (timeout, throttling
+      after retries), 1 otherwise (a plugin bug, a disabled region ...): the
+      scan is incomplete, it must not pass as a success;
     - an organization scan that could not start (access validation failed, no
       account to scan) is a general error (1);
     - other contained errors (a resource that vanished, a malformed response)
@@ -52,6 +73,9 @@ def exit_code_for_errors(errors: Iterable[str]) -> int:
         return PERMISSION_DENIED
     if any(_mentions(e, UNAVAILABLE_ERROR_CODES) and CONTAINED_MARKER not in e for e in errors):
         return SERVICE_UNAVAILABLE
-    if any(e.startswith(ORGANIZATION_MARKER) for e in errors):
+    failed = [e for e in errors if _failed_outright(e)]
+    if any(_mentions(e, _TRANSIENT_CODES) for e in failed):
+        return SERVICE_UNAVAILABLE
+    if failed or any(e.startswith(ORGANIZATION_MARKER) for e in errors):
         return GENERAL_ERROR
     return SUCCESS

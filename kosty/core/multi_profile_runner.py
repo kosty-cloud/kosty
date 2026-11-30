@@ -108,6 +108,8 @@ class MultiProfileRunner:
                 'status': 'success',
                 'reporter': reporter,
                 'errors': list(getattr(scanner, 'errors', []) or []),
+                # refused plugins (strict mode): a general error, as for `kosty audit`
+                'loader_errors': list(getattr(scanner, 'loader_errors', None) or []),
                 'total_issues': total_issues,
                 'total_savings': total_savings,
                 'timestamp': datetime.now(timezone.utc).isoformat(),
@@ -137,7 +139,10 @@ class MultiProfileRunner:
         print(f"\n🚀 Running audits for {len(self.profiles)} profiles in parallel (max {max_parallel} concurrent)", file=sys.stderr)
         print(f"📋 Profiles: {', '.join(self.profiles)}\n", file=sys.stderr)
 
-        with ThreadPoolExecutor(max_workers=max_parallel) as executor:
+        # Not a `with` block: its exit waits for every queued profile, so
+        # Ctrl-C only surfaced once all of them had run.
+        executor = ThreadPoolExecutor(max_workers=max_parallel)
+        try:
             futures = {
                 executor.submit(self._run_profile_audit, profile, cli_args): profile
                 for profile in self.profiles
@@ -157,6 +162,11 @@ class MultiProfileRunner:
                         'error': str(e),
                         'timestamp': datetime.now(timezone.utc).isoformat(),
                     }
+        except BaseException:
+            # Ctrl-C: queued profiles never start; running ones are abandoned.
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
+        executor.shutdown(wait=True)
 
         return self._generate_summary()
 

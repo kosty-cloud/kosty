@@ -52,6 +52,11 @@ def assumed_session(base_session: Any, role_arn: str, session_name: str, region:
     fetch = _fetcher(sts, params)
     credentials = RefreshableCredentials.create_from_metadata(
         metadata=fetch(), refresh_using=fetch, method='sts-assume-role')
+    # botocore refreshes 15 minutes (advisory) / 10 minutes (mandatory) before
+    # expiry: with 900-second credentials every request was "due" and called
+    # AssumeRole again. Scale the windows to the session length.
+    credentials._advisory_refresh_timeout = min(15 * 60, duration_seconds // 3)
+    credentials._mandatory_refresh_timeout = min(10 * 60, duration_seconds // 6)
     core = botocore.session.get_session()
     core._credentials = credentials
     if region:

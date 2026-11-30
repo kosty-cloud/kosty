@@ -29,7 +29,7 @@ def snapshots_security_audit(ctx, profile, organization, region, max_workers, re
     execute_engine_command(ctx, 'Snapshots', 'security_audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile)
 
 @snapshots.command('check-old-snapshots')
-@click.option('--days', type=int, default=None, help='Age threshold in days (default: old_snapshot_days in kosty.yaml, else 30)')
+@click.option('--days', type=click.IntRange(min=1), default=None, help='Age threshold in days (default: old_snapshot_days in kosty.yaml, else 30)')
 @common_options
 @click.pass_context
 def snapshots_check_old_snapshots(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
