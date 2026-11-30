@@ -49,8 +49,10 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
             except Exception as _exc:
                 handle_check_error(_exc)
                 continue
-            variants = [v['VariantName'] for v in detail.get('ProductionVariants', [])
-                        if v.get('VariantName')] or ['AllTraffic']
+            live = detail.get('ProductionVariants', []) or []
+            if live and all(v.get('CurrentInstanceCount') == 0 for v in live):
+                continue  # scaled to zero (async / inference components): no idle cost
+            variants = [v['VariantName'] for v in live if v.get('VariantName')] or ['AllTraffic']
             endpoints.append((ep, detail, variants))
 
         invocations = metric_values(cw, [((ep['EndpointName'], variant), 'AWS/SageMaker', 'Invocations',
