@@ -6,6 +6,7 @@ from kosty.providers.aws.services.iam import _authz as authz
 from kosty.providers.aws.services.iam._permissions import (_get_actions, admin_policy_attached, grants_everything,
                                                            permissions_from_snapshot)
 from typing import List, TYPE_CHECKING
+from kosty.providers.aws.pagination import iter_items
 
 if TYPE_CHECKING:  # annotations only
     import boto3
@@ -35,11 +36,11 @@ def check_admin_no_mfa(session: 'boto3.Session', region: str, **kwargs) -> List[
                         has_admin = grants_everything(permissions_from_snapshot(snap, 'User', user, iam))
                 else:
                     has_admin = admin_policy_attached(
-                        iam.list_attached_user_policies(UserName=user['UserName']).get('AttachedPolicies', []))
+                        iter_items(iam, 'list_attached_user_policies', 'AttachedPolicies', UserName=user['UserName']))
                     if not has_admin:
-                        for g in iam.list_groups_for_user(UserName=user['UserName']).get('Groups', []):
+                        for g in iter_items(iam, 'list_groups_for_user', 'Groups', UserName=user['UserName']):
                             if admin_policy_attached(
-                                    iam.list_attached_group_policies(GroupName=g['GroupName']).get('AttachedPolicies', [])):
+                                    iter_items(iam, 'list_attached_group_policies', 'AttachedPolicies', GroupName=g['GroupName'])):
                                 has_admin = True
                                 break
                     if not has_admin:

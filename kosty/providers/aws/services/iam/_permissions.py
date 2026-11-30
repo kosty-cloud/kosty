@@ -11,6 +11,7 @@ import fnmatch
 
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import statements
+from kosty.providers.aws.pagination import iter_items
 
 
 class _Permissions:
@@ -82,20 +83,20 @@ def _get_actions(iam, ptype, name):
     perms = _Permissions()
     try:
         if ptype == 'User':
-            for pn in iam.list_user_policies(UserName=name).get('PolicyNames', []):
+            for pn in iter_items(iam, 'list_user_policies', 'PolicyNames', UserName=name):
                 _extract(iam.get_user_policy(UserName=name, PolicyName=pn)['PolicyDocument'], perms)
-            for p in iam.list_attached_user_policies(UserName=name).get('AttachedPolicies', []):
+            for p in iter_items(iam, 'list_attached_user_policies', 'AttachedPolicies', UserName=name):
                 _extract_attached(iam, p['PolicyArn'], perms)
-            for group in iam.list_groups_for_user(UserName=name).get('Groups', []):
+            for group in iter_items(iam, 'list_groups_for_user', 'Groups', UserName=name):
                 gname = group['GroupName']
-                for pn in iam.list_group_policies(GroupName=gname).get('PolicyNames', []):
+                for pn in iter_items(iam, 'list_group_policies', 'PolicyNames', GroupName=gname):
                     _extract(iam.get_group_policy(GroupName=gname, PolicyName=pn)['PolicyDocument'], perms)
-                for p in iam.list_attached_group_policies(GroupName=gname).get('AttachedPolicies', []):
+                for p in iter_items(iam, 'list_attached_group_policies', 'AttachedPolicies', GroupName=gname):
                     _extract_attached(iam, p['PolicyArn'], perms)
         else:
-            for pn in iam.list_role_policies(RoleName=name).get('PolicyNames', []):
+            for pn in iter_items(iam, 'list_role_policies', 'PolicyNames', RoleName=name):
                 _extract(iam.get_role_policy(RoleName=name, PolicyName=pn)['PolicyDocument'], perms)
-            for p in iam.list_attached_role_policies(RoleName=name).get('AttachedPolicies', []):
+            for p in iter_items(iam, 'list_attached_role_policies', 'AttachedPolicies', RoleName=name):
                 _extract_attached(iam, p['PolicyArn'], perms)
     except Exception as _exc:
         handle_check_error(_exc)
@@ -153,6 +154,17 @@ def _boundary(snap, arn, iam):
         return None
     _extract(document, bounded)
     return bounded
+
+
+def is_service_linked_role(role) -> bool:
+    """True for a service-linked role (created and owned by an AWS service).
+
+    They live under the /aws-service-role/ path (names AWSServiceRoleFor...).
+    A customer role named "aws-deploy" or "aws-elasticbeanstalk-ec2-role" is
+    not one, and is audited like any other role.
+    """
+    path = str(role.get('Path') or '')
+    return path.startswith('/aws-service-role/') or str(role.get('RoleName', '')).startswith('AWSServiceRole')
 
 
 def _is_aws_managed(arn: str) -> bool:

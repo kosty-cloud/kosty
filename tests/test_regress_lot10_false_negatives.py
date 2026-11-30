@@ -33,7 +33,7 @@ def test_iam_014_015_read_policies_like_iam_018(check_name, statement):
     iam = aws.stub("iam")
     arn = f"arn:aws:iam::{ACCOUNT_ID}:policy/p"
     iam.add_response("list_policies", {"Policies": [{"PolicyName": "p", "Arn": arn, "DefaultVersionId": "v1"}]},
-                     {"Scope": "Local"})
+                     {"Scope": "Local", "OnlyAttached": True})  # unattached policies grant nothing (lot 21)
     iam.add_response("get_policy_version", _version({"Statement": [statement]}), {"PolicyArn": arn, "VersionId": "v1"})
     with aws:
         assert len(getattr(mod, check_name)(session=aws.session, region=aws.region)) == 1
