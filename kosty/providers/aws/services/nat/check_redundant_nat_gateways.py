@@ -45,9 +45,12 @@ def check_redundant_nat_gateways(session: 'boto3.Session', region: str, days=7, 
             end - timedelta(days=days), end, 86400, 'Sum') if redundant else {}
 
         def keep_order(gw):
-            # Busiest first (unknown traffic after known), then the oldest.
+            # Kept first: known busy (busiest first), then unknown traffic, then
+            # known idle (nat-001 reports those); ties: the oldest.
             values = traffic.get(gw['NatGatewayId'])
-            return (-(sum(values) if values is not None else -1), str(gw.get('CreateTime', '')), gw['NatGatewayId'])
+            total = sum(values) if values is not None else None
+            rank = (1, 0) if total is None else ((0, -total) if total > 0 else (2, 0))
+            return (rank, str(gw.get('CreateTime', '')), gw['NatGatewayId'])
 
         for (vpc, az), group in by_az.items():
             for extra in sorted(group, key=keep_order)[1:]:
