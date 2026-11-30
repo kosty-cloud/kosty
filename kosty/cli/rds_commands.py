@@ -29,7 +29,7 @@ def rds_security_audit(ctx, profile, organization, region, max_workers, regions,
     execute_engine_command(ctx, 'RDS', 'security_audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile)
 
 @rds.command('check-idle-instances')
-@click.option('--days', type=int, default=None, help='Days to analyze (default: idle_days in kosty.yaml, else 7)')
+@click.option('--days', type=click.IntRange(min=1), default=None, help='Days to analyze (default: idle_days in kosty.yaml, else 7)')
 @common_options
 @click.pass_context
 def rds_check_idle_instances(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -37,7 +37,7 @@ def rds_check_idle_instances(ctx, days, profile, organization, region, max_worke
     execute_engine_command(ctx, 'RDS', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-rds-001', days=days)
 
 @rds.command('check-oversized-instances')
-@click.option('--days', type=int, default=None, help='Days to analyze (default: 14)')
+@click.option('--days', type=click.IntRange(min=1), default=None, help='Days to analyze (default: 14)')
 @common_options
 @click.pass_context
 def rds_check_oversized_instances(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):

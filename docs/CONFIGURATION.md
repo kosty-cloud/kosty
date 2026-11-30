@@ -108,6 +108,9 @@ kosty audit --profile customer01
 kosty audit --profile production
 ```
 
+A `default:` entry under `profiles:` is the default profile, like the top-level
+`default:` block (a key set differently in both is a configuration error).
+
 ### Profile Configuration Options
 
 | Option | Type | Description | Default |
@@ -122,7 +125,7 @@ kosty audit --profile production
 | `role_arn` | string | Role ARN to assume (the identity running Kosty needs `sts:AssumeRole` on it; the role needs the audit policy of docs/DOCUMENTATION.md) | `null` |
 | `aws_profile` | string | AWS CLI profile name | `null` |
 | `mfa_serial` | string | MFA device ARN | `null` |
-| `duration_seconds` | integer | AssumeRole session duration for `role_arn` (max 43200; member accounts of an organization scan: at most 3600, the AWS role-chaining limit). Credentials refresh themselves before they expire, except with `mfa_serial` | `3600` |
+| `duration_seconds` | integer | AssumeRole session duration for `role_arn` (900 to 43200, the AWS bounds; member accounts of an organization scan: at most 3600, the AWS role-chaining limit). Credentials refresh themselves before they expire, except with `mfa_serial` | `3600` |
 | `external_id` | string | `sts:ExternalId` sent with every AssumeRole (`role_arn` and organization member roles), for trust policies that require one | `null` |
 | `connect_timeout` | number | boto3 client connect timeout, seconds | `60` |
 | `read_timeout` | number | boto3 client read timeout, seconds | `60` |

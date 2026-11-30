@@ -386,7 +386,7 @@ class EngineScanner:
                     return account_id, account_result
                 except Exception as e:
                     failed = ScanResult()
-                    failed.errors.append(f"{type(e).__name__}: {e}")
+                    failed.errors.append(f"account not scanned: {type(e).__name__}: {e}")
                     return account_id, failed
 
         result.errors.extend(self._engine.loader_errors)
@@ -431,12 +431,7 @@ class EngineScanner:
     async def _validate_organization_access(self) -> bool:
         """Validate organization access before starting scan."""
         try:
-            validation_session = self.session or boto3.Session()
-
-            if self.org_admin_account_id:
-                validation_session = await self._assume_role(
-                    validation_session, self.org_admin_account_id
-                )
+            validation_session = await self._org_session(self.session or boto3.Session())
 
             org_client = validation_session.client('organizations')
             loop = asyncio.get_running_loop()
@@ -457,9 +452,7 @@ class EngineScanner:
     async def _list_org_accounts(self, session) -> List[str]:
         """List all active accounts in the organization."""
         try:
-            org_session = session
-            if self.org_admin_account_id:
-                org_session = await self._assume_role(session, self.org_admin_account_id)
+            org_session = await self._org_session(session)
 
             org_client = org_session.client('organizations')
             accounts = []
@@ -474,6 +467,19 @@ class EngineScanner:
             self._org_failure = str(e)
             print(f"❌ Failed to list accounts: {e}")
             return []
+
+    async def _org_session(self, session):
+        """Session that lists the organization: the admin account's, or the caller's own.
+
+        --org-admin-account-id set to the caller's own (management) account
+        must not assume a role into itself (that usually fails and aborted
+        the scan).
+        """
+        if not self.org_admin_account_id:
+            return session
+        if await self._caller_account(session) == self.org_admin_account_id:
+            return session
+        return await self._assume_role(session, self.org_admin_account_id)
 
     def _org_failure_suffix(self) -> str:
         """': <cause>' of the last organization failure, so exit codes 3 / 4 apply."""
