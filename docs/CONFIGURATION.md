@@ -119,10 +119,11 @@ kosty audit --profile production
 | `save_to` | string | S3 or local path for reports | `null` |
 | `cross_account_role` | string | Role name for cross-account | `OrganizationAccountAccessRole` |
 | `org_admin_account_id` | string | Org admin account ID | `null` |
-| `role_arn` | string | Role ARN to assume | `null` |
+| `role_arn` | string | Role ARN to assume (the identity running Kosty needs `sts:AssumeRole` on it; the role needs the audit policy of docs/DOCUMENTATION.md) | `null` |
 | `aws_profile` | string | AWS CLI profile name | `null` |
 | `mfa_serial` | string | MFA device ARN | `null` |
-| `duration_seconds` | integer | AssumeRole session duration (max 43200) | `3600` |
+| `duration_seconds` | integer | AssumeRole session duration for `role_arn` (max 43200; member accounts of an organization scan: at most 3600, the AWS role-chaining limit). Credentials refresh themselves before they expire, except with `mfa_serial` | `3600` |
+| `external_id` | string | `sts:ExternalId` sent with every AssumeRole (`role_arn` and organization member roles), for trust policies that require one | `null` |
 | `connect_timeout` | number | boto3 client connect timeout, seconds | `60` |
 | `read_timeout` | number | boto3 client read timeout, seconds | `60` |
 | `max_retries` | integer | Retries per API call after the first attempt (botocore `standard` retry mode) | `3` |
@@ -380,6 +381,8 @@ thresholds:
   idle_days: 7             # RDS idle window (days analyzed)
   old_snapshot_days: 30    # Snapshots older than 30 days
   ami_days: 180            # AMIs older than 180 days
+  ebs_iops: 1              # EBS volume "low I/O" below 1 IOPS on average
+  max_metrics: 50          # Unused CloudWatch custom metrics reported per region
 ```
 
 Thresholds are resolved per check with this precedence: a per-service CLI flag
@@ -418,11 +421,13 @@ profiles:
 |-----------|---------|-------------|---------|
 | `ec2_cpu` | EC2 | Oversized CPU utilization threshold (`check-oversized-instances`) | `20` |
 | `rds_cpu` | RDS | Oversized CPU utilization threshold (`check-oversized-instances`) | `20` |
-| `lambda_memory` | Lambda | Over-provisioned above this allocation, MB | `512` |
+| `lambda_memory` | Lambda | Memory above which a function with short runs is reported, MB (`aws-lambda-004`) | `512` |
 | `stopped_days` | EC2 | Days a stopped instance must sit before it is flagged | `7` |
 | `idle_days` | RDS | Days analyzed when flagging idle instances | `7` |
 | `old_snapshot_days` | Snapshots | Snapshot age, days | `30` |
 | `ami_days` | EC2 | AMI age, days (`check-old-ami`) | `180` |
+| `ebs_iops` | EBS | Low I/O: average IOPS (reads + writes) over 7 days below this value (`aws-ebs-007`) | `1` |
+| `max_metrics` | CloudWatch | Maximum number of unused custom metrics `aws-cloudwatch-003` reports per region (CLI `--max-metrics`) | `50` |
 
 Earlier config files used `snapshot_days` for `old_snapshot_days`. The old name is
 still read as a fallback, so existing `kosty.yaml` files keep working; prefer

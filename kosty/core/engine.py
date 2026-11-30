@@ -18,12 +18,17 @@ Usage (programmatic):
 """
 
 from typing import List, Optional, Dict, Any
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from .config import DEFAULT_MAX_WORKERS
 from .registry import registry
 from .loader import PluginLoader
 from .models import Finding, FindingType, ScanResult
+
+
+class ScanCancelled(KeyboardInterrupt):
+    """The scan was interrupted (Ctrl-C); a KeyboardInterrupt for callers."""
 
 
 class ScanEngine:
@@ -36,6 +41,15 @@ class ScanEngine:
     def __init__(self, max_workers: int = DEFAULT_MAX_WORKERS):
         self._loader = PluginLoader()
         self._max_workers = max_workers
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        """Stop the scan: queued checks are skipped, running ones finish.
+
+        Called on Ctrl-C by the asyncio scanner, whose engine runs in an
+        executor thread that never sees the KeyboardInterrupt itself.
+        """
+        self._cancelled.set()
 
     def load_plugins(self, path: str, debug: bool = False, strict: bool = False) -> int:
         """Load plugins from a directory. Checks self-register on import.
@@ -268,6 +282,8 @@ class ScanEngine:
                 futures[future] = (check['metadata'], region)
 
             for future in as_completed(futures):
+                if self._cancelled.is_set():
+                    raise ScanCancelled("scan interrupted")
                 metadata, region = futures[future]
                 t0 = time.monotonic()
                 try:
@@ -308,6 +324,8 @@ class ScanEngine:
         """
         import time
         start = time.monotonic()
+        if self._cancelled.is_set():
+            raise ScanCancelled("scan interrupted")
         try:
             findings, contained = self._execute_check(check, session, region, **kwargs)
         except Exception as exc:

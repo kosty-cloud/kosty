@@ -38,3 +38,24 @@ def endpoint_instance_types(sm, endpoint_detail: dict) -> List[str]:
         for variant in config.get('ProductionVariants', [])
         if variant.get('InstanceType')
     ]
+
+
+def endpoint_config_variants(sm, endpoint_detail):
+    """ProductionVariants of the endpoint's configuration, or None if unreadable."""
+    config_name = endpoint_detail.get('EndpointConfigName')
+    if not config_name:
+        return None
+    try:
+        return sm.describe_endpoint_config(EndpointConfigName=config_name).get('ProductionVariants', [])
+    except Exception as _exc:
+        handle_check_error(_exc)
+        return None
+
+
+def is_idle_free(variants) -> bool:
+    """True when every variant is serverless without provisioned concurrency.
+
+    Such an endpoint bills per request only: idle, it costs nothing.
+    """
+    return bool(variants) and all(
+        v.get('ServerlessConfig') and not v['ServerlessConfig'].get('ProvisionedConcurrency') for v in variants)

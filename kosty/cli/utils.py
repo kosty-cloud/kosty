@@ -97,7 +97,6 @@ def load_config_or_exit(ctx, profile_name, config_file=None):
     caller's default account after a config error (and printing "No issues
     found") hides the error and audits the wrong account.
     """
-    import sys
     from ..core.exceptions import ConfigValidationError, ConfigNotFoundError
     if config_file is None and ctx.obj:
         config_file = ctx.obj.get('config_file')
@@ -143,12 +142,15 @@ def scanned_regions_or_exit(ctx, config_manager, regions):
     return regions
 
 
-def session_or_exit(ctx, config_manager):
-    """Return the configured AWS session, or exit with code 3 (credentials error)."""
+def session_or_exit(ctx, config_manager, region=None):
+    """Return the configured AWS session, or exit with code 3 (credentials error).
+
+    *region* is the scan's first region: STS and the session use it.
+    """
     import sys
     from ..core.exceptions import AuthenticationError
     try:
-        session = config_manager.get_aws_session()
+        session = config_manager.get_aws_session(region=region)
     except AuthenticationError:
         ctx.exit(3)
     if not has_credentials(session):
@@ -195,7 +197,7 @@ def _resolve_scan_params(ctx, profile, organization, region, max_workers, region
         'max_workers': max_workers, 'cross_account_role': cross_account_role,
         'org_admin_account_id': org_admin_account_id,
     }, group_args(ctx))
-    session = session_or_exit(ctx, config_manager)
+    session = session_or_exit(ctx, config_manager, region=settings['regions'][0])
     org = {
         'organization': settings['organization'],
         'cross_account_role': settings['cross_account_role'],
@@ -523,7 +525,6 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
     save_to_allow_outside config key).
     """
     import sys
-    from ..core.exceptions import SaveLocationError
     items = [f.to_dict() for f in findings]
     total = len(items)
     saved = True

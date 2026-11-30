@@ -34,7 +34,6 @@ Notes on temporary credential lifecycle:
 """
 
 import os
-import re
 import sys
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -179,18 +178,22 @@ class EngineScanner:
         progress = SingleAccountProgress(total_checks, debug=self.debug)
 
         loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(
-            None,
-            lambda: self._engine.run(
-                session=session,
-                regions=self.regions,
-                exclude_services=excluded_services,
-                deep=self.deep,
-                config_manager=self.config_manager,
-                on_check_complete=progress.update,
-                debug=self.debug,
+        try:
+            result = await loop.run_in_executor(
+                None,
+                lambda: self._engine.run(
+                    session=session,
+                    regions=self.regions,
+                    exclude_services=excluded_services,
+                    deep=self.deep,
+                    config_manager=self.config_manager,
+                    on_check_complete=progress.update,
+                    debug=self.debug,
+                )
             )
-        )
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            self._engine.cancel()  # the engine thread never sees Ctrl-C itself
+            raise
 
         progress.finish()
 
@@ -220,16 +223,17 @@ class EngineScanner:
         session = self.session or boto3.Session()
 
         accounts = await self._list_org_accounts(session)
-        if not accounts:
-            print("❌ No accounts found in organization")
-            self.errors.append("organization: no account to scan")
-            return
-
         if self.config_manager:
             accounts = [
                 a for a in accounts
                 if not self.config_manager.should_exclude_account(a)
             ]
+        if not accounts:
+            # No account, or every account excluded: an error (exit 1), as on
+            # the per-service path.
+            print("❌ No account to scan in the organization (none found, or all excluded)", file=sys.stderr)
+            self.errors.append("organization: no account to scan")
+            return
 
         checks = ScanEngine.select_checks('aws', exclude_services=excluded_services)
         total_checks = self._count_check_runs(checks)
@@ -248,19 +252,23 @@ class EngineScanner:
                 try:
                     assumed_session = await self._session_for(session, account_id, caller_account)
                     loop = asyncio.get_running_loop()
-                    result = await loop.run_in_executor(
-                        executor,
-                        lambda s=assumed_session, a=account_id: self._engine.run(
-                            session=s,
-                            regions=self.regions,
-                            exclude_services=excluded_services,
-                            include_loader_errors=False,
-                            deep=self.deep,
-                            config_manager=self.config_manager,
-                            on_check_complete=lambda svc, aid=a: progress.update(aid),
-                            debug=self.debug,
+                    try:
+                        result = await loop.run_in_executor(
+                            executor,
+                            lambda s=assumed_session, a=account_id: self._engine.run(
+                                session=s,
+                                regions=self.regions,
+                                exclude_services=excluded_services,
+                                include_loader_errors=False,
+                                deep=self.deep,
+                                config_manager=self.config_manager,
+                                on_check_complete=lambda svc, aid=a: progress.update(aid),
+                                debug=self.debug,
+                            )
                         )
-                    )
+                    except (KeyboardInterrupt, asyncio.CancelledError):
+                        self._engine.cancel()  # the engine thread never sees Ctrl-C itself
+                        raise
                     self.errors.extend(f"{account_id}: {err}" for err in result.errors)
                     if self.debug and result.errors:
                         for err in result.errors:
@@ -278,7 +286,7 @@ class EngineScanner:
         try:
             results = await asyncio.gather(*tasks, return_exceptions=True)
         finally:
-            executor.shutdown(wait=False)
+            executor.shutdown(wait=False, cancel_futures=True)
 
         progress.finish()
 
@@ -358,19 +366,23 @@ class EngineScanner:
                 try:
                     assumed_session = await self._session_for(session, account_id, caller_account)
                     loop = asyncio.get_running_loop()
-                    account_result = await loop.run_in_executor(
-                        executor,
-                        lambda s=assumed_session: self._engine.run_service(
-                            s, self.regions,
-                            service=service,
-                            check_id=check_id,
-                            finding_type=finding_type,
-                            config_manager=self.config_manager,
-                            debug=self.debug,
-                            include_loader_errors=False,
-                            **kwargs,
+                    try:
+                        account_result = await loop.run_in_executor(
+                            executor,
+                            lambda s=assumed_session: self._engine.run_service(
+                                s, self.regions,
+                                service=service,
+                                check_id=check_id,
+                                finding_type=finding_type,
+                                config_manager=self.config_manager,
+                                debug=self.debug,
+                                include_loader_errors=False,
+                                **kwargs,
+                            )
                         )
-                    )
+                    except (KeyboardInterrupt, asyncio.CancelledError):
+                        self._engine.cancel()  # the engine thread never sees Ctrl-C itself
+                        raise
                     return account_id, account_result
                 except Exception as e:
                     failed = ScanResult()
@@ -381,7 +393,7 @@ class EngineScanner:
         try:
             account_results = await asyncio.gather(*(scan_account(a) for a in accounts))
         finally:
-            executor.shutdown(wait=False)
+            executor.shutdown(wait=False, cancel_futures=True)
         for account_id, account_result in account_results:
             result.findings.extend(account_result.findings)
             for error in account_result.errors:
@@ -470,22 +482,21 @@ class EngineScanner:
         loop = asyncio.get_running_loop()
         partition = await loop.run_in_executor(None, get_partition, session)
         region = self.regions[0] if self.regions else None
-        sts = session.client('sts', region_name=region) if region else session.client('sts')
         # account_id from Organizations is always 12 digits, but sanitise
         # anyway to match the same pattern used for profile names in config.py.
         from .config import role_session_name
-        assumed = await loop.run_in_executor(
+        from kosty.providers.aws.assume import assumed_session
+        config = self.config_manager
+        # A role assumed from a role session is capped at one hour by AWS
+        # (role chaining); the credentials refresh themselves past that.
+        duration = min(int(config.get('duration_seconds', 3600) if config else 3600), 3600)
+        external_id = config.get('external_id') if config else None
+        return await loop.run_in_executor(
             None,
-            lambda: sts.assume_role(
-                RoleArn=f'arn:{partition}:iam::{account_id}:role/{self.cross_account_role}',
-                RoleSessionName=role_session_name(account_id)
+            lambda: assumed_session(
+                session, f'arn:{partition}:iam::{account_id}:role/{self.cross_account_role}',
+                role_session_name(account_id), region, duration, external_id=external_id,
             )
-        )
-        return boto3.Session(
-            aws_access_key_id=assumed['Credentials']['AccessKeyId'],
-            aws_secret_access_key=assumed['Credentials']['SecretAccessKey'],
-            aws_session_token=assumed['Credentials']['SessionToken'],
-            region_name=region,  # STS / global calls stay in the caller's partition
         )
 
     async def _session_for(self, session, account_id: str, caller_account: str):

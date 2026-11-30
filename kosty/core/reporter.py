@@ -38,11 +38,11 @@ from datetime import datetime
 from io import StringIO
 from typing import Dict, List, Any
 
-from .models import deduplicated_savings
+from .models import deduplicated_savings, total_savings_of
 
 # Characters that trigger formula evaluation when a cell is opened in a
 # spreadsheet. A value starting with one of these is a CSV-injection vector.
-_CSV_FORMULA_PREFIXES = ('=', '+', '-', '@')
+_CSV_FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r', '\n')  # leading whitespace too (OWASP)
 
 
 def sanitize_csv_field(value: Any) -> str:
@@ -140,10 +140,14 @@ class CostOptimizationReporter:
             for acc in self.results.values()
             for svc in acc.values()
         )
-        total_savings = sum(
-            sum(cmd.get('monthly_savings', 0) for cmd in svc.values())
+        # Across services too: ec2-001 prices a stopped instance's volumes,
+        # ebs-002 the same gp2 volume; each volume is counted once.
+        total_savings = total_savings_of(
+            item
             for acc in self.results.values()
             for svc in acc.values()
+            for cmd in svc.values()
+            for item in cmd.get('items', [])
         )
 
         total_cost = 0

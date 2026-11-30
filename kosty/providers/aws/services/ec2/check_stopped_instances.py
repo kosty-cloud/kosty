@@ -8,7 +8,10 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from typing import List
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-ec2-001", service="EC2", provider="aws", finding_type=FindingType.COST, description="Find instances stopped for 7+ days")
@@ -32,7 +35,7 @@ def check_stopped_instances(session: 'boto3.Session', region: str, **kwargs) -> 
                         transition = datetime.strptime(match.group(1), '%Y-%m-%d %H:%M:%S %Z').replace(tzinfo=timezone.utc)
                         if transition < cutoff:
                             instance_type = inst['InstanceType']
-                            ebs_gb, ebs_cost = _attached_ebs(ec2, inst)
+                            ebs_gb, ebs_cost, priced_volumes = _attached_ebs(ec2, inst)
                             findings.append(Finding(
                                 check_id="aws-ec2-001", service="EC2",
                                 resource_id=inst['InstanceId'], region=region, account_id=account_id,
@@ -40,7 +43,8 @@ def check_stopped_instances(session: 'boto3.Session', region: str, **kwargs) -> 
                                 severity=Severity.HIGH, finding_type=FindingType.COST,
                                 risk="EBS volumes still billed while instance is stopped",
                                 monthly_savings=ebs_cost,
-                                details={'instance_type': instance_type, 'ebs_gb': ebs_gb},
+                                details={'instance_type': instance_type, 'ebs_gb': ebs_gb,
+                                         'priced_volumes': priced_volumes},
                             ))
                     except Exception as _exc:
                         handle_check_error(_exc)
@@ -51,7 +55,7 @@ def check_stopped_instances(session: 'boto3.Session', region: str, **kwargs) -> 
 
 
 def _attached_ebs(ec2, instance):
-    """Return (total GB, monthly cost) of the EBS volumes attached to an instance.
+    """Return (total GB, monthly cost, {volume id: cost}) of an instance's EBS volumes.
 
     The cost uses the per-type price incl. provisioned IOPS (ebs_volume_monthly).
 
@@ -65,11 +69,13 @@ def _attached_ebs(ec2, instance):
         if bdm.get('Ebs', {}).get('VolumeId')
     ]
     if not volume_ids:
-        return 0, 0.0
+        return 0, 0.0, {}
     try:
         volumes = list(iter_items(ec2, 'describe_volumes', 'Volumes', VolumeIds=volume_ids))
     except Exception as _exc:
         handle_check_error(_exc)
-        return 0, 0.0
-    return (sum(vol.get('Size', 0) for vol in volumes),
-            round(sum(ebs_volume_monthly(vol) for vol in volumes), 2))
+        return 0, 0.0, {}
+    # Per volume, so the totals count a volume once even when ebs-002 also
+    # prices it (models.savings_entries).
+    priced = {vol['VolumeId']: ebs_volume_monthly(vol) for vol in volumes if vol.get('VolumeId')}
+    return (sum(vol.get('Size', 0) for vol in volumes), round(sum(priced.values()), 2), priced)

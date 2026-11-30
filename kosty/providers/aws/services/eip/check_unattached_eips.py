@@ -3,7 +3,11 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
-from typing import List
+from kosty.providers.aws.services._pricing import PUBLIC_IPV4_MONTHLY
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(
@@ -14,7 +18,7 @@ from typing import List
     description="Find Elastic IPs not attached to any instance",
 )
 def check_unattached_eips(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
-    """Flag EIPs billing $3.60/mo with no associated resource."""
+    """Flag EIPs billing $3.65/mo with no associated resource."""
     ec2 = session.client('ec2', region_name=region)
     account_id = get_account_id(session)
     findings = []
@@ -30,8 +34,8 @@ def check_unattached_eips(session: 'boto3.Session', region: str, **kwargs) -> Li
                     region=region, account_id=account_id,
                     issue=f"Unattached EIP ({addr.get('PublicIp', '')})",
                     severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                    risk="$3.60/mo per unattached EIP",
-                    monthly_savings=3.60,
+                    risk="$3.65/mo per unattached EIP",
+                    monthly_savings=PUBLIC_IPV4_MONTHLY,
                 ))
     except Exception as _exc:
         handle_check_error(_exc)

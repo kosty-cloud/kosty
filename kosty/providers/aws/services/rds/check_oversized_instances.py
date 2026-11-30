@@ -8,7 +8,11 @@ from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
-from typing import List
+from kosty.providers.aws.services._age import created_after
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 
 @register_check(check_id="aws-rds-002", service="RDS", provider="aws", finding_type=FindingType.COST, description="Find oversized RDS instances (<20% CPU)")
@@ -19,7 +23,8 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
     account_id = get_account_id(session)
     cpu_threshold = resolve_threshold(kwargs, 'cpu_threshold', 'rds_cpu', 20)
     findings = []
-    size_order = ['micro', 'small', 'medium', 'large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '12xlarge', '16xlarge']
+    size_order = ['nano', 'micro', 'small', 'medium', 'large', 'xlarge', '2xlarge', '4xlarge', '8xlarge',
+                  '12xlarge', '16xlarge', '24xlarge', '32xlarge']
     min_cache = {}
     try:
         end = datetime.now(timezone.utc)
@@ -32,22 +37,27 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                 continue
             if db.get('DBInstanceClass') == 'db.serverless':
                 continue  # Aurora Serverless v2 scales itself: no fixed size to cut
+            if created_after(db.get('InstanceCreateTime'), start):
+                continue  # created inside the window: not enough history to judge
             engine, version = db['Engine'], db.get('EngineVersion', '')
             instance_class = db['DBInstanceClass']
             cache_key = f"{engine}:{version}"
             if cache_key not in min_cache:
+                # Smallest orderable class of each family (db.t3, db.t4g, db.r6g
+                # ...): a db.t4g.micro is the smallest of its family even when
+                # db.t3.micro is listed first.
                 try:
-                    smallest, smallest_rank = None, 999
+                    smallest = {}
                     for page in rds.get_paginator('describe_orderable_db_instance_options').paginate(Engine=engine, EngineVersion=version):
                         for opt in page['OrderableDBInstanceOptions']:
-                            size = opt['DBInstanceClass'].split('.')[-1]
+                            family, _, size = opt['DBInstanceClass'].rpartition('.')
                             rank = size_order.index(size) if size in size_order else 999
-                            if rank < smallest_rank:
-                                smallest_rank, smallest = rank, opt['DBInstanceClass']
-                    min_cache[cache_key] = smallest
+                            if rank < smallest.get(family, (999, None))[0]:
+                                smallest[family] = (rank, opt['DBInstanceClass'])
+                    min_cache[cache_key] = {family: klass for family, (_, klass) in smallest.items()}
                 except Exception:
-                    min_cache[cache_key] = None
-            if min_cache[cache_key] and instance_class == min_cache[cache_key]:
+                    min_cache[cache_key] = {}
+            if min_cache[cache_key].get(instance_class.rpartition('.')[0]) == instance_class:
                 continue
             candidates.append(db)
         cpu = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'CPUUtilization',

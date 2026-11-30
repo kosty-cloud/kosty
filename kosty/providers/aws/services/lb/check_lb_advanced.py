@@ -5,7 +5,11 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
-from typing import List
+from kosty.providers.aws.services._age import created_after
+from typing import List, TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import boto3
 
 # Load balancer type -> (namespace, metric, unit label) used to measure traffic.
 _TRAFFIC_METRICS = {
@@ -49,6 +53,8 @@ def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwa
             arn_suffix = '/'.join(lb['LoadBalancerArn'].split(':loadbalancer/')[1:])
             if metric is None or not arn_suffix:
                 continue  # GWLB, or not a load balancer ARN: nothing to query
+            if created_after(lb.get('CreatedTime'), start):
+                continue  # created inside the window: too new to judge
             measured.append((lb, metric, arn_suffix))
         traffic = metric_values(cw, [(lb['LoadBalancerArn'], metric[0], metric[1],
                                       [{'Name': 'LoadBalancer', 'Value': suffix}])
