@@ -74,7 +74,8 @@ The dashboard consumes the `save_json_report` output:
   "scan_timestamp": "<iso>",
   "total_issues": 0,
   "results": { "<account_id>": [ { "...finding..." } ] },
-  "summary": { "total_accounts": 0, "total_issues": 0 }
+  "summary": { "total_accounts": 0, "accounts_with_findings": 0, "total_issues": 0 },
+  "errors": []
 }
 ```
 

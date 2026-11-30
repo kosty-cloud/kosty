@@ -802,9 +802,13 @@ lower case.
       }
     ]
   },
-  "summary": {"total_accounts": 1, "total_issues": 1}
+  "summary": {"total_accounts": 1, "accounts_with_findings": 1, "total_issues": 1},
+  "errors": []
 }
 ```
+`summary.total_accounts` counts the accounts scanned (an organization account with no
+finding included); `errors` lists the checks and accounts that could not complete
+(an account that was not scanned has no findings, but is not clean).
 Each finding also carries lower-case aliases (`region`, `service`, `resource_id`,
 `resource_name`) for older consumers. Per-service commands (`kosty ec2 audit --output json`)
 write `kosty_<service>_<account>_<timestamp>.json` with `{scan_timestamp, service,

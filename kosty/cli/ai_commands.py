@@ -54,6 +54,10 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
     all_errors = [f"plugin loader: {e}" for e in plugin_errors]
     saved = True
     for service_name in ['Bedrock', 'SageMaker']:
+        if config_manager and config_manager.should_exclude_service(service_name):
+            # Documented as "completely skipped", as for `kosty ai bedrock audit`.
+            print(f"\n⏭️  {service_name} is excluded by kosty.yaml (exclude.services): not scanned.")
+            continue
         result = _run_scan(
             session, reg_list, workers, config_manager, org, debug=debug,
             service=service_name,

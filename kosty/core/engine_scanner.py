@@ -68,6 +68,7 @@ class EngineScanner:
         debug: bool = False,
         deep: bool = False,
         max_accounts: int = None,
+        load_plugins: bool = True,
     ):
         """Set up the scanner, reporter, and engine, then load plugins.
 
@@ -102,7 +103,8 @@ class EngineScanner:
         self.reporter.set_scan_context(organization, org_admin_account_id)
 
         self._engine = ScanEngine(max_workers=max_workers)
-        self._load_plugins()
+        if load_plugins:
+            self._load_plugins()
 
     def _load_plugins(self):
         """Load native plugins from providers/aws/services/.
@@ -201,6 +203,12 @@ class EngineScanner:
         self._feed_reporter(findings)
 
         self.errors = list(result.errors)
+        self.reporter.scan_errors = list(self.errors)
+        try:
+            from kosty.providers.aws.session_utils import get_account_id
+            self.reporter.accounts_scanned = [get_account_id(session)]
+        except Exception:
+            pass  # unknown: the report falls back to the accounts with findings
         if self.debug and result.errors:
             print(f"\n[DEBUG] {len(result.errors)} check error(s):", file=sys.stderr)
             for err in result.errors:
@@ -245,6 +253,7 @@ class EngineScanner:
         executor = ThreadPoolExecutor(max_workers=self.max_accounts, thread_name_prefix='kosty-account')
         all_findings: List[Finding] = []
         caller_account = await self._caller_account(session)
+        scanned: List[str] = []
 
         async def scan_account(account_id: str):
             """Scan one account under the org semaphore and return its findings."""
@@ -270,6 +279,7 @@ class EngineScanner:
                         self._engine.cancel()  # the engine thread never sees Ctrl-C itself
                         raise
                     self.errors.extend(f"{account_id}: {err}" for err in result.errors)
+                    scanned.append(account_id)
                     if self.debug and result.errors:
                         for err in result.errors:
                             print(f"[DEBUG]   ✗ {account_id}: {err}", file=sys.stderr)
@@ -295,6 +305,8 @@ class EngineScanner:
                 all_findings.extend(r)
 
         self._feed_reporter(all_findings)
+        self.reporter.accounts_scanned = sorted(scanned)
+        self.reporter.scan_errors = list(self.errors)
 
         if self.errors and not self.debug:
             print(
