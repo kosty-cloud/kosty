@@ -47,11 +47,12 @@ def test_shadow_ai_sees_wildcard_actions():
     role = {"Path": "/", "RoleName": "ml", "RoleId": "AROAMLMLMLMLMLMLMLM1",
             "Arn": f"arn:aws:iam::{ACCOUNT_ID}:role/ml", "CreateDate": OLD}
     iam.add_response("list_roles", {"Roles": [role]})
-    iam.add_response("list_attached_role_policies", {"AttachedPolicies": []}, {"RoleName": "ml"})
+    # (3.13.0: no policy-name pass before reading the policies themselves)
     iam.add_response("list_role_policies", {"PolicyNames": ["inline"]}, {"RoleName": "ml"})
     iam.add_response("get_role_policy", {"RoleName": "ml", "PolicyName": "inline", "PolicyDocument": json.dumps(
         {"Statement": {"Effect": "Allow", "Action": "bedrock:*", "Resource": "*"}})},
         {"RoleName": "ml", "PolicyName": "inline"})
+    iam.add_response("list_attached_role_policies", {"AttachedPolicies": []}, {"RoleName": "ml"})
     iam.add_response("list_role_tags", {"Tags": []}, {"RoleName": "ml"})
     with aws:
         assert [f.resource_id for f in check_shadow_ai(session=aws.session, region=aws.region)] == ["ml"]
