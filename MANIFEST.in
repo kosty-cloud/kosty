@@ -14,7 +14,7 @@ include requirements.txt requirements-docker.txt requirements-build.in requireme
 recursive-include scripts *.py
 recursive-include .github/workflows *.yml
 include .github/dependabot.yml
-include install.sh Dockerfile setup.py
+include install.sh Dockerfile setup.py .gitattributes
 # README screenshots are not needed to build, install or test
 prune dashboard/kosty-screenshot
 global-exclude *.pyc
