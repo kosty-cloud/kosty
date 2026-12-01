@@ -170,9 +170,13 @@ def _on_every_resource(stmt) -> bool:
         resource = str(resource)
         if resource == '*':
             return True
-        parts = resource.split(':', 5)
+        # an incomplete ARN (arn:aws:iam) is completed with '*' fields by IAM
+        from kosty.providers.aws.services.iam._permissions import _complete_arn
+        parts = str(_complete_arn(resource)).split(':', 5)
         if len(parts) != 6:
             continue
+        if not parts[1] or not parts[2] or (parts[2].lower() == 'iam' and not parts[4]):
+            continue   # empty partition / service, or an IAM ARN without account: matches nothing
         service, name = parts[2], parts[5]
         if '*' in service or set(name) <= {'*', '/'}:
             return True
@@ -203,11 +207,7 @@ def _wildcard_finding(doc):
     for stmt in statements(doc):
         if stmt.get('Effect') != 'Allow':
             continue
-        if isinstance(stmt, dict) and 'Resource' in stmt:
-            # an incomplete ARN (arn:aws:iam) is completed with '*' fields by IAM
-            from kosty.providers.aws.services.iam._permissions import _complete_arn
-            resources = stmt['Resource'] if isinstance(stmt['Resource'], list) else [stmt['Resource']]
-            stmt = dict(stmt, Resource=[_complete_arn(r) for r in resources])
+
         if 'NotAction' in stmt:
             # Allow everything except the listed actions: near administrator
             # whatever the Resource (NotAction [iam:*] is PowerUser-like).
