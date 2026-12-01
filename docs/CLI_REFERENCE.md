@@ -24,9 +24,6 @@ kosty audit [OPTIONS]
 
 **Options:**
 - `--profile TEXT` - Configuration profile from kosty.yaml
-- `--cross-account-role TEXT` - Role assumed in each member account with `--organization` (default: OrganizationAccountAccessRole)
-- `--org-admin-account-id TEXT` - Account that lists the organization (delegated administrator), assumed before ListAccounts
-- `--allow-outside-cwd` - Allow a local `--save-to` path outside the working directory
 - `--organization / --no-organization` - Scan entire AWS organization (default: `organization` in kosty.yaml)
 - `--region TEXT` - Single AWS region (overrides `regions` in kosty.yaml)
 - `--regions TEXT` - Comma-separated regions (e.g., us-east-1,eu-west-1)
@@ -762,7 +759,10 @@ the subcommand unless it sets its own. Precedence: command option > group option
 - `--output [console|json|csv|all]` - Output format (default: console); `all` = console + JSON + CSV, accepted by every command
 - `--save-to TEXT` - S3 bucket (s3://…), local path, or network share
 - `--profile TEXT` - Configuration profile from kosty.yaml
-- `--verbose` - Show full finding details: ARN, risk, monthly savings, check ID
+- `--cross-account-role TEXT` - Role assumed in each member account with `--organization` (default: OrganizationAccountAccessRole)
+- `--org-admin-account-id TEXT` - Account that lists the organization (delegated administrator), assumed before ListAccounts
+- `--allow-outside-cwd` - Allow a local `--save-to` path outside the working directory
+- `--verbose` - Show full finding details: ARN, risk, monthly savings, check ID (console output)
 - `--debug` - Print check execution details, errors, and timing to stderr (for troubleshooting)
 
 ---

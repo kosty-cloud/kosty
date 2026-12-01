@@ -19,6 +19,7 @@ from .utils import (
     validate_save_or_exit,
     scanned_regions_or_exit,
     _save_errors,
+    _report_account,
 )
 
 
@@ -112,7 +113,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
 
     if output in ['json', 'all']:
         timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-        account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
+        account_id = _report_account(items, bool(org.get('organization')), session)
         filename = f"kosty_ai_{account_id}_{timestamp}.json"
         # AI report shape is preserved (method + results keyed by account);
         # each finding goes under its own account (org scans used to file
@@ -121,7 +122,9 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         for item in items:
             by_account.setdefault(item.get('AccountId') or 'unknown', []).append(item)
         report = {'scan_timestamp': datetime.now(timezone.utc).isoformat(), 'method': f'ai_{method}', 'total_issues': total,
-                  'results': by_account or {account_id: []}}
+                  'results': by_account or ({} if account_id in ('org', 'unknown') else {account_id: []}),
+                  'summary': {'total_issues': total, 'accounts_with_findings': len(by_account)},
+                  'errors': [str(e) for e in all_errors]}
         content = json.dumps(report, indent=2, default=str)
         try:
             dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
@@ -132,7 +135,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
 
     if output in ['csv', 'all']:
         timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-        account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
+        account_id = _report_account(items, bool(org.get('organization')), session)
         filename = f"kosty_ai_{account_id}_{timestamp}.csv"
         content = _serialize_findings_csv(items) if items else _empty_findings_csv()
         try:
