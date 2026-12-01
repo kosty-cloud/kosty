@@ -515,9 +515,16 @@ class ConfigManager:
                 unknown += [f"'thresholds.{k}'{suffix}" for k in thresholds if k not in _THRESHOLD_KEYS]
         if unknown:
             message = f"⚠️  {config_path}: unknown key(s) ignored: {', '.join(unknown)}"
-            # --profiles loads the file once per profile: say it once.
-            if message not in _WARNED:
-                _WARNED.add(message)
+            # --profiles loads the file once per profile: say it once per file
+            # (absolute path + modification time: two kosty.yaml in two
+            # directories, or an edited file, are warned about separately).
+            try:
+                stamp = os.path.getmtime(config_path)
+            except OSError:
+                stamp = None
+            key = (os.path.realpath(config_path), stamp, message)
+            if key not in _WARNED:
+                _WARNED.add(key)
                 print(message, file=sys.stderr)
 
     @staticmethod
