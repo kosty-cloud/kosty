@@ -60,7 +60,7 @@ def test_readme_docker_command_reads_credentials_as_the_user():
     readme = _read("README.md")
     block = readme[readme.index("# Docker"):readme.index("# From source")]
     assert '--user "$(id -u):$(id -g)"' in block
-    assert "AWS_SHARED_CREDENTIALS_FILE=/aws/credentials" in block
+    assert "~/.aws:/tmp/.aws:ro" in block and "-e HOME=/tmp" in block   # 3.13.1 iteration 2: SSO cache too
     assert "/home/nonroot/.aws" not in block
 
 
