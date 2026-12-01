@@ -72,7 +72,8 @@ def test_one_failing_load_balancer_keeps_the_others(code):
             patch.object(pe.PublicExposureService, "_get_waf_acl_resource_arns", return_value=set()):
         with collect_contained_errors("t", "us-east-1"):
             results = pe.PublicExposureService()._check_load_balancers(session, "us-east-1")
-    assert [r["ResourceId"] for r in results] == ["live"]
+    # 3.13.1 (lot 87): a throttled one is listed with "HTTPS unknown"; a deleted one is gone
+    assert [r["ResourceId"] for r in results] == (["live"] if code == "LoadBalancerNotFound" else ["gone", "live"])
 
 
 # --------------------------------------------------------------------------

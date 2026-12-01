@@ -55,6 +55,9 @@ class _Permissions:
         # Deny NotAction <patterns> on one's own user: every other action is
         # denied there (one excluded set per statement).
         self.self_not_action_denies = []
+        # (action patterns, account): a Deny on every role of another account
+        # removes the AssumeRole grants into that account ('sts@<account>')
+        self.account_denies = []
         self.not_action_denies = []
         self.boundary = None
 
@@ -116,6 +119,11 @@ class _Permissions:
         if self._matches(action, self.denies, self.not_action_denies):
             return False
         grants, not_action_grants = self.grants, self.not_action_grants
+        denied_accounts = {acct for patterns, acct in self.account_denies
+                           if any(fnmatch.fnmatchcase(action, p) for p in patterns)}
+        if denied_accounts:
+            grants = _without_accounts(grants, denied_accounts)
+            not_action_grants = _without_accounts(not_action_grants, denied_accounts)
         if self._self_denied(action) or (self.boundary is not None and self.boundary._self_denied(action)):
             # Denied on one's own user (identity policy or boundary): the
             # own-user part of every grant no longer counts; the rest does.
@@ -145,6 +153,19 @@ def _without_own_user(entries):
     return out
 
 
+def _without_accounts(entries, accounts):
+    """Grant entries without their AssumeRole scope into *accounts* (emptied entries dropped)."""
+    markers = {f'sts@{a}' for a in accounts}
+    out = []
+    for pattern, services in entries:
+        if services & markers:
+            services = frozenset(services - markers)
+            if not services:
+                continue
+        out.append((pattern, services))
+    return out
+
+
 _SELF_ONLY = frozenset({'iam/user-self'})
 
 
@@ -168,15 +189,22 @@ def _applies(action: str, services) -> bool:
     if 'iam/user-self' in minus:
         # Deny ... NotResource <own user>: everything except self-escalation
         # (and AssumeRole when the exceptions name roles too).
-        return action not in _SELF_ESCALATION and not ('sts' in minus and action.startswith('sts:'))
-    if minus == {'sts'}:
+        return action not in _SELF_ESCALATION and not ('assume-role' in minus and action.startswith('sts:'))
+    if minus == {'assume-role'}:
         # Deny ... NotResource <roles>: everything except AssumeRole into them.
         return not action.startswith('sts:')
     if minus:
-        # Allow ... NotResource <every resource of these services>
-        return ('iam' if prefix == 'sts' else prefix) not in minus and '*' not in minus
+        # Allow ... NotResource <every resource of these services>. 'iam!': the
+        # own account's IAM only: AssumeRole into other accounts' roles remains.
+        if '*' in minus:
+            return False
+        if prefix == 'sts':
+            return 'iam' not in minus
+        return prefix not in minus and not (prefix == 'iam' and 'iam!' in minus)
     if prefix in services:
         return True
+    if prefix == 'sts' and any(str(s).startswith('sts@') for s in services):
+        return True   # AssumeRole into the roles of another account
     # sts:AssumeRole acts on IAM role ARNs (arn:aws:iam::*:role/*).
     if prefix == 'sts' and ('iam' in services or 'iam/role' in services):
         return True
@@ -201,7 +229,7 @@ _ACTION_RESOURCE_TYPES = {
     # only when the call names one.
     'ec2:runinstances': ('instance', 'subnet', 'security-group', 'network-interface', 'volume', 'image'),
     'cloudformation:createstack': ('stack',),
-    'glue:createdevendpoint': ('devendpoint',),
+    'glue:createdevendpoint': ('devEndpoint',),   # ARN types are case-sensitive
     'ecs:runtask': ('task-definition',),
 }
 
@@ -407,7 +435,14 @@ def _may_name_roles(name: str) -> bool:
     return kind == 'role' or (kind is None and fnmatch.fnmatchcase('role/x', name.lower()))
 
 
-def _resource_services(resources, account=None, user_path=None) -> set:
+def _matched_iam_kinds(name: str):
+    """IAM types a wildcard name can match (u* -> ['user']); None when it can
+    match every type (*, */*, ?*)."""
+    kinds = [k for k in _IAM_TYPES if fnmatch.fnmatchcase(f'{k}/x', name.lower())]
+    return None if len(kinds) == len(_IAM_TYPES) else kinds
+
+
+def _resource_services(resources, account=None, user_path=None, partition=None) -> set:
     """Services whose resources *resources* cover broadly ('*' = every service).
 
     ``*`` and ``arn:aws:*:...`` cover every service; ``arn:aws:s3:::bucket/*``
@@ -427,6 +462,10 @@ def _resource_services(resources, account=None, user_path=None) -> set:
                 services.add('*')
             continue
         service = parts[2].lower()
+        if partition is not None and not fnmatch.fnmatchcase(partition, parts[1]):
+            continue   # another partition's resources: nothing the principal can act on
+        if service == 'sts':
+            continue   # sessions / federated users: not the roles AssumeRole acts on
         name = _SELF_VARIABLE.sub('self', parts[5])
         if service == 'iam' and _SELF_VARIABLE.search(parts[5]):
             # user<path>${aws:username} names the caller's own user when the
@@ -441,27 +480,43 @@ def _resource_services(resources, account=None, user_path=None) -> set:
                 continue
             # otherwise: one resource (another path / account, a role), or broad
             # when a wildcard follows (user/${aws:username}*): the rules below
-        if (service == 'iam' and account is not None and not _wild(parts[4]) and parts[4]
-                and parts[4] != account):
-            # Another account's IAM resources: IAM actions do not cross accounts
-            # (no resource policies), only sts:AssumeRole into its roles does.
+        if (service == 'iam' and account is not None and parts[4] and parts[4] != account
+                and not fnmatch.fnmatchcase(account, parts[4])):
+            # Other accounts' IAM resources (999..., or 99* not matching ours):
+            # IAM actions do not cross accounts (no resource policies), only
+            # sts:AssumeRole into their roles does.
             if _wild(name) and _may_name_roles(name):
-                services.add('sts')   # *, */*, r*, role/* of that account: roles included
+                # *, */*, r*, role/* of that account: roles included
+                services.add('sts' if _wild(parts[4]) else f'sts@{parts[4]}')
             continue
         if not service or _wild(service):
             services.add('*')
         elif _wild(name):
             # IAM: broad for one resource type only (role/app-* and role* cover
             # roles, not users, groups or policies); a wildcard type covers all.
-            kind = _iam_kind(name) if service == 'iam' else None
-            services.add(f'iam/{kind}' if kind else service)
-        elif service == 'iam' and _wild(parts[4]):
+            if service == 'iam':
+                kinds = [_iam_kind(name)] if _iam_kind(name) else _matched_iam_kinds(name)
+                if kinds is None:
+                    services.add('iam')          # every IAM type (*, */*)
+                else:
+                    services.update(f'iam/{k}' for k in kinds)   # u* -> users only
+            else:
+                services.add(service)
+        elif (service == 'iam' and _wild(parts[4]) and _iam_kind(name) == 'role'
+              and not _SELF_VARIABLE.search(parts[5])):
+            # one role name in every account: AssumeRole crosses accounts (not
+            # role/${aws:username}: no such value for a role, it names nothing)
             services.add('sts')
     return services
 
 
-def _whole_services(resources) -> set:
-    """Services every resource of which *resources* names (arn:aws:iam::*:*, '*' -> '*')."""
+def _whole_services(resources, account=None, partition=None) -> set:
+    """Services every resource of which *resources* names (arn:aws:iam::*:*, '*' -> '*').
+
+    Only in the principal's partition and every account ('iam!': the own
+    account's IAM only, other accounts' roles remain for AssumeRole); another
+    account, another partition or an empty IAM account excludes nothing.
+    """
     whole = set()
     for resource in resources:
         resource = str(resource)
@@ -469,8 +524,17 @@ def _whole_services(resources) -> set:
             whole.add('*')
             continue
         parts = resource.split(':', 5)
-        if len(parts) == 6 and parts[0] == 'arn' and set(parts[5]) <= {'*'} and parts[5]:
-            whole.add('*' if (not parts[2] or _wild(parts[2])) else parts[2].lower())
+        if not (len(parts) == 6 and parts[0] == 'arn' and set(parts[5]) <= {'*'} and parts[5]):
+            continue
+        if not fnmatch.fnmatchcase(partition or 'aws', parts[1]) or parts[3] not in ('', '*'):
+            continue
+        service = '*' if (not parts[2] or _wild(parts[2])) else parts[2].lower()
+        if _wild(parts[4]) and parts[4] in ('*',):
+            whole.add(service)
+        elif parts[4] == '' and service not in ('iam', '*'):
+            whole.add(service)   # s3 ARNs have no account field
+        elif account is not None and parts[4] == account:
+            whole.add('iam!' if service == 'iam' else service)
     return whole
 
 
@@ -511,17 +575,19 @@ def _denies_everywhere(stmt, account=None, user_path=None, partition=None) -> se
         # "Everything but these": counted when the exceptions name single
         # resources. A role name in any account is broad for sts only: it does
         # not make "every user but me" broad for iam: actions.
-        excepted = _resource_services(_as_list(stmt['NotResource']), account, user_path)
-        broad = excepted - {'sts'}
+        excepted = _resource_services(_as_list(stmt['NotResource']), account, user_path, partition)
+        markers = {s for s in excepted if s == 'sts' or s.startswith('sts@')}
+        roles = bool(markers) or 'iam/role' in excepted   # role patterns excepted
+        broad = excepted - markers
         if broad == {'iam/user-self'}:
             # "Everything but my own user" (and these roles): still allowed on
             # oneself (and AssumeRole into them).
-            return {'-iam/user-self', '-sts'} if 'sts' in excepted else {'-iam/user-self'}
+            return {'-iam/user-self', '-assume-role'} if roles else {'-iam/user-self'}
         if broad:
             return set()
         # "Everything but these roles (in any / another account)": every
         # action is denied except sts:AssumeRole into them.
-        return {'-sts'} if 'sts' in excepted else {'*'}
+        return {'-assume-role'} if roles else {'*'}
     services = set()
     for resource in _as_list(stmt.get('Resource', [])):
         if resource == '*':
@@ -535,17 +601,35 @@ def _denies_everywhere(stmt, account=None, user_path=None, partition=None) -> se
         if parts[3] not in ('', '*'):
             continue   # one region only: the action stays open in the others
         service = parts[2].lower()
+        if service == 'iam' and not parts[4]:
+            continue   # IAM ARNs always carry an account: arn:aws:iam:::* matches none
+        if service == 'sts':
+            continue   # sts ARNs (sessions, federated users) are not the roles AssumeRole acts on
         if parts[5] == '*':
             services.add('*' if (not service or _wild(service)) else service)
             continue
         if not service or _wild(service):
             continue
-        match = (re.fullmatch(r'([A-Za-z][\w-]*)[:/][*/:]+', parts[5])
-                 or re.fullmatch(r'([A-Za-z][\w-]*)(?:[:/]\?)?\*', parts[5]))
+        # role/*, role:*, role/?* or role* (this account): every resource of
+        # that type. Not role/*/* (only roles with a path) or function:*:* (only
+        # qualified ARNs); the type is compared as written (devEndpoint).
+        match = re.fullmatch(r'([A-Za-z][\w-]*?)(?:[:/]\??)?\*', parts[5])
         if match:
-            # role/*, role/?* or role* (this account): every resource of that type.
-            services.add(f'{service}/{match.group(1).lower()}')
+            services.add(f'{service}/{match.group(1)}')
     return services
+
+
+def _other_accounts_all_roles(resources, perms):
+    """Other accounts (explicit ids) every role of which *resources* names."""
+    accounts = set()
+    for resource in resources:
+        parts = str(resource).split(':', 5)
+        if (len(parts) == 6 and parts[0] == 'arn' and parts[2].lower() == 'iam' and parts[4]
+                and not _wild(parts[4]) and perms.account is not None and parts[4] != perms.account
+                and fnmatch.fnmatchcase(perms.partition or 'aws', parts[1])
+                and fnmatch.fnmatchcase('role/any-name', parts[5])):
+            accounts.add(parts[4])
+    return accounts
 
 
 def _extract(doc, perms):
@@ -567,6 +651,9 @@ def _extract(doc, perms):
         if effect == 'Deny':
             if stmt.get('Condition'):
                 continue
+            if 'Action' in stmt and 'Resource' in stmt:
+                for acct in _other_accounts_all_roles(_as_list(stmt['Resource']), perms):
+                    perms.account_denies.append(([str(a).lower() for a in _as_list(stmt['Action'])], acct))
             services = _denies_everywhere(stmt, perms.account, perms.user_path, perms.partition)
             if any(_names_own_user_exactly([r], perms)
                    and _resource_services([r], perms.account, perms.user_path) == {'iam/user-self'}
@@ -580,10 +667,11 @@ def _extract(doc, perms):
         elif 'NotResource' in stmt:
             # Everything except the listed resources; NotResource arn:aws:iam::*:*
             # leaves no IAM resource (and no role for sts:AssumeRole).
-            excluded = _whole_services(_as_list(stmt['NotResource']))
+            excluded = _whole_services(_as_list(stmt['NotResource']), perms.account, perms.partition)
             services = {f'-{s}' for s in excluded} if excluded else {'*'}
         else:
-            services = _resource_services(_as_list(stmt.get('Resource', [])), perms.account, perms.user_path)
+            services = _resource_services(_as_list(stmt.get('Resource', [])), perms.account, perms.user_path,
+                                          perms.partition)
         if not services:
             continue
         if effect == 'Allow' and _applies('iam:passrole', services):
@@ -664,11 +752,20 @@ _ADMIN_PROBES = ('iam:attachuserpolicy', 'iam:putrolepolicy', 'iam:createaccessk
                  'iam:updateassumerolepolicy')
 
 
+def _covers_iam(services) -> bool:
+    """Every resource, or every resource but other services' (NotResource
+    arn:aws:ec2:*:*:*): every IAM resource stays allowed, hence administrator."""
+    if '*' in services:
+        return True
+    minus = {s[1:] for s in services if s.startswith('-')}
+    return bool(minus) and len(minus) == len(services) and not (minus & {'iam', 'iam!', '*'})
+
+
 def _full_grant(perms) -> bool:
     """Allow on every action and resource: Action '*', or NotAction leaving the IAM writes."""
-    return (any(p == '*' and '*' in services for p, services in perms.grants)
-            or any('*' in services and not any(fnmatch.fnmatchcase(probe, pattern)
-                                               for pattern in excluded for probe in _ADMIN_PROBES)
+    return (any(p == '*' and _covers_iam(services) for p, services in perms.grants)
+            or any(_covers_iam(services) and not any(fnmatch.fnmatchcase(probe, pattern)
+                                                     for pattern in excluded for probe in _ADMIN_PROBES)
                    for excluded, services in perms.not_action_grants))
 
 
