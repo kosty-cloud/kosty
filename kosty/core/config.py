@@ -228,6 +228,20 @@ def _split_regions(value: Any) -> List[str]:
     return [str(r).strip() for r in items if str(r).strip()]
 
 
+def _empty_regions_block(config_manager) -> str:
+    """Name of the kosty.yaml block whose `regions: []` the run would use, or ''."""
+    profile = getattr(config_manager, 'profile', 'default')
+    for name, block in ((f"'{profile}' profile", getattr(config_manager, 'profile_block', {}) or {}),
+                        ('default', getattr(config_manager, 'default_block', {}) or {})):
+        if not isinstance(block, dict):
+            continue
+        if _split_regions(block.get('regions')) or _split_regions(block.get('region')):
+            return ''
+        if 'regions' in block:
+            return name
+    return ''
+
+
 def resolve_run_settings(config_manager: Optional["ConfigManager"],
                          cli_args: Optional[Dict[str, Any]] = None,
                          group_args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -284,6 +298,14 @@ def resolve_run_settings(config_manager: Optional["ConfigManager"],
                 break
     if not regions and file_config.get('regions'):
         regions = _split_regions(file_config['regions'])
+    if not regions and config_manager is not None:
+        # `regions: []` where the regions would come from scanned us-east-1
+        # silently; an empty list overridden by --regions or a profile is fine.
+        empty = _empty_regions_block(config_manager)
+        if empty:
+            from .exceptions import EmptyRegionsError
+            raise EmptyRegionsError(f"'regions' is empty in the {empty} block of kosty.yaml: "
+                                    "list at least one region (or remove the key)")
     if not regions:
         regions = list(DEFAULT_CONFIG['regions'])
     regions = list(dict.fromkeys(regions))  # `--regions a,a` must not scan twice
@@ -611,9 +633,6 @@ class ConfigManager:
         if not isinstance(regions, list):
             errors.append("'regions' must be a list of region names")
             regions = []
-        elif 'regions' in self.file_config and not _split_regions(self.file_config.get('regions')):
-            # regions: [] scanned the default region silently
-            errors.append("'regions' is empty: list at least one region (or remove the key)")
         for region in regions:
             if not is_valid_region_name(region):
                 errors.append(f"Invalid region: {region}")

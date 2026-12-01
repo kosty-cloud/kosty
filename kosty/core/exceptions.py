@@ -13,6 +13,10 @@ class ConfigValidationError(Exception):
     """
 
 
+class EmptyRegionsError(ConfigValidationError):
+    """kosty.yaml `regions: []` is the list a run would use (a config error, exit 1)."""
+
+
 class ConfigNotFoundError(Exception):
     """Raised when an explicit --config-file path doesn't exist on disk."""
 

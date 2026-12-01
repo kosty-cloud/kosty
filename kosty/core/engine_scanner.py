@@ -472,7 +472,11 @@ class EngineScanner:
             # exit code (5 when AWS could not answer) is read from this text.
             self._org_failure = f"{type(e).__name__}: {e}"
             print("\n❌ Organization access validation failed:", file=sys.stderr)
-            if "AWSOrganizationsNotInUseException" in error_msg:
+            if getattr(e, 'operation_name', '') == 'AssumeRole':
+                # the role into --org-admin-account-id, not the Organizations API
+                role = f"role/{self.cross_account_role} in account {self.org_admin_account_id}"
+                print(f"   • Could not assume {role}: {' '.join(error_msg.split())}", file=sys.stderr)
+            elif "AWSOrganizationsNotInUseException" in error_msg:
                 print("   • Your account is not a member of an organization", file=sys.stderr)
             elif "AccessDenied" in error_msg:
                 print("   • Insufficient permissions to access Organizations API", file=sys.stderr)
