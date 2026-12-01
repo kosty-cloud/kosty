@@ -49,8 +49,9 @@ Representative check samples (one per pattern), in `test_checks_stubber.py`:
   `monthly_savings`.
 - **Security** — a security group with SSH open to `0.0.0.0/0` yields a security
   `Finding`.
-- **Permission denied** — a Bedrock `AccessDeniedException` is re-raised by
-  `handle_check_error` and lands in `ScanResult.errors` (not swallowed).
+- **Permission denied** — a Bedrock `AccessDeniedException` is recorded by
+  `handle_check_error` (the check continues) and lands in `ScanResult.errors`
+  (not swallowed).
 
 Regression tests added in 3.8.0 (every fixed bug has a test that fails on 3.7.0):
 

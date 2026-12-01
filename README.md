@@ -179,10 +179,10 @@ Full check list per service → [docs/SERVICES.md](https://github.com/kosty-clou
 # PyPI (recommended) — requires Python 3.10+
 pip install kosty
 
-# Docker — runs as your user so it can read ~/.aws (files are 0600)
-docker run --rm --user "$(id -u):$(id -g)" -w /tmp \
-  -v ~/.aws:/aws:ro -e AWS_SHARED_CREDENTIALS_FILE=/aws/credentials -e AWS_CONFIG_FILE=/aws/config \
-  ghcr.io/kosty-cloud/kosty:latest audit
+# Docker — runs as your user so it reads ~/.aws (0600 files, SSO cache included)
+# and writes reports to the current directory
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v ~/.aws:/tmp/.aws:ro \
+  -v "$PWD:/work" -w /work ghcr.io/kosty-cloud/kosty:latest audit
 # or with environment credentials
 docker run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
   ghcr.io/kosty-cloud/kosty:latest audit
