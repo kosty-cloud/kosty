@@ -19,6 +19,7 @@ How it works (offline, no AWS call):
    case-insensitive matching, as IAM evaluates them).
 """
 
+import pathlib
 import ast
 import fnmatch
 import json
@@ -193,20 +194,20 @@ def find_calls(services_dir: str = SERVICES_DIR, helpers_dir: str = HELPERS_DIR,
         for filename in files:
             if filename.endswith('.py'):
                 path = os.path.join(root, filename)
-                with open(path) as f:
+                with open(path, encoding='utf-8') as f:
                     trees[path] = ast.parse(f.read(), filename=path)
     if helpers_dir and os.path.isdir(helpers_dir):
         for filename in sorted(os.listdir(helpers_dir)):
             path = os.path.join(helpers_dir, filename)
             # pagination.py is the generic helper: its operation is a parameter.
             if filename.endswith('.py') and filename != 'pagination.py' and os.path.isfile(path):
-                with open(path) as f:
+                with open(path, encoding='utf-8') as f:
                     trees[path] = ast.parse(f.read(), filename=path)
     for core_dir in core_dirs or ():
         for filename in sorted(os.listdir(core_dir)):
             path = os.path.join(core_dir, filename)
             if filename.endswith('.py') and os.path.isfile(path):
-                with open(path) as f:
+                with open(path, encoding='utf-8') as f:
                     trees[path] = ast.parse(f.read(), filename=path)
 
     global_names: Dict[str, Set[str]] = {}
@@ -333,7 +334,7 @@ def required_actions(services_dir: str = SERVICES_DIR) -> Dict[str, List[str]]:
 
 def documented_actions(doc_path: str = DOC_PATH) -> List[str]:
     """Return the Action list of the policy under '### Required Permissions'."""
-    with open(doc_path) as f:
+    with open(doc_path, encoding='utf-8') as f:
         text = f.read()
     section = text.split('### Required Permissions', 1)[1]
     block = re.search(r'```json\s*(\{.*?\})\s*```', section, re.S).group(1)
@@ -361,7 +362,7 @@ def missing_actions(services_dir: str = SERVICES_DIR, doc_path: str = DOC_PATH) 
         if is_covered(action, documented):
             continue
         elsewhere = DOCUMENTED_ELSEWHERE.get(action)
-        if elsewhere and elsewhere[1] in open(os.path.join(ROOT, elsewhere[0]), encoding='utf-8').read():
+        if elsewhere and elsewhere[1] in pathlib.Path(os.path.join(ROOT, elsewhere[0])).read_text(encoding="utf-8"):
             continue  # caller-side permission, documented with its feature
         missing[action] = places
     return missing

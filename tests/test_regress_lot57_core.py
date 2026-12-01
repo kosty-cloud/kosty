@@ -194,6 +194,6 @@ def test_profiles_report_write_failure_keeps_the_credentials_code(tmp_path, monk
 # --------------------------------------------------------------------------
 
 def test_python_m_kosty_names_the_program_kosty():
-    out = subprocess.run([sys.executable, "-m", "kosty", "--help"], capture_output=True, text=True, timeout=60,
+    out = subprocess.run([sys.executable, "-m", "kosty", "--help"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
                          cwd=ROOT, env=dict(os.environ, PYTHONPATH=ROOT))
     assert out.stdout.startswith("Usage: kosty "), out.stdout[:80]

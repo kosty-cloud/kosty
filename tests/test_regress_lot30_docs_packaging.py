@@ -1,6 +1,7 @@
 """Regression tests for lot 30 (3.12.0): auth guarantees, exit-code precedence,
 packaging / CI gates, docs and dashboard findings of the 5th audit."""
 
+import pathlib
 import importlib.util
 import json
 import os
@@ -188,7 +189,7 @@ def test_report_timestamps_are_utc(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     reporter = CostOptimizationReporter()
     assert reporter.scan_timestamp.tzinfo == timezone.utc
-    data = json.load(open(reporter.save_json_report()))
+    data = json.loads(pathlib.Path(reporter.save_json_report()).read_text(encoding="utf-8"))
     assert data["scan_timestamp"].endswith("+00:00")
 
 

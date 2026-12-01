@@ -41,7 +41,7 @@ def test_every_rds_check_filters_other_engines():
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent / "kosty" / "providers" / "aws" / "services" / "rds"
     for path in root.glob("check_*.py"):
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         if "describe_db_instances" in text:
             assert "rds_only(iter_items(rds, 'describe_db_instances'" in text, path.name
 
@@ -113,6 +113,7 @@ def test_real_botocore_knows_regions_with_and_without_bedrock():
     from kosty.providers.aws.services.bedrock._usage import _has_endpoint
     session = boto3.Session(aws_access_key_id="x", aws_secret_access_key="y", region_name="us-east-1")
     assert _has_endpoint(session, "us-east-1", "bedrock") is True
+    assert _has_endpoint(session, "xx-nowhere-1", "bedrock") is False   # lot 95: the "without" case
 
 
 # --------------------------------------------------------------------------

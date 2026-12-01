@@ -1,5 +1,6 @@
 """Regression tests (lot 17): core / CLI / config findings of the third audit."""
 
+import pathlib
 import asyncio
 import json
 import os
@@ -312,7 +313,7 @@ def test_local_validation_keeps_an_existing_test_file(tmp_path, monkeypatch):
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "report.test").write_text("keep me")
     assert asyncio.run(StorageManager().validate_save_location("out/report.json"))
-    assert (tmp_path / "out" / "report.test").read_text() == "keep me"
+    assert (tmp_path / "out" / "report.test").read_text(encoding="utf-8") == "keep me"
     assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["report.test"]
 
 
@@ -355,7 +356,7 @@ def test_max_attempts_from_the_aws_configuration(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------
 
 def _dashboard_js():
-    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    text = pathlib.Path(os.path.join(ROOT, "dashboard", "index.html")).read_text(encoding="utf-8")
     start, end = text.index("// kosty:data-begin"), text.index("// kosty:data-end")
     return text[start:end]
 
@@ -387,7 +388,7 @@ def test_dashboard_external_assets_are_pinned_with_integrity():
     loaded unpinned and without Subresource Integrity, on a page that handles
     account data. Expected: exact versions and an integrity hash on each."""
     import re
-    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    text = pathlib.Path(os.path.join(ROOT, "dashboard", "index.html")).read_text(encoding="utf-8")
     tags = re.findall(r"<(?:script|link)\b[^>]*(?:src|href)=\"https?://[^\"]+\"[^>]*>", text)
     assert tags
     for tag in tags:
@@ -409,7 +410,7 @@ def test_dashboard_sri_only_on_cors_enabled_hosts():
     the dashboard rendered with no styling at all. Expected: that script stays
     pinned to an exact version but carries no integrity/crossorigin attribute."""
     import re
-    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    text = pathlib.Path(os.path.join(ROOT, "dashboard", "index.html")).read_text(encoding="utf-8")
     tags = re.findall(r"<script\b[^>]*src=\"https?://[^\"]+\"[^>]*>", text)
     no_cors = [t for t in tags if any(h in t for h in _NO_CORS_HOSTS)]
     assert no_cors, "the Tailwind script is expected in the page"

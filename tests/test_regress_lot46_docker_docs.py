@@ -76,7 +76,7 @@ def test_latest_ignores_pep440_prerelease_tags(tmp_path, released, expected):
     output = tmp_path / "out"
     subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, check=True,
                    env=dict(os.environ, GITHUB_SHA=sha, GITHUB_REF_NAME=released, GITHUB_OUTPUT=str(output)))
-    assert output.read_text().strip() == f"on_main={expected}"
+    assert output.read_text(encoding="utf-8").strip() == f"on_main={expected}"
 
 
 # --------------------------------------------------------------------------

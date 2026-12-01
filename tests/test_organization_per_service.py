@@ -49,6 +49,8 @@ def _invoke(args, tmp_path, config_text="default: {}\n"):
 
     with patch("kosty.core.config.ConfigManager.get_aws_session", return_value=base), \
             patch.object(EngineScanner, "_load_plugins"), \
+            patch("kosty.cli.utils._ensure_plugins_loaded", return_value=[]), \
+            patch("kosty.cli.ai_commands._ensure_plugins_loaded", return_value=[]), \
             patch.object(EngineScanner, "_validate_organization_access",
                          AsyncMock(return_value=True)), \
             patch.object(EngineScanner, "_list_org_accounts", AsyncMock(return_value=ACCOUNTS)), \

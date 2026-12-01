@@ -10,6 +10,7 @@
   for an organization scan) and carry `errors`.
 """
 
+import pathlib
 import json
 import os
 import re
@@ -103,7 +104,7 @@ def test_latest_only_moves_for_the_highest_stable_tag(tmp_path, released, expect
     output = tmp_path / "out"
     env = dict(os.environ, GITHUB_SHA=shas[released], GITHUB_REF_NAME=released, GITHUB_OUTPUT=str(output))
     subprocess.run(["bash", "-e", "-c", _on_main_script()], cwd=tmp_path, env=env, check=True)
-    assert output.read_text().strip() == f"on_main={expected}"
+    assert output.read_text(encoding="utf-8").strip() == f"on_main={expected}"
 
 
 # --------------------------------------------------------------------------
@@ -167,7 +168,7 @@ def _run(tmp_path, monkeypatch, args, result):
             patch("kosty.cli.ai_commands._run_scan", return_value=result):
         CliRunner().invoke(cli, ["--config-file", "kosty.yaml"] + args)
     [name] = [n for n in os.listdir(tmp_path) if n.endswith(".json")]
-    return name, json.load(open(tmp_path / name))
+    return name, json.loads(pathlib.Path(tmp_path / name).read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("args,prefix", [

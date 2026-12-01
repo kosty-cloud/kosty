@@ -1,5 +1,6 @@
 """Regression tests for lot 81 (3.13.1, 20th audit): core findings."""
 
+import pathlib
 import asyncio
 import glob
 import json
@@ -96,7 +97,7 @@ def test_ai_audit_json_errors_are_deduplicated(tmp_path, monkeypatch):
             patch("kosty.cli.ai_commands._run_scan", side_effect=lambda *a, **k: ScanResult(errors=list(errors))):
         cli(tmp_path, monkeypatch, ["ai", "audit", "--organization", "--output", "json"])
     [report] = glob.glob(str(tmp_path / "**" / "kosty_ai_*.json"), recursive=True)
-    assert json.load(open(report))["errors"].count(errors[0]) == 1
+    assert json.loads(pathlib.Path(report).read_text(encoding="utf-8"))["errors"].count(errors[0]) == 1
 
 
 # --------------------------------------------------------------------------
