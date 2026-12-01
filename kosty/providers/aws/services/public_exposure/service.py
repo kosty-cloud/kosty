@@ -13,6 +13,11 @@ from kosty.providers.aws.sg_utils import (format_ranges, public_families, ranges
                                           world_open_ranges)
 
 
+
+def _passes(protection: str) -> bool:
+    """A protection entry that holds (✓, wherever the mark is, and no ✗)."""
+    return '✓' in protection and '✗' not in protection
+
 class PublicExposureService:
     """Scans all services for public-facing resources and evaluates their protection level"""
 
@@ -89,7 +94,7 @@ class PublicExposureService:
         """Classify exposure level based on protections found"""
         if not protections:
             return {'level': 'critical', 'label': 'Exposed & Unprotected', 'emoji': '🔴'}
-        all_good = all(p.endswith('✓') for p in protections)
+        all_good = all(_passes(p) for p in protections)
         if all_good:
             return {'level': 'info', 'label': 'Exposed & Protected', 'emoji': '🟢'}
         return {'level': 'high', 'label': 'Exposed & Partially Protected', 'emoji': '🟡'}
@@ -110,12 +115,15 @@ class PublicExposureService:
     def _build_finding(self, account_id, region, resource_id, resource_type, protections, details=None):
         classification = self._classify(protections)
         
-        prot_pass = [p for p in protections if p.endswith('✓')]
-        prot_fail = [p for p in protections if p.endswith('✗')]
-        
+        prot_fail = [p for p in protections if '✗' in p]
+        prot_pass = [p for p in protections if _passes(p)]
+        prot_unknown = [p for p in protections if p not in prot_fail and p not in prot_pass]
+
         protection_summary = ''
         if prot_fail:
             protection_summary += f" | Missing: {', '.join(prot_fail)}"
+        if prot_unknown:
+            protection_summary += f" | Unknown: {', '.join(prot_unknown)}"
         if prot_pass:
             protection_summary += f" | OK: {', '.join(prot_pass)}"
         
@@ -188,9 +196,11 @@ class PublicExposureService:
 
                 protections = []
                 open_ranges = []
+                unreadable = []
                 for sg in inst.get('SecurityGroups', []):
                     try:
                         if sg['GroupId'] not in groups:
+                            unreadable.append(sg['GroupId'])   # lookup failed: not "restricted"
                             continue
                         # IPv4 + IPv6 (the families the instance has), port
                         # ranges and all-traffic rules.
@@ -204,6 +214,8 @@ class PublicExposureService:
                     protections.append('SG web-only ✓')
                 elif open_ranges:
                     protections.append(f'SG open ports: {format_ranges(open_ranges)} ✗')
+                if unreadable:
+                    protections.append(f"SG {', '.join(unreadable)} unknown")
 
                 options = inst.get('MetadataOptions', {}) or {}
                 if options.get('HttpEndpoint') == 'disabled':
@@ -368,6 +380,7 @@ class PublicExposureService:
                 for sg in db.get('VpcSecurityGroups', []):
                     try:
                         if sg['VpcSecurityGroupId'] not in groups:
+                            protections.append(f"SG {sg['VpcSecurityGroupId']} unknown")   # lookup failed
                             continue
                         protections.append(self._sg_protection(
                             sg['VpcSecurityGroupId'], groups[sg['VpcSecurityGroupId']], label=True))
@@ -573,8 +586,11 @@ class PublicExposureService:
                 protections = []
                 protections.append('WAF ✓' if dist.get('WebACLId') else 'WAF ✗')
 
-                viewer_protocol = dist.get('DefaultCacheBehavior', {}).get('ViewerProtocolPolicy', '')
-                protections.append('HTTPS ✓' if viewer_protocol in ['https-only', 'redirect-to-https'] else 'HTTPS ✗')
+                # Every cache behavior: one path pattern allowing HTTP is enough.
+                behaviors = [dist.get('DefaultCacheBehavior', {}) or {}] + list(
+                    (dist.get('CacheBehaviors') or {}).get('Items', []) or [])
+                https = all(b.get('ViewerProtocolPolicy', '') in ('https-only', 'redirect-to-https') for b in behaviors)
+                protections.append('HTTPS ✓' if https else 'HTTPS ✗')
 
                 tls_version = dist.get('ViewerCertificate', {}).get('MinimumProtocolVersion', '')
                 protections.append('TLS 1.2 ✓' if tls_version.startswith(('TLSv1.2', 'TLSv1.3')) else 'TLS 1.2 ✗')
@@ -658,6 +674,7 @@ class PublicExposureService:
                 for sg in cluster.get('VpcSecurityGroups', []):
                     try:
                         if sg['VpcSecurityGroupId'] not in groups:
+                            protections.append("SG unknown")   # lookup failed
                             continue
                         protections.append(self._sg_protection(
                             sg['VpcSecurityGroupId'], groups[sg['VpcSecurityGroupId']], label=False))
