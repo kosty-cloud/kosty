@@ -195,7 +195,7 @@ class EngineScanner:
         print(f"🏢 {self.label}Scope: {'Organization-wide' if self.organization else 'Single account'}")
         print(f"⚡ {self.label}Parallel workers: {self.max_workers}")
         if self.organization:
-            print(f"🏢 Accounts in parallel: {self.max_accounts}")
+            print(f"🏢 {self.label}Accounts in parallel: {self.max_accounts}")
         print("=" * 60)
 
         if self.organization:
@@ -278,7 +278,7 @@ class EngineScanner:
         checks = ScanEngine.select_checks('aws', exclude_services=excluded_services)
         total_checks = self._count_check_runs(checks)
 
-        print(f"\n📋 Scanning {len(accounts)} accounts...\n")
+        print(f"\n📋 {self.label}Scanning {len(accounts)} accounts...\n")
         progress = MultiAccountProgress(accounts, total_checks, debug=self.debug)
 
         semaphore = asyncio.Semaphore(self.max_accounts)
@@ -314,7 +314,7 @@ class EngineScanner:
                     scanned.append(account_id)
                     if self.debug and result.errors:
                         for err in result.errors:
-                            print(f"[DEBUG]   ✗ {account_id}: {err}", file=sys.stderr)
+                            print(f"[DEBUG]   ✗ {self.label}{account_id}: {err}", file=sys.stderr)
                     return result.findings
                 except Exception as e:
                     # e.g. AssumeRole denied: the account was not scanned at all,
@@ -461,7 +461,7 @@ class EngineScanner:
             if self.debug:
                 excluded = len(findings) - len(kept)
                 if excluded:
-                    print(f"[DEBUG] excluded {excluded} finding(s) by ARN", file=sys.stderr)
+                    print(f"[DEBUG] {self.label}excluded {excluded} finding(s) by ARN", file=sys.stderr)
             findings = kept
 
         grouped: dict = {}

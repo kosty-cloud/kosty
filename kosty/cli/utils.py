@@ -54,7 +54,8 @@ def common_options(f):
     f = click.option('--profile', help='Configuration profile to use')(f)
     f = click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
                      help='Output format (default: output in kosty.yaml, else console)')(f)
-    f = click.option('--save-to', help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')(f)
+    f = click.option('--save-to', callback=nonempty_save_to,
+                     help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')(f)
     f = click.option('--allow-outside-cwd', is_flag=True, expose_value=False,
                      callback=_allow_outside_cwd_callback, is_eager=False,
                      help='Permit --save-to local paths outside the current working directory')(f)
@@ -251,6 +252,13 @@ def _resolve_scan_params(ctx, profile, organization, region, max_workers, region
         'org_admin_account_id': settings['org_admin_account_id'],
     }
     return session, settings['regions'], settings['max_workers'], config_manager, org
+
+
+def nonempty_save_to(ctx, param, value):
+    """--save-to "" (an unset shell variable): a usage error, as --regions ""."""
+    if value is not None and not str(value).strip():
+        raise click.BadParameter("is empty", param_hint="'--save-to'")
+    return value
 
 
 def resolve_output(ctx, config_manager, output, save_to):
@@ -688,16 +696,19 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
             checks = failed_check_count(errors)
             loader = [str(e) for e in errors if str(e).startswith('plugin loader:')]
             parts = ([f"{checks} check(s)"] if checks else []) + ([f"{accounts} account(s)"] if accounts else [])
-            if loader:
-                every = any('Refused all plugins' in e for e in loader)
-                parts.append("every plugin (refused by the plugin loader)" if every
-                             else f"{len(loader)} file(s) refused by the plugin loader")
+            if any('Refused all plugins' in e for e in loader):
+                parts.append("every plugin (refused by the plugin loader)")
+                loader = []
+            notes = ([f"{', '.join(parts)} could not run"] if parts else []) \
+                + ([f"{len(loader)} plugin loader error(s)"] if loader else [])
             print(f"\n⚠️  {service_name.upper()}: no issues found by the checks that completed;"
-                  f" {', '.join(parts)} could not run (see warnings above)")
+                  f" {'; '.join(notes)} (see warnings above)")
         elif total == 0:
             print(f"\n✅ {service_name.upper()}: No issues found")
         else:
-            print(f"\n🔍 {service_name.upper()}: {total} issues found")
+            loader = sum(str(e).startswith('plugin loader:') for e in errors or [])
+            print(f"\n🔍 {service_name.upper()}: {total} issues found"
+                  + (f" ({loader} plugin loader error(s): see ❌ above)" if loader else ""))
             print("─" * 50)
             for item in items:
                 for line in render_finding_lines(item, verbose=verbose):
