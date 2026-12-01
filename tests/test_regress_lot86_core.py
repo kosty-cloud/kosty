@@ -28,7 +28,7 @@ def test_per_service_message_names_refused_plugins(capsys):
     from kosty.cli.utils import _output_findings
     _output_findings([], "eip", "console", None, errors=["plugin loader: Integrity check failed: x.py"])
     out = capsys.readouterr().out
-    assert "1 refused plugin file(s) could not run" in out
+    assert "1 file(s) refused by the plugin loader could not run" in out   # lot 91 wording
 
 
 # --------------------------------------------------------------------------

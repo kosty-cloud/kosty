@@ -147,7 +147,8 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             print(f"\n❌ CSV report not saved: {e}", file=sys.stderr)
             saved = False
 
-    print(f"\n🎯 AI Audit Total: {total} issues (Bedrock + SageMaker)")
+    print(f"\n🎯 AI Audit Total: {total} issues (Bedrock + SageMaker)"
+          + (f" — incomplete: the plugin loader refused {len(plugin_errors)} file(s)" if plugin_errors else ""))
     exit_with_status(ctx, all_errors, plugin_errors=plugin_errors, saved=saved)
 
 
