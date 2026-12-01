@@ -112,7 +112,9 @@ def _covers_the_internet(values: List[str]) -> bool:
 
 
 # Policy variables naming the resource's own account / organization.
-_RESOURCE_VARIABLES = ('${aws:resourceaccount}', '${aws:resourceorgid}', '${aws:resourceorgpaths}')
+# (not ${aws:ResourceOrgPaths}: a multivalued key cannot be a policy variable,
+# AWS may treat such a statement as invalid.)
+_RESOURCE_VARIABLES = ('${aws:resourceaccount}', '${aws:resourceorgid}')
 
 
 def _pinned(key: str, value: str, wildcard: bool) -> bool:
