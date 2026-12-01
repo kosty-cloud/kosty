@@ -117,6 +117,7 @@ class MultiProfileRunner:
             print(f"\n[{profile}] Starting audit...", file=sys.stderr)
 
             config_manager = ConfigManager(config_file=self.config_file, profile=profile)
+            config_manager.quiet_auth_errors = True   # the "[profile] ✗ Failed" line says it
             if isinstance(prepared, BaseException):
                 raise prepared   # the session could not be built (main thread)
             settings = resolve_run_settings(config_manager, cli_args, self._group_args)
@@ -243,6 +244,7 @@ class MultiProfileRunner:
         from .exceptions import AuthenticationError, AWSUnavailableError
         try:
             manager = ConfigManager(config_file=self.config_file, profile=profile)
+            manager.quiet_auth_errors = True
             settings = resolve_run_settings(manager, cli_args, self._group_args)
             regions = [r for r in settings['regions'] if not manager.should_exclude_region(r)]
         except (Exception, SystemExit):  # noqa: BLE001 - reported by the worker

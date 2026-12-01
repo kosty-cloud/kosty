@@ -46,7 +46,8 @@ def test_sigterm_stops_the_scan():
     start = time.monotonic()
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=25,
                          cwd=ROOT, env=dict(os.environ, PYTHONPATH=ROOT))
-    assert time.monotonic() - start < 10 and out.returncode == 1 and "Aborted!" in out.stderr
+    # lot 74: 143 (128 + SIGTERM), as when the process was killed by it
+    assert time.monotonic() - start < 10 and out.returncode == 143 and "Aborted!" in out.stderr
 
 
 # --------------------------------------------------------------------------
