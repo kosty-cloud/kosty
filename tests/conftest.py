@@ -111,31 +111,59 @@ def _reset_kosty_caches():
     config._WARNED.clear()
 
 
+_LEAKY_AWS_VARIABLES = (
+    "AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_RETRY_MODE", "AWS_MAX_ATTEMPTS",
+    # Credentials and endpoints of the shell: with exported keys, tests whose
+    # session comes from the default chain reached the real STS (and could run
+    # a real scan). Instance / container metadata is never probed either.
+    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN",
+    "AWS_ROLE_ARN", "AWS_ROLE_SESSION_NAME", "AWS_WEB_IDENTITY_TOKEN_FILE",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+    "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_STS", "AWS_STS_REGIONAL_ENDPOINTS",
+    "AWS_CA_BUNDLE", "AWS_USE_FIPS_ENDPOINT", "AWS_USE_DUALSTACK_ENDPOINT",
+    # extra botocore models (an STS model without GetCallerIdentity failed 981 tests)
+    "AWS_DATA_PATH",
+)
+
+
+def _isolate(mp, empty):
+    """Neutralise the developer's AWS environment with *mp* (a MonkeyPatch)."""
+    for name in _LEAKY_AWS_VARIABLES:
+        mp.delenv(name, raising=False)
+    mp.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    mp.setenv("AWS_CONFIG_FILE", str(empty / "config"))
+    mp.setenv("AWS_SHARED_CREDENTIALS_FILE", str(empty / "credentials"))
+    # ~/.aws/models, the SSO token cache and ~/.kosty/config.yaml live in HOME.
+    mp.setenv("HOME", str(empty))
+    mp.setenv("USERPROFILE", str(empty))
+
+
+def _empty_aws_dir(tmp_path_factory):
+    empty = tmp_path_factory.getbasetemp() / "aws-empty"
+    empty.mkdir(exist_ok=True)
+    (empty / "config").touch()
+    (empty / "credentials").touch()
+    return empty
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _isolate_aws_environment_for_the_session(tmp_path_factory):
+    """Module- and session-scoped fixtures (the perf budget's full audit) run
+    before the per-test isolation: isolate the whole session too."""
+    with pytest.MonkeyPatch.context() as mp:
+        _isolate(mp, _empty_aws_dir(tmp_path_factory))
+        yield
+
+
 @pytest.fixture(autouse=True)
 def _isolate_aws_environment(monkeypatch, tmp_path_factory):
     """The developer's AWS environment must not leak into the offline suite.
 
     An exported AWS_PROFILE naming a profile absent from the AWS config made
     every boto3.Session() raise ProfileNotFound (639 failures). Profiles,
-    config / credentials files and retry settings are neutralised; a test that
-    needs them sets its own with monkeypatch.
+    config / credentials files, credentials, endpoints, extra models and HOME
+    are neutralised again for each test (a test may have changed them); a test
+    that needs them sets its own with monkeypatch.
     """
-    empty = tmp_path_factory.getbasetemp() / "aws-empty"
-    empty.mkdir(exist_ok=True)
-    (empty / "config").touch()
-    (empty / "credentials").touch()
-    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_RETRY_MODE", "AWS_MAX_ATTEMPTS"):
-        monkeypatch.delenv(name, raising=False)
-    # Credentials and endpoints of the shell: with exported keys, tests whose
-    # session comes from the default chain reached the real STS (and could run
-    # a real scan). Instance / container metadata is never probed either.
-    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN",
-                 "AWS_ROLE_ARN", "AWS_ROLE_SESSION_NAME", "AWS_WEB_IDENTITY_TOKEN_FILE",
-                 "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI",
-                 "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
-                 "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_STS", "AWS_STS_REGIONAL_ENDPOINTS",
-                 "AWS_CA_BUNDLE", "AWS_USE_FIPS_ENDPOINT", "AWS_USE_DUALSTACK_ENDPOINT"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
-    monkeypatch.setenv("AWS_CONFIG_FILE", str(empty / "config"))
-    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(empty / "credentials"))
+    _isolate(monkeypatch, _empty_aws_dir(tmp_path_factory))
