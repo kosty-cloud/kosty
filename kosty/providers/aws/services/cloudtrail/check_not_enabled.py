@@ -49,7 +49,18 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
                     risk="No API activity is being recorded",
                     arn=covering[0].get('TrailARN', ''),
                 ))
-            elif not any(t.get('IsMultiRegionTrail') for t in logging):
+            elif not any(_logs_management_events(ct, t) for t in logging):
+                # data events only (IncludeManagementEvents: false): API calls
+                # that change the account are not recorded (CloudTrail.1)
+                findings.append(Finding(
+                    check_id="aws-cloudtrail-001", service="CloudTrail",
+                    resource_id=logging[0].get('Name', 'cloudtrail'), region=region, account_id=account_id,
+                    issue="CloudTrail trail(s) record no management events",
+                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                    risk="Control-plane API activity (IAM, security groups ...) is not recorded",
+                    arn=logging[0].get('TrailARN', ''),
+                ))
+            elif not any(t.get('IsMultiRegionTrail') and _logs_management_events(ct, t) for t in logging):
                 # A stopped multi-region trail covers nothing: only the
                 # trails that log count.
                 findings.append(Finding(
@@ -78,3 +89,26 @@ def _is_logging(ct, trail) -> bool:
         handle_check_error(exc)
         return True
     return bool(status.get('IsLogging', True))
+
+
+def _logs_management_events(ct, trail) -> bool:
+    """True when the trail records management events (the default), from its
+    basic or advanced event selectors; unreadable selectors count as yes."""
+    try:
+        response = ct.get_event_selectors(TrailName=trail.get('TrailARN') or trail.get('Name'))
+    except Exception as exc:
+        from kosty.providers.aws.error_utils import is_permission_error
+        if is_permission_error(exc):
+            handle_check_error(exc)
+        return True
+    basic = response.get('EventSelectors') or []
+    advanced = response.get('AdvancedEventSelectors') or []
+    if not basic and not advanced:
+        return True   # no selectors: the default records management events
+    if any(s.get('IncludeManagementEvents', True) for s in basic):
+        return True
+    for selector in advanced:
+        for field in selector.get('FieldSelectors') or []:
+            if field.get('Field') == 'eventCategory' and 'Management' in (field.get('Equals') or []):
+                return True
+    return False
