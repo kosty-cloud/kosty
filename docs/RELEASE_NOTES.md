@@ -379,6 +379,25 @@ or option change.
   on checks that compute none; `AWS_CREDENTIAL_EXPIRATION` is cleared in the tests;
   behaviour-level tests pin the remaining fixes.
 
+### Twenty-fourth audit
+- **IAM permission model**, on a third harness (42,068 more cases): "every resource of a type"
+  is decided by the pattern's structure (`role/*-*` is not every role); empty region / account
+  fields match no EC2 / Lambda / Glue / CloudFormation / ECS ARN; the user's own ARN named
+  literally is the own user; incomplete ARNs (`arn:aws:iam`) are completed with `*`, in iam-009
+  too. Versus the oracle, the only misses left are policies with an upper-case or wildcard
+  service segment, which the IAM documentation does not support.
+- **lambda-002:** published versions' resource policies are read.
+- **Costs:** rds-005 knows RDS Custom for SQL Server; downsize targets that exist for i9g,
+  i9ge, x9g / x9gd and db.x2m, and single-size u-families (u8inh ...); a few RDS prices
+  aligned with the price list.
+- **CLI / config:** profile names YAML reads as numbers (account ids) no longer crash;
+  duplicate keys in kosty.yaml are warned (the earlier block was dropped silently);
+  `exclude.tags` matches an empty tag value and numeric keys; `save_to: ~/reports` expands
+  `~`; `--save-to ""` is a usage error (exit 2); loader errors name the file as the manifest
+  does (`ec2/__init__.py`) and are reported as "plugin loader error(s)" (a findings list
+  says so too); organization banner lines carry the `[profile]` label; the `--profiles`
+  summary JSON lists `incomplete_profiles`.
+
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
 Minor release fixing the medium and low findings of a sixth audit. No check ID or option
