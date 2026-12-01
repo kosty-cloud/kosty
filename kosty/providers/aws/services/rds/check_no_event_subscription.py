@@ -20,10 +20,15 @@ def check_no_event_subscription(session: 'boto3.Session', region: str, **kwargs)
         # no database in this region: nothing to be notified about
         # (lazy: one page at most; Neptune / DocumentDB instances are not RDS)
         if next(rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')), None) is None \
-                and next(iter_items(rds, 'describe_db_clusters', 'DBClusters'), None) is None:
+                and next(rds_only(iter_items(rds, 'describe_db_clusters', 'DBClusters')), None) is None:
             return findings
         subs = list(iter_items(rds, 'describe_event_subscriptions', 'EventSubscriptionsList'))
-        has_sub = any(s.get('SourceType') in ['db-instance', None] and s.get('Enabled') for s in subs)
+        # RDS.20: maintenance, configuration change and failure events (an empty
+        # category list means every category)
+        wanted = {'maintenance', 'configuration change', 'failure'}
+        has_sub = any(s.get('SourceType') in ['db-instance', None] and s.get('Enabled')
+                      and (not s.get('EventCategoriesList') or wanted <= set(s['EventCategoriesList']))
+                      for s in subs)
         if not has_sub:
             findings.append(Finding(
                 check_id="aws-rds-015", service="RDS",
