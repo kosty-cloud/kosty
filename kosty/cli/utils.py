@@ -442,8 +442,8 @@ def exit_with_status(ctx, errors, plugin_errors=(), saved=True, credentials_fail
     """
     from ..core.exit_codes import CREDENTIALS_ERROR, GENERAL_ERROR, SERVICE_UNAVAILABLE, exit_code_for_errors
     code = CREDENTIALS_ERROR if credentials_failed else exit_code_for_errors(errors)
-    if not code and unavailable_failed:
-        code = SERVICE_UNAVAILABLE
+    if unavailable_failed and code in (0, GENERAL_ERROR):
+        code = SERVICE_UNAVAILABLE   # 5 over 1
     if not code and (plugin_errors or saved is False):
         code = GENERAL_ERROR
     if code:

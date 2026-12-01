@@ -92,6 +92,7 @@ CREDENTIAL_ERROR_CODES = frozenset({
 # The service could not be reached or is failing (exit code 5).
 UNAVAILABLE_ERROR_CODES = frozenset({
     "EndpointConnectionError",
+    "ProxyConnectionError",          # the HTTPS proxy is down
     "ConnectTimeoutError",
     "ConnectionClosedError",
     "ServiceUnavailable",
