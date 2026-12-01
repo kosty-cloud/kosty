@@ -189,12 +189,15 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                 for name, result in sorted(runner.results.items()):
                     print(f"\n### Profile {name}")
                     _print_verbose_findings(result['reporter'])
+        saved = True
         if output in ['json', 'csv', 'all']:
             try:
                 runner.save_reports(output_format=output, output_dir=output_dir)
             except OSError as exc:
+                # A general error (1), unless a profile's credentials (3),
+                # permissions (4) or AWS availability (5) say more.
                 print(f"\n❌ Could not write the reports to {output_dir}: {exc}", file=sys.stderr)
-                ctx.exit(1)
+                saved = False
         # Check errors of every profile count (AccessDenied -> 4, ...); a
         # profile that failed outright is a general error (1).
         scan_errors = [err for result in runner.results.values() for err in result.get('errors', [])]
@@ -205,7 +208,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         refused = [err for result in runner.results.values() for err in result.get('loader_errors', [])]
         credentials_failed = any(err.get('credentials') for err in runner.errors.values())
         unavailable_failed = any(err.get('unavailable') for err in runner.errors.values())
-        exit_with_status(ctx, scan_errors, plugin_errors=list(runner.errors) + refused,
+        exit_with_status(ctx, scan_errors, plugin_errors=list(runner.errors) + refused, saved=saved,
                          credentials_failed=credentials_failed, unavailable_failed=unavailable_failed)
         return
 

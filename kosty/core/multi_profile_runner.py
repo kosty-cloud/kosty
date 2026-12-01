@@ -18,25 +18,12 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Dict, Any, Optional
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from .config import ConfigManager, resolve_run_settings
 from .engine_scanner import EngineScanner
 from .models import total_savings_of
 from .reporter import sanitize_csv_field, _write_with_hash
-
-
-def _aws_profile_asks_mfa(manager) -> bool:
-    """True when the kosty profile's aws_profile assumes a role with MFA in ~/.aws/config."""
-    aws_profile = manager.get('aws_profile')
-    if not aws_profile or manager.get('role_arn'):
-        return False
-    try:
-        import botocore.session
-        profiles = botocore.session.Session(profile=aws_profile).full_config.get('profiles', {})
-        return bool((profiles.get(aws_profile) or {}).get('mfa_serial'))
-    except Exception:  # noqa: BLE001 - the profile's own errors surface when it runs
-        return False
 
 
 class MultiProfileRunner:
@@ -67,9 +54,6 @@ class MultiProfileRunner:
         # Scanners of the profiles running now, cancelled on Ctrl-C.
         self._running = set()
         self._running_lock = threading.Lock()
-        # profile -> session built in the main thread because it asks an MFA
-        # code (or the error it raised)
-        self._mfa_sessions: Dict[str, Any] = {}
         self._cancelled = False
 
     def _warn_ignored_profile_keys(self) -> None:
@@ -84,7 +68,7 @@ class MultiProfileRunner:
                 print(f"⚠️  profile '{name}': {' and '.join(ignored)} ignored by --profiles"
                       " (set them under default: or on the command line)", file=sys.stderr)
 
-    def _run_profile_audit(self, profile: str, cli_args: Dict[str, Any]) -> Dict[str, Any]:
+    def _run_profile_audit(self, profile: str, cli_args: Dict[str, Any], prepared=None) -> Dict[str, Any]:
         """Run a full audit for one profile and return a result dict.
 
         Called from a ThreadPoolExecutor worker, so it creates its own
@@ -96,9 +80,8 @@ class MultiProfileRunner:
             print(f"\n[{profile}] Starting audit...", file=sys.stderr)
 
             config_manager = ConfigManager(config_file=self.config_file, profile=profile)
-            prepared = self._mfa_sessions.get(profile)
             if isinstance(prepared, BaseException):
-                raise prepared
+                raise prepared   # the session could not be built (main thread)
             settings = resolve_run_settings(config_manager, cli_args, self._group_args)
 
             regions = [r for r in settings['regions'] if not config_manager.should_exclude_region(r)]
@@ -195,33 +178,40 @@ class MultiProfileRunner:
                 'timestamp': datetime.now(timezone.utc).isoformat(),
             }
 
-    def _prepare_mfa_sessions(self, cli_args: Dict[str, Any]) -> None:
-        """Build the sessions that ask an MFA code, one by one in the main thread.
+    def _prepare_session(self, profile: str, cli_args: Dict[str, Any]):
+        """The profile's session with its credentials resolved, built in the main thread.
 
-        In a worker, Ctrl-C at the prompt left the process waiting on input();
-        a code asked up front but used when a queued profile started (minutes
-        later) had expired. Each code is used right away: AssumeRole runs as
-        soon as it is typed (kosty.yaml mfa_serial), or the profile's
-        credentials are resolved (~/.aws/config mfa_serial, botocore's prompt).
-        MFA credentials do not refresh, so the session is handed to the scan.
+        Called right before the profile gets a worker slot: any MFA prompt (a
+        kosty.yaml mfa_serial, or botocore's for a ~/.aws/config role, however
+        reached: aws_profile, AWS_PROFILE, a source_profile chain) runs here,
+        where Ctrl-C works, and the code and the credentials are fresh when the
+        scan starts. Returns None when the profile's configuration fails (the
+        worker reports it), or the error that stops this profile only.
         """
-        for profile in self.profiles:
-            try:
-                manager = ConfigManager(config_file=self.config_file, profile=profile)
-                settings = resolve_run_settings(manager, cli_args, self._group_args)
-                regions = [r for r in settings['regions'] if not manager.should_exclude_region(r)]
-                if not regions or not (manager.needs_mfa_token() or _aws_profile_asks_mfa(manager)):
-                    continue
-            except Exception:
-                continue  # reported when the profile runs
-            try:
-                session = manager.get_aws_session(region=regions[0])
-                credentials = session.get_credentials()   # botocore's MFA prompt, if any
-                if credentials is not None:
-                    credentials.get_frozen_credentials()
-                self._mfa_sessions[profile] = session
-            except Exception as exc:  # noqa: BLE001 - fails this profile only, when it runs
-                self._mfa_sessions[profile] = exc
+        from .config import _sts_unavailable
+        from .exceptions import AuthenticationError, AWSUnavailableError
+        try:
+            manager = ConfigManager(config_file=self.config_file, profile=profile)
+            settings = resolve_run_settings(manager, cli_args, self._group_args)
+            regions = [r for r in settings['regions'] if not manager.should_exclude_region(r)]
+        except (Exception, SystemExit):  # noqa: BLE001 - reported by the worker
+            return None
+        if not regions:
+            return None
+        try:
+            session = manager.get_aws_session(region=regions[0])
+            credentials = session.get_credentials()
+            if hasattr(credentials, 'get_frozen_credentials'):
+                credentials.get_frozen_credentials()   # resolves (and prompts) now
+            return session
+        except (AuthenticationError, AWSUnavailableError, SystemExit) as exc:
+            return exc   # fails this profile only
+        except Exception as exc:  # noqa: BLE001 - classified: exit 5 or 3
+            error_type = AWSUnavailableError if _sts_unavailable(exc) else AuthenticationError
+            error = error_type(f"profile '{profile}': the AWS credentials could not be loaded: "
+                               f"{type(exc).__name__}: {exc}")
+            error.__cause__ = exc
+            return error
 
     def run_parallel(self, cli_args: Dict[str, Any], max_parallel: int = 3,
                      group_args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -233,7 +223,6 @@ class MultiProfileRunner:
         means "not given" and leaves each profile's kosty.yaml value in place.
         """
         self._group_args = group_args or {}
-        self._prepare_mfa_sessions(cli_args)
         print(f"\n🚀 Running audits for {len(self.profiles)} profiles in parallel (max {max_parallel} concurrent)", file=sys.stderr)
         print(f"📋 Profiles: {', '.join(self.profiles)}\n", file=sys.stderr)
 
@@ -241,25 +230,31 @@ class MultiProfileRunner:
         # Ctrl-C only surfaced once all of them had run.
         executor = ThreadPoolExecutor(max_workers=max_parallel)
         try:
-            futures = {
-                executor.submit(self._run_profile_audit, profile, cli_args): profile
-                for profile in self.profiles
-            }
-            for future in as_completed(futures):
-                profile = futures[future]
-                try:
-                    result = future.result()
-                    if result['status'] == 'success':
-                        self.results[profile] = result
-                    else:
-                        self.errors[profile] = result
-                except (Exception, SystemExit) as e:
-                    self.errors[profile] = {
-                        'profile': profile,
-                        'status': 'error',
-                        'error': str(e),
-                        'timestamp': datetime.now(timezone.utc).isoformat(),
-                    }
+            pending = list(self.profiles)
+            futures = {}
+            while pending or futures:
+                # A profile is prepared (main thread: MFA prompts) only when a
+                # slot is free, so its code and credentials are fresh.
+                while pending and len(futures) < max(1, max_parallel):
+                    profile = pending.pop(0)
+                    prepared = self._prepare_session(profile, cli_args)
+                    futures[executor.submit(self._run_profile_audit, profile, cli_args, prepared)] = profile
+                done, _ = wait(list(futures), return_when=FIRST_COMPLETED)
+                for future in done:
+                    profile = futures.pop(future)
+                    try:
+                        result = future.result()
+                        if result['status'] == 'success':
+                            self.results[profile] = result
+                        else:
+                            self.errors[profile] = result
+                    except (Exception, SystemExit) as e:
+                        self.errors[profile] = {
+                            'profile': profile,
+                            'status': 'error',
+                            'error': str(e),
+                            'timestamp': datetime.now(timezone.utc).isoformat(),
+                        }
         except BaseException:
             # Ctrl-C: queued profiles never start; running ones are cancelled
             # (their worker threads would otherwise scan every check before

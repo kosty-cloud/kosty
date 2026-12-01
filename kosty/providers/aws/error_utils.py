@@ -87,6 +87,7 @@ CREDENTIAL_ERROR_CODES = frozenset({
     "SSOTokenLoadError",
     "SSOError",
     "ProfileNotFound",               # AWS_PROFILE / aws_profile names a missing profile
+    "RefreshWithMFAUnsupportedError",  # a ~/.aws/config MFA role whose credentials expired
 })
 
 # The service could not be reached or is failing (exit code 5).
