@@ -30,7 +30,7 @@ def test_next_smaller_sizes_exist(instance_type, expected):
 
 
 @pytest.mark.parametrize("instance_type", ["i9g.large", "i9ge.large", "u8inh-48tb.516xlarge", "u7i-12tb.224xlarge",
-                                           "u-6tb1.112xlarge", "db.x2m.xlarge"])
+                                           "u-6tb1.56xlarge", "db.x2m.xlarge"])
 def test_smallest_or_single_sizes(instance_type):
     from kosty.providers.aws.services._pricing import is_smallest_size
     assert is_smallest_size(instance_type)

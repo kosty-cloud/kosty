@@ -141,14 +141,14 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         resource_name="demo-web-01", finding_type="cost", severity="high",
         monthly_savings=140.16,
         issue="Oversized (6.0% CPU, m5.2xlarge)",
-        risk="Paying for compute that is never used — rightsize to m5.large",
+        risk="Low CPU — downsize to m5.xlarge",
     ))
     f.append(finding(
         check_id="aws-ec2-003", service="EC2", resource_id="i-0demoaaaa2222aaaa",
         resource_name="demo-worker-02", finding_type="cost", severity="high",
         monthly_savings=62.05,
         issue="Oversized (11.0% CPU, c5.xlarge)",
-        risk="Consistent underutilization — a smaller type would serve the load",
+        risk="Low CPU — downsize to c5.large",
     ))
     f.append(finding(
         check_id="aws-ec2-004", service="EC2", resource_id="i-0demoaaaa3333aaaa",
@@ -215,7 +215,7 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         resource_name="demo-db-cluster", finding_type="cost", severity="high",
         monthly_savings=700.8,
         issue="Idle (2.1% CPU, no connection in 7 days, db.r5.2xlarge)",
-        risk="Right-size to db.r5.large for the observed load",
+        risk="Idle database: its whole cost is the saving",
     ))
     f.append(finding(
         check_id="aws-rds-008", service="RDS", resource_id="demo-db-public",
@@ -270,9 +270,9 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     f.append(finding(
         check_id="aws-lb-001", service="LB", resource_id="demo-idle-alb",
         resource_name="demo-idle-alb", finding_type="cost", severity="high",
-        monthly_savings=22.50,
-        issue="Load balancer with no healthy targets for 30 days",
-        risk="Paying hourly for a balancer that serves no traffic",
+        monthly_savings=16.43,
+        issue="No registered targets",
+        risk="$16.43/mo per ALB with no traffic served",
     ))
 
     # --- CloudWatch ---

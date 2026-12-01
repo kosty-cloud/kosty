@@ -178,6 +178,8 @@ ACCELERATED_NOTE = "GPU/accelerator use not measured (CPU only): check the accel
 # Bare `.metal` = the family's largest size, in 'large' units (24xlarge = 48).
 # A family missing here prices its metal as unknown, never as a small size.
 _METAL_UNITS = {
+    'u-6tb1': 224,   # u-6tb1.metal = u-6tb1.112xlarge (448 vCPU): the next one is 56xlarge
+
     'm5': 48, 'm5d': 48, 'c5': 48, 'c5d': 48, 'r5': 48, 'r5d': 48, 'r5b': 48, 'm5n': 48, 'r5n': 48,
     'c5n': 36, 'z1d': 24, 'm5zn': 24, 'i3': 32, 'i3en': 48, 'i4i': 64,
     'm6i': 64, 'c6i': 64, 'r6i': 64, 'm6id': 64, 'c6id': 64, 'r6id': 64, 'c6in': 64, 'm6in': 64, 'r6in': 64,
@@ -220,6 +222,7 @@ _ODD_LADDERS = {
     'm8gn': ('medium',) + _NO_32X, 'c8gn': ('medium',) + _NO_32X, 'r8gn': ('medium',) + _NO_32X,
     'm8gb': ('medium',) + _NO_32X, 'c8gb': ('medium',) + _NO_32X, 'r8gb': ('medium',) + _NO_32X,
     'i8g': _NO_32X, 'i7i': _NO_32X, 'i9g': _NO_32X,
+    'u-6tb1': ('56xlarge', '112xlarge'),
     'x9g': ('medium', 'large', 'xlarge', '2xlarge', '4xlarge', '12xlarge', '24xlarge', '48xlarge'),
     'x9gd': ('medium', 'large', 'xlarge', '2xlarge', '4xlarge', '12xlarge', '24xlarge', '48xlarge'),
     # RDS db.x2m: no 12xlarge
@@ -293,7 +296,7 @@ def downsize(instance_type: str, monthly):
 _SMALLEST_EXCEPTIONS = {'m7a': 'medium', 'c7a': 'medium', 'r7a': 'medium', 'm8a': 'medium', 'a1': 'medium',
                         'c8a': 'medium', 'r8a': 'medium',
                         'i4g': 'large', 'im4gn': 'large', 'i8g': 'large', 'i8ge': 'large', 'i7ie': 'large',
-                        'i9g': 'large', 'i9ge': 'large', 'x2m': 'xlarge',
+                        'i9g': 'large', 'i9ge': 'large', 'x2m': 'xlarge', 'u-6tb1': '56xlarge',
                         # storage / memory families without small sizes
                         'd2': 'xlarge', 'd3': 'xlarge', 'd3en': 'xlarge', 'x1e': 'xlarge', 'x2iedn': 'xlarge',
                         'h1': '2xlarge', 'x2iezn': '2xlarge', 'x1': '16xlarge', 'x2idn': '16xlarge',
@@ -322,7 +325,7 @@ def smallest_size(family: str) -> str:
 
 # Families with a single size (Mac, High Memory u-*, u7i-*, u8inh-*, HPC):
 # nothing to downsize to.
-_SINGLE_SIZE = re.compile(r'(?:db\.)?(?:mac|hpc|u\d*[a-z]*-|u7)')
+_SINGLE_SIZE = re.compile(r'(?:db\.)?(?:mac|hpc|u\d*[a-z]*-(?!6tb1)|u7)')   # u-6tb1: 56 and 112xlarge
 
 
 def is_smallest_size(instance_type: str) -> bool:

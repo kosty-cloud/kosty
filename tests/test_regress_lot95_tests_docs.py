@@ -176,13 +176,19 @@ def test_demo_cost_amounts_are_the_checks_computations():
         if item["check"] == "aws-ec2-003":
             itype = re.search(r"CPU, ([\w.]+)\)", issue).group(1)
             expected = ec2_monthly(itype) - ec2_monthly(next_smaller_size(itype))
+            assert item["Risk"] == f"Low CPU — downsize to {next_smaller_size(itype)}"
         elif item["check"] == "aws-ebs-001":
             size, vtype = re.search(r"\((\d+)GB (\w+)\)", issue).groups()
             expected = ebs_volume_monthly({"Size": int(size), "VolumeType": vtype})
         elif item["check"] == "aws-rds-001":
             expected = rds_monthly(re.search(r"(db\.[\w.]+)\)", issue).group(1))
+            assert item["Risk"].startswith("Idle database: its whole cost is the saving")
+        elif item["check"] == "aws-lb-001":
+            from kosty.providers.aws.services._pricing import LB_MONTHLY
+            expected = LB_MONTHLY["application"]
+            assert issue == "No registered targets"
         else:
             continue
         checked += 1
         assert saving == pytest.approx(round(expected, 2)), (item["check"], issue)
-    assert checked >= 4
+    assert checked >= 5
