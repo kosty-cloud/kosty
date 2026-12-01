@@ -186,4 +186,6 @@ def test_unreadable_account_block_is_not_reported_as_missing():
     s3.add_response("get_bucket_location", {"LocationConstraint": "eu-west-1"}, {"Bucket": "pub"})
     with aws:
         results = PublicExposureService()._check_s3_public(aws.session, aws.region)
-    assert not any("PublicAccessBlock" in p for p in results[0]["Protections"])
+    # lot 73: listed as "unknown" (neither missing nor present), so the rating
+    # does not depend on what the scan could read
+    assert not any("PublicAccessBlock ✗" in p or "PublicAccessBlock ✓" in p for p in results[0]["Protections"])

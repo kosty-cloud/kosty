@@ -141,8 +141,8 @@ def platform_price_note(instance) -> str:
     shown is a lower bound (as RDS's MySQL baseline, engine_price_note).
     """
     platform = str(instance.get('PlatformDetails') or '').strip()
-    if not platform or platform.lower() == 'linux/unix':
-        return ''
+    if not platform or platform.lower() == 'linux/unix' or 'byol' in platform.lower():
+        return ''   # BYOL: the licence is not in the AWS price
     return f" (Linux price: the {platform} price is higher)"
 
 
@@ -219,6 +219,7 @@ _ODD_LADDERS = {
     'm8gb': ('medium',) + _NO_32X, 'c8gb': ('medium',) + _NO_32X, 'r8gb': ('medium',) + _NO_32X,
     'i8g': _NO_32X, 'i7i': _NO_32X,
     'x8aedz': ('large', 'xlarge', '3xlarge', '6xlarge', '12xlarge', '24xlarge'),
+    'c1': ('medium', 'xlarge'), 't1': ('micro',),
     # no 12xlarge
     'i3': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
     'i4g': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
@@ -284,7 +285,8 @@ _SMALLEST_EXCEPTIONS = {'m7a': 'medium', 'c7a': 'medium', 'r7a': 'medium', 'm8a'
                         'd2': 'xlarge', 'd3': 'xlarge', 'd3en': 'xlarge', 'x1e': 'xlarge', 'x2iedn': 'xlarge',
                         'h1': '2xlarge', 'x2iezn': '2xlarge', 'x1': '16xlarge', 'x2idn': '16xlarge',
                         # previous-generation families
-                        'm2': 'xlarge', 'i2': 'xlarge', 'cr1': '8xlarge', 'hs1': '8xlarge'}
+                        'm2': 'xlarge', 'i2': 'xlarge', 'cr1': '8xlarge', 'hs1': '8xlarge',
+                        'c1': 'medium', 't1': 'micro', 'm3': 'medium', 'm1': 'small'}
 
 
 def smallest_size(family: str) -> str:
