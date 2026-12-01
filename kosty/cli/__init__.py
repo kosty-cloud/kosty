@@ -204,8 +204,9 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                         if str(err.get('error', '')).startswith('organization:')]
         refused = [err for result in runner.results.values() for err in result.get('loader_errors', [])]
         credentials_failed = any(err.get('credentials') for err in runner.errors.values())
+        unavailable_failed = any(err.get('unavailable') for err in runner.errors.values())
         exit_with_status(ctx, scan_errors, plugin_errors=list(runner.errors) + refused,
-                         credentials_failed=credentials_failed)
+                         credentials_failed=credentials_failed, unavailable_failed=unavailable_failed)
         return
 
     profile_name = profile or ctx.obj.get('profile') or 'default'

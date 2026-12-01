@@ -836,9 +836,9 @@ report's directory (`cd reports && sha256sum -c kosty_full_*.json.sha256`).
 - `0` - Success (findings never change the exit code)
 - `1` - General error: invalid configuration, refused plugins (failed integrity check, or not in the manifest in strict mode), a report that could not be saved, a failed profile with `--profiles`, a check that failed outright (e.g. a plugin bug), an organization account that could not be scanned
 - `2` - Invalid arguments (unknown command/option, `--max-workers` out of 1–200, `--days` / `--cpu-threshold` below 1, `--all` with a subcommand)
-- `3` - AWS credentials error: no, expired or rejected credentials (an expired SSO login included), failed `role_arn` / `aws_profile`; with `--profiles`, in any profile
+- `3` - AWS credentials error: no, expired or rejected credentials (an expired SSO login included), failed `role_arn` / `aws_profile` (an empty MFA code included); with `--profiles`, in any profile
 - `4` - Permission denied: at least one check was refused by IAM (results are partial)
-- `5` - Service unavailable: an AWS endpoint could not be reached, or a check / account / the organization listing failed on a timeout or on throttling after retries
+- `5` - Service unavailable: an AWS endpoint could not be reached, or a check / account / the organization listing failed on a timeout or on throttling after retries (STS too when assuming `role_arn`)
 
 When several apply, `3` wins over `4`, `4` over `5`, and `5` over `1`. Errors a check
 contained (it continued with the other resources) are listed as warnings; they never

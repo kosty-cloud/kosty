@@ -54,6 +54,8 @@ class MultiProfileRunner:
         # Scanners of the profiles running now, cancelled on Ctrl-C.
         self._running = set()
         self._running_lock = threading.Lock()
+        # profile -> MFA code read ahead in the main thread (or its error)
+        self._mfa_tokens: Dict[str, Any] = {}
         self._cancelled = False
 
     def _warn_ignored_profile_keys(self) -> None:
@@ -80,6 +82,10 @@ class MultiProfileRunner:
             print(f"\n[{profile}] Starting audit...", file=sys.stderr)
 
             config_manager = ConfigManager(config_file=self.config_file, profile=profile)
+            pending = self._mfa_tokens.get(profile)
+            if isinstance(pending, BaseException):
+                raise pending
+            config_manager.mfa_token = pending
             settings = resolve_run_settings(config_manager, cli_args, self._group_args)
 
             regions = [r for r in settings['regions'] if not config_manager.should_exclude_region(r)]
@@ -162,7 +168,7 @@ class MultiProfileRunner:
         except (Exception, SystemExit) as e:
             # SystemExit too: a credentials failure must fail this profile only,
             # never the whole multi-profile run.
-            from .exceptions import AuthenticationError
+            from .exceptions import AuthenticationError, AWSUnavailableError
             from kosty.providers.aws.error_utils import is_credential_error
             print(f"[{profile}] ✗ Failed: {e or type(e).__name__}", file=sys.stderr)
             return {
@@ -171,8 +177,28 @@ class MultiProfileRunner:
                 'error': str(e),
                 # exit code 3 (credentials) rather than 1 (failed profile)
                 'credentials': isinstance(e, AuthenticationError) or is_credential_error(e),
+                # STS throttled / unreachable: exit 5 (retry later)
+                'unavailable': isinstance(e, AWSUnavailableError),
                 'timestamp': datetime.now(timezone.utc).isoformat(),
             }
+
+    def _read_mfa_tokens(self) -> None:
+        """Ask every MFA code in the main thread, before any profile starts.
+
+        In a worker thread, Ctrl-C at the prompt left the process waiting on
+        input() and the next Enter assumed the role without MFA.
+        """
+        from .exceptions import AuthenticationError
+        for profile in self.profiles:
+            try:
+                manager = ConfigManager(config_file=self.config_file, profile=profile)
+            except Exception:
+                continue  # reported when the profile runs
+            if manager.needs_mfa_token():
+                try:
+                    self._mfa_tokens[profile] = manager.read_mfa_token()
+                except AuthenticationError as exc:
+                    self._mfa_tokens[profile] = exc   # fails this profile only
 
     def run_parallel(self, cli_args: Dict[str, Any], max_parallel: int = 3,
                      group_args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -184,6 +210,7 @@ class MultiProfileRunner:
         means "not given" and leaves each profile's kosty.yaml value in place.
         """
         self._group_args = group_args or {}
+        self._read_mfa_tokens()
         print(f"\n🚀 Running audits for {len(self.profiles)} profiles in parallel (max {max_parallel} concurrent)", file=sys.stderr)
         print(f"📋 Profiles: {', '.join(self.profiles)}\n", file=sys.stderr)
 

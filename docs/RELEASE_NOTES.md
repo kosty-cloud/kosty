@@ -103,6 +103,19 @@ or option change.
   savings, and the release workflows' tag check are tested by execution; exit code 1 covers
   plugins refused by the integrity check in the default mode too.
 
+### Fourth pass (tenth audit)
+- **Permissions boundaries:** a boundary's Deny on this account's ARNs applies (a role whose
+  boundary denies `iam:*` on `arn:aws:iam::<account>:*` was called full administrator).
+- **Costs:** an idle regional NAT gateway is priced per AZ it is configured in, and regional
+  gateways are never "in the same AZ"; SageMaker variants with `InstancePools` have their
+  instance types read (sagemaker-001 / -008); c8a, m8a, r8a, x8g, r8gd, i8g and i7i have no
+  32xlarge.
+- **role_arn:** a throttled or unreachable STS exits 5 (retry later), not 3; an empty MFA code
+  is refused instead of assuming the role without MFA; `audit --profiles` asks every MFA code
+  before the scans start (Ctrl-C at the prompt no longer hangs).
+- **Plugin loader:** a stray extension module next to a helper never replaces its verified
+  source; a package `__init__.py` fixed since a refused load is accepted again.
+
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
 Minor release fixing the medium and low findings of a sixth audit. No check ID or option
