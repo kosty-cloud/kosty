@@ -1,4 +1,3 @@
-import sys
 import boto3
 from kosty.providers.aws.pagination import iter_items, iter_pages
 from kosty.providers.aws.services.s3._regions import bucket_location
@@ -7,7 +6,9 @@ import json
 import re
 from kosty.providers.aws.arn_utils import partition_of
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.error_utils import handle_check_error, is_permission_error, record_check_error
+from kosty.providers.aws.error_utils import (
+    handle_check_error, handled_errors, is_permission_error, is_unavailable_error, record_check_error,
+)
 from kosty.providers.aws.policy_utils import public_statements
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.sg_utils import (format_ranges, public_families, ranges_within, security_groups_contained,
@@ -65,14 +66,23 @@ class PublicExposureService:
         # what the other sections found.
         results = []
         unrecorded = []
+        unreachable = []   # sections that failed because AWS could not answer
         for section in sections:
+            before = len(handled_errors())
             try:
                 results.extend(section())
             except Exception as exc:
                 if not record_check_error(exc):
                     unrecorded.append(exc)
+            failed = [e for e in handled_errors()[before:] if is_unavailable_error(e)]
+            if failed:
+                unreachable.append(failed[0])
         if unrecorded and is_permission_error(unrecorded[0]):
             raise unrecorded[0]  # called outside the engine: keep surfacing it
+        if not results and unreachable and len(unreachable) == len(sections):
+            # Nothing could be read (no network, endpoint down): a failed check
+            # (exit 5), not "no exposure found" (exit 0).
+            raise unreachable[0]
         return results
 
     def _get_account_id(self, session: boto3.Session) -> str:
@@ -188,7 +198,6 @@ class PublicExposureService:
                 ))
         except Exception as e:
             handle_check_error(e)
-            print(f"Error checking public load balancers: {e}", file=sys.stderr)
         return results
 
     # --- EC2 Public IPs ---
@@ -241,7 +250,6 @@ class PublicExposureService:
                 ))
         except Exception as e:
             handle_check_error(e)
-            print(f"Error checking EC2 public IPs: {e}", file=sys.stderr)
         return results
 
     # --- S3 Public ---
@@ -371,7 +379,6 @@ class PublicExposureService:
                     continue
         except Exception as e:
             handle_check_error(e)
-            print(f"Error checking S3 public exposure: {e}", file=sys.stderr)
         return results
 
     # --- RDS Public ---
@@ -408,7 +415,6 @@ class PublicExposureService:
                 ))
         except Exception as e:
             handle_check_error(e)
-            print(f"Error checking RDS public exposure: {e}", file=sys.stderr)
         return results
 
     # --- RDS Snapshots Public ---
@@ -455,7 +461,6 @@ class PublicExposureService:
                     continue
         except Exception as e:
             handle_check_error(e)
-            print(f"Error checking RDS public snapshots: {e}", file=sys.stderr)
         return results
 
     # --- EBS Snapshots Public ---
@@ -479,7 +484,6 @@ class PublicExposureService:
                 ))
         except Exception as e:
             handle_check_error(e)
-            print(f"Error checking EBS public snapshots: {e}", file=sys.stderr)
         return results
 
     # --- API Gateway ---
@@ -535,7 +539,6 @@ class PublicExposureService:
                 ))
         except Exception as e:
             handle_check_error(e)
-            print(f"Error checking API Gateway exposure: {e}", file=sys.stderr)
         return results
 
     # --- Lambda Function URLs ---
@@ -575,7 +578,6 @@ class PublicExposureService:
                     continue
         except Exception as e:
             handle_check_error(e)
-            print(f"Error checking Lambda URLs: {e}", file=sys.stderr)
         return results
 
     # --- CloudFront ---
@@ -614,7 +616,6 @@ class PublicExposureService:
                 ))
         except Exception as e:
             handle_check_error(e)
-            print(f"Error checking CloudFront exposure: {e}", file=sys.stderr)
         return results
 
     # --- OpenSearch / Elasticsearch ---
@@ -666,7 +667,6 @@ class PublicExposureService:
                 ))
         except Exception as e:
             handle_check_error(e)
-            print(f"Error checking OpenSearch exposure: {e}", file=sys.stderr)
         return results
 
     # --- Redshift ---
@@ -703,7 +703,6 @@ class PublicExposureService:
                 ))
         except Exception as e:
             handle_check_error(e)
-            print(f"Error checking Redshift exposure: {e}", file=sys.stderr)
         return results
 
     # --- EKS ---
@@ -746,7 +745,6 @@ class PublicExposureService:
                     continue
         except Exception as e:
             handle_check_error(e)
-            print(f"Error checking EKS exposure: {e}", file=sys.stderr)
         return results
 
     # --- ECR Public ---
@@ -793,7 +791,6 @@ class PublicExposureService:
                     continue
         except Exception as e:
             handle_check_error(e)
-            print(f"Error checking SNS exposure: {e}", file=sys.stderr)
         return results
 
     # --- SQS Public ---
@@ -821,7 +818,6 @@ class PublicExposureService:
                     continue
         except Exception as e:
             handle_check_error(e)
-            print(f"Error checking SQS exposure: {e}", file=sys.stderr)
         return results
 
 

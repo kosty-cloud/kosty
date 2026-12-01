@@ -124,9 +124,12 @@ def print_config_error(error):
 
 def settings_or_exit(ctx, config_manager, cli_args, group):
     """resolve_run_settings, turning an invalid --region / --regions into exit 2."""
-    from ..core.exceptions import ConfigValidationError
+    from ..core.exceptions import ConfigValidationError, EmptyRegionsError
     try:
         return resolve_run_settings(config_manager, cli_args, group)
+    except EmptyRegionsError as e:
+        print_config_error(e)   # kosty.yaml, not an option: exit 1
+        ctx.exit(1)
     except ConfigValidationError as e:
         raise click.BadParameter(str(e), param_hint="'--region' / '--regions'")
 

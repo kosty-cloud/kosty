@@ -174,6 +174,20 @@ def _empty_aws_dir(tmp_path_factory):
     return empty
 
 
+@pytest.fixture(autouse=True)
+def _restore_plugin_blocker():
+    """A test that makes a plugin fail its integrity check (lot 45) leaves it in
+    the loader's refused list: a later direct import of that module failed."""
+    from kosty.core import loader
+    refused = {k: set(v) for k, v in loader._BLOCKER.refused.items()}
+    verified = dict(loader._BLOCKER.verified)
+    yield
+    loader._BLOCKER.refused.clear()
+    loader._BLOCKER.refused.update(refused)
+    loader._BLOCKER.verified.clear()
+    loader._BLOCKER.verified.update(verified)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _default_sigint():
     """pytest started as a background job of a script inherits an ignored SIGINT
