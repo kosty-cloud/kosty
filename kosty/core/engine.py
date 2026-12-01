@@ -296,6 +296,7 @@ class ScanEngine:
             on_check_complete=on_check_complete,
             debug=debug,
             primary_region=first_region,
+            scan_regions=tuple(regions),
             **kwargs
         )
         return findings, errors

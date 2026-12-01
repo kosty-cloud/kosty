@@ -1,3 +1,4 @@
+import re
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
@@ -18,13 +19,18 @@ def check_no_prompt_caching(session: 'boto3.Session', region: str, **kwargs) -> 
     if primary and region != primary:
         return findings
     from kosty.providers.aws.services.bedrock._usage import bedrock_used
-    if not bedrock_used(session, region):
+    # Reported once, on the primary region, when Bedrock is used in ANY scanned
+    # region (its models are listed where it is used).
+    used = [r for r in (kwargs.get('scan_regions') or (region,)) if bedrock_used(session, r)]
+    if not used:
         return findings   # Bedrock unused: nothing to cache
-    bedrock = session.client('bedrock', region_name=region)
+    bedrock = session.client('bedrock', region_name=used[0])
     account_id = get_account_id(session)
     try:
         models = bedrock.list_foundation_models()
-        compatible = [m for m in models.get('modelSummaries', []) if supports_prompt_caching(m)]
+        # one per model (the :28k / :200k context variants are the same model)
+        compatible = sorted({re.sub(r':\d+k$', '', str(m.get('modelId', '')))
+                             for m in models.get('modelSummaries', []) if supports_prompt_caching(m)})
         if compatible:
             findings.append(Finding(
                 check_id="aws-bedrock-007", service="Bedrock",
@@ -38,15 +44,23 @@ def check_no_prompt_caching(session: 'boto3.Session', region: str, **kwargs) -> 
     return findings
 
 
-# Text models whose families support prompt caching (Bedrock user guide,
-# "Prompt caching": Claude, Amazon Nova, OpenAI GPT); not embeddings, image
-# models, Titan Text or the legacy Claude v2 / Instant.
-_CACHING_FAMILIES = ('anthropic.claude', 'amazon.nova', 'openai.gpt')
-_NO_CACHING = ('claude-v2', 'claude-instant', 'nova-canvas', 'nova-reel', 'nova-sonic')
+# Models that support prompt caching (Bedrock user guide, "Prompt caching",
+# table of models supporting explicit prompt caching): Claude Haiku / Opus 4.5+,
+# Sonnet 4.6+, every Claude 5 family; Nova Micro / Lite / Pro, Nova 2 Lite,
+# Ergo; OpenAI GPT-5.6+. Not Claude 3.x, Nova Premier, embeddings or images.
+_CLAUDE = re.compile(r'anthropic\.claude-(fable|mythos|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2})(?!\d))?')
+_CLAUDE_MIN = {'opus': (4, 5), 'haiku': (4, 5), 'sonnet': (4, 6), 'fable': (5, 0), 'mythos': (5, 0)}
+_GPT = re.compile(r'openai\.gpt-(\d+)(?:\.(\d+))?')
+_AMAZON = re.compile(r'amazon\.(?:nova-(?:micro|lite|pro)-v\d|nova-2-lite-v\d|ergo-\d)')
 
 
 def supports_prompt_caching(model) -> bool:
     model_id = str(model.get('modelId', '')).lower()
-    if not model_id.startswith(_CACHING_FAMILIES) or any(x in model_id for x in _NO_CACHING):
-        return False
-    return 'TEXT' in (model.get('outputModalities') or ['TEXT'])
+    match = _CLAUDE.match(model_id)
+    if match:
+        version = (int(match.group(2)), int(match.group(3) or 0))
+        return version >= _CLAUDE_MIN[match.group(1)]
+    match = _GPT.match(model_id)
+    if match:
+        return (int(match.group(1)), int(match.group(2) or 0)) >= (5, 6)
+    return bool(_AMAZON.match(model_id))

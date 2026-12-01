@@ -80,11 +80,13 @@ def _metric_key(metric):
 
 
 _INSIGHTS = re.compile(
-    r'SELECT\s+\w+\(\s*"?([^")]+?)"?\s*\)\s+FROM\s+(?:SCHEMA\(\s*"?([^",)]+?)"?\s*[,)]|"([^"]+)"|([^\s"]+))',
+    r'SELECT\s+\w+\(\s*(?:"([^"]+)"|([^")\s]+))\s*\)\s+FROM\s+'
+    r'(?:SCHEMA\(\s*(?:"([^"]+)"|([^",)\s]+))\s*[,)]|"([^"]+)"|([^\s"]+))',
     re.IGNORECASE)
 
 
 def _insights_metrics(expression: str):
     """(namespace, metric) pairs a Metrics Insights query reads:
     SELECT MAX(Latency) FROM SCHEMA(MyApp, Service) / FROM "MyApp"."""
-    return {(m.group(2) or m.group(3) or m.group(4), m.group(1)) for m in _INSIGHTS.finditer(expression)}
+    return {(m.group(3) or m.group(4) or m.group(5) or m.group(6), m.group(1) or m.group(2))
+            for m in _INSIGHTS.finditer(expression)}

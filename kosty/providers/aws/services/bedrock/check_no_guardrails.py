@@ -173,6 +173,11 @@ def _covers_all(enforcement) -> bool:
     excluded = _assigned(enforcement.get('excludedModels', enforcement.get('excluded_models'))) or []
     if isinstance(included, str):
         included = [included]
+    if isinstance(excluded, str):
+        excluded = [excluded]
+    # Embedding models return vectors, not text: excluding them (AWS's own
+    # example policy) leaves every text invocation guarded.
+    excluded = [m for m in excluded if 'embed' not in str(m).lower()]
     return (not included or any(str(m).upper() == 'ALL' for m in included)) and not excluded
 
 

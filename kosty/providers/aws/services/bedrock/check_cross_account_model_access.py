@@ -16,6 +16,9 @@ if TYPE_CHECKING:  # annotations only
 @register_check(check_id="aws-bedrock-010", service="Bedrock", provider="aws", finding_type=FindingType.SECURITY, description="Check training data S3 buckets for cross-account access")
 def check_cross_account_model_access(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag custom model training data accessible by external accounts."""
+    from kosty.providers.aws.services.bedrock._usage import bedrock_used
+    if not bedrock_used(session, region):
+        return []   # no custom model, no invocation (or no Bedrock in this region)
     bedrock = session.client('bedrock', region_name=region)
     s3 = session.client('s3')
     account_id = get_account_id(session)

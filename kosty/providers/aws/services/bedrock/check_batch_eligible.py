@@ -21,6 +21,9 @@ def check_on_demand_batch_eligible(session: 'boto3.Session', region: str, days=7
     findings = []
     if not deep:
         return findings
+    from kosty.providers.aws.services.bedrock._usage import bedrock_used
+    if not bedrock_used(session, region):
+        return findings   # no invocation to analyse (or no Bedrock in this region)
     account_id = get_account_id(session)
 
     try:
