@@ -33,23 +33,32 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
         cpu = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'CPUUtilization',
                                   [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
                                  for db in dbs], start, end, 3600, 'Average') if dbs else {}
-        for db in dbs:
+        low_cpu = [db for db in dbs if cpu.get(db['DBInstanceIdentifier'])
+                   and sum(cpu[db['DBInstanceIdentifier']]) / len(cpu[db['DBInstanceIdentifier']]) < cpu_threshold]
+        # Low CPU is not idle: a database serving connections is in use (a busy
+        # OLTP database often sits at a few % CPU).
+        connections = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'DatabaseConnections',
+                                          [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
+                                         for db in low_cpu], start, end, 3600, 'Maximum') if low_cpu else {}
+        for db in low_cpu:
             try:
-                values = cpu.get(db['DBInstanceIdentifier'], [])
-                if values:
-                    avg = sum(values) / len(values)
-                    if avg < cpu_threshold:
-                        findings.append(Finding(
-                            check_id="aws-rds-001", service="RDS",
-                            resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
-                            issue=f"Idle ({round(avg, 1)}% CPU, {db['DBInstanceClass']})",
-                            severity=Severity.HIGH, finding_type=FindingType.COST,
-                            risk=("Idle database: its whole cost is the saving"
-                                  + ("" if rds_monthly(db['DBInstanceClass'])
-                                     else f" (price unknown for {db['DBInstanceClass']})")),
-                            arn=db['DBInstanceArn'],
-                            monthly_savings=rds_monthly(db['DBInstanceClass']),
-                        ))
+                values = cpu[db['DBInstanceIdentifier']]
+                peak = connections.get(db['DBInstanceIdentifier'])
+                if peak is None or max(peak or [0]) > 0:
+                    continue  # unknown, or connections seen: not idle
+                avg = sum(values) / len(values)
+                monthly = rds_monthly(db['DBInstanceClass']) * (2 if db.get('MultiAZ') else 1)
+                findings.append(Finding(
+                    check_id="aws-rds-001", service="RDS",
+                    resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
+                    issue=f"Idle ({round(avg, 1)}% CPU, no connection in {days} days, {db['DBInstanceClass']})",
+                    severity=Severity.HIGH, finding_type=FindingType.COST,
+                    risk=("Idle database: its whole cost is the saving"
+                          + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
+                          + ("" if monthly else f" (price unknown for {db['DBInstanceClass']})")),
+                    arn=db['DBInstanceArn'],
+                    monthly_savings=round(monthly, 2),
+                ))
             except Exception as _exc:
                 handle_check_error(_exc)
                 continue
