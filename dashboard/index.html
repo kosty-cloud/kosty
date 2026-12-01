@@ -470,12 +470,17 @@
             // an account that was not scanned has no findings but is not clean.
             // A --profiles summary keeps one entry per failed profile.
             const scanErrors = (currentData) => {
-                const errors = (currentData || {}).errors;
-                if (Array.isArray(errors)) return errors.map(String);
+                const data = currentData || {};
+                const errors = data.errors;
+                // a --profiles summary also lists the profiles that ran incompletely
+                const incomplete = Array.isArray(data.incomplete_profiles)
+                    ? data.incomplete_profiles.map(name => `${name}: incomplete (checks, accounts or plugins could not run)`)
+                    : [];
+                if (Array.isArray(errors)) return errors.map(String).concat(incomplete);
                 if (errors && typeof errors === 'object') {
-                    return Object.entries(errors).map(([name, e]) => `${name}: ${(e && e.error) || e}`);
+                    return Object.entries(errors).map(([name, e]) => `${name}: ${(e && e.error) || e}`).concat(incomplete);
                 }
-                return [];
+                return incomplete;
             };
             // kosty:data-end
 

@@ -111,6 +111,11 @@ kosty audit --profile production
 A `default:` entry under `profiles:` is the default profile, like the top-level
 `default:` block (a key set differently in both is a configuration error).
 
+Profile names are kept as written: `123456789012:` or `012345670123:` (account ids),
+`no:` or `1.50:` are the profile names `123456789012`, `012345670123`, `no` and `1.50`,
+not the numbers or booleans YAML would read. A key written twice in kosty.yaml (two
+`default:` blocks, two profiles with the same name) is warned about: the last one wins.
+
 ### Profile Configuration Options
 
 | Option | Type | Description | Default |
@@ -193,7 +198,8 @@ scan error rather than crashing the run.
 By default `--save-to` with a local path confines report writes to the current
 working directory (and its subdirectories). A destination that resolves outside is
 rejected. Set `save_to_allow_outside: true` (or pass `--allow-outside-cwd`) to write
-elsewhere. `s3://` destinations are unaffected.
+elsewhere. `s3://` destinations are unaffected. `~` and `~/…` are your home directory
+(`~backup/…` is a folder named `~backup`); an empty `save_to` is a configuration error.
 
 ## Exclusions
 
@@ -310,7 +316,7 @@ exclude:
     - key: "kosty_ignore"
       value: "true"
     
-    # Exclude resources with tag key (any value)
+    # Exclude resources with this tag key and value
     - key: "Environment"
       value: "production"
     

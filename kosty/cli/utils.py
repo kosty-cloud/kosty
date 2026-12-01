@@ -430,7 +430,7 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
     saved = _output_findings(findings, service_name, output, save_to, verbose=verbose,
                              organization=bool(org.get('organization')),
                              allow_outside_cwd=allow_outside_cwd, errors=result.errors,
-                             session=session)
+                             session=session, accounts=getattr(result, 'accounts_scanned', None))
     exit_with_status(ctx, result.errors, plugin_errors=plugin_errors, saved=saved)
 
 
@@ -675,7 +675,7 @@ def _report_account(items, organization=False, session=None) -> str:
 
 
 def _output_findings(findings, service_name, output, save_to=None, verbose=False,
-                     allow_outside_cwd=False, errors=None, session=None, organization=False):
+                     allow_outside_cwd=False, errors=None, session=None, organization=False, accounts=None):
     """Display findings in the requested format.
 
     File writes go through StorageManager so --save-to accepts both s3://
@@ -702,7 +702,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
             notes = ([f"{', '.join(parts)} could not run"] if parts else []) \
                 + ([f"{len(loader)} plugin loader error(s)"] if loader else [])
             print(f"\n⚠️  {service_name.upper()}: no issues found by the checks that completed;"
-                  f" {'; '.join(notes)} (see warnings above)")
+                  f" {'; '.join(notes)} (see the messages above)")
         elif total == 0:
             print(f"\n✅ {service_name.upper()}: No issues found")
         else:
@@ -720,7 +720,8 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
     if output in ['json', 'all']:
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.json"
         content = _serialize_findings_json(items, service_name, total, errors=errors,
-                                           accounts=None if organization or account_id in (None, 'unknown') else 1)
+                                           accounts=accounts if organization
+                                           else (None if account_id in (None, 'unknown') else 1))
         try:
             dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
             print(f"\n📄 JSON report saved: {dest}")

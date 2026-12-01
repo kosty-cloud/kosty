@@ -19,7 +19,7 @@ Usage (programmatic):
 
 from typing import List, Optional, Dict, Any
 import threading
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 
 from .config import DEFAULT_MAX_WORKERS
 from .registry import registry
@@ -358,15 +358,26 @@ class ScanEngine:
         engine thread (and asyncio.run's executor shutdown) waited for a check
         stuck on an AWS call, up to its read timeout and retries.
         """
-        pending = set(futures)
-        while pending:
+        # A queue fed by done callbacks, not concurrent.futures.wait(): a
+        # KeyboardInterrupt landing inside wait() while it held every future's
+        # lock left them held, and the worker threads blocked forever in
+        # set_result (a rare hang after Ctrl-C / docker stop).
+        import queue
+        finished = queue.Queue()
+        for future in futures:
+            future.add_done_callback(finished.put)
+        remaining = len(futures)
+        while remaining:
             if self._cancelled.is_set():
                 raise ScanCancelled("scan interrupted")
-            done, pending = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
-            for future in done:
-                if self._cancelled.is_set():
-                    raise ScanCancelled("scan interrupted")
-                yield future
+            try:
+                future = finished.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            remaining -= 1
+            if self._cancelled.is_set():
+                raise ScanCancelled("scan interrupted")
+            yield future
 
     def _timed_check(self, check, session, region, **kwargs):
         """Run _execute_check and return (findings, contained_errors, seconds).
