@@ -515,9 +515,12 @@ profiles:
 
 ```bash
 kosty audit --profile customer01
-# → Prompts: "🔐 Enter MFA token for arn:aws:iam::123456789012:mfa/device: "
-# → User enters: 123456
-# → Assumes role with MFA
+# → Prompts: "🔐 Enter MFA token for arn:aws:iam::123456789012:mfa/device (profile customer01): "
+# → User enters: 123456 (an empty code is refused: exit 3)
+# → Assumes role with MFA right away
+# With `kosty audit --profiles`, each MFA profile asks its code and assumes its
+# role one after the other before the scans start (a code is used as soon as
+# it is typed); the sessions are then scanned in parallel.
 ```
 
 ### Organization Scanning

@@ -26,6 +26,19 @@ from .models import total_savings_of
 from .reporter import sanitize_csv_field, _write_with_hash
 
 
+def _aws_profile_asks_mfa(manager) -> bool:
+    """True when the kosty profile's aws_profile assumes a role with MFA in ~/.aws/config."""
+    aws_profile = manager.get('aws_profile')
+    if not aws_profile or manager.get('role_arn'):
+        return False
+    try:
+        import botocore.session
+        profiles = botocore.session.Session(profile=aws_profile).full_config.get('profiles', {})
+        return bool((profiles.get(aws_profile) or {}).get('mfa_serial'))
+    except Exception:  # noqa: BLE001 - the profile's own errors surface when it runs
+        return False
+
+
 class MultiProfileRunner:
     """Orchestrates parallel audits across all profiles defined in kosty.yaml.
 
@@ -54,8 +67,9 @@ class MultiProfileRunner:
         # Scanners of the profiles running now, cancelled on Ctrl-C.
         self._running = set()
         self._running_lock = threading.Lock()
-        # profile -> MFA code read ahead in the main thread (or its error)
-        self._mfa_tokens: Dict[str, Any] = {}
+        # profile -> session built in the main thread because it asks an MFA
+        # code (or the error it raised)
+        self._mfa_sessions: Dict[str, Any] = {}
         self._cancelled = False
 
     def _warn_ignored_profile_keys(self) -> None:
@@ -82,17 +96,16 @@ class MultiProfileRunner:
             print(f"\n[{profile}] Starting audit...", file=sys.stderr)
 
             config_manager = ConfigManager(config_file=self.config_file, profile=profile)
-            pending = self._mfa_tokens.get(profile)
-            if isinstance(pending, BaseException):
-                raise pending
-            config_manager.mfa_token = pending
+            prepared = self._mfa_sessions.get(profile)
+            if isinstance(prepared, BaseException):
+                raise prepared
             settings = resolve_run_settings(config_manager, cli_args, self._group_args)
 
             regions = [r for r in settings['regions'] if not config_manager.should_exclude_region(r)]
             if not regions:
                 from .exceptions import ConfigValidationError
                 raise ConfigValidationError(f"profile '{profile}': every region is excluded, nothing to scan")
-            session = config_manager.get_aws_session(region=regions[0])
+            session = prepared or config_manager.get_aws_session(region=regions[0])
             from .exceptions import AuthenticationError
             try:
                 credentials = session.get_credentials()
@@ -182,23 +195,33 @@ class MultiProfileRunner:
                 'timestamp': datetime.now(timezone.utc).isoformat(),
             }
 
-    def _read_mfa_tokens(self) -> None:
-        """Ask every MFA code in the main thread, before any profile starts.
+    def _prepare_mfa_sessions(self, cli_args: Dict[str, Any]) -> None:
+        """Build the sessions that ask an MFA code, one by one in the main thread.
 
-        In a worker thread, Ctrl-C at the prompt left the process waiting on
-        input() and the next Enter assumed the role without MFA.
+        In a worker, Ctrl-C at the prompt left the process waiting on input();
+        a code asked up front but used when a queued profile started (minutes
+        later) had expired. Each code is used right away: AssumeRole runs as
+        soon as it is typed (kosty.yaml mfa_serial), or the profile's
+        credentials are resolved (~/.aws/config mfa_serial, botocore's prompt).
+        MFA credentials do not refresh, so the session is handed to the scan.
         """
-        from .exceptions import AuthenticationError
         for profile in self.profiles:
             try:
                 manager = ConfigManager(config_file=self.config_file, profile=profile)
+                settings = resolve_run_settings(manager, cli_args, self._group_args)
+                regions = [r for r in settings['regions'] if not manager.should_exclude_region(r)]
+                if not regions or not (manager.needs_mfa_token() or _aws_profile_asks_mfa(manager)):
+                    continue
             except Exception:
                 continue  # reported when the profile runs
-            if manager.needs_mfa_token():
-                try:
-                    self._mfa_tokens[profile] = manager.read_mfa_token()
-                except AuthenticationError as exc:
-                    self._mfa_tokens[profile] = exc   # fails this profile only
+            try:
+                session = manager.get_aws_session(region=regions[0])
+                credentials = session.get_credentials()   # botocore's MFA prompt, if any
+                if credentials is not None:
+                    credentials.get_frozen_credentials()
+                self._mfa_sessions[profile] = session
+            except Exception as exc:  # noqa: BLE001 - fails this profile only, when it runs
+                self._mfa_sessions[profile] = exc
 
     def run_parallel(self, cli_args: Dict[str, Any], max_parallel: int = 3,
                      group_args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -210,7 +233,7 @@ class MultiProfileRunner:
         means "not given" and leaves each profile's kosty.yaml value in place.
         """
         self._group_args = group_args or {}
-        self._read_mfa_tokens()
+        self._prepare_mfa_sessions(cli_args)
         print(f"\n🚀 Running audits for {len(self.profiles)} profiles in parallel (max {max_parallel} concurrent)", file=sys.stderr)
         print(f"📋 Profiles: {', '.join(self.profiles)}\n", file=sys.stderr)
 
