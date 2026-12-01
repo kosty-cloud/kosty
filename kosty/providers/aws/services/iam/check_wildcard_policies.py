@@ -139,7 +139,7 @@ _RESOURCE_TYPES = frozenset({
 })
 
 # Services whose ARNs end with a bare name (no type): orders-* is a name prefix.
-_BARE_NAME_SERVICES = frozenset({'sqs', 'sns', 'codecommit'})
+_BARE_NAME_SERVICES = frozenset({'sqs', 'sns', 'codecommit', 'execute-api'})   # execute-api: <api-id>/...
 
 
 def _every_of_a_type(name: str, service: str = '') -> bool:
