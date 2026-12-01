@@ -163,9 +163,17 @@ def session_or_exit(ctx, config_manager, region=None):
     try:
         session = config_manager.get_aws_session(region=region)
     except AuthenticationError as exc:
-        # Said here too: some failures (MFA without a terminal, a missing
-        # AWS_PROFILE) were not printed before exiting 3.
-        print(f"\n❌ {exc}", file=sys.stderr)
+        # Some failures (MFA without a terminal, a missing AWS_PROFILE) were not
+        # printed before exiting 3; the role / profile ones already are.
+        if not getattr(exc, 'printed', False):
+            print(f"\n❌ {exc}", file=sys.stderr)
+        ctx.exit(3)
+    try:
+        session.get_credentials()
+    except Exception as exc:
+        # e.g. a failing credential_process ("vault: token expired"): its reason,
+        # not "No AWS credentials found".
+        print(f"\n❌ The AWS credentials could not be loaded: {type(exc).__name__}: {exc}", file=sys.stderr)
         ctx.exit(3)
     if not has_credentials(session):
         # Checked once here: otherwise every check probes the credential chain
@@ -502,7 +510,7 @@ def render_finding_lines(item, service=None, verbose=False):
     return lines
 
 
-def _serialize_findings_json(items, service_name, total, errors=None):
+def _serialize_findings_json(items, service_name, total, errors=None, accounts=None):
     """Return the service-shaped JSON report as a string.
 
     Shape is preserved from earlier releases
@@ -515,8 +523,10 @@ def _serialize_findings_json(items, service_name, total, errors=None):
         'service': service_name,
         'total_issues': total,
         'results': items,
-        'summary': {'total_issues': total,
-                    'accounts_with_findings': len({i.get('AccountId') for i in items if i.get('AccountId')})},
+        'summary': dict({'total_issues': total,
+                         'accounts_with_findings': len({i.get('AccountId') for i in items if i.get('AccountId')})},
+                        # accounts scanned, when known (one for a single-account scan)
+                        **({'total_accounts': accounts} if accounts is not None else {})),
         # checks / accounts that could not complete (dashboard banner): an
         # account that was not scanned has no findings but is not clean
         'errors': [str(e) for e in errors or []],
@@ -633,11 +643,13 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
                 for line in render_finding_lines(item, verbose=verbose):
                     print(line)
 
+    # One name (timestamp, account) for the JSON and the CSV of one run.
+    timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
+    account_id = _report_account(items, organization, session) if output in ('json', 'csv', 'all') else None
     if output in ['json', 'all']:
-        timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-        account_id = _report_account(items, organization, session)
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.json"
-        content = _serialize_findings_json(items, service_name, total, errors=errors)
+        content = _serialize_findings_json(items, service_name, total, errors=errors,
+                                           accounts=None if organization or account_id in (None, 'unknown') else 1)
         try:
             dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
             print(f"\n📄 JSON report saved: {dest}")
@@ -647,8 +659,6 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
             saved = False
 
     if output in ['csv', 'all']:
-        timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-        account_id = _report_account(items, organization, session)
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.csv"
         # Zero findings still produce a (header-only) file so scripts that
         # expect one do not break.

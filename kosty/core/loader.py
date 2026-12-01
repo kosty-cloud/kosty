@@ -363,6 +363,14 @@ class PluginLoader:
                     del registry._checks[check_id]
             del sys.modules[module_name]
 
+    def _bytes_match_manifest(self, filepath: str, source: bytes) -> bool:
+        """True when *source* is what the manifest lists (or no manifest / entry applies)."""
+        if self._manifest is None or self._manifest_root is None:
+            return True
+        rel_path = os.path.relpath(filepath, self._manifest_root).replace(os.sep, '/')
+        expected = self._manifest.get(rel_path)
+        return expected is None or hashlib.sha256(source).hexdigest() == expected
+
     def _import_module(self, filepath: str, module_name: str, debug: bool = False) -> bool:
         """Import a single module by file path with isolation.
 
@@ -419,7 +427,16 @@ class PluginLoader:
             sys.modules[module_name] = module
 
             try:
-                spec.loader.exec_module(module)
+                # The bytes that were verified, re-checked and compiled here: the
+                # import system would run a matching __pycache__/*.pyc instead
+                # (and the file could change between the check and the import).
+                with open(filepath, 'rb') as fh:
+                    source = fh.read()
+                if not self._bytes_match_manifest(filepath, source):
+                    del sys.modules[module_name]
+                    self._errors.append(f"Integrity check failed: {os.path.basename(filepath)} changed before import")
+                    return False
+                exec(compile(source, filepath, 'exec'), module.__dict__)
             except Exception as e:
                 # Rollback: remove from sys.modules on failure
                 del sys.modules[module_name]

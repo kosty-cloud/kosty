@@ -113,9 +113,10 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
                     if item.get('check'):
                         print(f"     Check: {item['check']}")
 
+    timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
+    account_id = (_report_account(items, bool(org.get('organization')), session)
+                  if output in ('json', 'csv', 'all') else None)
     if output in ['json', 'all']:
-        timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-        account_id = _report_account(items, bool(org.get('organization')), session)
         filename = f"kosty_ai_{account_id}_{timestamp}.json"
         # AI report shape is preserved (method + results keyed by account);
         # each finding goes under its own account (org scans used to file
@@ -136,8 +137,6 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             saved = False
 
     if output in ['csv', 'all']:
-        timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-        account_id = _report_account(items, bool(org.get('organization')), session)
         filename = f"kosty_ai_{account_id}_{timestamp}.csv"
         content = _serialize_findings_csv(items) if items else _empty_findings_csv()
         try:
