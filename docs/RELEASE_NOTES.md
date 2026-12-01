@@ -15,6 +15,7 @@ or option change.
   - 5: AWS STS throttled or unreachable while assuming a role (it was 3), and a proxy that
     cannot be reached; with `--profiles`, 5 wins over 1.
   - A report that cannot be written with `--profiles` no longer hides 3 / 4 / 5.
+  - 2: `--profile` together with `--profiles` (it was silently ignored).
 - **`audit --profiles` with MFA:** each profile asks its code (kosty.yaml `mfa_serial` or a
   `~/.aws/config` role) in the main thread when it starts, one prompt at a time.
 - **Severity and scope:**
@@ -26,6 +27,9 @@ or option change.
   - sagemaker-001 skips asynchronous endpoints; ebs-005 honours snapshot Block Public
     Access; lambda-003 flags `provided.al2`.
   - nat-001 prices a regional NAT gateway per active AZ and reads its traffic per AZ.
+  - sg-006 counts one rule per CIDR / prefix list / group reference (AWS's quota), so
+    more groups reach its threshold; public exposure S3 no longer rates a public bucket
+    behind CloudFront "protected".
 - **Costs:**
   - `.metal` / `metal-NNxl` instances are priced as their real size (an m6a.metal was $63/mo
     instead of $6,055); an unknown size is "price unknown".
@@ -136,27 +140,40 @@ or option change.
 - **Plugin loader:** a stray extension module next to a helper never replaces its verified
   source; a package `__init__.py` fixed since a refused load is accepted again.
 
-### Minor fixes (after the fifteenth audit)
-- The MFA prompt with stdin closed (`<&-`) exits 3 instead of a traceback.
-- iam-018: a permissions boundary's Deny on one's own user removes the own-user escalation.
-- rds-001 / rds-002: the licence note follows the instance's `LicenseModel` (none for
-  bring-your-own-license and RDS Custom for Oracle; RDS Custom for SQL Server has it).
-- MULTI_PROFILE_GUIDE explains when `--profiles` asks MFA codes.
+### Fifth pass (eleventh audit)
+- **nat-001:** a regional NAT gateway's traffic is read per AZ (its CloudWatch metrics carry
+  `NatGatewayId` and `AvailabilityZone`): busy regional gateways were reported unused.
+- **iam-018:** `iam:PutUserPolicy` / `AttachUserPolicy` / boundary changes on one's own user
+  (`user/${aws:username}`) are an escalation; the self-service credentials policy stays clean.
+- **ebs-005 / public exposure:** snapshots are not public when the region's snapshot Block
+  Public Access is `block-all-sharing` (new permission: `ec2:GetSnapshotBlockPublicAccessState`).
+- **lambda-003:** `provided.al2` (deprecated on 2026-07-31). **iam-009:** telemetry-only writes
+  (logs, X-Ray, metrics) on every resource are LOW (the Lambda console's execution policy).
+- **`audit --profiles` with MFA** (final behaviour: seventh pass): each code is used as soon as
+  it is typed (a code asked up front expired before a queued profile started); profiles whose `~/.aws/config` role asks an
+  MFA code are resolved in the main thread too (Ctrl-C at that prompt no longer hangs).
+- **Exit codes:** STS unavailable in one profile (5) wins over a general error (1); a proxy
+  that cannot be reached is "service unavailable" (5).
+- **Misc:** `python -m kosty.cli --help` (Docker) says `Usage: kosty`; CI jobs have a timeout.
 
-### Sixteenth audit
-- **Ctrl-C** stops at once, also while checks wait on AWS (it took up to two minutes).
-- **`audit --profiles`:** profiles without MFA start first and never wait for an MFA code;
-  credentials failures say the same thing as a single run (SSO / trust-policy hints, "no
-  terminal" for an MFA prompt without one); `--profile` with `--profiles` is refused (exit 2).
-- **Public exposure S3:** CloudFront in front of a public bucket is not a protection, and only
-  the bucket's own S3 origin counts.
-- **iam-018 / iam-008:** a Deny in another partition matches nothing; a Deny on one's own user
-  applies in every form; the iam-008 fallback applies Deny statements to AdministratorAccess.
-- **"Meaning of public":** `aws:VpceAccount`, `aws:VpceOrgID`, `aws:VpceOrgPaths` and
-  `aws:SourceVpcArn` restrict the caller. **sg-006** counts rules as AWS does.
-- **Costs:** ec2-002's text with a billing note, Db2 Marketplace licence note, x8aedz sizes,
-  archived snapshots priced as full snapshots.
-- **Tests:** the offline suite clears the shell's AWS credentials and endpoints.
+### Sixth pass (twelfth audit)
+- **`audit --profiles`:** each MFA profile's session (seventh pass: MFA profiles only) is
+  prepared in the main thread when a worker slot frees, credentials resolved: every MFA
+  prompt (kosty.yaml, or a `~/.aws/config` role reached through `aws_profile`,
+  `AWS_PROFILE` or a `source_profile` chain) is asked there,
+  and codes and credentials are fresh when the scan starts (the fifth pass made every
+  session up front).
+- **`~/.aws/config` MFA roles:** a wrong or empty code exits 3, STS down 5, before the scan
+  (was: 149 checks failed, exit 1); an MFA session that cannot refresh is a credentials error.
+- **iam-018:** the "own user" rule applies to IAM users only, for `${aws:username}`, with the
+  user's path and account; a Deny on everything but one's own user keeps that escalation.
+- **iam-009:** agent policies mixing telemetry writes and reads are LOW.
+- **"Meaning of public":** `aws:userid` restricts the caller; a policy variable value pins
+  nothing.
+- **nat-001:** a regional NAT gateway's series are listed (ListMetrics), not guessed; its
+  saving counts the AZs where it is active. **Ladders:** Graviton4 d / n / b variants.
+- `--profiles` keeps 3 / 4 / 5 when its reports cannot be written; `python -m kosty` says
+  `Usage: kosty`.
 
 ### Seventh pass (thirteenth audit)
 - **"Meaning of public":** `${aws:ResourceOrgID}` / `${aws:ResourceAccount}` values pin the
@@ -180,40 +197,27 @@ or option change.
   `--profiles`, an expired SSO login or a refused role keeps its hint; the iam-018 fallback
   path (no authorization snapshot) knows the principal's partition, account and user path.
 
-### Sixth pass (twelfth audit)
-- **`audit --profiles`:** each MFA profile's session (seventh pass: MFA profiles only) is
-  prepared in the main thread when a worker slot frees, credentials resolved: every MFA
-  prompt (kosty.yaml, or a `~/.aws/config` role reached through `aws_profile`,
-  `AWS_PROFILE` or a `source_profile` chain) is asked there,
-  and codes and credentials are fresh when the scan starts (the fifth pass made every
-  session up front).
-- **`~/.aws/config` MFA roles:** a wrong or empty code exits 3, STS down 5, before the scan
-  (was: 149 checks failed, exit 1); an MFA session that cannot refresh is a credentials error.
-- **iam-018:** the "own user" rule applies to IAM users only, for `${aws:username}`, with the
-  user's path and account; a Deny on everything but one's own user keeps that escalation.
-- **iam-009:** agent policies mixing telemetry writes and reads are LOW.
-- **"Meaning of public":** `aws:userid` restricts the caller; a policy variable value pins
-  nothing.
-- **nat-001:** a regional NAT gateway's series are listed (ListMetrics), not guessed; its
-  saving counts the AZs where it is active. **Ladders:** Graviton4 d / n / b variants.
-- `--profiles` keeps 3 / 4 / 5 when its reports cannot be written; `python -m kosty` says
-  `Usage: kosty`.
+### Minor fixes (after the fifteenth audit)
+- The MFA prompt with stdin closed (`<&-`) exits 3 instead of a traceback.
+- iam-018: a permissions boundary's Deny on one's own user removes the own-user escalation.
+- rds-001 / rds-002: the licence note follows the instance's `LicenseModel` (none for
+  bring-your-own-license and RDS Custom for Oracle; RDS Custom for SQL Server has it).
+- MULTI_PROFILE_GUIDE explains when `--profiles` asks MFA codes.
 
-### Fifth pass (eleventh audit)
-- **nat-001:** a regional NAT gateway's traffic is read per AZ (its CloudWatch metrics carry
-  `NatGatewayId` and `AvailabilityZone`): busy regional gateways were reported unused.
-- **iam-018:** `iam:PutUserPolicy` / `AttachUserPolicy` / boundary changes on one's own user
-  (`user/${aws:username}`) are an escalation; the self-service credentials policy stays clean.
-- **ebs-005 / public exposure:** snapshots are not public when the region's snapshot Block
-  Public Access is `block-all-sharing` (new permission: `ec2:GetSnapshotBlockPublicAccessState`).
-- **lambda-003:** `provided.al2` (deprecated on 2026-07-31). **iam-009:** telemetry-only writes
-  (logs, X-Ray, metrics) on every resource are LOW (the Lambda console's execution policy).
-- **`audit --profiles` with MFA** (final behaviour: seventh pass): each code is used as soon as
-  it is typed (a code asked up front expired before a queued profile started); profiles whose `~/.aws/config` role asks an
-  MFA code are resolved in the main thread too (Ctrl-C at that prompt no longer hangs).
-- **Exit codes:** STS unavailable in one profile (5) wins over a general error (1); a proxy
-  that cannot be reached is "service unavailable" (5).
-- **Misc:** `python -m kosty.cli --help` (Docker) says `Usage: kosty`; CI jobs have a timeout.
+### Sixteenth audit
+- **Ctrl-C** stops at once, also while checks wait on AWS (it took up to two minutes).
+- **`audit --profiles`:** profiles without MFA start first and never wait for an MFA code;
+  credentials failures say the same thing as a single run (SSO / trust-policy hints, "no
+  terminal" for an MFA prompt without one); `--profile` with `--profiles` is refused (exit 2).
+- **Public exposure S3:** CloudFront in front of a public bucket is not a protection, and only
+  the bucket's own S3 origin counts.
+- **iam-018 / iam-008:** a Deny in another partition matches nothing; a Deny on one's own user
+  applies in every form; the iam-008 fallback applies Deny statements to AdministratorAccess.
+- **"Meaning of public":** `aws:VpceAccount`, `aws:VpceOrgID`, `aws:VpceOrgPaths` and
+  `aws:SourceVpcArn` restrict the caller. **sg-006** counts rules as AWS does.
+- **Costs:** ec2-002's text with a billing note, Db2 Marketplace licence note, x8aedz sizes,
+  archived snapshots priced as full snapshots.
+- **Tests:** the offline suite clears the shell's AWS credentials and endpoints.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
