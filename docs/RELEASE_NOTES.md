@@ -234,6 +234,11 @@ or option change.
   save-location check or upload no longer waits for S3; credentials errors keep their real
   reason (an expired credential_process is not "no terminal"); organization failures are
   printed on stderr; `--save-to` with `--output console` says that nothing is written.
+- **Docker:** `docker stop` (SIGTERM) stops the scan at once, as Ctrl-C (Python ran as PID 1
+  without a SIGTERM handler and was killed after the grace period).
+- **Tests:** the AWS isolation also covers session / module fixtures, `HOME` (`~/.aws/models`,
+  SSO cache, `~/.kosty`) and `AWS_DATA_PATH`; the wheel test runs pip without its version
+  check (no network).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
