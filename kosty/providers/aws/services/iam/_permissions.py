@@ -469,7 +469,11 @@ def _covered_iam_kinds(name: str):
         return None   # every resource of every type
     # role*, role?*, role/*, role/?*: decided by structure (two sample names
     # let role/*-* or role/*e* pass for "every role")
-    return [k for k in _IAM_TYPES if name in (f'{k}*', f'{k}?*', f'{k}/*', f'{k}/?*')]
+    kinds = [k for k in _IAM_TYPES if name in (f'{k}*', f'{k}?*', f'{k}/*', f'{k}/?*')]
+    prefix = name[:-1]
+    if not kinds and name.endswith('*') and prefix and not _wild(prefix):
+        kinds = [k for k in _IAM_TYPES if k.startswith(prefix)]   # r* -> role, s* -> saml-provider ...
+    return kinds
 
 
 # EC2 resource types whose ARNs carry no account (arn:aws:ec2:<region>::image/ami-...).
@@ -546,7 +550,9 @@ def _resource_services(resources, account=None, user_path=None, partition=None) 
                 # *, */*, r*, role/* of that account: roles included
                 services.add(f'sts@{parts[4]}')   # 999..., or a pattern such as 99*
             continue
-        if not service or _wild(service):
+        if not service:
+            continue   # no ARN has an empty service (arn:aws: completed to arn:aws::*:*:*)
+        if _wild(service):
             services.add('arn*')   # every resource ARN (not actions without resources)
         elif _wild(name):
             # IAM: broad for one resource type only (role/app-* and role* cover
@@ -608,8 +614,8 @@ def _whole_services(resources, account=None, partition=None) -> set:
             whole.add('*')
             continue
         parts = resource.split(':', 5)
-        if not (len(parts) == 6 and parts[0] == 'arn' and parts[5]):
-            continue
+        if not (len(parts) == 6 and parts[0] == 'arn' and parts[5] and parts[2]):
+            continue   # an empty service excludes nothing
         if not set(parts[5]) <= {'*'}:
             # every resource of some IAM types (user/*, role*) in every account
             if (parts[2].lower() == 'iam' and parts[4] == '*' and parts[3] in ('', '*')
@@ -701,6 +707,8 @@ def _denies_everywhere(stmt, account=None, user_path=None, partition=None) -> se
         if parts[3] not in ('', '*'):
             continue   # one region only: the action stays open in the others
         service = parts[2].lower()
+        if not service:
+            continue   # no ARN has an empty service
         if service == 'iam' and not parts[4]:
             continue   # IAM ARNs always carry an account: arn:aws:iam:::* matches none
         if service == 'sts':
@@ -765,6 +773,16 @@ def _complete_arn(resource):
     return resource
 
 
+def _pattern_matches_own_user(resource, perms) -> bool:
+    """A Deny resource pattern (user/alice*, user/?) that matches the user's
+    own ARN: it removes the own-user grants too."""
+    if not perms.user_arn:
+        return False
+    # only ${aws:username} is the user's name (${aws:userid} is AIDA..., never a name)
+    pattern = _USERNAME_VARIABLE.sub(perms.user_arn.rsplit('/', 1)[-1], str(resource))
+    return '${' not in pattern and fnmatch.fnmatchcase(perms.user_arn, pattern)
+
+
 def _names_own_user(value, user_arn) -> bool:
     """An ARN pattern naming exactly the principal's user (its account or *,
     its partition), not a wildcard over several users."""
@@ -823,8 +841,9 @@ def _extract(doc, perms):
                 for acct in _other_accounts_all_roles(_as_list(stmt['Resource']), perms):
                     perms.account_denies.append((actions, acct, negated))
             services = _denies_everywhere(stmt, perms.account, perms.user_path, perms.partition)
-            if any(_names_own_user_exactly([r], perms)
-                   and _resource_services([r], perms.account, perms.user_path) == {'iam/user-self'}
+            if any((_names_own_user_exactly([r], perms)
+                    and _resource_services([r], perms.account, perms.user_path) == {'iam/user-self'})
+                   or _pattern_matches_own_user(r, perms)
                    for r in _as_list(stmt.get('Resource', []))):
                 # A Deny listing one's own user (alone or with other ARNs):
                 # removes the own-user part of the grants.
