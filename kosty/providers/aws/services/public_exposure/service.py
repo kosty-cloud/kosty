@@ -21,11 +21,15 @@ def _passes(protection: str) -> bool:
     return '✓' in protection and '✗' not in protection
 
 
-def _redirects_to_https(listener) -> bool:
-    """An HTTP listener whose default action redirects to HTTPS."""
-    actions = listener.get('DefaultActions') or []
-    return bool(actions) and all(a.get('Type') == 'redirect'
-                                 and (a.get('RedirectConfig') or {}).get('Protocol') == 'HTTPS' for a in actions)
+def _serves(actions) -> bool:
+    """Listener / rule actions that answer with content over the same connection:
+    a forward (after any authenticate action) or a redirect that stays on HTTP."""
+    for action in actions:
+        if action.get('Type') == 'forward':
+            return True
+        if action.get('Type') == 'redirect' and (action.get('RedirectConfig') or {}).get('Protocol') != 'HTTPS':
+            return True
+    return False
 
 class PublicExposureService:
     """Scans all services for public-facing resources and evaluates their protection level"""
@@ -67,6 +71,8 @@ class PublicExposureService:
         results = []
         unrecorded = []
         unreachable = []   # sections that failed because AWS could not answer
+        # CloudFront and ECR Public (global) only run on the primary region.
+        skipped = 2 if region != (primary_region or 'us-east-1') else 0
         for section in sections:
             before = len(handled_errors())
             try:
@@ -79,7 +85,7 @@ class PublicExposureService:
                 unreachable.append(failed[0])
         if unrecorded and is_permission_error(unrecorded[0]):
             raise unrecorded[0]  # called outside the engine: keep surfacing it
-        if not results and unreachable and len(unreachable) == len(sections):
+        if not results and unreachable and len(unreachable) == len(sections) - skipped:
             # Nothing could be read (no network, endpoint down): a failed check
             # (exit 5), not "no exposure found" (exit 0).
             raise unreachable[0]
@@ -185,12 +191,7 @@ class PublicExposureService:
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue
-                has_https = any(l.get('Protocol') in ('HTTPS', 'TLS') for l in listeners['Listeners'])
-                # A plain HTTP / TCP listener that serves (not a redirect to HTTPS)
-                # leaves the traffic in clear, whatever the other listeners do.
-                clear = [l for l in listeners['Listeners'] if l.get('Protocol') in ('HTTP', 'TCP', 'UDP', 'TCP_UDP')
-                         and not _redirects_to_https(l)]
-                protections.append('HTTPS ✓' if has_https and not clear else 'HTTPS ✗')
+                protections.append(self._https_protection(elb, lb, listeners['Listeners']))
 
                 results.append(self._build_finding(
                     account_id, region, lb['LoadBalancerName'], 'ALB/NLB', protections,
@@ -199,6 +200,44 @@ class PublicExposureService:
         except Exception as e:
             handle_check_error(e)
         return results
+
+    def _https_protection(self, elb, lb, listeners) -> str:
+        """'HTTPS ✓' / '✗' / 'unknown' for a load balancer's listeners.
+
+        ALB: an HTTPS listener, and no HTTP listener that serves content in
+        clear (a default action or a rule that forwards; a redirect to HTTPS or
+        a fixed response does not). NLB: a TLS listener; TCP / UDP listeners
+        carry any protocol (SSH, TLS ended at the target), not "clear text".
+        """
+        protocols = {l.get('Protocol') for l in listeners}
+        if lb.get('Type', 'application') != 'application':
+            if 'TLS' in protocols:
+                return 'HTTPS ✓'
+            if any(l.get('Protocol') == 'TCP' and l.get('Port') == 443 for l in listeners):
+                return 'HTTPS unknown (TCP 443: TLS may end at the targets)'
+            return 'HTTPS ✗'
+        clear = [l for l in listeners if l.get('Protocol') == 'HTTP' and self._serves_in_clear(elb, l)]
+        return 'HTTPS ✓' if 'HTTPS' in protocols and not clear else 'HTTPS ✗'
+
+    @staticmethod
+    def _serves_in_clear(elb, listener) -> bool:
+        """An HTTP listener whose default action or one of its rules serves content."""
+        if _serves(listener.get('DefaultActions') or []):
+            return True
+        if not listener.get('ListenerArn'):
+            return False
+        try:
+            marker = None
+            while True:
+                page = elb.describe_rules(ListenerArn=listener['ListenerArn'], **({'Marker': marker} if marker else {}))
+                if any(_serves(rule.get('Actions') or []) for rule in page.get('Rules', [])):
+                    return True
+                marker = page.get('NextMarker')
+                if not marker:
+                    return False
+        except Exception as _exc:
+            handle_check_error(_exc)
+            return True   # rules unknown: not shown as protected
 
     # --- EC2 Public IPs ---
     def _check_ec2_public_ips(self, session: boto3.Session, region: str, tags=None) -> List[Dict[str, Any]]:

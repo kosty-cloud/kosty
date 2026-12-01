@@ -135,14 +135,20 @@ _RESOURCE_TYPES = frozenset({
     'role', 'user', 'group', 'policy', 'instance-profile', 'parameter', 'secret', 'table', 'function',
     'key', 'alias', 'log-group', 'stream', 'instance', 'volume', 'snapshot', 'image', 'layer', 'repository',
     'cluster', 'db', 'domain', 'bucket', 'certificate', 'distribution', 'loadbalancer', 'targetgroup',
-    'state-machine', 'workgroup', 'project',
+    'state-machine', 'workgroup', 'project', 'launch-template',
 })
 
+# Services whose ARNs end with a bare name (no type): orders-* is a name prefix.
+_BARE_NAME_SERVICES = frozenset({'sqs', 'sns', 'codecommit'})
 
-def _every_of_a_type(name: str) -> bool:
+
+def _every_of_a_type(name: str, service: str = '') -> bool:
     """`log-group:*`, `log-group:*:*`, `log-group:*:log-stream:*`, `function:*:*`,
-    `role/*`: one resource type followed only by wildcards (and sub-type names)."""
-    if re.fullmatch(r'[A-Za-z][\w-]*[:/][*/:]*\*(?::log-stream:\*)?', name):
+    `role/*`, `table/*/stream/*`: one resource type followed only by wildcards
+    (and sub-type names)."""
+    if service.lower() in _BARE_NAME_SERVICES:
+        return False
+    if re.fullmatch(r'[A-Za-z][\w-]*[:/][*/:]*\*(?::log-stream:\*|/(?:stream|index|backup|export)/\*)?', name):
         return True
     # role*, parameter*, role/?*: only for a resource TYPE (an SQS queue or SNS
     # topic ARN ends with a bare name: orders-* is a name prefix, not a type)
@@ -170,7 +176,7 @@ def _on_every_resource(stmt) -> bool:
         service, name = parts[2], parts[5]
         if '*' in service or set(name) <= {'*', '/'}:
             return True
-        if service.lower() != 's3' and _every_of_a_type(name):
+        if service.lower() != 's3' and _every_of_a_type(name, service):
             return True
     return False
 
