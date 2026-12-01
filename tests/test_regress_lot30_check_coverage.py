@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import pytest
+from unittest.mock import patch
 
 from kosty.providers.aws.error_utils import collect_contained_errors
 from tests.aws_stubs import ACCOUNT_ID, REGION, StubbedAWS
@@ -484,19 +485,22 @@ def test_backup_002_cross_region_copy_on_dev(plan_name, dest_region, flagged):
     assert [f.resource_id for f in findings] == ([plan_name] if flagged else [])
 
 
-@pytest.mark.parametrize("providers,expected", [
-    (["Anthropic", "Amazon", "Meta"], ["2 cache-compatible models — verify caching is enabled in your app"]),
-    (["Meta", "Mistral AI"], []),
+@pytest.mark.parametrize("models,expected", [
+    (["anthropic.claude-sonnet-4-5-20250929-v1:0", "amazon.nova-micro-v1:0", "meta.llama3-70b-instruct-v1:0"],
+     ["2 cache-compatible models — verify caching is enabled in your app"]),
+    (["meta.llama3-70b-instruct-v1:0", "mistral.mistral-large-2407-v1:0"], []),
 ])
-def test_bedrock_007_prompt_caching_advisory(providers, expected):
+def test_bedrock_007_prompt_caching_advisory(models, expected):
     """Bug: no test reached the bedrock-007 finding. Expected: the advisory is
-    reported when Anthropic / Amazon models are offered; not otherwise."""
+    reported when models supporting prompt caching are offered; not otherwise.
+    3.13.1 (lot 84): by model family, and only where Bedrock is used."""
+    from kosty.providers.aws.services.bedrock import _usage
     from kosty.providers.aws.services.bedrock.check_no_prompt_caching import check_no_prompt_caching
     aws = StubbedAWS()
     aws.stub("bedrock").add_response("list_foundation_models", {"modelSummaries": [
-        {"modelArn": f"arn:aws:bedrock:{REGION}::foundation-model/m{n}", "modelId": f"m{n}", "providerName": p}
-        for n, p in enumerate(providers)]}, {})
-    with aws, _clean():
+        {"modelArn": f"arn:aws:bedrock:{REGION}::foundation-model/{m}", "modelId": m, "providerName": m.split(".")[0],
+         "outputModalities": ["TEXT"]} for m in models]}, {})
+    with aws, _clean(), patch.object(_usage, "bedrock_used", return_value=True):
         findings = check_no_prompt_caching(session=aws.session, region=aws.region, primary_region=REGION)
     assert [f.issue for f in findings] == expected
 

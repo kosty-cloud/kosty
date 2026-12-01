@@ -3,6 +3,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.arn_utils import partition_of
 from kosty.providers.aws.services.s3._pab import account_pab, bucket_pab, policies_restricted
 from kosty.providers.aws.policy_utils import public_statements, statements
 from kosty.providers.aws.pagination import iter_items
@@ -56,6 +57,7 @@ def check_cross_account_model_access(session: 'boto3.Session', region: str, **kw
                         findings.append(Finding(
                             check_id="aws-bedrock-010", service="Bedrock",
                             resource_id=bucket, region=region, account_id=account_id,
+                            arn=f"arn:{partition_of(region)}:s3:::{bucket}",
                             issue=issue,
                             severity=Severity.HIGH, finding_type=FindingType.SECURITY,
                             risk="Unauthorized access to model training data",

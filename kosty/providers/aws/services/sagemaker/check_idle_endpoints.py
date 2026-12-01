@@ -52,7 +52,8 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
                 continue
             if detail.get('AsyncInferenceConfig'):
                 continue  # async endpoints publish no Invocations metric: activity unknown
-            live = detail.get('ProductionVariants', []) or []
+            # shadow variants run (and bill) their own instances too
+            live = (detail.get('ProductionVariants') or []) + (detail.get('ShadowProductionVariants') or [])
             if live and all(v.get('CurrentInstanceCount') == 0 for v in live):
                 continue  # scaled to zero (async / inference components): no idle cost
             variants = [v['VariantName'] for v in live if v.get('VariantName')] or ['AllTraffic']
@@ -71,7 +72,8 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
                 if total == 0:
                     # Variants running 0 instances (scaled to zero) cost nothing idle:
                     # only the running ones are billed 24/7.
-                    stopped = {v.get('VariantName') for v in detail.get('ProductionVariants', []) or []
+                    stopped = {v.get('VariantName') for v in (detail.get('ProductionVariants') or [])
+                               + (detail.get('ShadowProductionVariants') or [])
                                if v.get('CurrentInstanceCount') == 0}
                     config_variants = [v for v in endpoint_config_variants(sm, detail) or []
                                        if v.get('VariantName') not in stopped]
@@ -83,7 +85,7 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
                         check_id="aws-sagemaker-001", service="SageMaker",
                         resource_id=ep['EndpointName'], region=region, account_id=account_id,
                         issue=f"Idle endpoint ({itype}, 0 invocations in {days}d)",
-                        severity=Severity.CRITICAL, finding_type=FindingType.COST,
+                        severity=Severity.HIGH, finding_type=FindingType.COST,   # as idle EC2
                         risk=_idle_risk(itypes, days),
                         arn=ep.get('EndpointArn', ''),
                         details={'instance_types': itypes},
