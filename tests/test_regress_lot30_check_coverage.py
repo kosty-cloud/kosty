@@ -189,8 +189,8 @@ def _instances(aws, filters, *instances):
                                  {"Filters": filters})
 
 
-@pytest.mark.parametrize("itype,flagged", [("t2.micro", True), ("m4.large", True), ("t3.micro", False),
-                                           ("m7g.large", False)])
+@pytest.mark.parametrize("itype,flagged", [("t2.micro", False), ("m4.large", True), ("t3.micro", False),
+                                           ("m7g.large", False)])   # T2 is current generation (lot 70)
 def test_ec2_004_previous_generation(itype, flagged):
     """Bug: no test reached the ec2-004 finding. Expected: previous-generation
     families (t2, m4 ...) are flagged; current ones are not."""

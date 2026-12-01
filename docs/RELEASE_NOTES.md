@@ -27,6 +27,7 @@ or option change.
   - sagemaker-001 skips asynchronous endpoints; ebs-005 honours snapshot Block Public
     Access; lambda-003 flags `provided.al2`.
   - nat-001 prices a regional NAT gateway per active AZ and reads its traffic per AZ.
+  - ec2-004 no longer flags T2 (current generation) and flags A1, M2, I2, G3, P3dn.
   - sg-006 counts one rule per CIDR / prefix list / group reference, so more groups reach
     its threshold; public exposure S3 no longer rates a public bucket behind CloudFront
     "protected".
@@ -218,6 +219,17 @@ or option change.
 - **Costs:** ec2-002's text with a billing note, Db2 Marketplace licence note, x8aedz sizes,
   archived snapshots priced as full snapshots.
 - **Tests:** the offline suite clears the shell's AWS credentials and endpoints.
+
+### Seventeenth audit
+- **ec2-004** follows AWS's previous-generation list: T2 is current generation (no longer
+  flagged); A1, M2, I2, G3 and P3dn are flagged.
+- **ec2-002 / ec2-003** say when the Linux price understates the platform (Windows, SQL
+  Server, RHEL, SUSE ...).
+- **IAM:** GovCloud / China Deny statements apply in boundaries and in iam-014/015; a
+  NotAction Deny on one's own user applies; the iam-008 fallback keeps reading after one
+  denied policy.
+- **Public exposure S3:** only the bucket's own S3 endpoints count as its CloudFront origin.
+  `aws:Vpce*` / `aws:SourceVpcArn` are not counted as caller restrictions (S3 does not either).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

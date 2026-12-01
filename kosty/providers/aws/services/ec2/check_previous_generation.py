@@ -12,11 +12,13 @@ if TYPE_CHECKING:  # annotations only
 
 @register_check(check_id="aws-ec2-004", service="EC2", provider="aws", finding_type=FindingType.COST, description="Find previous generation instance types")
 def check_previous_generation(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
-    """Flag instances on old families (t2, m4, c4, etc.) — 10-20% more expensive than current gen."""
+    """Flag instances on previous-generation families (m4, c4, r4 ...) — 10-20% more expensive."""
     ec2 = session.client('ec2', region_name=region)
     account_id = get_account_id(session)
     findings = []
-    previous_gen = ['t2', 'm4', 'c4', 'r4', 'm3', 'c3', 'r3', 't1', 'm1', 'c1']
+    # AWS's "Previous generation instances" list (EC2 instance types guide);
+    # T2 is a current generation.
+    previous_gen = ['a1', 'm1', 'm2', 'm3', 'm4', 't1', 'c1', 'c3', 'c4', 'r3', 'r4', 'i2', 'g3', 'g3s', 'p3dn']
     try:
         for res in iter_items(ec2, 'describe_instances', 'Reservations', Filters=[{'Name': 'instance-state-name', 'Values': ['running', 'stopped']}]):
             for inst in res['Instances']:
