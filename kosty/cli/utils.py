@@ -194,8 +194,9 @@ def session_or_exit(ctx, config_manager, region=None):
         else:
             print(f"\n❌ The AWS credentials could not be loaded: {type(exc).__name__}: {exc}", file=sys.stderr)
         ctx.exit(5 if _sts_unavailable(exc) else 3)
-    if not has_credentials(session):
-        # Checked once here: otherwise every check probes the credential chain
+    if credentials is None:
+        # Checked once here (the result above: a second lookup probed the
+        # instance metadata again): otherwise every check probes the credential chain
         # (instance metadata, ~6 s) on its own before failing.
         print("\n❌ No AWS credentials found (environment, ~/.aws, SSO or instance role)."
               " Configure credentials or set aws_profile / role_arn in kosty.yaml.", file=sys.stderr)
