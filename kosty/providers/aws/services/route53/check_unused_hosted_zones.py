@@ -44,7 +44,9 @@ def check_unused_hosted_zones(session: 'boto3.Session', region: str, **kwargs) -
                         region='global', account_id=account_id,
                         issue=f"Hosted zone with no custom records",
                         severity=Severity.LOW, finding_type=FindingType.COST,
-                        risk="$0.50/mo per unused hosted zone",
+                        risk=("$0.50/mo per unused hosted zone" if not zone.get('LinkedService') else
+                              f"$0.50/mo; created by {zone['LinkedService'].get('ServicePrincipal', 'another service')}"
+                              f": it goes away with that service's resource (a Cloud Map namespace)"),
                         monthly_savings=0.50,
                     ))
             except Exception as _exc:

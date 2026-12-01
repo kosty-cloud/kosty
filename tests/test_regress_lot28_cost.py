@@ -90,6 +90,8 @@ def test_lb_001_priced_by_type(lb_type, savings, word):
     elb.add_response("describe_target_groups", {"TargetGroups": [{"TargetGroupArn": tg}]}, {"LoadBalancerArn": arn})
     # 3.13.1 (lot 96): no registered target (unhealthy ones are still served: fail-open)
     elb.add_response("describe_target_health", {"TargetHealthDescriptions": []}, {"TargetGroupArn": tg})
+    elb.add_response("describe_listeners", {"Listeners": [{"DefaultActions": [{"Type": "forward"}]}]},
+                     {"LoadBalancerArn": arn})
     with aws:
         [finding] = check_no_healthy_targets(session=aws.session, region=aws.region)
     assert finding.monthly_savings == savings

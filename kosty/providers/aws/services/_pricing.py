@@ -146,6 +146,21 @@ def platform_price_note(instance) -> str:
     return f" (Linux price: the {platform} price is higher)"
 
 
+# Tags that say a service manages the instance (a terminated one is replaced).
+_MANAGED_TAGS = (('aws:autoscaling:groupName', 'Auto Scaling group'), ('eks:nodegroup-name', 'EKS node group'),
+                 ('elasticbeanstalk:environment-name', 'Elastic Beanstalk environment'))
+
+
+def managed_by_note(instance, action: str) -> str:
+    """' (managed by Auto Scaling group web: <action>)' for an instance a
+    service replaces when it is stopped or terminated; '' otherwise."""
+    tags = {t.get('Key'): t.get('Value') for t in (instance or {}).get('Tags') or [] if isinstance(t, dict)}
+    for key, label in _MANAGED_TAGS:
+        if tags.get(key):
+            return f" (managed by {label} {tags[key]}: {action})"
+    return ''
+
+
 def billing_note(instance) -> str:
     """Why an instance's On-Demand price is not what stopping it saves ('' when it is).
 

@@ -90,6 +90,9 @@ def _lb_001(states, created=OLD):
     elb.add_response("describe_target_health", {"TargetHealthDescriptions": [
         {"Target": {"Id": f"i-{n}"}, "TargetHealth": {"State": s}} for n, s in enumerate(states)]},
         {"TargetGroupArn": tg})
+    # 3.13.1 (lot 99): a load balancer without healthy target is checked for fixed responses
+    elb.add_response("describe_listeners", {"Listeners": [{"DefaultActions": [{"Type": "forward"}]}]},
+                     {"LoadBalancerArn": arn})
     elb.assert_no_pending_responses = lambda: None   # a new load balancer is skipped before these calls
     with aws:
         return [f.resource_id for f in check_no_healthy_targets(session=aws.session, region=aws.region)]

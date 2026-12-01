@@ -29,7 +29,9 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
         replicas = [db for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances'))
                     if not excluded_by_tags(db, kwargs) and db.get('ReadReplicaSourceDBInstanceIdentifier')
                     and not created_after(db.get('InstanceCreateTime'), start)
-                    and not db['ReadReplicaSourceDBInstanceIdentifier'].startswith('arn:')]
+                    and not db['ReadReplicaSourceDBInstanceIdentifier'].startswith('arn:')
+                    # an Oracle mounted replica accepts no connection by design (DR standby)
+                    and db.get('ReplicaMode') != 'mounted']
         # ReadIOPS is disk I/O (a replica served from cache looks idle);
         # connections say whether any client uses the replica.
         connections = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'DatabaseConnections',
@@ -48,7 +50,8 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
                         issue=f"Unused read replica (no connection in {days} days)",
                         severity=Severity.HIGH, finding_type=FindingType.COST,
                         risk="A replica nobody reads from: its whole instance cost is the saving"
-                             + engine_price_note(db.get('Engine'), db.get('LicenseModel')),
+                             + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
+                             + ("" if monthly else f" (price unknown for {db.get('DBInstanceClass')})"),
                         arn=db['DBInstanceArn'], monthly_savings=monthly,
                     ))
             except Exception as _exc:
