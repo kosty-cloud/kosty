@@ -27,7 +27,7 @@ from typing import Dict, Any, Optional, List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
     from botocore.config import Config
-from .exceptions import ConfigValidationError, ConfigNotFoundError, AuthenticationError
+from .exceptions import ConfigValidationError, ConfigNotFoundError, AuthenticationError, AWSUnavailableError
 
 
 def _summarize_auth_error(exc: Exception) -> str:
@@ -301,6 +301,14 @@ def resolve_run_settings(config_manager: Optional["ConfigManager"],
     }
 
 
+def _sts_unavailable(exc) -> bool:
+    """True when AssumeRole failed because STS was throttled or unreachable."""
+    from kosty.providers.aws.error_utils import UNAVAILABLE_ERROR_CODES, error_code
+    from kosty.providers.aws.session_utils import _TRANSIENT_STS_CODES
+    code = error_code(exc) or type(exc).__name__
+    return code in _TRANSIENT_STS_CODES or code in UNAVAILABLE_ERROR_CODES or code == 'ReadTimeoutError'
+
+
 _MFA_PROMPT_LOCK = threading.Lock()
 
 _OUTPUT_FORMATS = ('console', 'json', 'csv', 'all')
@@ -350,6 +358,8 @@ class ConfigManager:
         # without DEFAULT_CONFIG. Lets callers tell "the user chose regions"
         # apart from "regions is the built-in default".
         self.file_config: Dict[str, Any] = {}
+        # MFA code read ahead by `audit --profiles` (in the main thread).
+        self.mfa_token: Optional[str] = None
 
         self._load_config()
         self._validate_config()
@@ -843,6 +853,27 @@ class ConfigManager:
                 return regions[0]
         return None
 
+    def needs_mfa_token(self) -> bool:
+        """True when the session assumes a role with MFA (a code will be asked)."""
+        return bool(self.get('role_arn') and self.get('mfa_serial'))
+
+    def read_mfa_token(self) -> str:
+        """Ask the MFA code on the terminal; an empty answer or no terminal: exit 3."""
+        mfa_serial = self.get('mfa_serial')
+        # Serialised: two prompts never interleave.
+        with _MFA_PROMPT_LOCK:
+            try:
+                token = input(f"🔐 Enter MFA token for {mfa_serial} (profile {self.profile}): ").strip()
+            except EOFError:
+                # No terminal (CI): a credentials error (exit 3), not a traceback.
+                raise AuthenticationError(
+                    f"profile '{self.profile}': MFA token required for {mfa_serial} but no terminal "
+                    f"is available") from None
+        if not token:
+            # AssumeRole without the code would silently drop MFA.
+            raise AuthenticationError(f"profile '{self.profile}': MFA code required for {mfa_serial} (none entered)")
+        return token
+
     def get_aws_session(self, region: Optional[str] = None) -> boto3.Session:
         """Build a boto3 Session from the profile's auth configuration.
 
@@ -865,14 +896,7 @@ class ConfigManager:
             if mfa_serial:
                 # Profiles authenticate in parallel threads (`--profiles`);
                 # serialise prompts so tokens cannot be typed into the wrong one.
-                with _MFA_PROMPT_LOCK:
-                    try:
-                        mfa_token = input(f"🔐 Enter MFA token for {mfa_serial} (profile {self.profile}): ")
-                    except EOFError:
-                        # No terminal (CI): a credentials error (exit 3), not a traceback.
-                        raise AuthenticationError(
-                            f"profile '{self.profile}': MFA token required for {mfa_serial} but no terminal "
-                            f"is available") from None
+                mfa_token = self.mfa_token if self.mfa_token is not None else self.read_mfa_token()
 
             # aws_profile, when set, supplies the credentials used to assume
             # the role (it used to be ignored).
@@ -890,11 +914,20 @@ class ConfigManager:
                 return session
             except Exception as e:
                 config_file = self._find_config_file() or 'No config file'
+                unavailable = _sts_unavailable(e)
                 print(f"\nError: Failed to assume role", file=sys.stderr)
                 print(f"  Profile: {self.profile}", file=sys.stderr)
                 print(f"  Config: {config_file}", file=sys.stderr)
                 print(f"  Role ARN: {role_arn}", file=sys.stderr)
                 print(f"  Reason: {_summarize_auth_error(e)}", file=sys.stderr)
+                if unavailable:
+                    # Throttled / unreachable STS: retry later (exit 5), not a role problem.
+                    print("\nAWS STS could not answer; retry later. Aborting.\n", file=sys.stderr)
+                    error = AWSUnavailableError(
+                        f"profile '{self.profile}': AWS STS unavailable assuming {role_arn}: "
+                        f"{_summarize_auth_error(e)}")
+                    error.printed = True
+                    raise error from e
                 print("\nCannot proceed without valid role access. Aborting.\n", file=sys.stderr)
                 error = AuthenticationError(
                     f"profile '{self.profile}': failed to assume {role_arn}: {_summarize_auth_error(e)}")
