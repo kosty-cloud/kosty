@@ -23,9 +23,8 @@ or option change.
     reported "no issues", exit 0).
   - Interrupted: Ctrl-C exits 1 ("Aborted!"), SIGTERM (`docker stop`, systemd) exits 143;
     both stop at once, even while checks wait on AWS.
-- **Reports:** S3 and EC2 findings, and the public exposure findings of buckets, instances,
-  snapshots, databases, Redshift clusters and load balancers, carry their ARN (it was
-  empty), so `exclude.arns` matches them as documented.
+- **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
+  (it was empty), so `exclude.arns` matches them as documented.
 - **Severity:** sagemaker-001 (idle endpoint) is HIGH, as idle EC2 instances (was CRITICAL).
 - **Messages:** "N check(s) could not complete" counts checks, not messages; the closing
   banner of `kosty audit` no longer says "✅ completed" when checks failed;
@@ -326,6 +325,9 @@ or option change.
 - **CLI:** failed checks counted once per check and region (a refused plugin is not a
   check); the hint names the real cause; "every region excluded" before any credentials
   lookup; the `--profiles` summary is one line per profile.
+- **Docs / tests:** public exposure findings of every type carry an ARN (SNS, SQS, Lambda
+  URLs, EKS, OpenSearch, API Gateway, CloudFront, ECR Public too); the demo dashboard
+  generator runs again without kosty installed; tests pin the remaining mutants.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
