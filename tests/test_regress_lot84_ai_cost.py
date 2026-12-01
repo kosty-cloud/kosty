@@ -52,6 +52,7 @@ def test_region_without_bedrock_is_not_used():
     from kosty.providers.aws.services.bedrock._usage import bedrock_used
     session = MagicMock()
     session.get_credentials.return_value = None   # no cache
+    session.get_available_regions.return_value = ["us-east-1"]   # botocore: no Bedrock in ap-east-1
     cw, bedrock = MagicMock(), MagicMock()
     cw.list_metrics.return_value = {"Metrics": []}
     bedrock.list_custom_models.side_effect = EndpointConnectionError(endpoint_url="https://bedrock.ap-east-1")
@@ -77,9 +78,11 @@ def test_budget_excluding_bedrock(expression, tracked):
 # --------------------------------------------------------------------------
 
 @pytest.mark.parametrize("model_id,modalities,expected", [
-    ("anthropic.claude-sonnet-4-5-20250929-v1:0", ["TEXT"], True),
+    ("anthropic.claude-sonnet-4-5-20250929-v1:0", ["TEXT"], False),   # lot 88: not in the AWS table
+    ("anthropic.claude-sonnet-4-6", ["TEXT"], True),
     ("amazon.nova-lite-v1:0", ["TEXT"], True),
-    ("openai.gpt-oss-120b-1:0", ["TEXT"], True),
+    ("openai.gpt-oss-120b-1:0", ["TEXT"], False),
+    ("openai.gpt-5.6-sol", ["TEXT"], True),
     ("amazon.titan-embed-text-v2:0", ["EMBEDDING"], False),
     ("amazon.nova-canvas-v1:0", ["IMAGE"], False),
     ("amazon.titan-text-express-v1", ["TEXT"], False),
