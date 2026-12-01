@@ -32,3 +32,11 @@ class AuthenticationError(Exception):
     be a bare SystemExit, which escaped `except Exception` in the multi-profile
     worker threads and aborted every other profile.
     """
+
+
+class AWSUnavailableError(Exception):
+    """AWS could not answer while building the session (STS throttled or unreachable).
+
+    Service unavailable (exit 5), not a credentials error (exit 3): retrying later
+    can work without changing anything.
+    """

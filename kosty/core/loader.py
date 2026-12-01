@@ -97,10 +97,14 @@ class _RefusedPluginBlocker(importlib.abc.MetaPathFinder):
         real = os.path.realpath(spec.origin)
         if paths and real in paths:
             raise ImportError(f"plugin module {fullname} refused by the integrity check")
-        if verified and real == verified[0]:
+        if verified and (real == verified[0] or os.path.dirname(real) == os.path.dirname(verified[0])):
+            # The verified file, also when the import system preferred another
+            # file of the same directory (an extension module _helper.<abi>.so).
+            origin = verified[0]
+            package = os.path.basename(origin) == '__init__.py'
             return importlib.util.spec_from_file_location(
-                fullname, spec.origin, loader=_VerifiedSourceLoader(spec.origin, verified[1]),
-                submodule_search_locations=spec.submodule_search_locations)
+                fullname, origin, loader=_VerifiedSourceLoader(origin, verified[1]),
+                submodule_search_locations=[os.path.dirname(origin)] if package else None)
         return None
 
 
@@ -237,6 +241,7 @@ class PluginLoader:
                     package = self._derive_module_name(filepath, path, package_prefix).rsplit('.', 1)[0]
                     if self._verify_plugin(filepath):
                         if not any(_within(filepath, d) for d in refused_dirs):
+                            _BLOCKER.allow(package, filepath)  # e.g. fixed since a previous load
                             _BLOCKER.verify(package, filepath, self._expected_digest(filepath))
                     else:
                         refused_dirs.append(root)
