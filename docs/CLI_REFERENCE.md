@@ -815,7 +815,9 @@ finding included); `errors` lists the checks and accounts that could not complet
 Each finding also carries lower-case aliases (`region`, `service`, `resource_id`,
 `resource_name`) for older consumers. Per-service commands (`kosty ec2 audit --output json`)
 write `kosty_<service>_<account>_<timestamp>.json` with `{scan_timestamp, service,
-total_issues, results}`, where `results` is the list of findings. The dashboard reads both.
+total_issues, results, summary, errors}`, where `results` is the list of findings,
+`summary` holds `total_issues`, `accounts_with_findings` and (single account) `total_accounts`,
+and `errors` the checks or accounts that could not complete. The dashboard reads both.
 
 ### CSV Output
 - `kosty audit --output csv`: one row per account, service and command, with the columns
