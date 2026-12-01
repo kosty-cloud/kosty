@@ -41,7 +41,7 @@ import importlib
 import importlib.abc
 import importlib.util
 import threading
-from typing import List, Dict, Optional, Set
+from typing import List, Dict, Optional, Set, Tuple
 from dataclasses import dataclass, field
 
 # One plugin load at a time, process-wide. In `--profiles` mode every profile
@@ -65,9 +65,18 @@ class _RefusedPluginBlocker(importlib.abc.MetaPathFinder):
         # a refusal in one plugin directory never blocks a same-named module
         # elsewhere.
         self.refused: Dict[str, Set[str]] = {}
+        # module name -> (real path, manifest SHA-256 or None) of verified files:
+        # a native import of one (bedrock -> iam._authz before the loader reaches
+        # iam/) runs the verified source, never a __pycache__/*.pyc.
+        self.verified: Dict[str, Tuple[str, Optional[str]]] = {}
+
+    def verify(self, module_name: str, filepath: str, digest: Optional[str]) -> None:
+        self.verified[module_name] = (os.path.realpath(filepath), digest)
 
     def refuse(self, module_name: str, filepath: str) -> None:
         self.refused.setdefault(module_name, set()).add(os.path.realpath(filepath))
+        if self.verified.get(module_name, ('',))[0] == os.path.realpath(filepath):
+            del self.verified[module_name]
 
     def allow(self, module_name: str, filepath: str) -> None:
         paths = self.refused.get(module_name)
@@ -78,13 +87,39 @@ class _RefusedPluginBlocker(importlib.abc.MetaPathFinder):
 
     def find_spec(self, fullname, path=None, target=None):
         paths = self.refused.get(fullname)
-        if not paths:
+        verified = self.verified.get(fullname)
+        if not paths and not verified:
             return None
         from importlib.machinery import PathFinder
         spec = PathFinder.find_spec(fullname, path)
-        if spec is not None and spec.origin and os.path.realpath(spec.origin) in paths:
+        if spec is None or not spec.origin:
+            return None
+        real = os.path.realpath(spec.origin)
+        if paths and real in paths:
             raise ImportError(f"plugin module {fullname} refused by the integrity check")
+        if verified and real == verified[0]:
+            return importlib.util.spec_from_file_location(
+                fullname, spec.origin, loader=_VerifiedSourceLoader(spec.origin, verified[1]),
+                submodule_search_locations=spec.submodule_search_locations)
         return None
+
+
+class _VerifiedSourceLoader(importlib.abc.Loader):
+    """Execute a plugin file's source, re-checked against its manifest hash."""
+
+    def __init__(self, filepath: str, digest: Optional[str]):
+        self.filepath = filepath
+        self.digest = digest
+
+    def create_module(self, spec):
+        return None
+
+    def exec_module(self, module):
+        with open(self.filepath, 'rb') as fh:
+            source = fh.read()
+        if self.digest is not None and hashlib.sha256(source).hexdigest() != self.digest:
+            raise ImportError(f"plugin module {module.__name__} changed since its integrity check")
+        exec(compile(source, self.filepath, 'exec'), module.__dict__)
 
 
 _BLOCKER = _RefusedPluginBlocker()
@@ -196,16 +231,23 @@ class PluginLoader:
                     continue
                 filepath = os.path.join(root, filename)
                 if filename.startswith('__'):
-                    if not self._verify_plugin(filepath) and filename == '__init__.py':
+                    if filename != '__init__.py':
+                        self._verify_plugin(filepath)
+                        continue
+                    package = self._derive_module_name(filepath, path, package_prefix).rsplit('.', 1)[0]
+                    if self._verify_plugin(filepath):
+                        if not any(_within(filepath, d) for d in refused_dirs):
+                            _BLOCKER.verify(package, filepath, self._expected_digest(filepath))
+                    else:
                         refused_dirs.append(root)
-                        package = self._derive_module_name(filepath, path, package_prefix)
-                        _BLOCKER.refuse(package.rsplit('.', 1)[0], filepath)
+                        _BLOCKER.refuse(package, filepath)
                     continue
                 module_name = self._derive_module_name(filepath, path, package_prefix)
                 if any(_within(filepath, d) for d in refused_dirs):
                     self._refuse(module_name, filepath)
                 elif self._verify_plugin(filepath):
                     _BLOCKER.allow(module_name, filepath)  # e.g. fixed since a previous load
+                    _BLOCKER.verify(module_name, filepath, self._expected_digest(filepath))
                     candidates.append((filepath, module_name))
                 else:
                     self._refuse(module_name, filepath)
@@ -362,6 +404,12 @@ class PluginLoader:
                 if getattr(entry['func'], '__module__', None) == module_name:
                     del registry._checks[check_id]
             del sys.modules[module_name]
+
+    def _expected_digest(self, filepath: str) -> Optional[str]:
+        """The manifest's SHA-256 for *filepath* (None without a manifest or entry)."""
+        if self._manifest is None or self._manifest_root is None:
+            return None
+        return self._manifest.get(os.path.relpath(filepath, self._manifest_root).replace(os.sep, '/'))
 
     def _bytes_match_manifest(self, filepath: str, source: bytes) -> bool:
         """True when *source* is what the manifest lists (or no manifest / entry applies)."""

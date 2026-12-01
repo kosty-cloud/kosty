@@ -49,6 +49,8 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
             except Exception as _exc:
                 handle_check_error(_exc)
                 continue
+            if detail.get('AsyncInferenceConfig'):
+                continue  # async endpoints publish no Invocations metric: activity unknown
             live = detail.get('ProductionVariants', []) or []
             if live and all(v.get('CurrentInstanceCount') == 0 for v in live):
                 continue  # scaled to zero (async / inference components): no idle cost

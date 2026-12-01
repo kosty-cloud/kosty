@@ -88,7 +88,14 @@ class MultiProfileRunner:
                 raise ConfigValidationError(f"profile '{profile}': every region is excluded, nothing to scan")
             session = config_manager.get_aws_session(region=regions[0])
             from .exceptions import AuthenticationError
-            if session.get_credentials() is None:
+            try:
+                credentials = session.get_credentials()
+            except Exception as exc:
+                # e.g. InvalidConfigError (source_profile missing), a failing
+                # credential_process: exit 3 as for a single run.
+                raise AuthenticationError(f"profile '{profile}': the AWS credentials could not be loaded: "
+                                          f"{type(exc).__name__}: {exc}") from exc
+            if credentials is None:
                 raise AuthenticationError(f"profile '{profile}': no AWS credentials found")
             from kosty.providers.aws import session_utils
             problem = session_utils.rejected_credentials(session)
