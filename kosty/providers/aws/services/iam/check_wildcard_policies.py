@@ -119,7 +119,7 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
 
 
 _LEVELS = {
-    'low': (Severity.LOW, "Broad read access"),
+    'low': (Severity.LOW, "Broad read-only or telemetry-only access"),
     'medium': (Severity.MEDIUM, "Every action of a service on specific resources"),
     'high': (Severity.HIGH, "Privilege escalation risk"),
 }
@@ -215,9 +215,10 @@ def _wildcard_finding(doc):
         if all(v.startswith(_READ_ONLY_PREFIXES) for v in verbs):
             if level is None:
                 level, predicate = 'low', f'grants read-only actions on {on_every}'
-        elif all(a.lower() in _TELEMETRY_WRITES for a in actions):
-            # Logs / traces / metrics a workload writes (the Lambda console's
-            # execution policy, AWSLambdaBasicExecutionRole): no escalation.
+        elif all(v.startswith(_READ_ONLY_PREFIXES) or a.lower() in _TELEMETRY_WRITES for a, v in zip(actions, verbs)):
+            # Logs / traces / metrics a workload writes, with reads (the Lambda
+            # console's execution policy, the CloudWatch agent, the X-Ray
+            # daemon): no escalation.
             if level is None:
                 level, predicate = 'low', f'writes telemetry only (logs, traces, metrics) on {on_every}'
         else:

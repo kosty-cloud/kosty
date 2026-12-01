@@ -51,6 +51,8 @@ CALLER_RESTRICTING_KEYS = (
     'aws:sourceip', 'aws:sourceowner',  # SNS's legacy owner key (default topic policy)
     # S3 access-point delegation ("the meaning of public" in the S3 guide)
     's3:dataaccesspointaccount', 's3:dataaccesspointarn',
+    # the caller's unique id (AIDA... / AROA...:session): one principal
+    'aws:userid',
 )
 
 # Operators that only match the listed values. Negated operators
@@ -118,8 +120,11 @@ def _pinned(key: str, value: str, wildcard: bool) -> bool:
     (S3) by a literal bucket name (``arn:aws:s3:::my-bucket/*``; bucket names
     are globally unique), not ``arn:aws:s3:::logs-*``.
     """
-    if not value:
-        return False
+    if not value or '${' in value:
+        return False   # a policy variable ("${aws:PrincipalAccount}") matches every caller
+    if key == 'aws:userid':
+        # AROAEXAMPLE:* (one role's sessions) pins; "*" or "AROA*" does not.
+        return bool(re.fullmatch(r'[A-Z0-9]{16,128}(:.*)?', value)) and '*' not in value.split(':', 1)[0]
     if not wildcard:
         return True
     has_wildcard = '*' in value or '?' in value
