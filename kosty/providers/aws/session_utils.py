@@ -108,6 +108,14 @@ def _sts(session: Any):
 _REJECTED_KEY_CODES = ('InvalidClientTokenId', 'SignatureDoesNotMatch', 'UnrecognizedClientException')
 
 
+# Throttled or failing STS: not a refused role (the scan reports it, exit 5).
+_TRANSIENT_STS_CODES = frozenset({
+    'Throttling', 'ThrottlingException', 'RequestLimitExceeded', 'TooManyRequestsException',
+    'RequestThrottled', 'RequestThrottledException', 'IDPCommunicationError',
+    'ServiceUnavailable', 'ServiceUnavailableException', 'InternalFailure', 'InternalError',
+})
+
+
 def rejected_credentials(session: Any) -> str:
     """Why the credentials cannot be used ('' when they can, or when unsure).
 
@@ -124,7 +132,7 @@ def rejected_credentials(session: Any) -> str:
         if code in _REJECTED_KEY_CODES:
             return code
         operation = str(getattr(exc, 'operation_name', '') or '')
-        if code and operation.startswith('AssumeRole'):
+        if code and operation.startswith('AssumeRole') and code not in _TRANSIENT_STS_CODES:
             # The profile assumes a role (role_arn + source_profile in
             # ~/.aws/config) and STS refused it: GetCallerIdentity itself is
             # never denied by IAM.
