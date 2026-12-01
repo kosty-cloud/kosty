@@ -136,14 +136,30 @@ or option change.
 - **Plugin loader:** a stray extension module next to a helper never replaces its verified
   source; a package `__init__.py` fixed since a refused load is accepted again.
 
+### Seventh pass (thirteenth audit)
+- **"Meaning of public":** `${aws:ResourceOrgID}` / `${aws:ResourceAccount}` /
+  `${aws:ResourceOrgPaths}` values pin the caller to the resource's own org or account (the
+  sixth pass treated every policy variable as unrestricted: "my organization only" bucket
+  policies were reported public); `aws:userid` also accepts the account id (root) and
+  `<account>:<name>` (federated users).
+- **iam-018:** a Deny on one's own user removes the own-user escalation; a permissions
+  boundary knows the user's path.
+- **nat-001:** a ListMetrics failure makes that regional gateway unknown, the others are still
+  judged (it dropped the whole region); regional gateways are judged on at most 14 days.
+- **`audit --profiles`:** only the profiles that may ask an MFA code are prepared in the main
+  thread; the others resolve their credentials in parallel, as before 3.13.1 (the sixth pass
+  resolved every profile one after the other). No credentials are looked up twice.
+- **MFA prompt:** written to stderr (with `kosty audit > out.txt` it went into the file).
+- **ec2-002:** its text says the whole cost is saved, as computed.
+
 ### Sixth pass (twelfth audit)
-- **`audit --profiles`:** each profile's session is prepared in the main thread when a worker
+- **`audit --profiles`:** each MFA profile's session (seventh pass: MFA profiles only) is prepared in the main thread when a worker
   slot frees, credentials resolved: every MFA prompt (kosty.yaml, or a `~/.aws/config` role
   reached through `aws_profile`, `AWS_PROFILE` or a `source_profile` chain) is asked there,
   and codes and credentials are fresh when the scan starts (the fifth pass made every
   session up front).
 - **`~/.aws/config` MFA roles:** a wrong or empty code exits 3, STS down 5, before the scan
-  (149 checks failed, exit 1); an MFA session that cannot refresh is a credentials error.
+  (was: 149 checks failed, exit 1); an MFA session that cannot refresh is a credentials error.
 - **iam-018:** the "own user" rule applies to IAM users only, for `${aws:username}`, with the
   user's path and account; a Deny on everything but one's own user keeps that escalation.
 - **iam-009:** agent policies mixing telemetry writes and reads are LOW.

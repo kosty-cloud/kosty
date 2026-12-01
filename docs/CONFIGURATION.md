@@ -518,9 +518,10 @@ kosty audit --profile customer01
 # → Prompts: "🔐 Enter MFA token for arn:aws:iam::123456789012:mfa/device (profile customer01): "
 # → User enters: 123456 (an empty code is refused: exit 3)
 # → Assumes role with MFA right away
-# With `kosty audit --profiles`, each MFA profile asks its code and assumes its
-# role one after the other before the scans start (a code is used as soon as
-# it is typed); the sessions are then scanned in parallel.
+# With `kosty audit --profiles`, a profile that asks an MFA code (kosty.yaml
+# mfa_serial, or a ~/.aws/config role with mfa_serial) asks it when the profile
+# starts, i.e. when a parallel slot frees: stay at the terminal until the last
+# MFA profile has started. Its code is used as soon as it is typed.
 ```
 
 ### Organization Scanning
