@@ -686,11 +686,14 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
             from ..core.exit_codes import NOT_SCANNED_MARKER, failed_check_count
             accounts = sum(NOT_SCANNED_MARKER in str(e) for e in errors)
             checks = failed_check_count(errors)
-            plugins = sum(str(e).startswith('plugin loader:') for e in errors)
-            parts = ([f"{checks} check(s)"] if checks else []) + ([f"{accounts} account(s)"] if accounts else []) \
-                + ([f"{plugins} refused plugin file(s)"] if plugins else [])
+            loader = [str(e) for e in errors if str(e).startswith('plugin loader:')]
+            parts = ([f"{checks} check(s)"] if checks else []) + ([f"{accounts} account(s)"] if accounts else [])
+            if loader:
+                every = any('Refused all plugins' in e for e in loader)
+                parts.append("every plugin (refused by the plugin loader)" if every
+                             else f"{len(loader)} file(s) refused by the plugin loader")
             print(f"\n⚠️  {service_name.upper()}: no issues found by the checks that completed;"
-                  f" {' and '.join(parts)} could not run (see warnings above)")
+                  f" {', '.join(parts)} could not run (see warnings above)")
         elif total == 0:
             print(f"\n✅ {service_name.upper()}: No issues found")
         else:

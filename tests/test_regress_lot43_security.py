@@ -56,8 +56,10 @@ def test_deny_on_another_accounts_functions_keeps_the_lambda_path():
 
 
 def test_deny_on_this_accounts_roles_still_removes_them():
+    """3.13.1 (lot 91): PassRole goes; AssumeRole into OTHER accounts' roles
+    (Allow on *) stays: a Deny on this account's roles does not reach them."""
     deny = {"Effect": "Deny", "Action": ["sts:AssumeRole", "iam:PassRole"], "Resource": f"arn:aws:iam::{ACCOUNT_ID}:role/*"}
-    assert _iam_018(_role("dev", ALLOW_ASSUME, ALLOW_PASS, deny)) == []
+    assert _iam_018(_role("dev", ALLOW_ASSUME, ALLOW_PASS, deny)) == ["Role can escalate via AssumeRoleWildcard"]
 
 
 @pytest.mark.parametrize("check", ["check_passrole_permissions", "check_wildcard_assume_role"])

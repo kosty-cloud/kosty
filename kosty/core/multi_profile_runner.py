@@ -470,6 +470,11 @@ class MultiProfileRunner:
         print(f"Total Profiles: {summary['total_profiles']}")
         print(f"Successful: {summary['successful_profiles']}")
         print(f"Failed: {summary['failed_profiles']}")
+        refused = [p for p, r in getattr(self, 'results', {}).items()
+                   if any(str(e).startswith('plugin loader:') for e in (r.get('errors') or []))]
+        if refused:
+            print(f"⚠️  Incomplete: the plugin loader refused files in {len(refused)} profile(s) "
+                  f"({', '.join(refused)})")
         print(f"\nTotal Issues: {summary['total_issues']}")
         print(f"Total Savings: ${summary['total_savings']:,.2f}/month (${summary['total_savings'] * 12:,.2f}/year)")
         print("\n" + "-" * 70)

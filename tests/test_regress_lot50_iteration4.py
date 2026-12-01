@@ -32,7 +32,8 @@ def test_boundary_deny_on_this_account_roles_applies():
     allow = _allow("iam:PassRole", "lambda:CreateFunction", "lambda:InvokeFunction", "sts:AssumeRole")
     boundary = _managed("b", _allow("*"), _deny("iam:PassRole", "sts:AssumeRole",
                                                resource=f"arn:aws:iam::{ACCOUNT_ID}:role/*"))
-    assert _iam_018(_role("r", allow, boundary=boundary["Arn"]), [boundary]) == []
+    # 3.13.1 (lot 91): AssumeRole into other accounts' roles stays allowed
+    assert _iam_018(_role("r", allow, boundary=boundary["Arn"]), [boundary]) == ["Role can escalate via AssumeRoleWildcard"]
 
 
 def test_boundary_deny_iam_on_this_account_is_not_full_admin():
