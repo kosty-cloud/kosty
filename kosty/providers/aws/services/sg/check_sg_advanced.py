@@ -88,7 +88,12 @@ def check_complex_security_groups(session: 'boto3.Session', region: str, rule_th
         for sg in iter_items(ec2, 'describe_security_groups', 'SecurityGroups'):
             if excluded_by_tags(sg, kwargs):
                 continue
-            total_rules = len(sg.get('IpPermissions', [])) + len(sg.get('IpPermissionsEgress', []))
+            # AWS counts one rule per CIDR / prefix list / group reference of
+            # each permission entry (the 60-rule quota), not per entry.
+            total_rules = sum(
+                max(1, len(p.get('IpRanges') or []) + len(p.get('Ipv6Ranges') or [])
+                    + len(p.get('UserIdGroupPairs') or []) + len(p.get('PrefixListIds') or []))
+                for p in (sg.get('IpPermissions') or []) + (sg.get('IpPermissionsEgress') or []))
             if total_rules >= rule_threshold:
                 findings.append(Finding(
                     check_id="aws-sg-006", service="SG",
