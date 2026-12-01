@@ -377,6 +377,22 @@ _SELF_VARIABLE = re.compile(r'\$\{aws:(username|userid)\}', re.IGNORECASE)
 _USERNAME_VARIABLE = re.compile(r'\$\{aws:username\}', re.IGNORECASE)
 
 
+_IAM_TYPES = ('instance-profile', 'role', 'user', 'group', 'policy')
+
+
+def _iam_kind(name: str):
+    """The IAM resource type a wildcard resource name stays within, or None.
+
+    ``role/app-*``, ``role*``, ``role/?*`` -> 'role'; ``*``, ``r*`` (several
+    types) -> None.
+    """
+    for kind in _IAM_TYPES:
+        if name.lower().startswith(kind) and not _wild(kind) and (
+                len(name) > len(kind) and name[len(kind)] in '/*?'):
+            return kind
+    return None
+
+
 def _resource_services(resources, account=None, user_path=None) -> set:
     """Services whose resources *resources* cover broadly ('*' = every service).
 
@@ -411,16 +427,20 @@ def _resource_services(resources, account=None, user_path=None) -> set:
                 continue
             # otherwise: one resource (another path / account, a role), or broad
             # when a wildcard follows (user/${aws:username}*): the rules below
+        if (service == 'iam' and account is not None and not _wild(parts[4]) and parts[4]
+                and parts[4] != account):
+            # Another account's IAM resources: IAM actions do not cross accounts
+            # (no resource policies), only sts:AssumeRole into its roles does.
+            if _wild(name) and name.lower().startswith('role'):
+                services.add('sts')
+            continue
         if not service or _wild(service):
             services.add('*')
         elif _wild(name):
-            # IAM: broad for one resource type only (role/app-* covers roles,
-            # not users, groups or policies); a wildcard type covers them all.
-            kind, slash, _rest = name.partition('/')
-            if service == 'iam' and slash and kind and not _wild(kind):
-                services.add(f'iam/{kind.lower()}')
-            else:
-                services.add(service)
+            # IAM: broad for one resource type only (role/app-* and role* cover
+            # roles, not users, groups or policies); a wildcard type covers all.
+            kind = _iam_kind(name) if service == 'iam' else None
+            services.add(f'iam/{kind}' if kind else service)
         elif service == 'iam' and _wild(parts[4]):
             services.add('sts')
     return services
@@ -455,7 +475,8 @@ def _names_own_user_exactly(resources, perms) -> bool:
     partition = perms.partition or 'aws'
     for resource in resources:
         parts = str(resource).split(':', 5)
-        if len(parts) != 6 or parts[0] != 'arn' or parts[1] not in (partition, '*') or parts[3] not in ('', '*'):
+        if (len(parts) != 6 or parts[0] != 'arn' or not fnmatch.fnmatchcase(partition, parts[1])
+                or parts[3] not in ('', '*')):
             return False
         if parts[4] not in ('', '*') and (perms.account is None or parts[4] != perms.account):
             return False

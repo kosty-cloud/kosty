@@ -118,7 +118,8 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     'ecr:getdownloadurlforlayer', 'ecr:batchgetimage', 'logs:getlogevents',
                     'dynamodb:query', 'dynamodb:scan', 'logs:filterlogevents', 'es:eshttpget',
                     'kinesis:getrecords', 'athena:getqueryresults', 'codecommit:getfile', 'codecommit:getblob',
-                    'ec2:getlaunchtemplatedata')
+                    'ec2:getlaunchtemplatedata', 'dynamodb:getrecords', 'lambda:getfunctionconfiguration',
+                    'logs:getlogrecord')
 
 
 _LEVELS = {
@@ -132,7 +133,8 @@ _RANK = {None: 0, 'low': 1, 'medium': 2, 'high': 3}
 def _every_of_a_type(name: str) -> bool:
     """`log-group:*`, `log-group:*:*`, `log-group:*:log-stream:*`, `function:*:*`,
     `role/*`: one resource type followed only by wildcards (and sub-type names)."""
-    return bool(re.fullmatch(r'[A-Za-z][\w-]*[:/][*/:]*\*(?::log-stream:\*)?', name))
+    return bool(re.fullmatch(r'[A-Za-z][\w-]*[:/][*/:]*\*(?::log-stream:\*)?', name)
+                or re.fullmatch(r'[A-Za-z][\w-]*(?:[:/]\?)?\*', name))   # role*, parameter*, role/?*
 
 
 def _on_every_resource(stmt) -> bool:
