@@ -378,7 +378,7 @@ def main(prog_name: str = 'kosty'):
     interrupted = []
 
     def on_sigint(signum, frame):
-        interrupted.append(True)
+        interrupted.append(signum)
         signal.default_int_handler(signum, frame)   # KeyboardInterrupt, as before
 
     try:
@@ -395,6 +395,9 @@ def main(prog_name: str = 'kosty'):
     try:
         cli.main(prog_name=prog_name)
     except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 1
+        if interrupted and hasattr(signal, 'SIGTERM') and interrupted[-1] == signal.SIGTERM:
+            code = 128 + signal.SIGTERM   # 143, as when the process was killed by it
         if interrupted and any(t.is_alive() and not t.daemon for t in threading.enumerate()
                                if t is not threading.main_thread()):
             for stream in (sys.stdout, sys.stderr):
@@ -402,5 +405,7 @@ def main(prog_name: str = 'kosty'):
                     stream.flush()
                 except Exception:  # noqa: BLE001 - exiting anyway
                     pass
-            os._exit(exc.code if isinstance(exc.code, int) else 1)
+            os._exit(code)
+        if code != exc.code:
+            raise SystemExit(code) from exc
         raise
