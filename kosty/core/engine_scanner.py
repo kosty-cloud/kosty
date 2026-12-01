@@ -137,7 +137,7 @@ class EngineScanner:
         print("=" * 60)
 
         if self.organization and not await self._validate_organization_access():
-            print("\n🛑 Scan aborted due to access validation failure")
+            print("\n🛑 Scan aborted due to access validation failure", file=sys.stderr)
             self.errors.append(f"organization: access validation failed{self._org_failure_suffix()}")
             return self.reporter
 
@@ -463,13 +463,13 @@ class EngineScanner:
             # The type too: str(EndpointConnectionError) carries no code, and the
             # exit code (5 when AWS could not answer) is read from this text.
             self._org_failure = f"{type(e).__name__}: {e}"
-            print(f"\n❌ Organization access validation failed:")
+            print("\n❌ Organization access validation failed:", file=sys.stderr)
             if "AWSOrganizationsNotInUseException" in error_msg:
-                print("   • Your account is not a member of an organization")
+                print("   • Your account is not a member of an organization", file=sys.stderr)
             elif "AccessDenied" in error_msg:
-                print("   • Insufficient permissions to access Organizations API")
+                print("   • Insufficient permissions to access Organizations API", file=sys.stderr)
             else:
-                print(f"   • {error_msg}")
+                print(f"   • {error_msg}", file=sys.stderr)
             return False
 
     async def _list_org_accounts(self, session) -> List[str]:
@@ -488,7 +488,7 @@ class EngineScanner:
             return accounts
         except Exception as e:
             self._org_failure = f"{type(e).__name__}: {e}"
-            print(f"❌ Failed to list accounts: {e}")
+            print(f"❌ Failed to list accounts: {e}", file=sys.stderr)
             return []
 
     async def _org_session(self, session):
