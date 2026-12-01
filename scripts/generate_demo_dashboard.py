@@ -143,21 +143,21 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     ))
     f.append(finding(
         check_id="aws-ec2-003", service="EC2", resource_id="i-0demoaaaa2222aaaa",
-        resource_name="demo-worker-02", finding_type="cost", severity="medium",
+        resource_name="demo-worker-02", finding_type="cost", severity="high",
         monthly_savings=74.00,
         issue="Oversized instance (c5.xlarge) averaging 11% CPU over 14 days",
         risk="Consistent underutilization — a smaller type would serve the load",
     ))
     f.append(finding(
         check_id="aws-ec2-004", service="EC2", resource_id="i-0demoaaaa3333aaaa",
-        resource_name="demo-legacy-01", finding_type="cost", severity="low",
+        resource_name="demo-legacy-01", finding_type="cost", severity="medium",
         monthly_savings=23.50,
         issue="Previous generation instance type (m4.large)",
         risk="Current generation is 10-20% cheaper for the same performance",
     ))
     f.append(finding(
         check_id="aws-ec2-005", service="EC2", resource_id="i-0demoaaaa4444aaaa",
-        resource_name="demo-bastion-01", finding_type="security", severity="high",
+        resource_name="demo-bastion-01", finding_type="security", severity="critical",
         issue="SSH (port 22) open to 0.0.0.0/0",
         risk="Any host on the internet can attempt to log in",
     ))
@@ -171,21 +171,21 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     # --- EBS ---
     f.append(finding(
         check_id="aws-ebs-001", service="EBS", resource_id="vol-0demobbbb1111bbbb",
-        resource_name="demo-orphan-vol-a", finding_type="cost", severity="medium",
+        resource_name="demo-orphan-vol-a", finding_type="cost", severity="high",
         monthly_savings=40.00,
         issue="Detached volume (400 GB gp3) in available state",
         risk="Billed storage attached to nothing",
     ))
     f.append(finding(
         check_id="aws-ebs-007", service="EBS", resource_id="vol-0demobbbb2222bbbb",
-        resource_name="demo-lowio-vol-b", finding_type="cost", severity="low",
+        resource_name="demo-lowio-vol-b", finding_type="cost", severity="medium",
         monthly_savings=16.00,
         issue="In-use volume with near-zero I/O over 7 days",
         risk="Likely oversized — a smaller or cheaper volume type would suffice",
     ))
     f.append(finding(
         check_id="aws-ebs-003", service="EBS", resource_id="vol-0demobbbb3333bbbb",
-        resource_name="demo-orphan-vol-c", finding_type="security", severity="medium",
+        resource_name="demo-orphan-vol-c", finding_type="security", severity="critical",
         issue="Unencrypted detached volume",
         risk="Data at rest without encryption and no owner",
     ))
@@ -193,7 +193,7 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     # --- S3 ---
     f.append(finding(
         check_id="aws-s3-004", service="S3", resource_id="demo-public-assets",
-        resource_name="demo-public-assets", finding_type="security", severity="high",
+        resource_name="demo-public-assets", finding_type="security", severity="critical",
         region="global",
         arn="arn:aws:s3:::demo-public-assets",
         issue="Bucket grants public read via ACL (AllUsers)",
@@ -201,7 +201,7 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     ))
     f.append(finding(
         check_id="aws-s3-008", service="S3", resource_id="demo-data-lake",
-        resource_name="demo-data-lake", finding_type="security", severity="low",
+        resource_name="demo-data-lake", finding_type="security", severity="medium",
         arn="arn:aws:s3:::demo-data-lake",
         issue="Bucket has no access logging configured",
         risk="No audit trail of who accessed what",
@@ -225,7 +225,7 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     # --- IAM ---
     f.append(finding(
         check_id="aws-iam-005", service="IAM", resource_id="demo-ci-user",
-        resource_name="demo-ci-user", finding_type="security", severity="medium",
+        resource_name="demo-ci-user", finding_type="security", severity="critical",
         region="global",
         arn="arn:aws:iam::123456789012:user/demo-ci-user",
         issue="Access key older than 90 days (never rotated)",
@@ -241,7 +241,7 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     ))
     f.append(finding(
         check_id="aws-iam-006", service="IAM", resource_id="demo-old-user",
-        resource_name="demo-old-user", finding_type="security", severity="medium",
+        resource_name="demo-old-user", finding_type="security", severity="high",
         region="global",
         arn="arn:aws:iam::123456789012:user/demo-old-user",
         issue="Active access key unused for 90+ days",
@@ -251,7 +251,7 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     # --- SG ---
     f.append(finding(
         check_id="aws-sg-001", service="SG", resource_id="sg-0democcc1111",
-        resource_name="demo-admin-sg", finding_type="security", severity="high",
+        resource_name="demo-admin-sg", finding_type="security", severity="critical",
         issue="Security group allows SSH/RDP from 0.0.0.0/0",
         risk="Admin ports reachable from the whole internet",
     ))
@@ -267,7 +267,7 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     # --- Load Balancer ---
     f.append(finding(
         check_id="aws-lb-001", service="LB", resource_id="demo-idle-alb",
-        resource_name="demo-idle-alb", finding_type="cost", severity="medium",
+        resource_name="demo-idle-alb", finding_type="cost", severity="high",
         monthly_savings=22.50,
         issue="Load balancer with no healthy targets for 30 days",
         risk="Paying hourly for a balancer that serves no traffic",
@@ -277,7 +277,7 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     f.append(finding(
         check_id="aws-cloudwatch-001", service="CloudWatch",
         resource_id="/demo/app/logs", resource_name="/demo/app/logs",
-        finding_type="security", severity="low",
+        finding_type="security", severity="medium",
         issue="Log group with no retention policy (never expires)",
         risk="Logs accumulate and bill indefinitely",
     ))
@@ -332,7 +332,7 @@ def demo_ai_findings() -> List[Dict[str, Any]]:
     ))
     f.append(finding(
         check_id="aws-bedrock-007", service="Bedrock", resource_id="prompt-caching",
-        resource_name="Prompt Caching", finding_type="cost", severity="medium",
+        resource_name="Prompt Caching", finding_type="cost", severity="info",
         monthly_savings=320.00,
         issue="Cache-compatible models available — verify prompt caching is enabled in your app",
         risk="Up to 90% savings on repeated system prompts and RAG contexts if caching is enabled",
