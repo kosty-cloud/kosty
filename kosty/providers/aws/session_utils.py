@@ -123,6 +123,12 @@ def rejected_credentials(session: Any) -> str:
         code = error_code(exc)
         if code in _REJECTED_KEY_CODES:
             return code
+        operation = str(getattr(exc, 'operation_name', '') or '')
+        if code and operation.startswith('AssumeRole'):
+            # The profile assumes a role (role_arn + source_profile in
+            # ~/.aws/config) and STS refused it: GetCallerIdentity itself is
+            # never denied by IAM.
+            return f"{code} on {operation}"
         if is_credential_error(exc):
             return code or type(exc).__name__
     return ''
@@ -130,6 +136,9 @@ def rejected_credentials(session: Any) -> str:
 
 def credentials_problem_message(problem: str) -> str:
     """The user-facing sentence for a rejected_credentials() answer."""
+    if ' on AssumeRole' in problem:
+        return (f"The role of the AWS profile in use could not be assumed ({problem}). Check the role's"
+                " trust policy and the profile's source credentials.")
     if problem in _REJECTED_KEY_CODES:
         return (f"AWS rejected the credentials ({problem}). Check the access key / secret"
                 " or the profile in use.")

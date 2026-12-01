@@ -123,11 +123,13 @@ class EngineScanner:
         if os.path.isdir(plugins_dir):
             self._engine.load_plugins(plugins_dir, debug=self.debug, strict=self.strict_plugins)
             # --profiles loads the plugins once per profile: each warning once.
-            for warning in [f"plugin loader: {w}" for w in self._engine.loader_warnings] + \
-                    [f"registry: {w}" for w in registry.warnings]:
-                if warning not in _PRINTED_WARNINGS:
-                    _PRINTED_WARNINGS.add(warning)
-                    print(f"⚠️  {warning}", file=sys.stderr)
+            messages = ([f"❌ plugin loader: {e}" for e in self._engine.loader_errors]
+                        + [f"⚠️  plugin loader: {w}" for w in self._engine.loader_warnings]
+                        + [f"⚠️  registry: {w}" for w in registry.warnings])
+            for message in messages:   # a refused plugin is named, not only counted
+                if message not in _PRINTED_WARNINGS:
+                    _PRINTED_WARNINGS.add(message)
+                    print(message, file=sys.stderr)
 
     async def run_comprehensive_scan(self) -> CostOptimizationReporter:
         """Run all registered checks and return a populated reporter."""
@@ -452,7 +454,7 @@ class EngineScanner:
         try:
             validation_session = await self._org_session(self.session or boto3.Session())
 
-            org_client = validation_session.client('organizations', config=self._boto_config())
+            org_client = validation_session.client('organizations', config=self._boto_config(validation_session))
             loop = asyncio.get_running_loop()
             await loop.run_in_executor(None, org_client.list_accounts)
             return True
@@ -475,7 +477,7 @@ class EngineScanner:
         try:
             org_session = await self._org_session(session)
 
-            org_client = org_session.client('organizations', config=self._boto_config())
+            org_client = org_session.client('organizations', config=self._boto_config(org_session))
             accounts = []
             paginator = org_client.get_paginator('list_accounts')
             for page in paginator.paginate():
@@ -502,10 +504,15 @@ class EngineScanner:
             return session
         return await self._assume_role(session, self.org_admin_account_id)
 
-    def _boto_config(self):
-        """kosty.yaml timeouts and retries for the Organizations clients too."""
+    def _boto_config(self, session=None):
+        """kosty.yaml timeouts and retries for the Organizations clients too, with the
+        environment's AWS_MAX_ATTEMPTS and the profile's retry_mode, as the check clients."""
         from .config import build_boto_config
-        return build_boto_config(self.config_manager)
+        from kosty.providers.aws.boto_session import _aws_max_attempts_set, _profile_retry_mode
+        if session is None:
+            return build_boto_config(self.config_manager)
+        return build_boto_config(self.config_manager, _profile_retry_mode(session),
+                                 aws_max_attempts=_aws_max_attempts_set(session))
 
     def cancel(self) -> None:
         """Stop scheduling checks (Ctrl-C from a caller running this scan in a thread)."""

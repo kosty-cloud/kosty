@@ -57,7 +57,12 @@ def assumed_session(base_session: Any, role_arn: str, session_name: str, region:
     # AssumeRole again. Scale the windows to the session length.
     credentials._advisory_refresh_timeout = min(15 * 60, duration_seconds // 3)
     credentials._mandatory_refresh_timeout = min(10 * 60, duration_seconds // 6)
-    core = botocore.session.get_session()
+    # The base session's profile, never the environment's AWS_PROFILE: a stale
+    # value raised ProfileNotFound after a successful AssumeRole.
+    core = botocore.session.Session(session_vars={'profile': (None, None, None, None)})
+    profile = getattr(base_session, 'profile_name', None)
+    if isinstance(profile, str) and profile != 'default' and profile in core.available_profiles:
+        core.set_config_variable('profile', profile)
     core._credentials = credentials
     if region:
         core.set_config_variable('region', region)

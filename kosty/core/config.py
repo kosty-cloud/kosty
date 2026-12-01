@@ -400,6 +400,7 @@ class ConfigManager:
         self._merge_profiles_default(config_path)
         self._hoist_default_sections(config_path)
         self._warn_unknown_keys(config_path)
+        self._warn_mfa_without_role(config_path)
         # An empty block (`default:` / `exclude:` / a profile with no body) is
         # YAML null; treat it as an empty mapping instead of crashing later.
         for key in ('default', 'profiles', 'exclude', 'thresholds'):
@@ -493,6 +494,22 @@ class ConfigManager:
                 for k, v in top.items():
                     merged.setdefault(k, []).extend(v if isinstance(v, list) else ([] if v is None else [v]))
                 self.raw_config[key] = merged
+
+    def _warn_mfa_without_role(self, config_path: str) -> None:
+        """mfa_serial only applies to role_arn (AssumeRole with MFA): alone it does nothing."""
+        blocks = [('default', self.raw_config.get('default'))]
+        profiles = self.raw_config.get('profiles')
+        if isinstance(profiles, dict):
+            blocks += [(f"profile '{name}'", body) for name, body in profiles.items()]
+        default_role = (self.raw_config.get('default') or {}).get('role_arn') \
+            if isinstance(self.raw_config.get('default'), dict) else None
+        for where, block in blocks:
+            if isinstance(block, dict) and block.get('mfa_serial') and not (block.get('role_arn') or default_role):
+                message = f"⚠️  {config_path}: mfa_serial in {where} is ignored without role_arn"
+                key = (os.path.realpath(config_path), message)
+                if key not in _WARNED:
+                    _WARNED.add(key)
+                    print(message, file=sys.stderr)
 
     def _warn_unknown_keys(self, config_path: str) -> None:
         """Warn about keys kosty does not know (a typo such as max_worker is ignored)."""
@@ -876,8 +893,10 @@ class ConfigManager:
                 print(f"  Role ARN: {role_arn}", file=sys.stderr)
                 print(f"  Reason: {_summarize_auth_error(e)}", file=sys.stderr)
                 print("\nCannot proceed without valid role access. Aborting.\n", file=sys.stderr)
-                raise AuthenticationError(
-                    f"profile '{self.profile}': failed to assume {role_arn}: {_summarize_auth_error(e)}") from e
+                error = AuthenticationError(
+                    f"profile '{self.profile}': failed to assume {role_arn}: {_summarize_auth_error(e)}")
+                error.printed = True   # the block above said it: the CLI does not repeat it
+                raise error from e
         
         elif aws_profile:
             try:
@@ -895,8 +914,10 @@ class ConfigManager:
                 print(f"  AWS Profile: {aws_profile}", file=sys.stderr)
                 print(f"  Reason: {_summarize_auth_error(e)}", file=sys.stderr)
                 print(f"\nMake sure '{aws_profile}' exists in ~/.aws/credentials or ~/.aws/config\n", file=sys.stderr)
-                raise AuthenticationError(
-                    f"profile '{self.profile}': AWS profile '{aws_profile}' unusable: {_summarize_auth_error(e)}") from e
+                error = AuthenticationError(
+                    f"profile '{self.profile}': AWS profile '{aws_profile}' unusable: {_summarize_auth_error(e)}")
+                error.printed = True
+                raise error from e
         
         else:
             config_file = self._find_config_file() or 'no config file'
