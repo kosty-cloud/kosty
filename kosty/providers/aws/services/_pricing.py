@@ -202,6 +202,9 @@ _ODD_LADDERS = {
     'm8g': ('medium',) + _NO_32X, 'c8g': ('medium',) + _NO_32X, 'r8g': ('medium',) + _NO_32X,
     'm8a': ('medium',) + _NO_32X, 'c8a': ('medium',) + _NO_32X, 'r8a': ('medium',) + _NO_32X,
     'x8g': ('medium',) + _NO_32X, 'r8gd': ('medium',) + _NO_32X,
+    'm8gd': ('medium',) + _NO_32X, 'c8gd': ('medium',) + _NO_32X,
+    'm8gn': ('medium',) + _NO_32X, 'c8gn': ('medium',) + _NO_32X, 'r8gn': ('medium',) + _NO_32X,
+    'm8gb': ('medium',) + _NO_32X, 'c8gb': ('medium',) + _NO_32X, 'r8gb': ('medium',) + _NO_32X,
     'i8g': _NO_32X, 'i7i': _NO_32X,
     # no 12xlarge
     'i3': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
