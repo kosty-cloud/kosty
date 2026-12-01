@@ -17,11 +17,14 @@ or option change.
   - A report that cannot be written with `--profiles` no longer hides 3 / 4 / 5.
   - 2: `--profile` together with `--profiles` (it was silently ignored), and an empty
     `--regions` / `--region` (it scanned the configured regions), with `--profiles` too.
-  - 1: `regions: []` in kosty.yaml (it scanned us-east-1).
+  - 1: `regions: []` in kosty.yaml when no profile or `--regions` gives the regions (it
+    scanned us-east-1).
+  - 5: `kosty public-exposure` when AWS cannot be reached (it reported "no issues", exit 0).
   - Interrupted: Ctrl-C exits 1 ("Aborted!"), SIGTERM (`docker stop`, systemd) exits 143;
     both stop at once, even while checks wait on AWS.
-- **Reports:** S3 and EC2 findings carry their ARN (it was empty), so `exclude.arns` matches
-  them as documented.
+- **Reports:** S3 and EC2 findings, and the public exposure findings of buckets, instances,
+  snapshots, databases, Redshift clusters and load balancers, carry their ARN (it was
+  empty), so `exclude.arns` matches them as documented.
 - **Messages:** organization failures are printed on stderr; `--save-to` with console output
   says nothing is written; with `--profiles` a failed role is one "✗ Failed" line per profile.
 - **`audit --profiles` with MFA:** each profile asks its code (kosty.yaml `mfa_serial` or a
@@ -280,6 +283,25 @@ or option change.
   names the accounts not scanned once; refused accounts are not counted as failed checks;
   credentials reasons are one line; a failed `aws_profile` under `--profiles` is one line;
   `regions: []` is refused; organization causes are printed once.
+
+### Twentieth audit
+- **IAM:** AssumeRole into every role of another account (`arn:aws:iam::<other>:*`, or a Deny
+  `NotResource` on its roles) is reported again (missed since the 19th audit fixes); iam-009
+  reads `orders-*` on an SQS queue or SNS topic as a name prefix, not every resource.
+- **ARNs:** s3-013's account finding gets no bucket ARN (`arn:aws:s3:::*` hid it); snapshot
+  and image ARNs have no account field, as AWS writes them; VPC and public exposure
+  findings carry their ARN.
+- **Public exposure:** an ALB with a plain HTTP listener that serves is "HTTPS ✗"; API
+  Gateway WAF associations are read in GovCloud and China; unreadable Redshift groups are
+  named; with AWS unreachable the check fails (exit 5) and prints no "Error checking" lines.
+- **Costs:** Aurora instances carry a note (priced at the RDS MySQL rate, which is lower).
+- **CLI:** `ai … --organization` says "no account to scan" again; the `ai` JSON report names
+  each refused account once; `regions: []` is refused only when it is the list the run would
+  use, and the message names the block; a refused role into `--org-admin-account-id` is
+  named; profiles differing only by case get distinct report files; a profile with several
+  configuration errors is one line under `--profiles`.
+- **Tests:** a test no longer leaves a plugin in the loader's refused list; the demo
+  dashboard data carries the ARNs 3.13.1 fills.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

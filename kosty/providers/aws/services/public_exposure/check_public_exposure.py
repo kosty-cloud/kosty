@@ -24,6 +24,7 @@ def check_public_exposure(session: 'boto3.Session', region: str, **kwargs) -> Li
     findings = []
     severity_map = {'critical': Severity.CRITICAL, 'high': Severity.HIGH, 'medium': Severity.MEDIUM, 'low': Severity.LOW, 'info': Severity.INFO}
 
+    from kosty.providers.aws.arn_utils import exposure_arn
     for item in raw_results:
         findings.append(Finding(
             check_id="aws-exposure-001",
@@ -36,5 +37,8 @@ def check_public_exposure(session: 'boto3.Session', region: str, **kwargs) -> Li
             finding_type=FindingType.SECURITY,
             risk=item.get('Risk', ''),
             details=item.get('Details', {}),
+            # exclude.arns removes a bucket's / instance's exposure finding too
+            arn=exposure_arn(item.get('ResourceType', ''), item.get('ResourceId', ''),
+                             item.get('Region', region), item.get('AccountId', ''), item.get('Details')),
         ))
     return findings

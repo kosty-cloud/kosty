@@ -209,7 +209,8 @@ class MultiProfileRunner:
             # never the whole multi-profile run.
             from .exceptions import AuthenticationError, AWSUnavailableError
             from kosty.providers.aws.error_utils import is_credential_error
-            print(f"[{profile}] ✗ Failed: {e or type(e).__name__}", file=sys.stderr)
+            reason = '; '.join(line.strip() for line in str(e).splitlines() if line.strip())
+            print(f"[{profile}] ✗ Failed: {reason or type(e).__name__}", file=sys.stderr)
             return {
                 'profile': profile,
                 'status': 'error',
@@ -374,7 +375,7 @@ class MultiProfileRunner:
             reporter.attribute_savings()  # per-command figures add up to total_savings
             # Sanitise profile name for use in filenames — profiles can contain
             # arbitrary characters from kosty.yaml including path separators.
-            safe_profile = self._safe_filename(profile)
+            safe_profile = self._safe_filename(profile, self.results)
 
             if output_format in ('json', 'all'):
                 filename = f"{output_dir}/kosty_audit_{safe_profile}_{timestamp}.json"
@@ -413,15 +414,17 @@ class MultiProfileRunner:
         return saved_files
 
     @staticmethod
-    def _safe_filename(profile: str) -> str:
+    def _safe_filename(profile: str, profiles=()) -> str:
         """Filesystem-safe, collision-free form of a profile name.
 
-        Characters outside [\\w-] become '_'. When that changes the name, a short
-        hash of the original is appended, so 'a.b' and 'a_b' never write to the
-        same report file.
+        Characters outside [\\w-] become '_'. When that changes the name, or when
+        another of *profiles* differs only by case ('Prod' / 'prod' are one file
+        on macOS and Windows), a short hash of the original is appended.
         """
         safe = re.sub(r'[^\w-]', '_', profile)
-        if safe != profile:
+        clash = any(other != profile and re.sub(r'[^\w-]', '_', other).lower() == safe.lower()
+                    for other in profiles)
+        if safe != profile or clash:
             safe = f"{safe}_{hashlib.sha256(profile.encode('utf-8')).hexdigest()[:8]}"
         return safe
 

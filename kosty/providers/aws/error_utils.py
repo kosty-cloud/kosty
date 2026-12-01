@@ -177,10 +177,13 @@ class _ContainedErrors:
         self.check_id = check_id
         self.region = region
         self.messages: List[str] = []
+        # every error handled, before the per-type dedup of messages
+        self.handled: List[BaseException] = []
         self._seen: set = set()
 
     def add(self, exc: BaseException) -> None:
         """Record exc once per (exception type, error code)."""
+        self.handled.append(exc)
         code = _error_code(exc)
         key = (type(exc).__name__, code)
         if key in self._seen:
@@ -241,6 +244,17 @@ def _record_contained_error(exc: BaseException) -> None:
 def error_code(exc: BaseException) -> str:
     """Public alias: the AWS error code of a botocore ClientError ('' otherwise)."""
     return _error_code(exc)
+
+
+def is_unavailable_error(exc: BaseException) -> bool:
+    """AWS could not be reached or is failing (exit code 5)."""
+    return type(exc).__name__ in UNAVAILABLE_ERROR_CODES or _error_code(exc) in UNAVAILABLE_ERROR_CODES
+
+
+def handled_errors() -> List[BaseException]:
+    """The errors the running check handled so far ([] outside the engine)."""
+    collector = _current_check.get()
+    return list(collector.handled) if collector is not None else []
 
 
 def record_check_error(exc: BaseException) -> bool:
