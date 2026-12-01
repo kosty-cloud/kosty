@@ -38,16 +38,17 @@ def _cached(session, region: str, service: str, probe) -> bool:
 
 def _has_endpoint(session, region: str, service: str) -> bool:
     """True unless botocore's endpoint data says *service* has no endpoint in *region*."""
+    # every partition botocore knows (aws-eusc, aws-iso ... too, not only the
+    # three partition_of names)
     try:
-        regions = session.get_available_regions(service, partition_name=_partition(region))
+        partitions = list(session.get_available_partitions())
+        for partition in partitions:
+            regions = session.get_available_regions(service, partition_name=partition)
+            if not isinstance(regions, (list, tuple)) or region in regions:
+                return True
     except Exception:
         return True
-    return not isinstance(regions, (list, tuple)) or region in regions
-
-
-def _partition(region: str) -> str:
-    from kosty.providers.aws.arn_utils import partition_of
-    return partition_of(region)
+    return not partitions
 
 
 def bedrock_used(session, region: str) -> bool:

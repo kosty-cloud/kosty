@@ -53,6 +53,7 @@ def test_region_without_bedrock_is_not_used():
     session = MagicMock()
     session.get_credentials.return_value = None   # no cache
     session.get_available_regions.return_value = ["us-east-1"]   # botocore: no Bedrock in ap-east-1
+    session.get_available_partitions.return_value = ["aws"]
     cw, bedrock = MagicMock(), MagicMock()
     cw.list_metrics.return_value = {"Metrics": []}
     bedrock.list_custom_models.side_effect = EndpointConnectionError(endpoint_url="https://bedrock.ap-east-1")
