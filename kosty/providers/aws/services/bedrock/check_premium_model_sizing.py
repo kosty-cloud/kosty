@@ -10,6 +10,15 @@ if TYPE_CHECKING:  # annotations only
     import boto3
 
 
+def premium_model(model_id: str) -> bool:
+    """A premium Anthropic model, by family whatever the version
+    (anthropic.claude-sonnet-4-5-..., anthropic.claude-opus-5,
+    global.anthropic.claude-3-7-sonnet-...); Haiku is the small one."""
+    model_id = str(model_id or '').lower()
+    return ('claude' in model_id and 'haiku' not in model_id
+            and any(family in model_id for family in ('opus', 'sonnet', 'mythos', 'fable')))
+
+
 @register_check(check_id="aws-bedrock-011", service="Bedrock", provider="aws", finding_type=FindingType.COST, description="Detect premium models used for simple tasks", requires_deep=True)
 def check_premium_model_for_simple_tasks(session: 'boto3.Session', region: str, days=7, deep=False, **kwargs) -> List[Finding]:
     """Heuristic: flag premium models handling short prompts — likely over-specced.
@@ -33,10 +42,6 @@ def check_premium_model_for_simple_tasks(session: 'boto3.Session', region: str, 
 
         end_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         start_ms = int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp() * 1000)
-        # Premium Anthropic models (model ids contain these, e.g.
-        # anthropic.claude-sonnet-4-5-20250929-v1:0). Reviewed 2026-11.
-        premium = ['claude-3-5-sonnet', 'claude-3-7-sonnet', 'claude-3-opus', 'claude-3-sonnet',
-                   'claude-sonnet-4', 'claude-opus-4']
 
         rows = run_query(
             logs,
@@ -52,13 +57,13 @@ def check_premium_model_for_simple_tasks(session: 'boto3.Session', region: str, 
             avg_in = float(d.get('avgIn', 0) or 0)
             avg_out = float(d.get('avgOut', 0) or 0)
             n = int(d.get('n', 0) or 0)
-            if any(m in model for m in premium) and avg_in < 500 and avg_out < 150 and n > 100:
+            if premium_model(model) and avg_in < 500 and avg_out < 150 and n > 100:
                 findings.append(Finding(
                     check_id="aws-bedrock-011", service="Bedrock",
                     resource_id=model, region=region, account_id=account_id,
                     issue=f"Premium model for simple tasks (avg {int(avg_in)} in / {int(avg_out)} out, {n} calls)",
                     severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                    risk="Route to Haiku/Titan Lite for 30% savings",
+                    risk="Short prompts and answers: a Haiku-class model costs a fraction of this one",
                 ))
     except Exception as _exc:
         handle_check_error(_exc)

@@ -346,6 +346,10 @@ class ScanEngine:
         except Exception as exc:
             exc._kosty_elapsed = time.monotonic() - start
             raise
+        from kosty.providers.aws.arn_utils import derived_arn
+        for finding in findings:
+            if not getattr(finding, 'arn', '') and hasattr(finding, 'arn'):
+                finding.arn = derived_arn(finding)   # exclude.arns matches S3 / EC2 findings too
         return findings, contained, time.monotonic() - start
 
     def _execute_check(
