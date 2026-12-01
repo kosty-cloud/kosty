@@ -252,6 +252,15 @@ profiles:
     max_accounts: 3      # 3 accounts × 10 threads for this profile
 ```
 
+### Profiles with MFA
+
+A profile that asks an MFA code (`mfa_serial` with `role_arn` in kosty.yaml, or a
+`~/.aws/config` role with `mfa_serial` reached through `aws_profile`, `AWS_PROFILE` or a
+`source_profile` chain) asks it on the terminal when the profile starts, that is when one of
+the `--max-parallel-profiles` slots frees. Prompts never overlap and Ctrl-C at a prompt stops
+the run. Stay at the terminal until the last MFA profile has started; an empty code fails
+that profile (exit 3). The other profiles start without waiting for you.
+
 ## Error Handling
 
 Multi-profile execution continues even if one profile fails:

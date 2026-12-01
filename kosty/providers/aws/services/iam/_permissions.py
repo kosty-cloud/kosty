@@ -113,7 +113,10 @@ class _Permissions:
         if self._matches(action, self.denies, self.not_action_denies):
             return False
         grants = self.grants
-        if any(fnmatch.fnmatchcase(action, p) for p in self.self_denies):
+        self_denies = list(self.self_denies) + (list(self.boundary.self_denies) if self.boundary is not None else [])
+        if any(fnmatch.fnmatchcase(action, p) for p in self_denies):
+            # Denied on one's own user (identity policy or boundary): the grants
+            # on that user alone no longer count; grants on every user do.
             grants = [(p, s) for p, s in grants if s != _SELF_ONLY]
         return self._matches(action, grants, self.not_action_grants)
 

@@ -868,8 +868,9 @@ class ConfigManager:
                 print(f"🔐 Enter MFA token for {mfa_serial} (profile {self.profile}): ", end='',
                       file=sys.stderr, flush=True)
                 token = input().strip()
-            except EOFError:
-                # No terminal (CI): a credentials error (exit 3), not a traceback.
+            except (EOFError, RuntimeError):
+                # No terminal (CI), or stdin closed (`<&-`: "input(): lost
+                # sys.stdin"): a credentials error (exit 3), not a traceback.
                 raise AuthenticationError(
                     f"profile '{self.profile}': MFA token required for {mfa_serial} but no terminal "
                     f"is available") from None
