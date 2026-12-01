@@ -151,16 +151,22 @@ def test_ctrl_c_stops_queued_profiles(tmp_path):
     config = tmp_path / "k.yaml"
     config.write_text("profiles:\n" + "".join(f"  p{i}: {{}}\n" for i in range(6)))
     started = []
+    both_running = threading.Event()
 
     def fake(self, profile, cli_args, prepared=None):
         started.append(profile)
+        if len(started) == 2:
+            both_running.set()
         time.sleep(2.0)   # all 6 run: 3 x 2 s; stopped: about 2 s
         return {"profile": profile, "status": "success", "errors": [], "total_issues": 0, "total_savings": 0,
                 "timestamp": "", "reporter": None}
 
     runner = MultiProfileRunner(config_file=str(config))
-    # a real SIGINT (as Ctrl-C): it interrupts the main thread's wait
-    timer = threading.Timer(0.2, lambda: os.kill(os.getpid(), signal.SIGINT))
+    # a real SIGINT (as Ctrl-C) once both workers run (a fixed 0.2 s timer
+    # fired before the first one started on a loaded machine): it interrupts
+    # the main thread's wait
+    timer = threading.Thread(target=lambda: both_running.wait(10) and os.kill(os.getpid(), signal.SIGINT),
+                             daemon=True)
     # 3.13.1: sessions are prepared in the main thread right before a profile
     # starts (MFA prompts); not under test here.
     with patch.object(MultiProfileRunner, "_run_profile_audit", fake), \
