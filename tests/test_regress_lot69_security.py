@@ -126,5 +126,5 @@ def test_iam_008_fallback_keeps_reading_after_one_denied_policy():
 def test_s3_exposure_matches_only_the_bucket_own_endpoints(origin, behind):
     from tests.test_regress_lot65_security import _s3_exposure
     [finding] = _s3_exposure(origin)
-    assert ("CloudFront in front" in finding["Issue"]) is behind
-    assert "CloudFront ✗" not in finding["Issue"]
+    assert ("CloudFront" in (finding.get("Details") or {})) is behind   # lot 73: a detail, not a protection
+    assert "CloudFront" not in finding["Issue"]
