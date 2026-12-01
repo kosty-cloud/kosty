@@ -84,6 +84,16 @@ def check_public_functions(session: 'boto3.Session', region: str, **kwargs) -> L
                                                         FunctionName=func['FunctionName'])]
                 except Exception as _exc:
                     handle_check_error(_exc)
+                try:
+                    # each published version has its own policy too
+                    # (add-permission --qualifier 3); $LATEST is the unqualified one
+                    targets += [(f"{func['FunctionName']}:{version['Version']}", version['Version'],
+                                 version.get('FunctionArn', func['FunctionArn']))
+                                for version in iter_items(lam, 'list_versions_by_function', 'Versions',
+                                                          FunctionName=func['FunctionName'])
+                                if version.get('Version') not in (None, '$LATEST')]
+                except Exception as _exc:
+                    handle_check_error(_exc)
                 for resource_id, qualifier, arn in targets:
                     try:
                         params = {'FunctionName': func['FunctionName']}
@@ -97,7 +107,9 @@ def check_public_functions(session: 'boto3.Session', region: str, **kwargs) -> L
                             findings.append(Finding(
                                 check_id="aws-lambda-002", service="Lambda",
                                 resource_id=resource_id, region=region, account_id=account_id,
-                                issue="Publicly accessible function" + (f" (alias {qualifier})" if qualifier else ""),
+                                issue="Publicly accessible function" + (
+                                    (f" (version {qualifier})" if qualifier.isdigit() else f" (alias {qualifier})")
+                                    if qualifier else ""),
                                 severity=Severity.HIGH, finding_type=FindingType.SECURITY,
                                 risk="Anyone can invoke this function",
                                 arn=arn,
