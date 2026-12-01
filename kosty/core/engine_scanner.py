@@ -59,16 +59,21 @@ def _failed_check_count(errors) -> int:
     return failed_check_count(errors)
 
 
-def _print_completion(kind: str, total: int, errors) -> None:
-    """The closing banner: not "completed" with a clean ✅ when checks failed."""
+def _print_completion(kind: str, total: int, errors, label: str = '') -> None:
+    """The closing banner: not "completed" with a clean ✅ when checks failed
+    or accounts could not be scanned. *label* names the --profiles profile."""
+    from .exit_codes import NOT_SCANNED_MARKER
     failed = _failed_check_count(errors)
+    accounts = sum(NOT_SCANNED_MARKER in str(e) for e in errors or [])
+    problems = ([f"{failed} check(s) could not run or were incomplete"] if failed else []) \
+        + ([f"{accounts} account(s) not scanned"] if accounts else [])
     print("\n" + "=" * 60)
-    if failed:
-        print(f"⚠️  {kind} scan completed: {failed} check(s) could not run or were incomplete")
-        print(f"📊 Issues found by the checks that completed: {total}")
+    if problems:
+        print(f"⚠️  {label}{kind} scan completed: {'; '.join(problems)}")
+        print(f"📊 {label}Issues found by the checks that completed: {total}")
     else:
-        print(f"✅ {kind} scan completed!")
-        print(f"📊 Total issues found: {total}")
+        print(f"✅ {label}{kind} scan completed!")
+        print(f"📊 {label}Total issues found: {total}")
     print("=" * 60)
 
 class EngineScanner:
@@ -120,6 +125,7 @@ class EngineScanner:
         self.debug = debug
         self.deep = deep
         self.errors: List[str] = []  # check errors from the last scan (ScanResult.errors)
+        self.label = ''   # "[profile] " under --profiles: its lines interleave with the others
         self.strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
 
         self.reporter = CostOptimizationReporter()
@@ -240,15 +246,15 @@ class EngineScanner:
             print(f"\n[DEBUG] {len(result.errors)} check error(s):", file=sys.stderr)
             for err in result.errors:
                 print(f"[DEBUG]   ✗ {err}", file=sys.stderr)
-        elif result.errors:
+        elif _failed_check_count(result.errors):
             from .exit_codes import errors_hint
             print(
-                f"\n⚠️  {_failed_check_count(result.errors)} check(s) could not complete or returned partial"
-                f" results{errors_hint(result.errors)}; re-run with --debug for per-check details.",
+                f"\n⚠️  {self.label}{_failed_check_count(result.errors)} check(s) could not complete or returned"
+                f" partial results{errors_hint(result.errors)}; re-run with --debug for per-check details.",
                 file=sys.stderr,
             )
 
-        _print_completion("Comprehensive", len(findings), result.errors)
+        _print_completion("Comprehensive", len(findings), result.errors, self.label)
 
     async def _run_organization_scan(self, excluded_services: List[str]):
         """Run engine across all organization accounts."""
@@ -315,7 +321,8 @@ class EngineScanner:
                     self.errors.append(f"{account_id}: account not scanned: {type(e).__name__}: {e}")
                     return []
 
-        self.errors.extend(self._engine.loader_errors)  # once, not once per account
+        # once, not once per account; named as such (not a failed check)
+        self.errors.extend(f"plugin loader: {e}" for e in self._engine.loader_errors)
         tasks = [scan_account(acc) for acc in accounts]
         try:
             results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -337,12 +344,12 @@ class EngineScanner:
             # accounts not scanned are listed above ("✗ <account>"), not counted as checks
             from .exit_codes import errors_hint
             print(
-                f"\n⚠️  {failed_checks} check(s) could not complete or returned partial"
+                f"\n⚠️  {self.label}{failed_checks} check(s) could not complete or returned partial"
                 f" results{errors_hint(self.errors)}; re-run with --debug for per-check details.",
                 file=sys.stderr,
             )
 
-        _print_completion("Organization", len(all_findings), self.errors)
+        _print_completion("Organization", len(all_findings), self.errors, self.label)
 
     @property
     def loader_errors(self) -> List[str]:

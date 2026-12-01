@@ -32,25 +32,36 @@ class ScanCancelled(KeyboardInterrupt):
 
 
 
-def _without_global_duplicates(findings):
+def _without_global_duplicates(findings, regions=()):
     """One finding per (check, global resource, issue).
 
     A regional check can report a global resource (an S3 bucket, an IAM role:
     no region in its ARN) from every region that uses it, e.g. one training
     bucket of custom models in two regions (bedrock-010): the same finding.
+    The one of the first requested region is kept (checks finish in any
+    order: the kept region changed from run to run); the order is unchanged.
     """
-    kept, seen = [], set()
-    for finding in findings:
+    order = {region: i for i, region in enumerate(regions or [])}
+
+    def key(finding):
         arn = str(getattr(finding, 'arn', '') or '')
         parts = arn.split(':', 5)
         if len(parts) == 6 and parts[0] == 'arn' and not parts[3]:
-            key = (getattr(finding, 'check_id', ''), getattr(finding, 'account_id', ''), arn,
-                   getattr(finding, 'issue', ''))
-            if key in seen:
-                continue
-            seen.add(key)
-        kept.append(finding)
-    return kept
+            return (getattr(finding, 'check_id', ''), getattr(finding, 'account_id', ''), arn,
+                    getattr(finding, 'issue', ''))
+        return None
+
+    best = {}
+    for index, finding in enumerate(findings):
+        k = key(finding)
+        if k is None:
+            continue
+        rank = (order.get(getattr(finding, 'region', ''), len(order)), index)
+        if k not in best or rank < best[k][0]:
+            best[k] = (rank, id(finding))
+    winners = {winner for _rank, winner in best.values()}
+    return [f for f in findings if key(f) is None or id(f) in winners]
+
 
 class ScanEngine:
     """Core scan orchestrator. Provider-agnostic.
@@ -133,11 +144,12 @@ class ScanEngine:
             label="engine.run",
             **kwargs,
         )
-        result.findings.extend(_without_global_duplicates(findings))
+        result.findings.extend(_without_global_duplicates(findings, regions))
         result.errors.extend(errors)
 
         if include_loader_errors:
-            result.errors.extend(self._loader.errors)
+            # named as such: a refused plugin file is not a failed check
+            result.errors.extend(f"plugin loader: {e}" for e in self._loader.errors)
         return result
 
     @staticmethod
@@ -218,11 +230,12 @@ class ScanEngine:
             label=f"engine.run_service service={service} check_id={check_id}",
             **kwargs,
         )
-        result.findings.extend(_without_global_duplicates(findings))
+        result.findings.extend(_without_global_duplicates(findings, regions))
         result.errors.extend(errors)
 
         if include_loader_errors:
-            result.errors.extend(self._loader.errors)
+            # named as such: a refused plugin file is not a failed check
+            result.errors.extend(f"plugin loader: {e}" for e in self._loader.errors)
         return result
 
     def _run_over_regions(
