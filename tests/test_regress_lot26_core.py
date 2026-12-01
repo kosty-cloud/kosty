@@ -63,6 +63,9 @@ def _expired_sso_home(tmp_path, monkeypatch):
                         "AWS_SHARED_CREDENTIALS_FILE": str(aws / "none"), "AWS_MAX_ATTEMPTS": "1",
                         "AWS_ENDPOINT_URL": "http://127.0.0.1:9", "AWS_EC2_METADATA_DISABLED": "true"}.items():
         monkeypatch.setenv(name, value)
+    # botocore reads the SSO cache directory it resolved at import: this HOME's
+    from tests.conftest import _point_botocore_caches
+    _point_botocore_caches(monkeypatch, tmp_path)
     monkeypatch.chdir(tmp_path)
 
 
@@ -188,7 +191,7 @@ def test_ctrl_c_cancels_the_profiles_already_running(tmp_path):
     elapsed = time.monotonic() - t0
     assert "CHECK STARTED" in proc.stderr, proc.stderr[-2000:]   # the scan really ran
     assert "Completed" not in proc.stderr, proc.stderr[-2000:]
-    assert elapsed < 3.0, (elapsed, proc.stderr[-2000:])
+    assert elapsed < 4.5, (elapsed, proc.stderr[-2000:])   # the scan alone takes ~5 s
 
 
 # --------------------------------------------------------------------------

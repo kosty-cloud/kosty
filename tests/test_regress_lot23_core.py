@@ -154,7 +154,7 @@ def test_ctrl_c_stops_queued_profiles(tmp_path):
 
     def fake(self, profile, cli_args, prepared=None):
         started.append(profile)
-        time.sleep(0.6)
+        time.sleep(2.0)   # all 6 run: 3 x 2 s; stopped: about 2 s
         return {"profile": profile, "status": "success", "errors": [], "total_issues": 0, "total_savings": 0,
                 "timestamp": "", "reporter": None}
 
@@ -171,7 +171,7 @@ def test_ctrl_c_stops_queued_profiles(tmp_path):
             runner.run_parallel({}, max_parallel=2)
         elapsed = time.monotonic() - t0
     assert len(started) == 2, started   # the 4 queued profiles never start
-    assert elapsed < 1.5
+    assert elapsed < 4.0
 
 
 # --------------------------------------------------------------------------

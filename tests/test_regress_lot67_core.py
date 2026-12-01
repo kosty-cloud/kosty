@@ -176,7 +176,7 @@ def test_engine_stops_waiting_for_a_stuck_check_after_cancel():
         with pytest.raises(ScanCancelled):
             for _ in engine._completed({future: None}):
                 pass
-        assert time.monotonic() - start < 3
+        assert time.monotonic() - start < 6   # the stuck check alone waits 10 s
     finally:
         release.set()
         executor.shutdown(wait=True)

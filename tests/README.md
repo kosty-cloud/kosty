@@ -84,9 +84,9 @@ Regression tests added in 3.8.0 (every fixed bug has a test that fails on 3.7.0)
   Ctrl-C (real SIGINT on a subprocess through `_sigint_scan.py`), `__init__.py` integrity,
   security / cost checks, kosty.yaml validation, regional STS, refreshing AssumeRole sessions,
   `--profiles` options, reports, dashboard (node, skipped without it).
-- `test_regress_lot18_*.py` … `test_regress_lot72_*.py` — one file per fix lot of the fourth
-  to seventeenth audits (3.11.0 → 3.13.1); each test's docstring names the bug it pins, and
-  docs/RELEASE_NOTES.md describes the lot.
+- `test_regress_lot19_*.py` … `test_regress_lot75_*.py` — the fix lots of 3.10.1 → 3.13.1
+  (a lot's tests may live in a neighbouring lot's file); each test's docstring names the bug
+  it pins, and docs/RELEASE_NOTES.md describes the lot.
 - `tests/checks/test_critical_high_more.py` — CRITICAL / HIGH branches no other test reached
   (s3-006/007/013, s3-003, guardduty-001, cloudtrail-001, rds-002/012, apigateway-010) and the
   organization account listing.
