@@ -33,7 +33,7 @@ jobs:
       - name: Static checks (undefined names, syntax errors)
         # Annotation-only imports use TYPE_CHECKING, so nothing is filtered out.
         # A missing or crashing pyflakes fails the step (a grep on its output passed).
-        run: python scripts/check_static.py kosty
+        run: python scripts/check_static.py kosty scripts tests
 
       - name: Plugin manifest is up to date
         run: |
