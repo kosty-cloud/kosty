@@ -109,7 +109,8 @@ Aggregated view across all profiles:
 
 ## Console Output
 
-Real-time progress tracking:
+Real-time progress tracking (abridged). Each profile's scan lines carry its name,
+since profiles run in parallel and their lines interleave:
 
 ```
 🚀 Running audits for 3 profiles in parallel (max 3 concurrent)
@@ -118,8 +119,13 @@ Real-time progress tracking:
 [customer01] Starting audit...
 [customer02] Starting audit...
 [production] Starting audit...
+🚀 [customer01] KOSTY - AWS Cost Optimization Comprehensive Scan
+🌍 [customer01] Regions: us-east-1
+...
+⚠️  [customer02] 2 check(s) could not complete or returned partial results (e.g. missing permissions); re-run with --debug for per-check details.
+⚠️  [customer02] Comprehensive scan completed: 2 check(s) could not run or were incomplete
 [customer01] ✓ Completed: 15 issues, $1,234.56/month
-[customer02] ✓ Completed: 8 issues, $567.00/month
+[customer02] ✓ Completed: 8 issues, $567.00/month (incomplete: see the warnings above)
 [production] ✓ Completed: 23 issues, $3,456.33/month
 
 ======================================================================

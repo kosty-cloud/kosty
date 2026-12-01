@@ -191,7 +191,12 @@ class MultiProfileRunner:
                 for item in cmd.get('items', [])
             )
 
-            print(f"[{profile}] ✓ Completed: {total_issues} issues, ${total_savings:,.2f}/month", file=sys.stderr)
+            from .engine_scanner import _failed_check_count
+            scan_errors = list(getattr(scanner, 'errors', []) or [])
+            incomplete = _failed_check_count(scan_errors) + sum(
+                str(e).startswith('plugin loader:') or 'account not scanned' in str(e) for e in scan_errors)
+            print(f"[{profile}] ✓ Completed: {total_issues} issues, ${total_savings:,.2f}/month"
+                  + (f" (incomplete: see the warnings above)" if incomplete else ""), file=sys.stderr)
 
             return {
                 'profile': profile,

@@ -160,7 +160,7 @@ class EngineScanner:
 
     async def run_comprehensive_scan(self) -> CostOptimizationReporter:
         """Run all registered checks and return a populated reporter."""
-        print("🚀 KOSTY - AWS Cost Optimization Comprehensive Scan")
+        print(f"🚀 {self.label}KOSTY - AWS Cost Optimization Comprehensive Scan")
         print("=" * 60)
 
         if self.organization and not await self._validate_organization_access():
@@ -190,10 +190,10 @@ class EngineScanner:
         print("  • Cost optimization opportunities across all services")
         print("  • Security vulnerabilities and misconfigurations")
         print("")
-        print(f"📊 Services to scan: {len(active_services)}")
-        print(f"🌍 Regions: {', '.join(self.regions)}")
-        print(f"🏢 Scope: {'Organization-wide' if self.organization else 'Single account'}")
-        print(f"⚡ Parallel workers: {self.max_workers}")
+        print(f"📊 {self.label}Services to scan: {len(active_services)}")
+        print(f"🌍 {self.label}Regions: {', '.join(self.regions)}")
+        print(f"🏢 {self.label}Scope: {'Organization-wide' if self.organization else 'Single account'}")
+        print(f"⚡ {self.label}Parallel workers: {self.max_workers}")
         if self.organization:
             print(f"🏢 Accounts in parallel: {self.max_accounts}")
         print("=" * 60)
@@ -433,7 +433,7 @@ class EngineScanner:
                     failed.errors.append(f"account not scanned: {type(e).__name__}: {e}")
                     return account_id, failed
 
-        result.errors.extend(self._engine.loader_errors)
+        result.errors.extend(f"plugin loader: {e}" for e in self._engine.loader_errors)   # not a failed check
         try:
             account_results = await asyncio.gather(*(scan_account(a) for a in accounts))
         finally:

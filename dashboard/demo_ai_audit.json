@@ -20,7 +20,7 @@
         "severity": "high",
         "Risk": "A stolen API key or runaway automation means unlimited GenAI spend with no alert",
         "check": "aws-bedrock-002",
-        "monthly_savings": 150.0
+        "monthly_savings": 0.0
       },
       {
         "AccountId": "123456789012",
@@ -33,12 +33,12 @@
         "ResourceName": "Prompt Caching",
         "resource_name": "Prompt Caching",
         "ARN": "",
-        "Issue": "Cache-compatible models available \u2014 verify prompt caching is enabled in your app",
+        "Issue": "4 cache-compatible models \u2014 verify caching is enabled in your app",
         "type": "cost",
         "severity": "info",
         "Risk": "Up to 90% savings on repeated system prompts and RAG contexts if caching is enabled",
         "check": "aws-bedrock-007",
-        "monthly_savings": 320.0
+        "monthly_savings": 0.0
       },
       {
         "AccountId": "123456789012",
