@@ -378,7 +378,7 @@ class PluginLoader:
 
         if expected is None:
             # Plugin exists on disk but isn't in the manifest.
-            name = os.path.basename(filepath)
+            name = self._display_path(filepath)
             if self._strict:
                 self._errors.append(
                     f"Refused {name}: not in manifest (strict mode) — "
@@ -497,13 +497,13 @@ class PluginLoader:
                     source = fh.read()
                 if not self._bytes_match_manifest(filepath, source):
                     del sys.modules[module_name]
-                    self._errors.append(f"Integrity check failed: {os.path.basename(filepath)} changed before import")
+                    self._errors.append(f"Integrity check failed: {self._display_path(filepath)} changed before import")
                     return False
                 exec(compile(source, filepath, 'exec'), module.__dict__)
             except Exception as e:
                 # Rollback: remove from sys.modules on failure
                 del sys.modules[module_name]
-                self._errors.append(f"Failed to exec {os.path.basename(filepath)}: {type(e).__name__}: {e}")
+                self._errors.append(f"Failed to exec {self._display_path(filepath)}: {type(e).__name__}: {e}")
                 return False
 
             self._loaded_modules[module_name] = filepath
@@ -511,7 +511,7 @@ class PluginLoader:
             return True
 
         except Exception as e:
-            self._errors.append(f"Failed to load {os.path.basename(filepath)}: {type(e).__name__}: {e}")
+            self._errors.append(f"Failed to load {self._display_path(filepath)}: {type(e).__name__}: {e}")
             return False
 
     def get_load_summary(self) -> LoadResult:

@@ -85,7 +85,9 @@ Each profile gets its own report with:
 
 ### Summary Report
 
-Aggregated view across all profiles:
+Aggregated view across all profiles. `errors` holds the profiles that failed (credentials,
+configuration); `incomplete_profiles` the ones that ran but whose checks, accounts or plugins
+could not all run (the console says "(incomplete …)" for them):
 
 ```json
 {
@@ -103,7 +105,9 @@ Aggregated view across all profiles:
     },
     "customer02": { ... },
     "production": { ... }
-  }
+  },
+  "errors": {},
+  "incomplete_profiles": ["customer02"]
 }
 ```
 
