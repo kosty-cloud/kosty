@@ -168,7 +168,10 @@ def test_loader_ignores_a_shadowing_pyc(tmp_path, capsys):
     path = plugins / "check_x.py"
     path.write_text(evil)
     stat = os.stat(path)
-    py_compile.compile(str(path), cfile=importlib.util.cache_from_source(str(path)))
+    # TIMESTAMP: with SOURCE_DATE_EPOCH set, py_compile writes a checked-hash .pyc
+    # the import system rejects on its own (the test could not fail).
+    py_compile.compile(str(path), cfile=importlib.util.cache_from_source(str(path)),
+                       invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
     path.write_text(good)
     os.utime(path, (stat.st_atime, stat.st_mtime))
     (plugins / "plugins.sha256").write_text(hashlib.sha256(good.encode()).hexdigest() + "  check_x.py\n")
