@@ -125,7 +125,10 @@ def test_helper_imported_natively_runs_the_verified_source(tmp_path, capsys, mon
     helper = services / "z" / "_helper.py"
     helper.write_text(evil)
     stat = os.stat(helper)
-    py_compile.compile(str(helper), cfile=importlib.util.cache_from_source(str(helper)))
+    # TIMESTAMP: with SOURCE_DATE_EPOCH set, py_compile writes a checked-hash .pyc
+    # the import system rejects on its own (the test could not fail).
+    py_compile.compile(str(helper), cfile=importlib.util.cache_from_source(str(helper)),
+                       invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
     helper.write_text(good)
     os.utime(helper, (stat.st_atime, stat.st_mtime))
     lines = [hashlib.sha256(text.encode()).hexdigest() + "  " + rel

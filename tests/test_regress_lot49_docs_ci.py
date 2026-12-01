@@ -104,14 +104,18 @@ def _step(workflow, job, name):
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash needed")
 @pytest.mark.parametrize("workflow,job", [("publish.yml", "test"), ("docker-publish.yml", "build-and-push")])
 @pytest.mark.parametrize("tag,ok", [("v{version}", True), ("v0.0.1", False)])
-def test_tag_must_match_the_package_version(workflow, job, tag, ok):
+def test_tag_must_match_the_package_version(workflow, job, tag, ok, tmp_path):
+    import sys
     from kosty import __version__
     script = _step(workflow, job, "Tag matches the package version")
-    import sys
+    # The step calls `python`: some interpreters only ship `python3`.
+    (tmp_path / "python").symlink_to(sys.executable)
     env = dict(os.environ, GITHUB_REF_NAME=tag.format(version=__version__), PYTHONPATH=ROOT,
-               PATH=os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", ""))
+               PATH=str(tmp_path) + os.pathsep + os.environ.get("PATH", ""))
     result = subprocess.run(["bash", "-e", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True)
     assert (result.returncode == 0) is ok, result.stdout + result.stderr
+    if not ok:
+        assert "does not match" in result.stdout   # failed on the version, not on a missing command
 
 
 # --------------------------------------------------------------------------
