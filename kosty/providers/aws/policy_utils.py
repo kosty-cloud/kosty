@@ -53,8 +53,6 @@ CALLER_RESTRICTING_KEYS = (
     's3:dataaccesspointaccount', 's3:dataaccesspointarn',
     # the caller's unique id (AIDA... / AROA...:session): one principal
     'aws:userid',
-    # network perimeter: the VPC endpoint's owner / organization, the source VPC
-    'aws:vpceaccount', 'aws:vpceorgid', 'aws:vpceorgpaths', 'aws:sourcevpcarn',
 )
 
 # Operators that only match the listed values. Negated operators
@@ -71,8 +69,10 @@ _NEGATED_OPERATORS = {
     'stringnotlike': 'stringlike', 'arnnotequals': 'arnequals', 'arnnotlike': 'arnlike',
     'notipaddress': 'ipaddress',
 }
-_ARN_KEYS = ('aws:principalarn', 'aws:sourcearn', 's3:dataaccesspointarn', 'aws:sourcevpcarn')
-_ORG_PATH_KEYS = ('aws:principalorgpaths', 'aws:sourceorgpaths', 'aws:vpceorgpaths')
+# (aws:VpceAccount / VpceOrgID / VpceOrgPaths / SourceVpcArn are not in S3's
+# "meaning of public" list: S3 still calls such a policy public, so do we.)
+_ARN_KEYS = ('aws:principalarn', 'aws:sourcearn', 's3:dataaccesspointarn')
+_ORG_PATH_KEYS = ('aws:principalorgpaths', 'aws:sourceorgpaths')
 _WORLDS = {4: '0.0.0.0/0', 6: '::/0'}
 
 
