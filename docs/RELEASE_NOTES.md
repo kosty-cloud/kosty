@@ -403,6 +403,25 @@ or option change.
   explicit UTF-8), and does not depend on test order; behaviour-level tests pin the remaining
   fixes.
 
+### Twenty-fifth audit
+- **IAM permission model**, on a fourth harness (50,620 more cases: the own user named in
+  every position, incomplete ARNs, conditional next to unconditional Denies): an empty
+  service field (`arn:aws:`) matches no ARN (a Deny on it hid an administrator); a Deny
+  pattern matching one's own user (`user/alice*`) removes the own-user grants
+  (`${aws:userid}` is never the user name); `r*`, `u*` cover their IAM types. iam-009 ignores
+  ARNs that match nothing and quotes the ARN as written.
+- **cloudtrail-001:** a trail that records data events only does not count as coverage.
+- **Costs:** lb-001 no longer calls a load balancer with unhealthy (still served: fail-open)
+  targets idle; rds-003 / rds-004 price what they claim; u-6tb1 is not a single-size family.
+- **CLI / config:** profile names and `exclude.tags` keys / values are kept as written in
+  kosty.yaml (`012345670123:`, `no:`, `value: 1.50` were read as numbers / booleans);
+  duplicate keys are warned once; `save_to: ~/…` works with `--profiles` (`~backup/` stays a
+  folder), an empty `save_to` is refused; loader messages name the package path; the
+  `--profiles` summary lists every incomplete profile (console, JSON and dashboard banner);
+  per-service organization reports count the accounts scanned.
+- **Ctrl-C:** the engine no longer waits on `concurrent.futures.wait()`, which an interrupt
+  could leave holding the futures' locks (a rare hang after Ctrl-C or `docker stop`).
+
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
 Minor release fixing the medium and low findings of a sixth audit. No check ID or option

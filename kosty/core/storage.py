@@ -13,6 +13,7 @@ Network share support (UNC paths, /mnt/, /Volumes/) uses asyncio timeouts
 to avoid hanging indefinitely on unreachable mounts.
 """
 
+import os
 import asyncio
 import threading
 import sys
@@ -23,6 +24,15 @@ from concurrent.futures import ThreadPoolExecutor
 from .exceptions import SaveLocationError
 
 
+
+def expand_home(path) -> str:
+    """'~' and '~/...' are the home directory; '~backup/...' stays a folder
+    name (Path.expanduser would look up a user called backup)."""
+    text = str(path)
+    if text == '~' or text.startswith(('~/', '~' + os.sep)):
+        return os.path.expanduser(text)
+    return text
+
 def confine_local_path(file_path: str, allow_outside_cwd: bool = False) -> Path:
     """Resolve a local --save-to path and confine it to the current directory.
 
@@ -32,7 +42,7 @@ def confine_local_path(file_path: str, allow_outside_cwd: bool = False) -> Path:
     outside the current working directory raises SaveLocationError. s3:// paths
     are handled elsewhere and never reach this function.
     """
-    resolved = Path(file_path).expanduser().resolve()   # save_to: ~/reports, not ./~/reports
+    resolved = Path(expand_home(file_path)).resolve()   # save_to: ~/reports, not ./~/reports
     if allow_outside_cwd:
         return resolved
     cwd = Path.cwd().resolve()
