@@ -54,14 +54,28 @@ _EXPOSURE_ARNS = {
     'RDS Snapshot': 'arn:{p}:rds:{r}:{a}:snapshot:{id}',
     'RDS Cluster Snapshot': 'arn:{p}:rds:{r}:{a}:cluster-snapshot:{id}',
     'Redshift': 'arn:{p}:redshift:{r}:{a}:cluster:{id}',
+    'Lambda URL': 'arn:{p}:lambda:{r}:{a}:function:{id}',
+    'EKS': 'arn:{p}:eks:{r}:{a}:cluster/{id}',
+    'OpenSearch': 'arn:{p}:es:{r}:{a}:domain/{id}',
+    'SQS Queue': 'arn:{p}:sqs:{r}:{a}:{id}',
+}
+# Global services (region "global" in the finding).
+_GLOBAL_EXPOSURE_ARNS = {
+    'CloudFront': 'arn:aws:cloudfront::{a}:distribution/{id}',
+    'ECR Public': 'arn:aws:ecr-public::{a}:repository/{id}',
 }
 
 
 def exposure_arn(resource_type: str, resource_id: str, region: str, account: str, details=None) -> str:
     """ARN of a public exposure finding: the one the check read, else built from its type."""
-    known = (details or {}).get('ARN') if isinstance(details, dict) else None
+    details = details if isinstance(details, dict) else {}
+    known = details.get('ARN') or details.get('TopicArn')
     if known:
         return str(known)
+    if resource_type == 'API Gateway' and details.get('ApiId') and region not in ('', 'global'):
+        return f"arn:{partition_of(region)}:apigateway:{region}::/restapis/{details['ApiId']}"
+    if resource_type in _GLOBAL_EXPOSURE_ARNS and resource_id and account:
+        return _GLOBAL_EXPOSURE_ARNS[resource_type].format(a=account, id=resource_id)
     template = _EXPOSURE_ARNS.get(resource_type)
     if not template or not resource_id or not account or region in ('', 'global'):
         return ''
