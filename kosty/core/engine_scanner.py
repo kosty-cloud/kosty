@@ -441,7 +441,10 @@ class EngineScanner:
             account_results = await asyncio.gather(*(scan_account(a) for a in accounts))
         finally:
             executor.shutdown(wait=False, cancel_futures=True)
-        result.accounts_scanned = len(account_results)   # summary.total_accounts of the report
+        # summary.total_accounts of the report: the accounts actually scanned
+        result.accounts_scanned = sum(
+            not any('account not scanned' in str(e) for e in account_result.errors)
+            for _account_id, account_result in account_results)
         for account_id, account_result in account_results:
             result.findings.extend(account_result.findings)
             for error in account_result.errors:

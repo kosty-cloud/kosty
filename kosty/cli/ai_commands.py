@@ -58,6 +58,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         finding_type_filter = FindingType.SECURITY
 
     all_findings = []
+    accounts_scanned = None   # organization scans: the accounts actually scanned
     all_errors = [f"plugin loader: {e}" for e in plugin_errors]
     saved = True
     for service_name in ['Bedrock', 'SageMaker']:
@@ -79,6 +80,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             report_scan_errors(list(result.errors), debug)
             exit_with_status(ctx, all_errors + list(result.errors), plugin_errors=plugin_errors)
             return
+        accounts_scanned = getattr(result, 'accounts_scanned', accounts_scanned)
         print(f"\n🤖 {service_name} Audit: {len(result.findings)} issues")
         all_findings.extend(result.findings)
         all_errors.extend(result.errors)
@@ -127,7 +129,10 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             by_account.setdefault(item.get('AccountId') or 'unknown', []).append(item)
         report = {'scan_timestamp': datetime.now(timezone.utc).isoformat(), 'method': f'ai_{method}', 'total_issues': total,
                   'results': by_account or ({} if account_id in ('org', 'unknown') else {account_id: []}),
-                  'summary': {'total_issues': total, 'accounts_with_findings': len(by_account)},
+                  'summary': {'total_issues': total, 'accounts_with_findings': len(by_account),
+                              # accounts scanned (the dashboard's account count)
+                              'total_accounts': (accounts_scanned if org.get('organization')
+                                                 else (1 if account_id not in (None, 'unknown') else 0))},
                   'errors': [str(e) for e in all_errors]}
         content = json.dumps(report, indent=2, default=str)
         try:
