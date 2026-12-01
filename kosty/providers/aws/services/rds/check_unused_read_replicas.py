@@ -25,11 +25,15 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        # cross-region replicas (source is an ARN) are usually kept for disaster recovery
+        # cross-region replicas (source is an ARN) are usually kept for disaster recovery;
+        # the source is a DB instance or a Multi-AZ DB cluster
+        def source(db):
+            return str(db.get('ReadReplicaSourceDBInstanceIdentifier')
+                       or db.get('ReadReplicaSourceDBClusterIdentifier') or '')
         replicas = [db for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances'))
-                    if not excluded_by_tags(db, kwargs) and db.get('ReadReplicaSourceDBInstanceIdentifier')
+                    if not excluded_by_tags(db, kwargs) and source(db)
                     and not created_after(db.get('InstanceCreateTime'), start)
-                    and not db['ReadReplicaSourceDBInstanceIdentifier'].startswith('arn:')
+                    and not source(db).startswith('arn:')
                     # an Oracle mounted replica accepts no connection by design (DR standby)
                     and db.get('ReplicaMode') != 'mounted']
         # ReadIOPS is disk I/O (a replica served from cache looks idle);

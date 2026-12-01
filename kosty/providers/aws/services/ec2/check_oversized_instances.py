@@ -54,8 +54,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                         saving, target = downsize(instance_type, ec2_monthly)
                         savings = 0 if note else saving
                         risk = f"Low CPU — downsize to {target or 'a smaller type'}" + note \
-                            + managed_by_note(inst, "change its launch template; a resized instance is replaced "
-                                                    "by the old type")
+                            + managed_by_note(inst, 'oversized')
                         if not note and not savings:
                             risk += f" (price unknown for {instance_type})"
                         elif savings:
