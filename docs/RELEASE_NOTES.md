@@ -6,6 +6,26 @@ One version for every fix of the stabilisation loop (audit, fix, audit again). N
 or option change.
 
 ### Upgrade notes (behaviour changes)
+- **New IAM permission:** `ec2:GetSnapshotBlockPublicAccessState` (added to the documented
+  policy). It is called only in regions with a public EBS snapshot; without it, that check
+  records an AccessDenied and the run exits 4.
+- **Exit codes:**
+  - 3: an AWS profile whose role cannot be assumed, a profile whose AWS config is unusable
+    (also with `--profiles`), an empty or wrong MFA code, an expired SSO login.
+  - 5: AWS STS throttled or unreachable while assuming a role (it was 3), and a proxy that
+    cannot be reached; with `--profiles`, 5 wins over 1.
+  - A report that cannot be written with `--profiles` no longer hides 3 / 4 / 5.
+- **`audit --profiles` with MFA:** each profile asks its code (kosty.yaml `mfa_serial` or a
+  `~/.aws/config` role) in the main thread when it starts, one prompt at a time.
+- **Severity and scope:**
+  - iam-009: read-only or telemetry-only (logs, X-Ray, metrics) writes on every resource
+    are LOW (the Lambda execution policy was HIGH).
+  - iam-018: an admin policy written on one's own user (`user/${aws:username}`) is an
+    escalation; a Deny on one region only no longer counts everywhere.
+  - iam-003 skips a root without password and access keys (centralized root access).
+  - sagemaker-001 skips asynchronous endpoints; ebs-005 honours snapshot Block Public
+    Access; lambda-003 flags `provided.al2`.
+  - nat-001 prices a regional NAT gateway per active AZ and reads its traffic per AZ.
 - **Costs:**
   - `.metal` / `metal-NNxl` instances are priced as their real size (an m6a.metal was $63/mo
     instead of $6,055); an unknown size is "price unknown".
@@ -111,10 +131,28 @@ or option change.
   instance types read (sagemaker-001 / -008); c8a, m8a, r8a, x8g, r8gd, i8g and i7i have no
   32xlarge.
 - **role_arn:** a throttled or unreachable STS exits 5 (retry later), not 3; an empty MFA code
-  is refused instead of assuming the role without MFA; `audit --profiles` asks every MFA code
-  before the scans start (Ctrl-C at the prompt no longer hangs).
+  is refused instead of assuming the role without MFA; `audit --profiles` asks MFA codes in
+  the main thread (Ctrl-C at the prompt no longer hangs; final behaviour: sixth pass).
 - **Plugin loader:** a stray extension module next to a helper never replaces its verified
   source; a package `__init__.py` fixed since a refused load is accepted again.
+
+### Sixth pass (twelfth audit)
+- **`audit --profiles`:** each profile's session is prepared in the main thread when a worker
+  slot frees, credentials resolved: every MFA prompt (kosty.yaml, or a `~/.aws/config` role
+  reached through `aws_profile`, `AWS_PROFILE` or a `source_profile` chain) is asked there,
+  and codes and credentials are fresh when the scan starts (the fifth pass made every
+  session up front).
+- **`~/.aws/config` MFA roles:** a wrong or empty code exits 3, STS down 5, before the scan
+  (149 checks failed, exit 1); an MFA session that cannot refresh is a credentials error.
+- **iam-018:** the "own user" rule applies to IAM users only, for `${aws:username}`, with the
+  user's path and account; a Deny on everything but one's own user keeps that escalation.
+- **iam-009:** agent policies mixing telemetry writes and reads are LOW.
+- **"Meaning of public":** `aws:userid` restricts the caller; a policy variable value pins
+  nothing.
+- **nat-001:** a regional NAT gateway's series are listed (ListMetrics), not guessed; its
+  saving counts the AZs where it is active. **Ladders:** Graviton4 d / n / b variants.
+- `--profiles` keeps 3 / 4 / 5 when its reports cannot be written; `python -m kosty` says
+  `Usage: kosty`.
 
 ### Fifth pass (eleventh audit)
 - **nat-001:** a regional NAT gateway's traffic is read per AZ (its CloudWatch metrics carry
@@ -125,8 +163,8 @@ or option change.
   Public Access is `block-all-sharing` (new permission: `ec2:GetSnapshotBlockPublicAccessState`).
 - **lambda-003:** `provided.al2` (deprecated on 2026-07-31). **iam-009:** telemetry-only writes
   (logs, X-Ray, metrics) on every resource are LOW (the Lambda console's execution policy).
-- **`audit --profiles` with MFA:** each code is used as soon as it is typed (a code asked up
-  front expired before a queued profile started); profiles whose `~/.aws/config` role asks an
+- **`audit --profiles` with MFA** (final behaviour: sixth pass): each code is used as soon as
+  it is typed (a code asked up front expired before a queued profile started); profiles whose `~/.aws/config` role asks an
   MFA code are resolved in the main thread too (Ctrl-C at that prompt no longer hangs).
 - **Exit codes:** STS unavailable in one profile (5) wins over a general error (1); a proxy
   that cannot be reached is "service unavailable" (5).
