@@ -228,7 +228,8 @@ def test_cloudtrail_multi_region_trail_must_record_management_events():
     multi = {"Name": "m", "TrailARN": "m", "IsMultiRegionTrail": True, "HomeRegion": "us-east-1"}
     data_only = {"EventSelectors": [{"IncludeManagementEvents": False}]}
     findings, _ = _ct([single, multi], {"s": {}, "m": data_only})
-    assert [f.issue for f in findings] == ["No multi-region CloudTrail trail"]
+    # lot 103: a multi-region trail exists: the finding names it and what it misses
+    assert [f.issue for f in findings] == ["Multi-region CloudTrail trail records no read and write management events"]
     assert _ct([multi], {"m": {}})[0] == []   # no selectors: the default records management events
 
 
