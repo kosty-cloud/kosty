@@ -54,9 +54,22 @@ _PRINTED_WARNINGS: set = set()
 
 
 def _failed_check_count(errors) -> int:
-    """Errors that are checks, not accounts that could not be scanned."""
-    from .exit_codes import NOT_SCANNED_MARKER
-    return sum(NOT_SCANNED_MARKER not in str(e) for e in errors)
+    """Checks that failed (one per check and region), not accounts not scanned."""
+    from .exit_codes import failed_check_count
+    return failed_check_count(errors)
+
+
+def _print_completion(kind: str, total: int, errors) -> None:
+    """The closing banner: not "completed" with a clean ✅ when checks failed."""
+    failed = _failed_check_count(errors)
+    print("\n" + "=" * 60)
+    if failed:
+        print(f"⚠️  {kind} scan completed: {failed} check(s) could not run or were incomplete")
+        print(f"📊 Issues found by the checks that completed: {total}")
+    else:
+        print(f"✅ {kind} scan completed!")
+        print(f"📊 Total issues found: {total}")
+    print("=" * 60)
 
 class EngineScanner:
     """Bridges the CLI audit command and the ScanEngine.
@@ -228,17 +241,14 @@ class EngineScanner:
             for err in result.errors:
                 print(f"[DEBUG]   ✗ {err}", file=sys.stderr)
         elif result.errors:
+            from .exit_codes import errors_hint
             print(
-                f"\n⚠️  {len(result.errors)} check(s) could not complete or returned partial"
-                f" results; re-run with --debug for per-check details.",
+                f"\n⚠️  {_failed_check_count(result.errors)} check(s) could not complete or returned partial"
+                f" results{errors_hint(result.errors)}; re-run with --debug for per-check details.",
                 file=sys.stderr,
             )
 
-        total = len(findings)
-        print("\n" + "=" * 60)
-        print("✅ Comprehensive scan completed!")
-        print(f"📊 Total issues found: {total}")
-        print("=" * 60)
+        _print_completion("Comprehensive", len(findings), result.errors)
 
     async def _run_organization_scan(self, excluded_services: List[str]):
         """Run engine across all organization accounts."""
@@ -325,17 +335,14 @@ class EngineScanner:
         failed_checks = _failed_check_count(self.errors)
         if failed_checks and not self.debug:
             # accounts not scanned are listed above ("✗ <account>"), not counted as checks
+            from .exit_codes import errors_hint
             print(
                 f"\n⚠️  {failed_checks} check(s) could not complete or returned partial"
-                f" results; re-run with --debug for per-check details.",
+                f" results{errors_hint(self.errors)}; re-run with --debug for per-check details.",
                 file=sys.stderr,
             )
 
-        total = len(all_findings)
-        print("\n" + "=" * 60)
-        print("✅ Organization scan completed!")
-        print(f"📊 Total issues found: {total}")
-        print("=" * 60)
+        _print_completion("Organization", len(all_findings), self.errors)
 
     @property
     def loader_errors(self) -> List[str]:

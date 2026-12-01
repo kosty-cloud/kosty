@@ -80,7 +80,7 @@ class PublicExposureService:
             except Exception as exc:
                 if not record_check_error(exc):
                     unrecorded.append(exc)
-            failed = [e for e in handled_errors()[before:] if is_unavailable_error(e)]
+            failed = [e for e in handled_errors()[before:] if e is not None and is_unavailable_error(e)]
             if failed:
                 unreachable.append(failed[0])
         if unrecorded and is_permission_error(unrecorded[0]):
