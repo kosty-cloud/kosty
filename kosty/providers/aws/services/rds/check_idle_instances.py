@@ -58,7 +58,7 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                     severity=Severity.HIGH, finding_type=FindingType.COST,
                     risk=("Idle database: its whole cost is the saving"
                           + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
-                          + engine_price_note(db.get('Engine'))
+                          + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
                           + ("" if monthly else f" (price unknown for {db['DBInstanceClass']})")),
                     arn=db['DBInstanceArn'],
                     monthly_savings=round(monthly, 2),
