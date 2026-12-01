@@ -7,7 +7,7 @@ from .. import __version__
 from ..core.config import DEFAULT_MAX_WORKERS
 from .utils import (MAX_WORKERS_RANGE, account_id_option, exit_with_status, implied_output, explicit_option, group_args,
                     load_config_or_exit, print_config_error, scanned_regions_or_exit,
-                    session_or_exit, settings_or_exit, verbose_notice)
+                    save_to_notice, session_or_exit, settings_or_exit, verbose_notice)
 
 from .ec2_commands import ec2
 from .s3_commands import s3
@@ -163,6 +163,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                   file=sys.stderr)
             ctx.exit(1)
         verbose_notice(verbose, output)
+        save_to_notice(save_to, output)
         cli_save_to = save_to
         save_to = save_to or group_args(ctx).get('save_to') or runner.base_config.get('save_to')
         output_dir = 'output'
@@ -229,6 +230,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
               file=sys.stderr)
         ctx.exit(1)
     verbose_notice(verbose, output)
+    save_to_notice(save_to, output)
     save_to = settings['save_to']
 
     # The opt-out is enabled by either the CLI flag or the config key.
@@ -380,7 +382,10 @@ def main(prog_name: str = 'kosty'):
         signal.default_int_handler(signum, frame)   # KeyboardInterrupt, as before
 
     try:
-        signal.signal(signal.SIGINT, on_sigint)
+        # Only over Python's own handler: an ignored SIGINT (a background job of
+        # a script) stays ignored, as asyncio.Runner does.
+        if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+            signal.signal(signal.SIGINT, on_sigint)
     except (ValueError, OSError):   # not the main thread / no signals: keep the default
         pass
     try:

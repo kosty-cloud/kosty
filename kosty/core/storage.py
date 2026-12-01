@@ -67,6 +67,20 @@ def _s3_directory(key_prefix: str) -> str:
     return prefix
 
 
+
+async def _in_thread(call):
+    """Run a blocking S3 call off the event loop, without waiting for it on Ctrl-C.
+
+    `with ThreadPoolExecutor()` joined the call on cancel: Ctrl-C waited for an
+    S3 endpoint that does not answer (read timeout x retries).
+    """
+    loop = asyncio.get_running_loop()
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='kosty-s3')
+    try:
+        return await loop.run_in_executor(executor, call)
+    finally:
+        executor.shutdown(wait=False)
+
 class StorageManager:
     """Writes report files to local disk, network shares, or S3.
 
@@ -118,19 +132,9 @@ class StorageManager:
             directory = _s3_directory(key_prefix)
             test_key = f"{directory}/kosty_access_test.txt" if directory else "kosty_access_test.txt"
 
-            loop = asyncio.get_running_loop()
-            with ThreadPoolExecutor() as executor:
-                await loop.run_in_executor(
-                    executor,
-                    lambda: s3_client.put_object(
-                        Bucket=bucket, Key=test_key,
-                        Body=b'test', ServerSideEncryption='AES256'
-                    )
-                )
-                await loop.run_in_executor(
-                    executor,
-                    lambda: s3_client.delete_object(Bucket=bucket, Key=test_key)
-                )
+            await _in_thread(lambda: s3_client.put_object(
+                Bucket=bucket, Key=test_key, Body=b'test', ServerSideEncryption='AES256'))
+            await _in_thread(lambda: s3_client.delete_object(Bucket=bucket, Key=test_key))
             return True
 
         except Exception as e:
@@ -293,17 +297,9 @@ class StorageManager:
 
         content_type = 'application/json' if file_format == 'json' else 'text/csv'
         s3_client = self._get_s3_client()
-        loop = asyncio.get_running_loop()
-        with ThreadPoolExecutor() as executor:
-            await loop.run_in_executor(
-                executor,
-                lambda: s3_client.put_object(
-                    Bucket=bucket, Key=s3_key,
-                    Body=content.encode('utf-8'),
-                    ContentType=content_type,
-                    ServerSideEncryption='AES256'
-                )
-            )
+        await _in_thread(lambda: s3_client.put_object(
+            Bucket=bucket, Key=s3_key, Body=content.encode('utf-8'), ContentType=content_type,
+            ServerSideEncryption='AES256'))
         return f"s3://{bucket}/{s3_key}"
 
     async def _save_to_local_path(self, content: str, filename: str,
