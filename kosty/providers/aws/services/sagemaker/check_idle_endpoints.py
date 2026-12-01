@@ -12,7 +12,7 @@ if TYPE_CHECKING:  # annotations only
     import boto3
 
 
-def _idle_risk(instance_types: List[str], days: int) -> str:
+def _idle_risk(instance_types: List[str], days: int, provisioned: bool = False) -> str:
     """Describe the cost of an idle endpoint without inventing a price.
 
     "GPU" appears only when a variant runs on a GPU family; no dollar figure is
@@ -21,7 +21,10 @@ def _idle_risk(instance_types: List[str], days: int) -> str:
     if any(is_gpu_instance(t) for t in instance_types):
         return f"GPU instance billed 24/7 with no traffic in {days}d"
     if instance_types:
-        return f"Instance billed 24/7 with no traffic in {days}d"
+        return (f"Instance billed 24/7 with no traffic in {days}d"
+                + (" (and serverless provisioned concurrency)" if provisioned else ""))
+    if provisioned:
+        return f"Serverless provisioned concurrency billed 24/7 with no traffic in {days}d"
     return f"No traffic in {days}d"
 
 
@@ -82,14 +85,14 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
                     itypes = list(dict.fromkeys(t for v in config_variants or [] for t in variant_instance_types(v)))
                     serverless = any((v.get('ServerlessConfig') or {}).get('ProvisionedConcurrency')
                                      for v in config_variants or [])
-                    itype = ', '.join(itypes) if itypes else (
-                        'serverless (provisioned concurrency)' if serverless else 'unknown')
+                    labels = itypes + (['serverless (provisioned concurrency)'] if serverless else [])
+                    itype = ', '.join(labels) if labels else 'unknown'
                     findings.append(Finding(
                         check_id="aws-sagemaker-001", service="SageMaker",
                         resource_id=ep['EndpointName'], region=region, account_id=account_id,
                         issue=f"Idle endpoint ({itype}, 0 invocations in {days}d)",
                         severity=Severity.HIGH, finding_type=FindingType.COST,   # as idle EC2
-                        risk=_idle_risk(itypes, days),
+                        risk=_idle_risk(itypes, days, provisioned=serverless),
                         arn=ep.get('EndpointArn', ''),
                         details={'instance_types': itypes},
                     ))

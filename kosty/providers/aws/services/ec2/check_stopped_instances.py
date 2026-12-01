@@ -41,8 +41,7 @@ def check_stopped_instances(session: 'boto3.Session', region: str, **kwargs) -> 
                                 resource_id=inst['InstanceId'], region=region, account_id=account_id,
                                 issue=f"Stopped for {(datetime.now(timezone.utc) - transition).days} days ({instance_type})",
                                 severity=Severity.HIGH, finding_type=FindingType.COST,
-                                risk="EBS volumes still billed while instance is stopped" + managed_by_note(
-                                    inst, "a stopped instance may be in its warm pool, by design"),
+                                risk="EBS volumes still billed while instance is stopped" + managed_by_note(inst, 'stopped'),
                                 monthly_savings=ebs_cost,
                                 details={'instance_type': instance_type, 'ebs_gb': ebs_gb,
                                          'priced_volumes': priced_volumes},
