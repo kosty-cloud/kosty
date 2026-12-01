@@ -139,10 +139,10 @@ command. This is what "zero legacy execution paths" below refers to: there is a
 single executor and a single file-write path (`StorageManager`) across the CLI.
 
 `ScanResult.errors` holds two kinds of entries, never findings:
-- a check that raised (including a permission error re-raised by `handle_check_error`):
+- a check that raised (a bug, expired credentials, an error the check did not contain):
   `"<check_id> [<region>]: <Type>: <message>"`;
-- an error a check contained and continued past (`handle_check_error` on a non-permission
-  error, e.g. throttling or an unexpected response): the same prefix, followed by
+- an error a check contained and continued past (`handle_check_error` under the engine:
+  a permission error on one resource, throttling, an unexpected response): the same prefix, followed by
   `(check continued; results may be incomplete)`. It is recorded once per check, region and
   error code. Errors meaning "no such configuration" (codes starting with `NoSuch`, or
   containing `NotFound` or `Nonexistent`) are a normal answer and are not recorded.
@@ -290,7 +290,7 @@ After adding or editing a plugin file, run `python scripts/generate_manifest.py`
 refuses files whose SHA-256 differs from `plugins.sha256`) and `python scripts/check_iam_policy.py`
 (the documented IAM policy must grant every new API call).
 
-## Current State (v3.13.0)
+## Current State (v3.13.1)
 
 - **151 native plugin checks** across 32 services
 - **CLI fully wired to engine** — zero legacy execution paths. `kosty audit` uses `ScanEngine.run()`; every per-service command (and `kosty ai …`) uses `ScanEngine.run_service()`. There is a single executor and a single file-write path (`StorageManager`).
