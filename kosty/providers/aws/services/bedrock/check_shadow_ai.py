@@ -54,7 +54,7 @@ def check_shadow_ai(session: 'boto3.Session', region: str, **kwargs) -> List[Fin
                 if is_service_linked_role(role):
                     continue
                 try:
-                    has_ai = _ai_grant(_get_actions(iam, 'Role', role['RoleName']))
+                    has_ai = _ai_grant(_get_actions(iam, 'Role', role['RoleName'], role.get('Arn')))
                 except Exception as _exc:
                     handle_check_error(_exc)
                     continue

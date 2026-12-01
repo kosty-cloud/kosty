@@ -43,7 +43,7 @@ def check_admin_no_mfa(session: 'boto3.Session', region: str, **kwargs) -> List[
                                 has_admin = True
                                 break
                     if not has_admin:
-                        has_admin = grants_everything(_get_actions(iam, 'User', user['UserName']))
+                        has_admin = grants_everything(_get_actions(iam, 'User', user['UserName'], user.get('Arn')))
                 if has_admin and not iam.list_mfa_devices(UserName=user['UserName'])['MFADevices']:
                     findings.append(Finding(
                         check_id="aws-iam-008", service="IAM",
