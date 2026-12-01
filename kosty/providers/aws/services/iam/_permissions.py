@@ -952,11 +952,20 @@ def _covers_iam(services) -> bool:
 
 
 def _full_grant(perms) -> bool:
-    """Allow on every action and resource: Action '*', or NotAction leaving the IAM writes."""
-    return (any(p == '*' and _covers_iam(services) for p, services in perms.grants)
-            or any(_covers_iam(services) and not any(fnmatch.fnmatchcase(probe, pattern)
-                                                     for pattern in excluded for probe in _ADMIN_PROBES)
-                   for excluded, services in perms.not_action_grants))
+    """Allow on every action and resource: Action '*', or NotAction leaving the
+    IAM writes, or NotAction whose excluded actions other statements allow
+    (PowerUser-like NotAction iam:* plus Allow iam:*: together, everything)."""
+    broad = [pattern for pattern, services in perms.grants if _covers_iam(services)]
+    if '*' in broad:
+        return True
+    for excluded, services in perms.not_action_grants:
+        if not _covers_iam(services):
+            continue
+        if not any(fnmatch.fnmatchcase(probe, pattern) for pattern in excluded for probe in _ADMIN_PROBES):
+            return True
+        if all(any(fnmatch.fnmatchcase(pattern, granted) for granted in broad) for pattern in excluded):
+            return True   # every excluded action allowed by another statement
+    return False
 
 
 def grants_everything(perms) -> bool:
