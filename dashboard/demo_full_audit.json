@@ -17,7 +17,7 @@
         "Issue": "Oversized (6.0% CPU, m5.2xlarge)",
         "type": "cost",
         "severity": "high",
-        "Risk": "Paying for compute that is never used \u2014 rightsize to m5.large",
+        "Risk": "Low CPU \u2014 downsize to m5.xlarge",
         "check": "aws-ec2-003",
         "monthly_savings": 140.16
       },
@@ -35,7 +35,7 @@
         "Issue": "Oversized (11.0% CPU, c5.xlarge)",
         "type": "cost",
         "severity": "high",
-        "Risk": "Consistent underutilization \u2014 a smaller type would serve the load",
+        "Risk": "Low CPU \u2014 downsize to c5.large",
         "check": "aws-ec2-003",
         "monthly_savings": 62.05
       },
@@ -197,7 +197,7 @@
         "Issue": "Idle (2.1% CPU, no connection in 7 days, db.r5.2xlarge)",
         "type": "cost",
         "severity": "high",
-        "Risk": "Right-size to db.r5.large for the observed load",
+        "Risk": "Idle database: its whole cost is the saving",
         "check": "aws-rds-001",
         "monthly_savings": 700.8
       },
@@ -321,12 +321,12 @@
         "ResourceName": "demo-idle-alb",
         "resource_name": "demo-idle-alb",
         "ARN": "",
-        "Issue": "Load balancer with no healthy targets for 30 days",
+        "Issue": "No registered targets",
         "type": "cost",
         "severity": "high",
-        "Risk": "Paying hourly for a balancer that serves no traffic",
+        "Risk": "$16.43/mo per ALB with no traffic served",
         "check": "aws-lb-001",
-        "monthly_savings": 22.5
+        "monthly_savings": 16.43
       },
       {
         "AccountId": "123456789012",

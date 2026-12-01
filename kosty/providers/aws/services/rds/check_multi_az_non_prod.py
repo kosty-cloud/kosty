@@ -5,6 +5,7 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.rds._engines import rds_only
+from kosty.providers.aws.services._pricing import engine_price_note, rds_monthly
 from kosty.providers.aws.services._naming import looks_non_production
 from typing import List, TYPE_CHECKING
 
@@ -30,7 +31,9 @@ def check_multi_az_non_prod(session: 'boto3.Session', region: str, **kwargs) -> 
                     check_id="aws-rds-004", service="RDS",
                     resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
                     issue="Multi-AZ on non-production", severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                    risk="100% cost overhead for dev/test HA", arn=db['DBInstanceArn'],
+                    risk="The standby doubles the instance cost for dev/test HA: Single-AZ saves one instance"
+                         + engine_price_note(db.get('Engine'), db.get('LicenseModel')),
+                    arn=db['DBInstanceArn'], monthly_savings=rds_monthly(db.get('DBInstanceClass', '')),
                 ))
     except Exception as _exc:
         handle_check_error(_exc)

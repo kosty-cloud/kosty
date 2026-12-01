@@ -6,6 +6,7 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.rds._engines import rds_only
+from kosty.providers.aws.services._pricing import engine_price_note, rds_monthly
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from typing import List, TYPE_CHECKING
@@ -40,12 +41,15 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
                     continue  # metric unknown (error recorded), not unused
                 peak = max(connections[db['DBInstanceIdentifier']], default=0)
                 if peak == 0:
+                    monthly = rds_monthly(db.get('DBInstanceClass', '')) * (2 if db.get('MultiAZ') else 1)
                     findings.append(Finding(
                         check_id="aws-rds-003", service="RDS",
                         resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
                         issue=f"Unused read replica (no connection in {days} days)",
                         severity=Severity.HIGH, finding_type=FindingType.COST,
-                        risk="A replica nobody reads from: its whole instance cost is waste", arn=db['DBInstanceArn'],
+                        risk="A replica nobody reads from: its whole instance cost is the saving"
+                             + engine_price_note(db.get('Engine'), db.get('LicenseModel')),
+                        arn=db['DBInstanceArn'], monthly_savings=monthly,
                     ))
             except Exception as _exc:
                 handle_check_error(_exc)
