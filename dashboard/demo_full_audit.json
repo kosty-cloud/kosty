@@ -127,7 +127,7 @@
         "severity": "medium",
         "Risk": "Likely oversized \u2014 a smaller or cheaper volume type would suffice",
         "check": "aws-ebs-007",
-        "monthly_savings": 16.0
+        "monthly_savings": 0.0
       },
       {
         "AccountId": "123456789012",
@@ -398,7 +398,7 @@
         "severity": "high",
         "Risk": "Runaway GenAI usage can bill without any alert",
         "check": "aws-bedrock-002",
-        "monthly_savings": 150.0
+        "monthly_savings": 0.0
       },
       {
         "AccountId": "123456789012",
