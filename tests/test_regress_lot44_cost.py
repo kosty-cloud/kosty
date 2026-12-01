@@ -46,7 +46,7 @@ def test_metal_downsize_saving_is_priced():
                                                                abs=0.02)
 
 
-@pytest.mark.parametrize("instance_type", ["mac2.metal", "mac1.metal", "u-6tb1.metal", "u7i-12tb.224xlarge",
+@pytest.mark.parametrize("instance_type", ["mac2.metal", "mac1.metal", "u-12tb1.metal", "u7i-12tb.224xlarge",
                                            "hpc6a.48xlarge", "hpc7a.96xlarge", "x2idn.16xlarge"])
 def test_single_size_families_are_smallest(instance_type):
     """Bug: mac*, u-*, hpc* have one size (x2idn starts at 16xlarge): they were told
