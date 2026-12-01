@@ -166,8 +166,9 @@ def _applies(action: str, services) -> bool:
     prefix = action.split(':', 1)[0]
     minus = {s[1:] for s in services if s.startswith('-')}
     if 'iam/user-self' in minus:
-        # Deny ... NotResource <own user>: everything except self-escalation.
-        return action not in _SELF_ESCALATION
+        # Deny ... NotResource <own user>: everything except self-escalation
+        # (and AssumeRole when the exceptions name roles too).
+        return action not in _SELF_ESCALATION and not ('sts' in minus and action.startswith('sts:'))
     if minus == {'sts'}:
         # Deny ... NotResource <roles>: everything except AssumeRole into them.
         return not action.startswith('sts:')
@@ -380,20 +381,30 @@ _SELF_VARIABLE = re.compile(r'\$\{aws:(username|userid)\}', re.IGNORECASE)
 _USERNAME_VARIABLE = re.compile(r'\$\{aws:username\}', re.IGNORECASE)
 
 
-_IAM_TYPES = ('instance-profile', 'role', 'user', 'group', 'policy')
+_IAM_TYPES = ('instance-profile', 'role', 'user', 'group', 'policy', 'oidc-provider', 'saml-provider',
+              'mfa', 'sms-mfa', 'server-certificate')
 
 
 def _iam_kind(name: str):
     """The IAM resource type a wildcard resource name stays within, or None.
 
-    ``role/app-*``, ``role*``, ``role/?*`` -> 'role'; ``*``, ``r*`` (several
+    ``role/app-*``, ``role*``, ``role/?*`` -> 'role'; ``oidc-provider/*`` ->
+    'oidc-provider' (any literal type before '/'); ``*``, ``r*`` (several
     types) -> None.
     """
+    match = re.match(r'([A-Za-z][A-Za-z-]*)/', name)
+    if match:
+        return match.group(1).lower()   # a literal type, whatever follows
     for kind in _IAM_TYPES:
-        if name.lower().startswith(kind) and not _wild(kind) and (
-                len(name) > len(kind) and name[len(kind)] in '/*?'):
+        if name.lower().startswith(kind) and len(name) > len(kind) and name[len(kind)] in '*?':
             return kind
     return None
+
+
+def _may_name_roles(name: str) -> bool:
+    """A resource name pattern that can match roles (*, */*, r*, role/app-*)."""
+    kind = _iam_kind(name)
+    return kind == 'role' or (kind is None and fnmatch.fnmatchcase('role/x', name.lower()))
 
 
 def _resource_services(resources, account=None, user_path=None) -> set:
@@ -434,7 +445,7 @@ def _resource_services(resources, account=None, user_path=None) -> set:
                 and parts[4] != account):
             # Another account's IAM resources: IAM actions do not cross accounts
             # (no resource policies), only sts:AssumeRole into its roles does.
-            if _wild(name) and _iam_kind(name) in (None, 'role'):
+            if _wild(name) and _may_name_roles(name):
                 services.add('sts')   # *, */*, r*, role/* of that account: roles included
             continue
         if not service or _wild(service):
@@ -503,8 +514,9 @@ def _denies_everywhere(stmt, account=None, user_path=None, partition=None) -> se
         excepted = _resource_services(_as_list(stmt['NotResource']), account, user_path)
         broad = excepted - {'sts'}
         if broad == {'iam/user-self'}:
-            # "Everything but my own user": still allowed on oneself.
-            return {'-iam/user-self'}
+            # "Everything but my own user" (and these roles): still allowed on
+            # oneself (and AssumeRole into them).
+            return {'-iam/user-self', '-sts'} if 'sts' in excepted else {'-iam/user-self'}
         if broad:
             return set()
         # "Everything but these roles (in any / another account)": every
