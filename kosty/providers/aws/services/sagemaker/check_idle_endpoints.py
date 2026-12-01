@@ -80,7 +80,10 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
                     if is_idle_free(config_variants):
                         continue  # serverless, no provisioned concurrency: no idle cost
                     itypes = list(dict.fromkeys(t for v in config_variants or [] for t in variant_instance_types(v)))
-                    itype = ', '.join(itypes) if itypes else 'unknown'
+                    serverless = any((v.get('ServerlessConfig') or {}).get('ProvisionedConcurrency')
+                                     for v in config_variants or [])
+                    itype = ', '.join(itypes) if itypes else (
+                        'serverless (provisioned concurrency)' if serverless else 'unknown')
                     findings.append(Finding(
                         check_id="aws-sagemaker-001", service="SageMaker",
                         resource_id=ep['EndpointName'], region=region, account_id=account_id,

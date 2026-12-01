@@ -147,8 +147,16 @@ def platform_price_note(instance) -> str:
 
 
 # Tags that say a service manages the instance (a terminated one is replaced).
-_MANAGED_TAGS = (('aws:autoscaling:groupName', 'Auto Scaling group'), ('eks:nodegroup-name', 'EKS node group'),
-                 ('elasticbeanstalk:environment-name', 'Elastic Beanstalk environment'))
+# Most specific first: EKS node groups and Beanstalk environments also carry
+# the aws:autoscaling:groupName of the group they manage.
+_MANAGED_TAGS = (('eks:nodegroup-name', 'EKS node group'),
+                 ('eks:kubernetes-node-pool-name', 'EKS Auto Mode node pool'),
+                 ('karpenter.sh/nodepool', 'Karpenter node pool'),
+                 ('elasticbeanstalk:environment-name', 'Elastic Beanstalk environment'),
+                 ('aws:elasticmapreduce:job-flow-id', 'EMR cluster'),
+                 ('aws:ec2spot:fleet-request-id', 'Spot Fleet'),
+                 ('aws:ec2:fleet-id', 'EC2 Fleet'),
+                 ('aws:autoscaling:groupName', 'Auto Scaling group'))
 
 
 def managed_by_note(instance, action: str) -> str:

@@ -25,9 +25,7 @@ def check_no_healthy_targets(session: 'boto3.Session', region: str, **kwargs) ->
                 continue  # created within the hour: its targets may still be registering
             try:
                 tgs = elb.describe_target_groups(LoadBalancerArn=lb['LoadBalancerArn'])['TargetGroups']
-                if not tgs and _only_static_actions(elb, lb):
-                    continue  # redirect / fixed-response only: serving without targets
-                has_healthy = registered = False
+                has_healthy = registered = unknown = False
                 for tg in tgs:
                     health = elb.describe_target_health(TargetGroupArn=tg['TargetGroupArn'])
                     # only unhealthy targets are routed to (fail-open); unused
@@ -35,9 +33,16 @@ def check_no_healthy_targets(session: 'boto3.Session', region: str, **kwargs) ->
                     registered = registered or any(
                         (t.get('TargetHealth') or {}).get('State') in ('unhealthy', 'unhealthy.draining')
                         for t in health['TargetHealthDescriptions'])
+                    # unavailable (Elb.InternalError): health unknown, the target may serve
+                    unknown = unknown or any(
+                        (t.get('TargetHealth') or {}).get('State') == 'unavailable'
+                        and not _in_service(t.get('TargetHealth') or {})
+                        for t in health['TargetHealthDescriptions'])
                     if any(_in_service(t['TargetHealth']) for t in health['TargetHealthDescriptions']):
                         has_healthy = True
                         break
+                if not has_healthy and unknown:
+                    continue  # target health unknown: not shown as idle on a guess
                 if not has_healthy and _static_listeners(elb, lb):
                     continue  # fixed responses / redirects are served without targets
                 lb_kind = str(lb.get('Type') or 'application').lower()
@@ -132,7 +137,9 @@ def _static_listeners(elb, lb) -> bool:
 def _only_static_actions(elb, lb):
     """True when every listener only redirects or returns a fixed response."""
     listeners = elb.describe_listeners(LoadBalancerArn=lb['LoadBalancerArn']).get('Listeners', [])
+    # authenticate-oidc / -cognito precede the action that answers: ignored
     return bool(listeners) and all(
         action.get('Type') in ('redirect', 'fixed-response')
         for listener in listeners for action in listener.get('DefaultActions', [])
+        if not str(action.get('Type', '')).startswith('authenticate-')
     )
