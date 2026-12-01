@@ -88,19 +88,19 @@ RDS_HOURLY: dict = {
     'db.t3.micro': 0.017, 'db.t3.small': 0.034, 'db.t3.medium': 0.068,
     'db.t3.large': 0.136, 'db.t3.xlarge': 0.272, 'db.t3.2xlarge': 0.544,
     'db.t4g.micro': 0.016, 'db.t4g.small': 0.032, 'db.t4g.medium': 0.065,
-    'db.t4g.large': 0.130, 'db.t4g.xlarge': 0.258, 'db.t4g.2xlarge': 0.517,
+    'db.t4g.large': 0.129, 'db.t4g.xlarge': 0.258, 'db.t4g.2xlarge': 0.517,
     'db.m5.large': 0.171, 'db.m5.xlarge': 0.342, 'db.m5.2xlarge': 0.684,
-    'db.m5.4xlarge': 1.368, 'db.m5.8xlarge': 2.736, 'db.m5.12xlarge': 4.104,
-    'db.m5.16xlarge': 5.472, 'db.m5.24xlarge': 8.208,
+    'db.m5.4xlarge': 1.368, 'db.m5.8xlarge': 2.74, 'db.m5.12xlarge': 4.104,
+    'db.m5.16xlarge': 5.47, 'db.m5.24xlarge': 8.208,
     'db.m6g.large': 0.152, 'db.m6g.xlarge': 0.304, 'db.m6g.2xlarge': 0.608,
     'db.m6g.4xlarge': 1.216, 'db.m6g.8xlarge': 2.432, 'db.m6g.12xlarge': 3.648,
     'db.m6g.16xlarge': 4.864,
     'db.r5.large': 0.240, 'db.r5.xlarge': 0.480, 'db.r5.2xlarge': 0.960,
     'db.r5.4xlarge': 1.920, 'db.r5.8xlarge': 3.840, 'db.r5.12xlarge': 5.760,
     'db.r5.16xlarge': 7.680, 'db.r5.24xlarge': 11.520,
-    'db.r6g.large': 0.215, 'db.r6g.xlarge': 0.43, 'db.r6g.2xlarge': 0.86,
-    'db.r6g.4xlarge': 1.72, 'db.r6g.8xlarge': 3.44, 'db.r6g.12xlarge': 5.16,
-    'db.r6g.16xlarge': 6.88,
+    'db.r6g.large': 0.215, 'db.r6g.xlarge': 0.43, 'db.r6g.2xlarge': 0.859,
+    'db.r6g.4xlarge': 1.718, 'db.r6g.8xlarge': 3.437, 'db.r6g.12xlarge': 5.155,
+    'db.r6g.16xlarge': 6.874,
     'db.m6i.large': 0.171, 'db.m7g.large': 0.168, 'db.r6i.large': 0.24, 'db.r7g.large': 0.239,
     'db.t2.micro': 0.017, 'db.m4.large': 0.175, 'db.r4.large': 0.24,
 }
@@ -219,7 +219,11 @@ _ODD_LADDERS = {
     'm8gd': ('medium',) + _NO_32X, 'c8gd': ('medium',) + _NO_32X,
     'm8gn': ('medium',) + _NO_32X, 'c8gn': ('medium',) + _NO_32X, 'r8gn': ('medium',) + _NO_32X,
     'm8gb': ('medium',) + _NO_32X, 'c8gb': ('medium',) + _NO_32X, 'r8gb': ('medium',) + _NO_32X,
-    'i8g': _NO_32X, 'i7i': _NO_32X,
+    'i8g': _NO_32X, 'i7i': _NO_32X, 'i9g': _NO_32X,
+    'x9g': ('medium', 'large', 'xlarge', '2xlarge', '4xlarge', '12xlarge', '24xlarge', '48xlarge'),
+    'x9gd': ('medium', 'large', 'xlarge', '2xlarge', '4xlarge', '12xlarge', '24xlarge', '48xlarge'),
+    # RDS db.x2m: no 12xlarge
+    'x2m': ('xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge', '24xlarge', '32xlarge'),
     'x8aedz': ('large', 'xlarge', '3xlarge', '6xlarge', '12xlarge', '24xlarge'),
     'c1': ('medium', 'xlarge'), 't1': ('micro',),
     'm8azn': ('medium', 'large', 'xlarge', '3xlarge', '6xlarge', '12xlarge', '24xlarge'),
@@ -233,6 +237,7 @@ _ODD_LADDERS = {
     'im4gn': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
     'i7ie': ('large', 'xlarge', '2xlarge', '3xlarge', '6xlarge', '12xlarge', '18xlarge', '24xlarge', '48xlarge'),
     'i8ge': ('large', 'xlarge', '2xlarge', '3xlarge', '6xlarge', '12xlarge', '18xlarge', '24xlarge', '48xlarge'),
+    'i9ge': ('large', 'xlarge', '2xlarge', '3xlarge', '6xlarge', '12xlarge', '18xlarge', '24xlarge', '48xlarge'),
     'r4': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
     'm4': ('large', 'xlarge', '2xlarge', '4xlarge', '10xlarge', '16xlarge'),
     'i3en': ('large', 'xlarge', '2xlarge', '3xlarge', '6xlarge', '12xlarge', '24xlarge'),
@@ -288,6 +293,7 @@ def downsize(instance_type: str, monthly):
 _SMALLEST_EXCEPTIONS = {'m7a': 'medium', 'c7a': 'medium', 'r7a': 'medium', 'm8a': 'medium', 'a1': 'medium',
                         'c8a': 'medium', 'r8a': 'medium',
                         'i4g': 'large', 'im4gn': 'large', 'i8g': 'large', 'i8ge': 'large', 'i7ie': 'large',
+                        'i9g': 'large', 'i9ge': 'large', 'x2m': 'xlarge',
                         # storage / memory families without small sizes
                         'd2': 'xlarge', 'd3': 'xlarge', 'd3en': 'xlarge', 'x1e': 'xlarge', 'x2iedn': 'xlarge',
                         'h1': '2xlarge', 'x2iezn': '2xlarge', 'x1': '16xlarge', 'x2idn': '16xlarge',
@@ -314,14 +320,15 @@ def smallest_size(family: str) -> str:
     return 'medium' if 'g' in generation else 'large'
 
 
-# Families with a single size (Mac, High Memory, HPC): nothing to downsize to.
-_SINGLE_SIZE_PREFIXES = ('mac', 'u-', 'u7', 'hpc')
+# Families with a single size (Mac, High Memory u-*, u7i-*, u8inh-*, HPC):
+# nothing to downsize to.
+_SINGLE_SIZE = re.compile(r'(?:db\.)?(?:mac|hpc|u\d*[a-z]*-|u7)')
 
 
 def is_smallest_size(instance_type: str) -> bool:
     """True when no smaller size exists in the instance's family."""
     family, _, size = str(instance_type).rpartition('.')
-    if family.startswith(_SINGLE_SIZE_PREFIXES):
+    if _SINGLE_SIZE.match(family):
         return True
     units, smallest = _size_units(size), _size_units(smallest_size(family))
     return units is not None and smallest is not None and units <= smallest

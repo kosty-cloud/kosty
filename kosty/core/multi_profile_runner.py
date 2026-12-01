@@ -358,6 +358,11 @@ class MultiProfileRunner:
                 for profile, result in self.results.items()
             },
             'errors': self.errors,
+            # profiles whose scan was incomplete (failed checks, accounts not
+            # scanned, refused plugins): exit 1 / 4 / 5 although they "succeeded"
+            'incomplete_profiles': sorted(
+                p for p, r in getattr(self, 'results', {}).items()
+                if r.get('status') == 'success' and r.get('errors')),
         }
 
     def save_reports(self, output_format: str = 'json', output_dir: str = 'output') -> List[str]:

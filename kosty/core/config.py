@@ -217,6 +217,35 @@ def role_session_name(suffix: str) -> str:
     return f'kosty-{safe}'[:64]
 
 
+class _DuplicateKeyLoader(yaml.SafeLoader):
+    """SafeLoader recording duplicate mapping keys (YAML keeps the last one silently)."""
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key_node, _value in node.value:
+            if key_node.tag == 'tag:yaml.org,2002:merge':
+                continue
+            key = self.construct_object(key_node, deep=deep)
+            if isinstance(key, (str, int, float, bool)) and key in seen:
+                self.duplicates.append((key, key_node.start_mark.line + 1))
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def _load_yaml_warning_duplicates(stream, config_path):
+    """yaml.safe_load, warning about duplicate keys (the first block was dropped)."""
+    loader = _DuplicateKeyLoader(stream)
+    loader.duplicates = []
+    try:
+        data = loader.get_single_data()
+    finally:
+        loader.dispose()
+    for key, line in loader.duplicates:
+        print(f"⚠️  {config_path}: duplicate key '{key}' (line {line}): the last one wins, "
+              f"the earlier one is ignored", file=sys.stderr)
+    return data
+
+
 def _split_regions(value: Any) -> List[str]:
     """Turn 'a, b' or ['a', 'b'] into a clean list of region names."""
     if value is None:
@@ -429,7 +458,7 @@ class ConfigManager:
         
         try:
             with open(config_path, 'r', encoding='utf-8') as f:
-                self.raw_config = yaml.safe_load(f) or {}
+                self.raw_config = _load_yaml_warning_duplicates(f, config_path) or {}
         except yaml.YAMLError as e:
             raise ConfigValidationError(f"Invalid YAML syntax in {config_path}: {e}")
         except Exception as e:
@@ -437,6 +466,9 @@ class ConfigManager:
 
         if not isinstance(self.raw_config, dict):
             raise ConfigValidationError(f"{config_path}: top level must be a mapping")
+        if isinstance(self.raw_config.get('profiles'), dict):
+            # an account id as a profile name loads as an int (123456789012:)
+            self.raw_config['profiles'] = {str(k): v for k, v in self.raw_config['profiles'].items()}
         self._merge_profiles_default(config_path)
         self._hoist_default_sections(config_path)
         self._warn_unknown_keys(config_path)
@@ -840,10 +872,11 @@ class ConfigManager:
                 continue
             
             for resource_tag in resource_tags:
-                tag_key = resource_tag.get('Key') or resource_tag.get('key')
-                tag_value = resource_tag.get('Value') or resource_tag.get('value')
-                
-                if tag_key == key:
+                tag_key = resource_tag['Key'] if 'Key' in resource_tag else resource_tag.get('key')
+                # an empty AWS tag value is a value ('' must match `value: ""`)
+                tag_value = resource_tag['Value'] if 'Value' in resource_tag else resource_tag.get('value')
+
+                if tag_key == _tag_text(key):   # `key: 2024` loads as an int
                     if value is None:
                         return True
                     # `value: true` / `value: 1234` load as bool / int; AWS tag values are strings.
