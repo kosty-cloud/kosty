@@ -482,6 +482,7 @@ class MultiProfileRunner:
             print("\n" + "-" * 70)
             print("ERRORS:")
             for profile, error in summary['errors'].items():
-                print(f"  [{profile}] {error.get('error', 'Unknown error')}")
+                reason = '; '.join(line.strip() for line in str(error.get('error', '')).splitlines() if line.strip())
+                print(f"  [{profile}] {reason or 'Unknown error'}")
 
         print("=" * 70 + "\n")
