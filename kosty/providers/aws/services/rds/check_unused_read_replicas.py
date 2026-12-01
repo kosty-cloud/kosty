@@ -44,7 +44,7 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
                         resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
                         issue=f"Unused read replica (no connection in {days} days)",
                         severity=Severity.HIGH, finding_type=FindingType.COST,
-                        risk="$100-500/mo for a replica nobody reads from", arn=db['DBInstanceArn'],
+                        risk="A replica nobody reads from: its whole instance cost is waste", arn=db['DBInstanceArn'],
                     ))
             except Exception as _exc:
                 handle_check_error(_exc)

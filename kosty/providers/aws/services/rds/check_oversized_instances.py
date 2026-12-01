@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.services._pricing import downsize, rds_monthly
+from kosty.providers.aws.services._pricing import downsize, engine_price_note, rds_monthly
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
@@ -61,7 +61,9 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
             smallest_of_family = (min_cache[cache_key] or {}).get(instance_class.rpartition('.')[0])
             if smallest_of_family == instance_class:
                 continue
-            if min_cache[cache_key] is None and _smallest_rds_size(instance_class):
+            # Orderable answer unknown, or without this (previous-generation)
+            # family: the family rule decides.
+            if smallest_of_family is None and _smallest_rds_size(instance_class):
                 continue
             candidates.append(db)
         cpu = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'CPUUtilization',
@@ -85,6 +87,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                             severity=Severity.HIGH, finding_type=FindingType.COST,
                             risk=f"Low CPU — downsize to {target or 'a smaller class'}"
                                  + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
+                                 + engine_price_note(db.get('Engine'))
                                  + ("" if savings else f" (price unknown for {instance_class})"),
                             arn=db['DBInstanceArn'],
                             monthly_savings=savings,
