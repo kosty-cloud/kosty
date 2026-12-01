@@ -126,14 +126,12 @@ def _user_row():
     {"ForAnyValue:StringLike": {"aws:VpceOrgPaths": "o-abc123/r-ab12/ou-ab12-11111111/*"}},
     {"ArnEquals": {"aws:SourceVpcArn": f"arn:aws:ec2:us-east-1:{ACCOUNT_ID}:vpc/vpc-1"}},
 ])
-def test_vpc_endpoint_perimeter_keys_restrict_the_caller(condition):
+def test_vpc_endpoint_perimeter_keys_follow_s3_meaning_of_public(condition):
+    """Lot 69: these keys are not in S3's "meaning of public" list (S3 still calls
+    such a policy public): counting them as a restriction (lot 65) could say
+    "not public" where AWS says public. Reverted: public, as S3 says."""
     from tests.test_regress_lot59_security_cost import _public
-    assert not _public(condition)
-
-
-def test_vpc_endpoint_org_key_with_a_wildcard_pins_nothing():
-    from tests.test_regress_lot59_security_cost import _public
-    assert _public({"StringLike": {"aws:VpceOrgID": "o-*"}})
+    assert _public(condition)
 
 
 # --------------------------------------------------------------------------
