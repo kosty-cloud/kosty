@@ -8,7 +8,7 @@ from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
-from kosty.providers.aws.services._pricing import rds_monthly
+from kosty.providers.aws.services._pricing import rds_monthly, engine_price_note
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -29,6 +29,9 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
         dbs = [db for db in iter_items(rds, 'describe_db_instances', 'DBInstances')
                if not excluded_by_tags(db, kwargs) and db['DBInstanceStatus'] == 'available'
                and db.get('DBInstanceClass') != 'db.serverless'
+               # a cross-region replica (source given as an ARN) is kept for
+               # disaster recovery: unused by design, as rds-003 also assumes
+               and not str(db.get('ReadReplicaSourceDBInstanceIdentifier', '')).startswith('arn:')
                and not created_after(db.get('InstanceCreateTime'), start)]  # too new to judge  # Serverless v2 scales itself
         cpu = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'CPUUtilization',
                                   [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
@@ -55,6 +58,7 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                     severity=Severity.HIGH, finding_type=FindingType.COST,
                     risk=("Idle database: its whole cost is the saving"
                           + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
+                          + engine_price_note(db.get('Engine'))
                           + ("" if monthly else f" (price unknown for {db['DBInstanceClass']})")),
                     arn=db['DBInstanceArn'],
                     monthly_savings=round(monthly, 2),
