@@ -98,12 +98,8 @@ def test_profiles_differing_by_case_write_two_reports(tmp_path):
               "total_savings": 0.0, "findings": [], "errors": []}
     runner.results = {"Prod": dict(result), "prod": dict(result)}
     runner.errors = {}
-    with patch.object(MultiProfileRunner, "_generate_summary", return_value={}), \
-            patch.object(MultiProfileRunner, "_profile_report", create=True, return_value={}):
-        try:
-            files = runner.save_reports("json", str(tmp_path))
-        except Exception as exc:   # report body details are not what this test pins
-            pytest.skip(f"save_reports needs a fuller result: {exc}")
+    with patch.object(MultiProfileRunner, "_generate_summary", return_value={}):
+        files = runner.save_reports("json", str(tmp_path))
     names = [Path(f).name.lower() for f in files if "kosty_audit_" in f]
     assert len(names) == 2 and len(set(names)) == 2
 

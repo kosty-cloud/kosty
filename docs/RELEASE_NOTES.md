@@ -25,7 +25,7 @@ or option change.
     both stop at once, even while checks wait on AWS.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented.
-- **Severity:** sagemaker-001 (idle endpoint) is HIGH, as idle EC2 instances (was CRITICAL).
+- **Severity:** sagemaker-001 (idle endpoint) is HIGH (was CRITICAL, the only CRITICAL cost check).
 - **Messages:** "N check(s) could not complete" counts checks, not messages; the closing
   banner of `kosty audit` no longer says "✅ completed" when checks failed;
   organization failures are printed on stderr; `--save-to` with console output

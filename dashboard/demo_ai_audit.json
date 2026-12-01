@@ -35,7 +35,7 @@
         "ARN": "",
         "Issue": "Cache-compatible models available \u2014 verify prompt caching is enabled in your app",
         "type": "cost",
-        "severity": "medium",
+        "severity": "info",
         "Risk": "Up to 90% savings on repeated system prompts and RAG contexts if caching is enabled",
         "check": "aws-bedrock-007",
         "monthly_savings": 320.0
