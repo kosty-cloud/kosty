@@ -80,7 +80,7 @@ def test_cloudtrail_management_events(selectors, flagged):
             findings = mod.check_not_enabled(session=session, region="us-east-1")
     assert bool(findings) is flagged
     if flagged:
-        assert "no management events" in findings[0].issue
+        assert "no read and write management events" in findings[0].issue   # lot 100 wording
 
 
 def test_userid_variable_is_not_the_user_name():

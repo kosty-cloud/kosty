@@ -494,7 +494,10 @@ def _matched_iam_kinds(name: str):
     """IAM types a wildcard name can match (u* -> ['user']); None when it can
     match every type (*, */*, ?*)."""
     # Allow side: a type counts when the pattern can match one of its names
-    # (*-*, *e* match app-x roles): over-reporting, never a missed grant.
+    # (*-*, *e* match app-x roles): over-reporting, never a missed grant. A
+    # leading wildcard absorbs the type itself (*alice, */alice, *-exec): every type.
+    if name[:1] in ('*', '?'):
+        return None
     kinds = [k for k in _IAM_TYPES if any(fnmatch.fnmatchcase(f'{k}/{sample}', name) for sample in _NAME_SAMPLES)]
     return None if len(kinds) == len(_IAM_TYPES) else kinds
 

@@ -3,6 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.services.rds._engines import rds_only
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -16,6 +17,11 @@ def check_no_event_subscription(session: 'boto3.Session', region: str, **kwargs)
     account_id = get_account_id(session)
     findings = []
     try:
+        # no database in this region: nothing to be notified about
+        # (lazy: one page at most; Neptune / DocumentDB instances are not RDS)
+        if next(rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')), None) is None \
+                and next(iter_items(rds, 'describe_db_clusters', 'DBClusters'), None) is None:
+            return findings
         subs = list(iter_items(rds, 'describe_event_subscriptions', 'EventSubscriptionsList'))
         has_sub = any(s.get('SourceType') in ['db-instance', None] and s.get('Enabled') for s in subs)
         if not has_sub:
