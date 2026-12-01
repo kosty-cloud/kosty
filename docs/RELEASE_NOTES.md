@@ -19,13 +19,17 @@ or option change.
     `--regions` / `--region` (it scanned the configured regions), with `--profiles` too.
   - 1: `regions: []` in kosty.yaml when no profile or `--regions` gives the regions (it
     scanned us-east-1).
-  - 5: `kosty public-exposure` when AWS cannot be reached (it reported "no issues", exit 0).
+  - 5: `kosty public-exposure` when AWS cannot be reached, times out or throttles (it
+    reported "no issues", exit 0).
   - Interrupted: Ctrl-C exits 1 ("Aborted!"), SIGTERM (`docker stop`, systemd) exits 143;
     both stop at once, even while checks wait on AWS.
 - **Reports:** S3 and EC2 findings, and the public exposure findings of buckets, instances,
   snapshots, databases, Redshift clusters and load balancers, carry their ARN (it was
   empty), so `exclude.arns` matches them as documented.
-- **Messages:** organization failures are printed on stderr; `--save-to` with console output
+- **Severity:** sagemaker-001 (idle endpoint) is HIGH, as idle EC2 instances (was CRITICAL).
+- **Messages:** "N check(s) could not complete" counts checks, not messages; the closing
+  banner of `kosty audit` no longer says "✅ completed" when checks failed;
+  organization failures are printed on stderr; `--save-to` with console output
   says nothing is written; with `--profiles` a failed role is one "✗ Failed" line per profile.
 - **`audit --profiles` with MFA:** each profile asks its code (kosty.yaml `mfa_serial` or a
   `~/.aws/config` role) in the main thread when it starts, one prompt at a time.
@@ -302,6 +306,26 @@ or option change.
   configuration errors is one line under `--profiles`.
 - **Tests:** a test no longer leaves a plugin in the loader's refused list; the demo
   dashboard data carries the ARNs 3.13.1 fills.
+
+### Twenty-first audit
+- **IAM:** every IAM resource type stays within its type (`iam:*` on `oidc-provider/*` was
+  read as all of IAM since the 19th audit fixes); another account's `u*` grants no
+  AssumeRole; a Deny `NotResource` naming one's own user and another account's roles keeps
+  AssumeRole; iam-009 never reads an SQS / SNS / CodeCommit name prefix as a type, and
+  reads `table/*/stream/*`, `table/*/index/*`, `launch-template*` as every resource.
+- **Public exposure:** an HTTP listener with a fixed response does not serve in clear;
+  listener rules are read; NLB TCP / UDP listeners are not clear text; timeouts,
+  throttling and an unreachable non-primary region fail the check (exit 5).
+- **Bedrock:** bedrock-003 reports a guardrail enforced for some models only (MEDIUM);
+  bedrock-005 skips regions without Bedrock; bedrock-002 ignores budgets that exclude
+  Bedrock; bedrock-007 counts the models that support prompt caching, where Bedrock is
+  used; bedrock-010 reports a bucket once with its ARN.
+- **SageMaker / CloudWatch / API Gateway:** sagemaker-001 counts shadow variants;
+  sagemaker-003 does not suggest Spot for warm-pool jobs; cloudwatch-003 keeps metrics read
+  by Metrics Insights alarms; apigateway-001 mentions the stage cache.
+- **CLI:** failed checks counted once per check and region (a refused plugin is not a
+  check); the hint names the real cause; "every region excluded" before any credentials
+  lookup; the `--profiles` summary is one line per profile.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

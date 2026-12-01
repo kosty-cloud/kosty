@@ -30,7 +30,9 @@ def check_no_spot_training(session: 'boto3.Session', region: str, **kwargs) -> L
             try:
                 detail = sm.describe_training_job(TrainingJobName=job['TrainingJobName'])
                 duration = detail.get('TrainingTimeInSeconds', 0)
-                if not detail.get('EnableManagedSpotTraining', False) and duration > 3600:
+                # Managed warm pools (KeepAlivePeriodInSeconds) cannot use Spot.
+                warm_pool = (detail.get('ResourceConfig') or {}).get('KeepAlivePeriodInSeconds')
+                if not detail.get('EnableManagedSpotTraining', False) and duration > 3600 and not warm_pool:
                     findings.append(Finding(
                         check_id="aws-sagemaker-003", service="SageMaker",
                         resource_id=job['TrainingJobName'], region=region, account_id=account_id,

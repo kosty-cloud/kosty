@@ -44,12 +44,14 @@ def variant_instance_types(variant):
 
 
 def endpoint_config_variants(sm, endpoint_detail):
-    """ProductionVariants of the endpoint's configuration, or None if unreadable."""
+    """Production and shadow variants of the endpoint's configuration (both
+    run billed instances), or None if unreadable."""
     config_name = endpoint_detail.get('EndpointConfigName')
     if not config_name:
         return None
     try:
-        return sm.describe_endpoint_config(EndpointConfigName=config_name).get('ProductionVariants', [])
+        config = sm.describe_endpoint_config(EndpointConfigName=config_name)
+        return (config.get('ProductionVariants') or []) + (config.get('ShadowProductionVariants') or [])
     except Exception as _exc:
         handle_check_error(_exc)
         return None
