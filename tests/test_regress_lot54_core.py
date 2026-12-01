@@ -37,7 +37,7 @@ def test_profiles_assume_each_mfa_role_right_after_its_code(tmp_path, monkeypatc
     worker slot, after earlier profiles' scans: expired TOTP codes, AccessDenied."""
     events = []
 
-    def ask(prompt):
+    def ask(prompt=""):
         events.append(("prompt", threading.current_thread() is threading.main_thread()))
         return "123456"
 
@@ -60,7 +60,7 @@ def test_profiles_with_a_refused_mfa_code_fail_that_profile_only(tmp_path, monke
     the re-raise sent AssumeRole with an exception as the code."""
     calls = []
 
-    def ask(prompt):
+    def ask(prompt=""):
         if answer is EOFError:
             raise EOFError
         return answer

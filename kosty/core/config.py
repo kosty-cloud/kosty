@@ -863,7 +863,11 @@ class ConfigManager:
         # Serialised: two prompts never interleave.
         with _MFA_PROMPT_LOCK:
             try:
-                token = input(f"🔐 Enter MFA token for {mfa_serial} (profile {self.profile}): ").strip()
+                # The prompt goes to stderr: with `kosty audit > out.txt` it would
+                # land in the file and the run would look hung.
+                print(f"🔐 Enter MFA token for {mfa_serial} (profile {self.profile}): ", end='',
+                      file=sys.stderr, flush=True)
+                token = input().strip()
             except EOFError:
                 # No terminal (CI): a credentials error (exit 3), not a traceback.
                 raise AuthenticationError(

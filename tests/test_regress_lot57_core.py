@@ -66,7 +66,7 @@ def test_queued_profile_assumes_its_role_when_its_scan_starts(tmp_path):
         events.append(("assume", time.monotonic(), threading.current_thread() is threading.main_thread()))
         return _fake_session()
 
-    def ask(prompt):
+    def ask(prompt=""):
         events.append(("prompt", time.monotonic(), threading.current_thread() is threading.main_thread()))
         return "123456"
 
