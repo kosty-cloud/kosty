@@ -152,7 +152,7 @@ def test_ctrl_c_stops_queued_profiles(tmp_path):
     config.write_text("profiles:\n" + "".join(f"  p{i}: {{}}\n" for i in range(6)))
     started = []
 
-    def fake(self, profile, cli_args):
+    def fake(self, profile, cli_args, prepared=None):
         started.append(profile)
         time.sleep(0.6)
         return {"profile": profile, "status": "success", "errors": [], "total_issues": 0, "total_savings": 0,
@@ -161,7 +161,10 @@ def test_ctrl_c_stops_queued_profiles(tmp_path):
     runner = MultiProfileRunner(config_file=str(config))
     # a real SIGINT (as Ctrl-C): it interrupts the main thread's wait
     timer = threading.Timer(0.2, lambda: os.kill(os.getpid(), signal.SIGINT))
-    with patch.object(MultiProfileRunner, "_run_profile_audit", fake):
+    # 3.13.1: sessions are prepared in the main thread right before a profile
+    # starts (MFA prompts); not under test here.
+    with patch.object(MultiProfileRunner, "_run_profile_audit", fake), \
+            patch.object(MultiProfileRunner, "_prepare_session", lambda self, profile, cli_args: None):
         timer.start()
         t0 = time.monotonic()
         with pytest.raises(KeyboardInterrupt):
