@@ -79,15 +79,13 @@ def test_tag_exclusions_with_empty_values_and_numeric_keys(tmp_path, rule, tags)
         assert manager.should_exclude_by_tags(tags)
 
 
-def test_save_to_expands_the_home_directory(tmp_path, monkeypatch):
-    from kosty.core import storage
+@pytest.mark.parametrize("path,home", [("~/reports/r.json", True), ("~", True), ("~backup/r.json", False),
+                                       ("reports/~x.json", False)])
+def test_save_to_expands_the_home_directory(tmp_path, monkeypatch, path, home):
+    """save_to: ~/reports wrote to ./~/reports; ~backup is a folder name, not a user."""
+    from kosty.core.storage import expand_home
     monkeypatch.setenv("HOME", str(tmp_path))
-    resolved = storage.resolve_local_path("~/reports/r.json", allow_outside_cwd=True) \
-        if hasattr(storage, "resolve_local_path") else None
-    source = Path(storage.__file__).read_text(encoding="utf-8")
-    assert ".expanduser()" in source
-    if resolved is not None:
-        assert str(resolved).startswith(str(tmp_path))
+    assert expand_home(path).startswith(str(tmp_path)) is home
 
 
 @pytest.mark.parametrize("args", [["ec2", "audit", "--save-to", ""], ["audit", "--save-to", " "]])

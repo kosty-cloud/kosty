@@ -186,7 +186,8 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                     save_to, allow_outside_cwd=allow_outside_cwd or bool(runner.base_config.get('save_to_allow_outside')))):
                 print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
                 ctx.exit(1)
-            output_dir = save_to
+            from ..core.storage import expand_home
+            output_dir = expand_home(save_to)   # ~/reports, as single runs (lot 94)
         runner.run_parallel(dict(cli_args, debug=debug, deep=deep), max_parallel=max_parallel_profiles,
                             group_args=group_args(ctx))
         if output in ['console', 'all']:

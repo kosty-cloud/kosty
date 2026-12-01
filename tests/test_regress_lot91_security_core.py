@@ -124,7 +124,7 @@ def test_banner_with_a_refused_plugin_is_not_clean(capsys):
     from kosty.core.engine_scanner import _print_completion
     _print_completion("Comprehensive", 0, ["plugin loader: Refused all plugins in x (strict mode)"])
     out = capsys.readouterr().out
-    assert "✅" not in out and "1 plugin loader error(s)" in out
+    assert "✅" not in out and "every plugin refused by the plugin loader (strict mode)" in out   # lot 98
 
 
 def test_per_service_message_for_strict_mode(capsys):
@@ -139,12 +139,13 @@ def test_per_service_message_for_strict_mode(capsys):
 def test_profiles_summary_names_profiles_with_refused_plugins(capsys):
     from kosty.core.multi_profile_runner import MultiProfileRunner
     runner = MultiProfileRunner.__new__(MultiProfileRunner)
-    runner.results = {"pa": {"errors": ["plugin loader: Integrity check failed: x.py"]}, "pb": {"errors": []}}
+    runner.results = {"pa": {"status": "success", "errors": ["plugin loader: Integrity check failed: x.py"]},
+                      "pb": {"status": "success", "errors": []}}
     summary = {"total_profiles": 2, "successful_profiles": 2, "failed_profiles": 0, "total_issues": 0,
                "total_savings": 0.0, "profiles": {}, "errors": {}}
     with patch.object(MultiProfileRunner, "_generate_summary", return_value=summary):
         runner.print_summary()
-    assert "the plugin loader refused files in 1 profile(s) (pa)" in capsys.readouterr().out
+    assert "Incomplete: 1 profile(s) (pa)" in capsys.readouterr().out   # lot 98: every incomplete profile
 
 
 def test_organization_lines_carry_the_profile_label():

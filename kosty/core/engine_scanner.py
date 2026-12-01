@@ -65,10 +65,13 @@ def _print_completion(kind: str, total: int, errors, label: str = '') -> None:
     from .exit_codes import NOT_SCANNED_MARKER
     failed = _failed_check_count(errors)
     accounts = sum(NOT_SCANNED_MARKER in str(e) for e in errors or [])
-    loader = sum(str(e).startswith('plugin loader:') for e in errors or [])
+    loader_errors = [str(e) for e in errors or [] if str(e).startswith('plugin loader:')]
+    loader = len(loader_errors)
     problems = ([f"{failed} check(s) could not run or were incomplete"] if failed else []) \
         + ([f"{accounts} account(s) not scanned"] if accounts else []) \
-        + ([f"{loader} plugin loader error(s) (see ❌ above)"] if loader else [])
+        + (["every plugin refused by the plugin loader (strict mode)"]
+           if any('Refused all plugins' in e for e in loader_errors)
+           else [f"{loader} plugin loader error(s) (see ❌ above)"] if loader else [])
     print("\n" + "=" * 60)
     if problems:
         print(f"⚠️  {label}{kind} scan completed: {'; '.join(problems)}")
@@ -247,7 +250,7 @@ class EngineScanner:
         if self.debug and result.errors:
             print(f"\n[DEBUG] {self.label}{len(result.errors)} check error(s):", file=sys.stderr)
             for err in result.errors:
-                print(f"[DEBUG]   ✗ {err}", file=sys.stderr)
+                print(f"[DEBUG]   ✗ {self.label}{err}", file=sys.stderr)
         elif _failed_check_count(result.errors):
             from .exit_codes import errors_hint
             print(
@@ -438,6 +441,7 @@ class EngineScanner:
             account_results = await asyncio.gather(*(scan_account(a) for a in accounts))
         finally:
             executor.shutdown(wait=False, cancel_futures=True)
+        result.accounts_scanned = len(account_results)   # summary.total_accounts of the report
         for account_id, account_result in account_results:
             result.findings.extend(account_result.findings)
             for error in account_result.errors:

@@ -217,16 +217,37 @@ def role_session_name(suffix: str) -> str:
     return f'kosty-{safe}'[:64]
 
 
+_TYPED_SCALAR_TAGS = frozenset({'tag:yaml.org,2002:int', 'tag:yaml.org,2002:float', 'tag:yaml.org,2002:bool',
+                                'tag:yaml.org,2002:null', 'tag:yaml.org,2002:timestamp'})
+_DUPLICATES_WARNED = set()
+
+
 class _DuplicateKeyLoader(yaml.SafeLoader):
     """SafeLoader recording duplicate mapping keys (YAML keeps the last one silently)."""
 
     def construct_mapping(self, node, deep=False):
+        names = {k.value for k, _v in node.value if isinstance(k, yaml.ScalarNode)}
+        if 'key' in names and names <= {'key', 'value'}:
+            # an exclude.tags rule: AWS tag keys / values are text, as written
+            # (value: 1.50, 0x1F, 12:30 or a date read as numbers never matched)
+            for _k, value_node in node.value:
+                if isinstance(value_node, yaml.ScalarNode) and value_node.tag in _TYPED_SCALAR_TAGS \
+                        and value_node.tag != 'tag:yaml.org,2002:null':
+                    value_node.tag = 'tag:yaml.org,2002:str'
         seen = set()
         for key_node, _value in node.value:
             if key_node.tag == 'tag:yaml.org,2002:merge':
                 continue
+            if isinstance(key_node, yaml.ScalarNode) and key_node.tag in _TYPED_SCALAR_TAGS:
+                # a key is a name: `012345670123:` (octal), `no:` (bool), `1.50:`
+                # keep the text as written, not 1402433619 / False / 1.5
+                key_node.tag = 'tag:yaml.org,2002:str'
             key = self.construct_object(key_node, deep=deep)
-            if isinstance(key, (str, int, float, bool)) and key in seen:
+            try:
+                hash(key)
+            except TypeError:
+                continue   # the base loader reports unhashable keys itself
+            if key in seen:
                 self.duplicates.append((key, key_node.start_mark.line + 1))
             seen.add(key)
         return super().construct_mapping(node, deep=deep)
@@ -241,6 +262,9 @@ def _load_yaml_warning_duplicates(stream, config_path):
     finally:
         loader.dispose()
     for key, line in loader.duplicates:
+        if (str(config_path), key, line) in _DUPLICATES_WARNED:
+            continue   # once per run, not once per profile (--profiles)
+        _DUPLICATES_WARNED.add((str(config_path), key, line))
         print(f"⚠️  {config_path}: duplicate key '{key}' (line {line}): the last one wins, "
               f"the earlier one is ignored", file=sys.stderr)
     return data
@@ -736,6 +760,8 @@ class ConfigManager:
         save_to = self.config.get('save_to')
         if save_to is not None and not isinstance(save_to, str):
             errors.append("'save_to' must be a path or s3:// URL (quote it in kosty.yaml)")
+        elif isinstance(save_to, str) and not save_to.strip():
+            errors.append("'save_to' is empty: a path or s3:// URL (or remove the key)")
         output = self.config.get('output')
         if output is not None and output not in _OUTPUT_FORMATS:
             errors.append(f"'output' must be one of {', '.join(_OUTPUT_FORMATS)} (got {output!r})")
@@ -867,9 +893,9 @@ class ConfigManager:
             
             key = excluded_tag.get('key')
             value = excluded_tag.get('value')
-            
-            if not key:
-                continue
+
+            if key is None or key == '':
+                continue   # `key: 0` is a key
             
             for resource_tag in resource_tags:
                 tag_key = resource_tag['Key'] if 'Key' in resource_tag else resource_tag.get('key')
