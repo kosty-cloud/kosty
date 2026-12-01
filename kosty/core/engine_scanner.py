@@ -52,6 +52,12 @@ from .scan_progress import SingleAccountProgress, MultiAccountProgress
 _PRINTED_WARNINGS: set = set()
 
 
+
+def _failed_check_count(errors) -> int:
+    """Errors that are checks, not accounts that could not be scanned."""
+    from .exit_codes import NOT_SCANNED_MARKER
+    return sum(NOT_SCANNED_MARKER not in str(e) for e in errors)
+
 class EngineScanner:
     """Bridges the CLI audit command and the ScanEngine.
 
@@ -316,9 +322,11 @@ class EngineScanner:
         self.reporter.accounts_scanned = sorted(scanned)
         self.reporter.scan_errors = list(self.errors)
 
-        if self.errors and not self.debug:
+        failed_checks = _failed_check_count(self.errors)
+        if failed_checks and not self.debug:
+            # accounts not scanned are listed above ("✗ <account>"), not counted as checks
             print(
-                f"\n⚠️  {len(self.errors)} check(s) could not complete or returned partial"
+                f"\n⚠️  {failed_checks} check(s) could not complete or returned partial"
                 f" results; re-run with --debug for per-check details.",
                 file=sys.stderr,
             )

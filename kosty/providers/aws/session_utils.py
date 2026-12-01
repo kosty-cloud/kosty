@@ -164,7 +164,7 @@ def describe_credentials_error(exc) -> tuple:
     """
     from kosty.core.config import _sts_unavailable
     from kosty.providers.aws.error_utils import error_code, is_credential_error
-    text = str(exc).strip()
+    text = ' '.join(str(exc).split())   # one line (a credential_process may print several)
     reason = f"{type(exc).__name__}: {text}" if text else type(exc).__name__
     if _sts_unavailable(exc):
         return 'unavailable', f"AWS STS could not be reached or is throttling ({reason}); retry later."

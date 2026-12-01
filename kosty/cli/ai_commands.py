@@ -20,6 +20,7 @@ from .utils import (
     scanned_regions_or_exit,
     _save_errors,
     _report_account,
+    report_scan_errors,
     save_to_notice,
     verbose_notice,
 )
@@ -73,9 +74,8 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         aborted = [e for e in result.errors if str(e).startswith('organization:')]
         if aborted:
             # The organization scan never started (the same for every service):
-            # no (empty) report, as for the other commands.
-            for err in aborted:
-                print(f"❌ {err}", file=sys.stderr)
+            # no (empty) report, as for the other commands; its cause was printed
+            # by the scanner.
             exit_with_status(ctx, all_errors + list(result.errors), plugin_errors=plugin_errors)
             return
         print(f"\n🤖 {service_name} Audit: {len(result.findings)} issues")
@@ -88,12 +88,8 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             if not (f.arn and config_manager.should_exclude_arn(f.arn))
         ]
 
-    if all_errors:
-        print(
-            f"\n⚠️  {len(all_errors)} check(s) could not complete (e.g. missing"
-            f" permissions); re-run with --debug for per-check details.",
-            file=sys.stderr,
-        )
+    # Accounts not scanned are named once, not counted as checks per service.
+    report_scan_errors(list(dict.fromkeys(all_errors)), debug)
 
     total = len(all_findings)
     items = [f.to_dict() for f in all_findings]
