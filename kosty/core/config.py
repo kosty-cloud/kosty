@@ -259,6 +259,11 @@ def resolve_run_settings(config_manager: Optional["ConfigManager"],
 
     regions: List[str] = []
     for layer in (cli_args, group_args):
+        for key in ('regions', 'region'):
+            value = layer.get(key)
+            if value is not None and not _split_regions(value):
+                # --regions "" (an unset shell variable): not "the configured regions"
+                raise ConfigValidationError(f"--{key} is empty")
         if layer.get('regions'):
             regions = _split_regions(layer['regions'])
         elif layer.get('region'):
@@ -360,6 +365,9 @@ class ConfigManager:
         self.file_config: Dict[str, Any] = {}
         # MFA code read ahead by `audit --profiles` (in the main thread).
         self.mfa_token: Optional[str] = None
+        # `audit --profiles`: its "[profile] ✗ Failed" line reports the failure;
+        # the multi-line "Aborting." block interleaved between profiles.
+        self.quiet_auth_errors = False
 
         self._load_config()
         self._validate_config()
@@ -920,23 +928,22 @@ class ConfigManager:
             except Exception as e:
                 config_file = self._find_config_file() or 'No config file'
                 unavailable = _sts_unavailable(e)
-                print(f"\nError: Failed to assume role", file=sys.stderr)
-                print(f"  Profile: {self.profile}", file=sys.stderr)
-                print(f"  Config: {config_file}", file=sys.stderr)
-                print(f"  Role ARN: {role_arn}", file=sys.stderr)
-                print(f"  Reason: {_summarize_auth_error(e)}", file=sys.stderr)
+                if not self.quiet_auth_errors:
+                    print("\n".join([
+                        "\nError: Failed to assume role", f"  Profile: {self.profile}", f"  Config: {config_file}",
+                        f"  Role ARN: {role_arn}", f"  Reason: {_summarize_auth_error(e)}",
+                        ("\nAWS STS could not answer; retry later. Aborting.\n" if unavailable
+                         else "\nCannot proceed without valid role access. Aborting.\n")]), file=sys.stderr)
                 if unavailable:
                     # Throttled / unreachable STS: retry later (exit 5), not a role problem.
-                    print("\nAWS STS could not answer; retry later. Aborting.\n", file=sys.stderr)
                     error = AWSUnavailableError(
                         f"profile '{self.profile}': AWS STS unavailable assuming {role_arn}: "
                         f"{_summarize_auth_error(e)}")
-                    error.printed = True
+                    error.printed = not self.quiet_auth_errors
                     raise error from e
-                print("\nCannot proceed without valid role access. Aborting.\n", file=sys.stderr)
                 error = AuthenticationError(
                     f"profile '{self.profile}': failed to assume {role_arn}: {_summarize_auth_error(e)}")
-                error.printed = True   # the block above said it: the CLI does not repeat it
+                error.printed = not self.quiet_auth_errors   # the block above said it: not repeated
                 raise error from e
         
         elif aws_profile:

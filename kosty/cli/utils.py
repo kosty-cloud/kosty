@@ -401,20 +401,28 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
         if err not in result.errors:
             result.errors.insert(0, f"plugin loader: {err}")
 
-    if result.errors:
+    from ..core.exit_codes import NOT_SCANNED_MARKER
+    org_abort = [e for e in result.errors if str(e).startswith('organization:')]
+    not_scanned = [e for e in result.errors if NOT_SCANNED_MARKER in str(e)]
+    check_errors = [e for e in result.errors if e not in org_abort and e not in not_scanned]
+    if check_errors:
         print(
-            f"\n⚠️  {len(result.errors)} check(s) could not complete or returned partial"
+            f"\n⚠️  {len(check_errors)} check(s) could not complete or returned partial"
             f" results (e.g. missing permissions); re-run with --debug for per-check details.",
             file=sys.stderr,
         )
-        if debug:
-            for err in result.errors:
-                print(f"[DEBUG]   ✗ {err}", file=sys.stderr)
-
-    if any(str(e).startswith('organization:') for e in result.errors):
-        # The organization scan never started: no (empty) report, as for `kosty audit`.
+    for err in not_scanned:
+        # as `kosty audit --organization`: which accounts were not scanned
+        print(f"✗ {err}", file=sys.stderr)
+    if debug:
         for err in result.errors:
-            if str(err).startswith('organization:'):
+            print(f"[DEBUG]   ✗ {err}", file=sys.stderr)
+
+    if org_abort:
+        # The organization scan never started: no (empty) report, as for `kosty audit`.
+        # A failed access validation was already explained by the scanner.
+        for err in org_abort:
+            if 'access validation failed' not in str(err):
                 print(f"❌ {err}", file=sys.stderr)
         exit_with_status(ctx, result.errors, plugin_errors=plugin_errors)
         return
@@ -437,7 +445,7 @@ def save_to_notice(save_to, output) -> None:
     """--save-to with console output writes nothing: say so instead of doing nothing."""
     import sys
     if save_to and output == 'console':
-        print(f"ℹ️  --save-to {save_to} is ignored with --output console (no report is written); "
+        print(f"ℹ️  --save-to {save_to} is ignored: the output is console (no report is written); "
               f"use --output json, csv or all.", file=sys.stderr)
 
 
@@ -655,9 +663,13 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
 
     if output == 'console' or output == 'all':
         if total == 0 and errors:
-            # Not a clean bill of health: some checks could not run.
+            # Not a clean bill of health: some checks or accounts could not run.
+            from ..core.exit_codes import NOT_SCANNED_MARKER
+            accounts = sum(NOT_SCANNED_MARKER in str(e) for e in errors)
+            checks = len(errors) - accounts
+            parts = ([f"{checks} check(s)"] if checks else []) + ([f"{accounts} account(s)"] if accounts else [])
             print(f"\n⚠️  {service_name.upper()}: no issues found by the checks that completed;"
-                  f" {len(errors)} check(s) could not run (see warnings above)")
+                  f" {' and '.join(parts)} could not run (see warnings above)")
         elif total == 0:
             print(f"\n✅ {service_name.upper()}: No issues found")
         else:
