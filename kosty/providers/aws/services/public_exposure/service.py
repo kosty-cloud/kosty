@@ -422,8 +422,12 @@ class PublicExposureService:
 
             # RestorableByUserIds=['all'] returns only the public ones: one
             # listing instead of DescribeSnapshotAttribute per snapshot.
-            for snap in iter_items(ec2, 'describe_snapshots', 'Snapshots', OwnerIds=[account_id],
-                                   RestorableByUserIds=['all']):
+            from kosty.providers.aws.services.ebs._bpa import public_sharing_blocked
+            public = list(iter_items(ec2, 'describe_snapshots', 'Snapshots', OwnerIds=[account_id],
+                                     RestorableByUserIds=['all']))
+            if public and public_sharing_blocked(ec2):
+                return results   # snapshot Block Public Access: no longer public
+            for snap in public:
                 results.append(self._build_finding(
                     account_id, region, snap['SnapshotId'], 'EBS Snapshot', [],
                     {'VolumeSize': snap.get('VolumeSize'), 'Encrypted': snap.get('Encrypted', False)}
