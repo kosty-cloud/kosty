@@ -2,7 +2,7 @@
 
 Usage: python tests/_sigint_scan.py <audit|org|service>
 
-20 checks of 0.5 s on 2 workers take ~5 s; the test sends SIGINT after ~1 s
+40 checks of 0.5 s on 2 workers take ~10 s; the test sends SIGINT after ~1 s
 and expects the process to stop well before the scan would have finished.
 Prints "started" on stderr once the scan is running.
 """
@@ -24,7 +24,7 @@ from kosty.core.registry import registry  # noqa: E402
 def main(mode: str) -> None:
     scanner = EngineScanner(mode == 'org', ['us-east-1'], 2, session=MagicMock())
     registry._checks.clear()
-    for n in range(20):
+    for n in range(40):
         @registry.register(check_id=f'sigint-{n}', service='Fake', provider='aws',
                            finding_type=FindingType.COST, description='slow')
         def slow(session, region, **kwargs):

@@ -132,6 +132,8 @@ _LEAKY_AWS_VARIABLES = (
     "AWS_CA_BUNDLE", "AWS_USE_FIPS_ENDPOINT", "AWS_USE_DUALSTACK_ENDPOINT",
     # extra botocore models (an STS model without GetCallerIdentity failed 981 tests)
     "AWS_DATA_PATH",
+    # legacy credentials file (OriginalEC2Provider) and the `aws login` cache
+    "AWS_CREDENTIAL_FILE", "AWS_LOGIN_CACHE_DIRECTORY",
 )
 
 
@@ -160,7 +162,8 @@ def _point_botocore_caches(mp, home):
     mp.setattr(botocore.loaders.Loader, "CUSTOMER_DATA_PATH", str(aws / "models"))
     mp.setattr(botocore.credentials.SSOProvider, "_SSO_TOKEN_CACHE_DIR", str(aws / "sso" / "cache"))
     mp.setattr(botocore.tokens.SSOTokenProvider, "_SSO_TOKEN_CACHE_DIR", str(aws / "sso" / "cache"))
-    mp.setattr(botocore.utils.JSONFileCache, "CACHE_DIR", str(aws / "boto" / "cache"))
+    # (JSONFileCache binds its default directory at class definition: callers pass
+    # one explicitly, so nothing to patch there.)
 
 
 def _empty_aws_dir(tmp_path_factory):
@@ -169,6 +172,17 @@ def _empty_aws_dir(tmp_path_factory):
     (empty / "config").touch()
     (empty / "credentials").touch()
     return empty
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _default_sigint():
+    """pytest started as a background job of a script inherits an ignored SIGINT
+    (kosty keeps it ignored, on purpose): the Ctrl-C tests need the default one,
+    here and in the subprocesses they start (an ignored signal survives exec)."""
+    import signal
+    if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
 
 
 @pytest.fixture(autouse=True, scope="session")
