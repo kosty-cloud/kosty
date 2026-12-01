@@ -32,7 +32,7 @@ def confine_local_path(file_path: str, allow_outside_cwd: bool = False) -> Path:
     outside the current working directory raises SaveLocationError. s3:// paths
     are handled elsewhere and never reach this function.
     """
-    resolved = Path(file_path).resolve()
+    resolved = Path(file_path).expanduser().resolve()   # save_to: ~/reports, not ./~/reports
     if allow_outside_cwd:
         return resolved
     cwd = Path.cwd().resolve()

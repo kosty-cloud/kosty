@@ -52,7 +52,7 @@ def baseline_iops(engine: str, size_gb: int):
     64,000 striped elsewhere); gp3 3,000, or 12,000 from 400 GiB (200 GiB on
     Oracle) except on SQL Server (3,000 at any size)."""
     engine = engine.lower()
-    sqlserver = engine.startswith('sqlserver')
+    sqlserver = 'sqlserver' in engine   # sqlserver-* and RDS Custom custom-sqlserver-*
     gp2 = min(max(100, 3 * size_gb), 16000 if sqlserver else 64000)
     threshold = 200 if engine.startswith('oracle') else 400
     gp3 = 3000 if sqlserver or size_gb < threshold else 12000

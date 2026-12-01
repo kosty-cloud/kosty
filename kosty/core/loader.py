@@ -315,6 +315,16 @@ class PluginLoader:
         return f"{prefix}.{rel_path[:-3].replace(os.sep, '.')}"
 
 
+    def _display_path(self, filepath: str) -> str:
+        """The plugin file as the manifest names it (ec2/__init__.py, not __init__.py)."""
+        root = getattr(self, '_manifest_root', None)
+        if root:
+            try:
+                return os.path.relpath(filepath, root).replace(os.sep, '/')
+            except ValueError:
+                pass
+        return os.path.basename(filepath)
+
     def _load_manifest(self, plugins_dir: str) -> Optional[Dict[str, str]]:
         """Load plugins.sha256 from the plugins directory if it exists.
 
@@ -391,7 +401,7 @@ class PluginLoader:
 
         if actual != expected:
             self._errors.append(
-                f"Integrity check failed: {os.path.basename(filepath)} "
+                f"Integrity check failed: {self._display_path(filepath)} "
                 f"(expected {expected[:12]}..., got {actual[:12]}...)"
             )
             return False

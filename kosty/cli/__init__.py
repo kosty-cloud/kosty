@@ -7,7 +7,7 @@ from .. import __version__
 from ..core.config import DEFAULT_MAX_WORKERS
 from .utils import (MAX_WORKERS_RANGE, account_id_option, exit_with_status, implied_output, explicit_option, group_args,
                     load_config_or_exit, print_config_error, scanned_regions_or_exit,
-                    save_to_notice, session_or_exit, settings_or_exit, verbose_notice)
+                    save_to_notice, session_or_exit, settings_or_exit, verbose_notice, nonempty_save_to)
 
 from .ec2_commands import ec2
 from .s3_commands import s3
@@ -106,7 +106,8 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
 @click.option('--max-workers', type=MAX_WORKERS_RANGE, help='Maximum concurrent workers, 1-200')
 @click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
               help='Output format (default: output in kosty.yaml, else console)')
-@click.option('--save-to', help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')
+@click.option('--save-to', callback=nonempty_save_to,
+              help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')
 @click.option('--allow-outside-cwd', is_flag=True, default=False,
               help='Permit --save-to local paths outside the current working directory')
 @click.option('--cross-account-role', help='Role name for cross-account access')
