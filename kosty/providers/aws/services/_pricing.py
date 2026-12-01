@@ -88,20 +88,20 @@ RDS_HOURLY: dict = {
     'db.t3.micro': 0.017, 'db.t3.small': 0.034, 'db.t3.medium': 0.068,
     'db.t3.large': 0.136, 'db.t3.xlarge': 0.272, 'db.t3.2xlarge': 0.544,
     'db.t4g.micro': 0.016, 'db.t4g.small': 0.032, 'db.t4g.medium': 0.065,
-    'db.t4g.large': 0.130, 'db.t4g.xlarge': 0.260, 'db.t4g.2xlarge': 0.520,
+    'db.t4g.large': 0.130, 'db.t4g.xlarge': 0.258, 'db.t4g.2xlarge': 0.517,
     'db.m5.large': 0.171, 'db.m5.xlarge': 0.342, 'db.m5.2xlarge': 0.684,
     'db.m5.4xlarge': 1.368, 'db.m5.8xlarge': 2.736, 'db.m5.12xlarge': 4.104,
     'db.m5.16xlarge': 5.472, 'db.m5.24xlarge': 8.208,
-    'db.m6g.large': 0.162, 'db.m6g.xlarge': 0.325, 'db.m6g.2xlarge': 0.650,
-    'db.m6g.4xlarge': 1.300, 'db.m6g.8xlarge': 2.600, 'db.m6g.12xlarge': 3.900,
-    'db.m6g.16xlarge': 5.200,
+    'db.m6g.large': 0.152, 'db.m6g.xlarge': 0.304, 'db.m6g.2xlarge': 0.608,
+    'db.m6g.4xlarge': 1.216, 'db.m6g.8xlarge': 2.432, 'db.m6g.12xlarge': 3.648,
+    'db.m6g.16xlarge': 4.864,
     'db.r5.large': 0.240, 'db.r5.xlarge': 0.480, 'db.r5.2xlarge': 0.960,
     'db.r5.4xlarge': 1.920, 'db.r5.8xlarge': 3.840, 'db.r5.12xlarge': 5.760,
     'db.r5.16xlarge': 7.680, 'db.r5.24xlarge': 11.520,
-    'db.r6g.large': 0.228, 'db.r6g.xlarge': 0.456, 'db.r6g.2xlarge': 0.912,
-    'db.r6g.4xlarge': 1.824, 'db.r6g.8xlarge': 3.648, 'db.r6g.12xlarge': 5.472,
-    'db.r6g.16xlarge': 7.296,
-    'db.m6i.large': 0.171, 'db.m7g.large': 0.168, 'db.r6i.large': 0.25, 'db.r7g.large': 0.239,
+    'db.r6g.large': 0.215, 'db.r6g.xlarge': 0.43, 'db.r6g.2xlarge': 0.86,
+    'db.r6g.4xlarge': 1.72, 'db.r6g.8xlarge': 3.44, 'db.r6g.12xlarge': 5.16,
+    'db.r6g.16xlarge': 6.88,
+    'db.m6i.large': 0.171, 'db.m7g.large': 0.168, 'db.r6i.large': 0.24, 'db.r7g.large': 0.239,
     'db.t2.micro': 0.017, 'db.m4.large': 0.175, 'db.r4.large': 0.24,
 }
 
@@ -185,6 +185,8 @@ _METAL_UNITS = {
     'm6g': 32, 'c6g': 32, 'r6g': 32, 'm6gd': 32, 'c6gd': 32, 'r6gd': 32, 'c6gn': 32,
     'm7g': 32, 'c7g': 32, 'r7g': 32, 'm7gd': 32, 'c7gd': 32, 'r7gd': 32,
     'm8g': 96, 'c8g': 96, 'r8g': 96,
+    'm5dn': 48, 'r5dn': 48, 'm6idn': 64, 'r6idn': 64, 'x2gd': 32, 'x2idn': 64, 'x2iedn': 64, 'x2iezn': 24,
+    'c7gn': 32,
 }
 
 
@@ -220,6 +222,11 @@ _ODD_LADDERS = {
     'i8g': _NO_32X, 'i7i': _NO_32X,
     'x8aedz': ('large', 'xlarge', '3xlarge', '6xlarge', '12xlarge', '24xlarge'),
     'c1': ('medium', 'xlarge'), 't1': ('micro',),
+    'm8azn': ('medium', 'large', 'xlarge', '3xlarge', '6xlarge', '12xlarge', '24xlarge'),
+    'm9g': ('medium',) + _NO_32X, 'c9g': ('medium',) + _NO_32X, 'r9g': ('medium',) + _NO_32X,
+    'm9gd': ('medium',) + _NO_32X, 'c9gd': ('medium',) + _NO_32X, 'r9gd': ('medium',) + _NO_32X,
+    'x8i': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '12xlarge', '16xlarge', '24xlarge', '32xlarge',
+            '48xlarge', '64xlarge', '96xlarge'),
     # no 12xlarge
     'i3': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
     'i4g': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
@@ -286,7 +293,9 @@ _SMALLEST_EXCEPTIONS = {'m7a': 'medium', 'c7a': 'medium', 'r7a': 'medium', 'm8a'
                         'h1': '2xlarge', 'x2iezn': '2xlarge', 'x1': '16xlarge', 'x2idn': '16xlarge',
                         # previous-generation families
                         'm2': 'xlarge', 'i2': 'xlarge', 'cr1': '8xlarge', 'hs1': '8xlarge',
-                        'c1': 'medium', 't1': 'micro', 'm3': 'medium', 'm1': 'small'}
+                        'c1': 'medium', 't1': 'micro', 'm3': 'medium', 'm1': 'small', 'm8azn': 'medium',
+                        'm9g': 'medium', 'c9g': 'medium', 'r9g': 'medium', 'm9gd': 'medium', 'c9gd': 'medium',
+                        'r9gd': 'medium'}
 
 
 def smallest_size(family: str) -> str:
