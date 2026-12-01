@@ -247,6 +247,8 @@ class PublicExposureService:
                     return False
         except Exception as _exc:
             handle_check_error(_exc)
+            if is_absent_resource_error(_exc):
+                return False   # listener deleted meanwhile: serves nothing
             return None   # rules unknown
 
     # --- EC2 Public IPs ---
