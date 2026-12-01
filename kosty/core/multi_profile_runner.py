@@ -128,9 +128,21 @@ class MultiProfileRunner:
             except Exception as exc:
                 # e.g. InvalidConfigError (source_profile missing), a failing
                 # credential_process: exit 3 as for a single run; STS down: 5.
-                error_type = AWSUnavailableError if _sts_unavailable(exc) else AuthenticationError
-                raise error_type(f"profile '{profile}': the AWS credentials could not be loaded: "
-                                 f"{type(exc).__name__}: {exc}") from exc
+                # An expired SSO login or a refused role keeps the usual hint.
+                if _sts_unavailable(exc):
+                    raise AWSUnavailableError(f"profile '{profile}': the AWS credentials could not be loaded: "
+                                              f"{type(exc).__name__}: {exc}") from exc
+                from kosty.providers.aws.error_utils import error_code, is_credential_error
+                from kosty.providers.aws.session_utils import credentials_problem_message
+                code = error_code(exc)
+                operation = str(getattr(exc, 'operation_name', '') or '')
+                if is_credential_error(exc) or (code and operation.startswith('AssumeRole')):
+                    problem = (f"{code} on {operation}" if operation.startswith('AssumeRole')
+                               else (code or type(exc).__name__))
+                    raise AuthenticationError(f"profile '{profile}': {credentials_problem_message(problem)} "
+                                              f"({type(exc).__name__}: {exc})") from exc
+                raise AuthenticationError(f"profile '{profile}': the AWS credentials could not be loaded: "
+                                          f"{type(exc).__name__}: {exc}") from exc
             if credentials is None:
                 raise AuthenticationError(f"profile '{profile}': no AWS credentials found")
             from kosty.providers.aws import session_utils
