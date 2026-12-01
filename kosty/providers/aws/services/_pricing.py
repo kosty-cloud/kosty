@@ -206,6 +206,7 @@ _ODD_LADDERS = {
     'm8gn': ('medium',) + _NO_32X, 'c8gn': ('medium',) + _NO_32X, 'r8gn': ('medium',) + _NO_32X,
     'm8gb': ('medium',) + _NO_32X, 'c8gb': ('medium',) + _NO_32X, 'r8gb': ('medium',) + _NO_32X,
     'i8g': _NO_32X, 'i7i': _NO_32X,
+    'x8aedz': ('large', 'xlarge', '3xlarge', '6xlarge', '12xlarge', '24xlarge'),
     # no 12xlarge
     'i3': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
     'i4g': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
@@ -415,6 +416,9 @@ def engine_price_note(engine, license_model=None) -> str:
     """
     engine = str(engine or '').lower()
     model = str(license_model or '').lower()
+    if engine.startswith('db2') and model == 'marketplace-license':
+        # Db2 through AWS Marketplace: "two charges", the licence and RDS.
+        return " (MySQL baseline price: the Db2 Marketplace licence is billed on top)"
     if model == 'bring-your-own-license' or engine.startswith('custom-oracle'):
         return ''
     if engine.startswith(('sqlserver', 'oracle', 'db2', 'custom-sqlserver')) and model in ('', 'license-included'):
