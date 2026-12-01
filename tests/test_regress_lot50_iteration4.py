@@ -67,11 +67,11 @@ def test_idle_regional_nat_gateway_is_priced_per_az():
     from kosty.providers.aws.services.nat.check_unused_nat_gateways import check_unused_nat_gateways
     aws = StubbedAWS()
     aws.stub("ec2").add_response("describe_nat_gateways", {"NatGateways": [_regional("nat-r")]})
-    # Regional gateways publish per AZ (lot 53: the NatGatewayId-only query was wrong).
-    stub_metric_data(aws.stub("cloudwatch"), [
-        ("AWS/NATGateway", "BytesOutToDestination", [{"Name": "NatGatewayId", "Value": "nat-r"},
-                                                     {"Name": "AvailabilityZone", "Value": f"us-east-1{z}"}])
-        for z in "abc"], [[], [], []], 86400, "Sum")
+    # Regional gateways publish per AZ (lot 53), series listed first (lot 56).
+    from tests.test_regress_lot53_nat_security import _list_series, _per_az
+    cw = aws.stub("cloudwatch")
+    _list_series(cw, "abc")
+    stub_metric_data(cw, _per_az(), [[], [], []], 86400, "Sum")
     with aws:
         with collect_contained_errors("t", "us-east-1") as errors:
             [finding] = check_unused_nat_gateways(session=aws.session, region=aws.region)
