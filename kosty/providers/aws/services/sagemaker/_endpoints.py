@@ -33,11 +33,14 @@ def endpoint_instance_types(sm, endpoint_detail: dict) -> List[str]:
     except Exception as _exc:
         handle_check_error(_exc)
         return []
-    return [
-        variant['InstanceType']
-        for variant in config.get('ProductionVariants', [])
-        if variant.get('InstanceType')
-    ]
+    return [itype for variant in config.get('ProductionVariants', []) for itype in variant_instance_types(variant)]
+
+
+def variant_instance_types(variant):
+    """Instance types of a production variant: InstanceType, or its InstancePools."""
+    if variant.get('InstanceType'):
+        return [variant['InstanceType']]
+    return [pool['InstanceType'] for pool in variant.get('InstancePools') or [] if pool.get('InstanceType')]
 
 
 def endpoint_config_variants(sm, endpoint_detail):

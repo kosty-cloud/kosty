@@ -35,6 +35,8 @@ def check_redundant_nat_gateways(session: 'boto3.Session', region: str, days=7, 
         # Group per (VPC, AZ): one public NAT per AZ is enough.
         by_az = {}
         for gw in gateways:
+            if gw.get('AvailabilityMode') == 'regional' or not gw.get('SubnetId'):
+                continue  # a regional NAT gateway spans the AZs: not "same AZ"
             key = (gw.get('VpcId', ''), subnet_az.get(gw.get('SubnetId'), gw.get('SubnetId', '')))
             by_az.setdefault(key, []).append(gw)
         redundant = [gw for group in by_az.values() if len(group) > 1 for gw in group]

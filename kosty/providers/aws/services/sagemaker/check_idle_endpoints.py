@@ -3,7 +3,8 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.services.sagemaker._endpoints import endpoint_config_variants, is_gpu_instance, is_idle_free
+from kosty.providers.aws.services.sagemaker._endpoints import (endpoint_config_variants, is_gpu_instance, is_idle_free,
+                                                               variant_instance_types)
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from typing import List, TYPE_CHECKING
 
@@ -76,7 +77,7 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
                                        if v.get('VariantName') not in stopped]
                     if is_idle_free(config_variants):
                         continue  # serverless, no provisioned concurrency: no idle cost
-                    itypes = [v['InstanceType'] for v in config_variants or [] if v.get('InstanceType')]
+                    itypes = [t for v in config_variants or [] for t in variant_instance_types(v)]
                     itype = ', '.join(itypes) if itypes else 'unknown'
                     findings.append(Finding(
                         check_id="aws-sagemaker-001", service="SageMaker",
