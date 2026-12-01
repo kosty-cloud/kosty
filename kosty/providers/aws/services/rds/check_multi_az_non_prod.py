@@ -32,7 +32,9 @@ def check_multi_az_non_prod(session: 'boto3.Session', region: str, **kwargs) -> 
                     resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
                     issue="Multi-AZ on non-production", severity=Severity.MEDIUM, finding_type=FindingType.COST,
                     risk="The standby doubles the instance cost for dev/test HA: Single-AZ saves one instance"
-                         + engine_price_note(db.get('Engine'), db.get('LicenseModel')),
+                         + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
+                         + ("" if rds_monthly(db.get('DBInstanceClass', ''))
+                            else f" (price unknown for {db.get('DBInstanceClass')})"),
                     arn=db['DBInstanceArn'], monthly_savings=rds_monthly(db.get('DBInstanceClass', '')),
                 ))
     except Exception as _exc:

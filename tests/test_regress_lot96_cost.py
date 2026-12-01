@@ -16,6 +16,7 @@ def _lb001(health):
     elb = MagicMock()
     elb.describe_target_groups.return_value = {"TargetGroups": [{"TargetGroupArn": "tg"}]}
     elb.describe_target_health.return_value = {"TargetHealthDescriptions": health}
+    elb.describe_listeners.return_value = {"Listeners": [{"DefaultActions": [{"Type": "forward"}]}]}
     session = MagicMock()
     session.client.return_value = elb
     lb = {"LoadBalancerName": "web", "LoadBalancerArn": "arn:aws:elasticloadbalancing:us-east-1:1:loadbalancer/app/web/x",
