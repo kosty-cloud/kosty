@@ -152,8 +152,13 @@ class PublicExposureService:
                 if lb.get('Type', 'application') == 'application':  # NLB/GWLB cannot use WAF
                     protections.append('WAF ✓' if lb['LoadBalancerArn'] in waf_protected else 'WAF ✗')
 
-                # Check listeners for HTTPS (TLS on an NLB)
-                listeners = elb.describe_listeners(LoadBalancerArn=lb['LoadBalancerArn'])
+                # Check listeners for HTTPS (TLS on an NLB); one failing load
+                # balancer (deleted meanwhile, throttled) does not drop the others.
+                try:
+                    listeners = elb.describe_listeners(LoadBalancerArn=lb['LoadBalancerArn'])
+                except Exception as _exc:
+                    handle_check_error(_exc)
+                    continue
                 has_https = any(l.get('Protocol') in ('HTTPS', 'TLS') for l in listeners['Listeners'])
                 protections.append('HTTPS ✓' if has_https else 'HTTPS ✗')
 
@@ -302,6 +307,11 @@ class PublicExposureService:
                         protections.append('Account PublicAccessBlock ✓')
                     elif account_block is False:
                         protections.append('Account PublicAccessBlock ✗')
+                    else:
+                        # unreadable: not a protection, and the rating must not
+                        # depend on the permissions of the scan
+                        protections.append('Account PublicAccessBlock unknown')
+                    details = {}
 
                     # Check if CloudFront is in front
                     try:
@@ -315,14 +325,14 @@ class PublicExposureService:
                         # This bucket's own S3 endpoints only (a custom origin
                         # whose name contains the bucket's is not it).
                         own = re.compile(rf'^{re.escape(bucket_name.lower())}\.'
-                                         r'(s3|s3-website|s3-accelerate)(\.dualstack)?'
+                                         r'(s3|s3-website|s3-accelerate|s3-fips|s3-external-1)(\.dualstack)?'
                                          r'([.-][a-z]{2}(-gov)?-[a-z]+-\d)?\.amazonaws\.com(\.cn)?$')
                         has_cf = any(own.match(str(domain).lower()) for domain in cf_origins)
                         # A public bucket stays reachable directly: CloudFront in
-                        # front is reported, never as a protection; without it
-                        # nothing is missing (it would not protect either).
+                        # front is a detail, never a protection (it does not
+                        # change the rating either way).
                         if has_cf:
-                            protections.append('CloudFront in front, bucket still public ✗')
+                            details['CloudFront'] = "in front (the bucket is still public directly)"
                     except Exception as _exc:
                         handle_check_error(_exc)
 
@@ -330,7 +340,7 @@ class PublicExposureService:
                     bucket_region = location['LocationConstraint'] or 'us-east-1'
 
                     results.append(self._build_finding(
-                        account_id, bucket_region, bucket_name, 'S3', protections
+                        account_id, bucket_region, bucket_name, 'S3', protections, details or None
                     ))
                 except Exception as _exc:
                     handle_check_error(_exc)

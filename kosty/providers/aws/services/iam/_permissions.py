@@ -489,8 +489,8 @@ def _denies_everywhere(stmt, account=None, user_path=None, partition=None) -> se
         parts = str(resource).split(':', 5)
         if len(parts) != 6 or parts[0] != 'arn' or not _this_account(parts[4], account):
             continue
-        if parts[1] not in (partition or 'aws', '*'):
-            continue   # another partition: matches none of this principal's resources
+        if not fnmatch.fnmatchcase(partition or 'aws', parts[1]):
+            continue   # another partition (arn:aws*:... matches every partition)
         if parts[3] not in ('', '*'):
             continue   # one region only: the action stays open in the others
         service = parts[2].lower()
@@ -499,9 +499,10 @@ def _denies_everywhere(stmt, account=None, user_path=None, partition=None) -> se
             continue
         if not service or _wild(service):
             continue
-        match = re.fullmatch(r'([A-Za-z][\w-]*)[:/][*/:]+', parts[5])
+        match = (re.fullmatch(r'([A-Za-z][\w-]*)[:/][*/:]+', parts[5])
+                 or re.fullmatch(r'([A-Za-z][\w-]*)(?:[:/]\?)?\*', parts[5]))
         if match:
-            # role/* or function:* (this account): every resource of that type.
+            # role/*, role/?* or role* (this account): every resource of that type.
             services.add(f'{service}/{match.group(1).lower()}')
     return services
 

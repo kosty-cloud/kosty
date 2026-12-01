@@ -115,7 +115,10 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     'ssm:getparameter', 'ssm:getparameters', 'ssm:getparametersbypath',
                     'ssm:getparameterhistory', 'kms:decrypt', 'lambda:getfunction',
                     'ec2:getpassworddata', 'dynamodb:getitem', 'dynamodb:batchgetitem',
-                    'ecr:getdownloadurlforlayer', 'ecr:batchgetimage', 'logs:getlogevents')
+                    'ecr:getdownloadurlforlayer', 'ecr:batchgetimage', 'logs:getlogevents',
+                    'dynamodb:query', 'dynamodb:scan', 'logs:filterlogevents', 'es:eshttpget',
+                    'kinesis:getrecords', 'athena:getqueryresults', 'codecommit:getfile', 'codecommit:getblob',
+                    'ec2:getlaunchtemplatedata')
 
 
 _LEVELS = {
