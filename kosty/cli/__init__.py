@@ -234,6 +234,11 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     verbose_notice(verbose, output)
     save_to_notice(save_to, output)
     save_to = settings['save_to']
+    if isinstance(save_to, str) and not save_to.strip():
+        # a profile's empty save_to (validated where it is used)
+        from ..core.exceptions import ConfigValidationError
+        print_config_error(ConfigValidationError("'save_to' is empty: a path or s3:// URL (or remove the key)"))
+        ctx.exit(1)
 
     # The opt-out is enabled by either the CLI flag or the config key.
     if config_manager.get('save_to_allow_outside', False):
@@ -366,7 +371,7 @@ if __name__ == '__main__':
     cli()
 
 
-def main(prog_name: str = 'kosty'):
+def main(prog_name: str = 'kosty', restore_signals: bool = False):
     """Console entry point (`kosty`, `python -m kosty`, Docker).
 
     After Ctrl-C, click prints "Aborted!" and exits 1; the interpreter then
@@ -378,6 +383,13 @@ def main(prog_name: str = 'kosty'):
     import signal
     import threading
     interrupted = []
+    previous = {}
+    for name in ('SIGINT', 'SIGTERM'):
+        if hasattr(signal, name):
+            try:
+                previous[getattr(signal, name)] = signal.getsignal(getattr(signal, name))
+            except (ValueError, OSError):
+                pass
 
     def on_sigint(signum, frame):
         interrupted.append(signum)
@@ -412,7 +424,10 @@ def main(prog_name: str = 'kosty'):
         code = exc.code if isinstance(exc.code, int) else 1
         if interrupted and hasattr(signal, 'SIGTERM') and interrupted[-1] == signal.SIGTERM:
             code = 128 + signal.SIGTERM   # 143, as when the process was killed by it
-        if interrupted and any(t.is_alive() and not t.daemon for t in threading.enumerate()
+        # any thread still running (daemon ones too: the per-service engine
+        # thread's pool workers inherit daemon=True, and the interpreter still
+        # joins concurrent.futures workers at exit, up to the AWS read timeout)
+        if interrupted and any(t.is_alive() for t in threading.enumerate()
                                if t is not threading.main_thread()):
             for stream in (sys.stdout, sys.stderr):
                 try:
@@ -423,3 +438,12 @@ def main(prog_name: str = 'kosty'):
         if code != exc.code:
             raise SystemExit(code) from exc
         raise
+    finally:
+        if restore_signals:
+            # a program embedding kosty gets its own handlers back (the console
+            # entry point keeps SIGINT ignored for the interpreter's teardown)
+            for signum, handler in previous.items():
+                try:
+                    signal.signal(signum, handler)
+                except (ValueError, OSError, TypeError):
+                    pass

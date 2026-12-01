@@ -327,7 +327,8 @@ exclude:
     - key: "Temporary"
 ```
 
-**Effect**: Resources with matching tags are skipped during audits.
+**Effect**: Resources with matching tags are skipped during audits. A rule has only `key` and an optional `value`
+(lower case, compared as written); any other field is a configuration error.
 
 **How it works:**
 - If `value` is specified: Tag must match both key AND value
