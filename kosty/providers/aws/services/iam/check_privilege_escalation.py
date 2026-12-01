@@ -71,7 +71,7 @@ def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False
     for ptype, name, arn, detail in principals:
         try:
             actions = (permissions_from_snapshot(snap, ptype, detail, iam) if detail is not None
-                       else _get_actions(iam, ptype, name))
+                       else _get_actions(iam, ptype, name, arn))
             if not actions:
                 continue
             if grants_everything(actions):
