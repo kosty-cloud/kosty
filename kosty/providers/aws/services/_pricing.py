@@ -134,6 +134,18 @@ def is_spot(instance) -> bool:
 SPOT_NOTE = " (Spot instance: price varies, On-Demand price not applicable)"
 
 
+def platform_price_note(instance) -> str:
+    """EC2 prices are the Linux rate: say so for Windows, SQL Server, RHEL, SUSE ...
+
+    The licence-included price of these platforms is higher, so the saving
+    shown is a lower bound (as RDS's MySQL baseline, engine_price_note).
+    """
+    platform = str(instance.get('PlatformDetails') or '').strip()
+    if not platform or platform.lower() == 'linux/unix':
+        return ''
+    return f" (Linux price: the {platform} price is higher)"
+
+
 def billing_note(instance) -> str:
     """Why an instance's On-Demand price is not what stopping it saves ('' when it is).
 
@@ -270,7 +282,9 @@ _SMALLEST_EXCEPTIONS = {'m7a': 'medium', 'c7a': 'medium', 'r7a': 'medium', 'm8a'
                         'i4g': 'large', 'im4gn': 'large', 'i8g': 'large', 'i8ge': 'large', 'i7ie': 'large',
                         # storage / memory families without small sizes
                         'd2': 'xlarge', 'd3': 'xlarge', 'd3en': 'xlarge', 'x1e': 'xlarge', 'x2iedn': 'xlarge',
-                        'h1': '2xlarge', 'x2iezn': '2xlarge', 'x1': '16xlarge', 'x2idn': '16xlarge'}
+                        'h1': '2xlarge', 'x2iezn': '2xlarge', 'x1': '16xlarge', 'x2idn': '16xlarge',
+                        # previous-generation families
+                        'm2': 'xlarge', 'i2': 'xlarge', 'cr1': '8xlarge', 'hs1': '8xlarge'}
 
 
 def smallest_size(family: str) -> str:
