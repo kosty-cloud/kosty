@@ -30,11 +30,27 @@ def check_no_healthy_targets(session: 'boto3.Session', region: str, **kwargs) ->
                 has_healthy = registered = False
                 for tg in tgs:
                     health = elb.describe_target_health(TargetGroupArn=tg['TargetGroupArn'])
-                    registered = registered or bool(health['TargetHealthDescriptions'])
+                    # only unhealthy targets are routed to (fail-open); unused
+                    # (stopped / terminated / AZ not enabled) or draining ones are not
+                    registered = registered or any(
+                        (t.get('TargetHealth') or {}).get('State') in ('unhealthy', 'unhealthy.draining')
+                        for t in health['TargetHealthDescriptions'])
                     if any(_in_service(t['TargetHealth']) for t in health['TargetHealthDescriptions']):
                         has_healthy = True
                         break
-                if not has_healthy and registered:
+                if not has_healthy and _static_listeners(elb, lb):
+                    continue  # fixed responses / redirects are served without targets
+                lb_kind = str(lb.get('Type') or 'application').lower()
+                if not has_healthy and registered and lb_kind == 'gateway':
+                    findings.append(Finding(
+                        check_id="aws-lb-001", service="LB",
+                        resource_id=lb['LoadBalancerName'], region=region, account_id=account_id,
+                        issue="All targets unhealthy (a Gateway Load Balancer drops the traffic)",
+                        severity=Severity.HIGH, finding_type=FindingType.COST,
+                        risk="Traffic through it is dropped: fix the appliances' health checks",
+                        arn=lb['LoadBalancerArn'],
+                    ))
+                elif not has_healthy and registered:
                     # Targets registered but all unhealthy: ALB / NLB fail open and
                     # still route to them (ELB guide, health checks): not idle.
                     findings.append(Finding(
@@ -101,6 +117,16 @@ def _in_service(target_health):
     state = target_health.get('State')
     return state in ('healthy', 'initial') or (state == 'unavailable'
                                                and target_health.get('Reason') == 'Target.HealthCheckDisabled')
+
+
+def _static_listeners(elb, lb) -> bool:
+    """_only_static_actions, an unreadable listener list counting as "no"
+    (the error is recorded; the finding is kept)."""
+    try:
+        return _only_static_actions(elb, lb)
+    except Exception as exc:   # noqa: BLE001 - recorded, then the finding stands
+        handle_check_error(exc)
+        return False
 
 
 def _only_static_actions(elb, lb):

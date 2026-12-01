@@ -30,6 +30,7 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
         dbs = [db for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances'))
                if not excluded_by_tags(db, kwargs) and db['DBInstanceStatus'] == 'available'
                and db.get('DBInstanceClass') != 'db.serverless'
+               and db.get('ReplicaMode') != 'mounted'   # Oracle mounted replica: no connection by design
                # a cross-region replica (source given as an ARN) is kept for
                # disaster recovery: unused by design, as rds-003 also assumes
                and not str(db.get('ReadReplicaSourceDBInstanceIdentifier', '')).startswith('arn:')

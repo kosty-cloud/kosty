@@ -9,8 +9,8 @@ the same envelope as ``kosty.core.reporter.CostOptimizationReporter.save_json_re
 Keeping the serialization logic self-contained lets the demos have the shape of
 real audit output while staying runnable in environments without network, AWS
 credentials, or the heavy runtime dependencies. Severities and savings follow
-what the checks emit (tests/test_regress_lot89_tests.py, lot95); issue texts of
-the main cost findings are the checks' own, the others are illustrative.
+what the checks emit (tests/test_regress_lot89_tests.py, lot95); issue and risk
+texts follow the checks' own templates (lot99).
 
 Output (both anonymized by construction — demo account 123456789012, generic
 resource names, fixed fake ARN suffixes, fixed neutral timestamp):
@@ -154,8 +154,8 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         check_id="aws-ec2-004", service="EC2", resource_id="i-0demoaaaa3333aaaa",
         resource_name="demo-legacy-01", finding_type="cost", severity="medium",
         monthly_savings=0.0,
-        issue="Previous generation instance type (m4.large)",
-        risk="Current generation is 10-20% cheaper for the same performance",
+        issue="Previous generation (m4.large)",
+        risk="10-20% more expensive than current gen equivalent",
     ))
     f.append(finding(
         check_id="aws-ec2-005", service="EC2", resource_id="i-0demoaaaa4444aaaa",
@@ -176,20 +176,20 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         resource_name="demo-orphan-vol-a", finding_type="cost", severity="high",
         monthly_savings=32.0,
         issue="Orphaned volume (400GB gp3)",
-        risk="Billed storage attached to nothing",
+        risk="~$32.00/mo wasted",
     ))
     f.append(finding(
         check_id="aws-ebs-007", service="EBS", resource_id="vol-0demobbbb2222bbbb",
         resource_name="demo-lowio-vol-b", finding_type="cost", severity="medium",
         monthly_savings=0.0,
-        issue="In-use volume with near-zero I/O over 7 days",
-        risk="Likely oversized — a smaller or cheaper volume type would suffice",
+        issue="Low I/O volume (0.5 IOPS average over 7 days)",
+        risk="Oversized — consider smaller volume or downgrade type",
     ))
     f.append(finding(
         check_id="aws-ebs-003", service="EBS", resource_id="vol-0demobbbb3333bbbb",
         resource_name="demo-orphan-vol-c", finding_type="security", severity="critical",
-        issue="Unencrypted detached volume",
-        risk="Data at rest without encryption and no owner",
+        issue="Unencrypted orphaned volume",
+        risk="Data remnants accessible without encryption",
     ))
 
     # --- S3 ---
@@ -198,15 +198,15 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         resource_name="demo-public-assets", finding_type="security", severity="critical",
         region="global",
         arn="arn:aws:s3:::demo-public-assets",
-        issue="Bucket grants public read via ACL (AllUsers)",
-        risk="Anyone can list and download objects",
+        issue="Public read access via ACL",
+        risk="Complete bucket contents exposed to the internet",
     ))
     f.append(finding(
         check_id="aws-s3-008", service="S3", resource_id="demo-data-lake",
         resource_name="demo-data-lake", finding_type="security", severity="medium",
         arn="arn:aws:s3:::demo-data-lake",
-        issue="Bucket has no access logging configured",
-        risk="No audit trail of who accessed what",
+        issue="Access logging disabled",
+        risk="Cannot audit data access patterns",
     ))
 
     # --- RDS ---
@@ -220,8 +220,8 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     f.append(finding(
         check_id="aws-rds-008", service="RDS", resource_id="demo-db-public",
         resource_name="demo-db-public", finding_type="security", severity="critical",
-        issue="RDS instance is publicly accessible",
-        risk="Database endpoint resolvable and reachable from the internet",
+        issue="Publicly accessible (postgres)",
+        risk="Direct internet access to database",
     ))
 
     # --- IAM ---
@@ -230,8 +230,8 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         resource_name="demo-ci-user", finding_type="security", severity="critical",
         region="global",
         arn="arn:aws:iam::123456789012:user/demo-ci-user",
-        issue="Access key older than 90 days (never rotated)",
-        risk="Stale long-lived credential increases exposure window",
+        issue="Access key 214 days old (>90d threshold)",
+        risk="Stale credentials increase exposure window",
     ))
     f.append(finding(
         check_id="aws-iam-009", service="IAM", resource_id="demo-admin-policy",
@@ -246,23 +246,23 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         resource_name="demo-old-user", finding_type="security", severity="high",
         region="global",
         arn="arn:aws:iam::123456789012:user/demo-old-user",
-        issue="Active access key unused for 90+ days",
-        risk="Dormant credential with no business value is pure attack surface",
+        issue="Active key unused for 90+ days",
+        risk="Dormant credentials increase attack surface",
     ))
 
     # --- SG ---
     f.append(finding(
         check_id="aws-sg-001", service="SG", resource_id="sg-0democcc1111",
         resource_name="demo-admin-sg", finding_type="security", severity="critical",
-        issue="Security group allows SSH/RDP from 0.0.0.0/0",
-        risk="Admin ports reachable from the whole internet",
+        issue="Port 22 open to 0.0.0.0/0",
+        risk="Brute force attacks from the internet",
     ))
     f.append(finding(
         check_id="aws-sg-003", service="SG", resource_id="sg-0democcc2222",
         resource_name="demo-unused-sg", finding_type="cost", severity="low",
         monthly_savings=0.0,
-        issue="Security group not attached to any resource",
-        risk="Orphaned configuration adds clutter and audit noise",
+        issue="Security group not attached to any ENI",
+        risk="Orphaned SG — adds confusion during audits",
         details={"note": "no direct charge; housekeeping finding"},
     ))
 
@@ -280,8 +280,8 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         check_id="aws-cloudwatch-001", service="CloudWatch",
         resource_id="/demo/app/logs", resource_name="/demo/app/logs",
         finding_type="security", severity="medium",
-        issue="Log group with no retention policy (never expires)",
-        risk="Logs accumulate and bill indefinitely",
+        issue="No retention policy (0.8 GB stored)",
+        risk="Logs grow indefinitely — cost and compliance risk",
     ))
     f.append(finding(
         check_id="aws-cloudwatch-003", service="CloudWatch",
@@ -296,14 +296,14 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         check_id="aws-bedrock-003", service="Bedrock", resource_id="bedrock-guardrails",
         resource_name="Bedrock Guardrails", finding_type="security", severity="high",
         issue="No Bedrock Guardrails configured",
-        risk="No protection against prompt injection, PII leakage, or toxic content",
+        risk="No protection against prompt injection or PII leakage in responses",
     ))
     f.append(finding(
         check_id="aws-bedrock-002", service="Bedrock", resource_id="bedrock-budget",
         resource_name="Bedrock Budget", finding_type="cost", severity="high",
         monthly_savings=0.0,
-        issue="No AWS Budget configured for Bedrock spend",
-        risk="Runaway GenAI usage can bill without any alert",
+        issue="No AWS Budget for Bedrock spend",
+        risk="Stolen API key = unlimited GenAI spend with no alert",
     ))
 
     # --- SageMaker ---
@@ -311,8 +311,8 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         check_id="aws-sagemaker-001", service="SageMaker", resource_id="demo-sm-endpoint",
         resource_name="demo-sm-endpoint", finding_type="cost", severity="high",
         monthly_savings=0.0,
-        issue="Idle GPU endpoint (ml.g5.xlarge) with 0 invocations in 7 days",
-        risk="A GPU endpoint billed 24/7 while serving no traffic",
+        issue="Idle endpoint (ml.g5.xlarge, 0 invocations in 7d)",
+        risk="GPU instance billed 24/7 with no traffic in 7d",
     ))
 
     return f
@@ -329,62 +329,62 @@ def demo_ai_findings() -> List[Dict[str, Any]]:
         check_id="aws-bedrock-002", service="Bedrock", resource_id="bedrock-budget",
         resource_name="Bedrock Budget", finding_type="cost", severity="high",
         monthly_savings=0.0,
-        issue="No AWS Budget configured for Bedrock spend",
-        risk="A stolen API key or runaway automation means unlimited GenAI spend with no alert",
+        issue="No AWS Budget for Bedrock spend",
+        risk="Stolen API key = unlimited GenAI spend with no alert",
     ))
     f.append(finding(
         check_id="aws-bedrock-007", service="Bedrock", resource_id="prompt-caching",
         resource_name="Prompt Caching", finding_type="cost", severity="info",
         monthly_savings=0.0,
         issue="4 cache-compatible models — verify caching is enabled in your app",
-        risk="Up to 90% savings on repeated system prompts and RAG contexts if caching is enabled",
+        risk="Up to 90% savings on repeated system prompts if caching enabled",
     ))
     f.append(finding(
         check_id="aws-bedrock-008", service="Bedrock", resource_id="inference-profiles",
         resource_name="Application Inference Profiles", finding_type="cost",
         severity="low", monthly_savings=0.0,
         issue="No Application Inference Profiles configured",
-        risk="No per-team cost attribution for GenAI spend",
+        risk="Cannot attribute token spend per team or project",
         details={"note": "enables cost attribution; no direct charge"},
     ))
     f.append(finding(
         check_id="aws-bedrock-001", service="Bedrock", resource_id="bedrock-logging",
         resource_name="Bedrock Logging", finding_type="security", severity="high",
-        issue="Bedrock model invocation logging not enabled",
-        risk="No audit trail on GenAI usage — prompt injection and data leakage go undetected",
+        issue="Model invocation logging not enabled",
+        risk="No audit trail — prompt injection and data leakage go undetected",
     ))
     f.append(finding(
         check_id="aws-bedrock-003", service="Bedrock", resource_id="bedrock-guardrails",
         resource_name="Bedrock Guardrails", finding_type="security", severity="high",
         issue="No Bedrock Guardrails configured",
-        risk="No protection against prompt injection, PII leakage, or toxic content in model responses",
+        risk="No protection against prompt injection or PII leakage in responses",
     ))
     f.append(finding(
         check_id="aws-bedrock-004", service="Bedrock", resource_id="demo-scanner-role",
         resource_name="demo-scanner-role", finding_type="security", severity="medium",
         arn="arn:aws:iam::123456789012:role/demo-scanner-role",
         issue="IAM role with AI/ML permissions not tagged as approved project",
-        risk="Potential shadow AI usage — untracked GenAI spend and data exposure",
+        risk="Potential shadow AI — untracked GenAI spend and data exposure",
     ))
     f.append(finding(
         check_id="aws-bedrock-005", service="Bedrock", resource_id="bedrock-vpc-endpoint",
         resource_name="Bedrock VPC Endpoint", finding_type="security", severity="medium",
-        issue="No VPC Interface Endpoint for Bedrock runtime",
-        risk="Model invocations traverse the public internet instead of staying within the VPC",
+        issue="No VPC endpoint for Bedrock runtime",
+        risk="Model invocations traverse the public internet",
     ))
     f.append(finding(
         check_id="aws-sagemaker-001", service="SageMaker", resource_id="demo-sm-endpoint",
         resource_name="demo-sm-endpoint", finding_type="cost", severity="high",
         monthly_savings=0.0,
-        issue="Idle GPU endpoint (ml.g5.xlarge) with 0 invocations in 7 days",
-        risk="A GPU endpoint billed around the clock while serving no traffic",
+        issue="Idle endpoint (ml.g5.xlarge, 0 invocations in 7d)",
+        risk="GPU instance billed 24/7 with no traffic in 7d",
     ))
     f.append(finding(
         check_id="aws-sagemaker-005", service="SageMaker",
         resource_id="sagemaker-vpc-endpoint", resource_name="SageMaker VPC Endpoint",
         finding_type="security", severity="medium",
-        issue="No VPC Interface Endpoint for SageMaker API",
-        risk="SageMaker API calls traverse the public internet",
+        issue="No VPC endpoint for SageMaker API",
+        risk="API calls traverse the public internet",
     ))
 
     return f
