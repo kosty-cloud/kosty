@@ -196,8 +196,8 @@ def _is_deny_unless(statement: Any) -> bool:
     E.g. ``Deny Principal * ... StringNotEquals aws:SourceVpce vpce-1a2b``:
     only calls through that endpoint get past it. Every condition must be such
     a negated caller condition (an extra ``Bool aws:SecureTransport`` would
-    only deny plain HTTP); ``...IfExists`` / ``ForAnyValue:`` forms let a
-    caller without the key through, so they do not count.
+    only deny plain HTTP). ``StringNotEqualsIfExists`` counts: on a Deny it
+    also denies callers without the key. ``ForAnyValue:`` forms do not.
     """
     if not isinstance(statement, dict) or statement.get('Effect') != 'Deny':
         return False
@@ -207,7 +207,13 @@ def _is_deny_unless(statement: Any) -> bool:
     if not isinstance(condition, dict) or not condition:
         return False
     for operator, block in condition.items():
-        positive = _NEGATED_OPERATORS.get(str(operator).lower())
+        # A negated ...IfExists operator also matches a caller WITHOUT the key:
+        # the Deny applies to it too, so it still pins the caller (unlike a
+        # positive IfExists on an Allow, which lets such callers through).
+        operator = str(operator).lower()
+        if operator.endswith('ifexists'):
+            operator = operator[:-len('ifexists')]
+        positive = _NEGATED_OPERATORS.get(operator)
         if positive is None or not isinstance(block, dict) or not block:
             return False
         for key, values in block.items():
