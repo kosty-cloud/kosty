@@ -2,4 +2,4 @@
 from . import cli
 
 if __name__ == '__main__':
-    cli()
+    cli(prog_name='kosty')   # `python -m kosty.cli --help` (Docker) says "Usage: kosty"

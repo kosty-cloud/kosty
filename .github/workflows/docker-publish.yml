@@ -12,6 +12,7 @@ jobs:
   # No image is pushed for a release whose tests fail (as for PyPI).
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 60   # a hung test must not hold the job for 6 hours
     permissions:
       contents: read
     steps:
@@ -34,6 +35,7 @@ jobs:
   build-and-push:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 60   # a hung test must not hold the job for 6 hours
     permissions:
       contents: read
       packages: write
