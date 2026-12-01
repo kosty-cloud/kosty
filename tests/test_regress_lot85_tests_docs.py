@@ -152,8 +152,9 @@ def test_kms_key_star_is_every_key():
     assert level == "high"
 
 
-def test_tests_readme_lists_the_latest_lot():
-    import re
+def test_tests_readme_describes_every_lot_file():
+    """The index named lots 19-75 while files for lots 76+ existed: it now
+    describes the file pattern, which stays true for every new lot."""
     readme = (REPO / "tests" / "README.md").read_text()
-    last = max(int(m) for m in re.findall(r"test_regress_lot(\d+)_", " ".join(p.name for p in (REPO / "tests").glob("test_regress_lot*.py"))))
-    assert f"test_regress_lot{last}_" in readme
+    assert "`test_regress_lot<N>_*.py` (N ≥ 19)" in readme
+    assert any((REPO / "tests").glob("test_regress_lot19_*.py"))
