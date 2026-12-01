@@ -42,13 +42,20 @@ def assumed_session(base_session: Any, role_arn: str, session_name: str, region:
     params = {'RoleArn': role_arn, 'RoleSessionName': session_name, 'DurationSeconds': duration_seconds}
     if external_id:
         params['ExternalId'] = external_id
+    # The base session's profile, never the environment's AWS_PROFILE: a stale
+    # value raised ProfileNotFound after a successful AssumeRole.
+    core = botocore.session.Session(session_vars={'profile': (None, None, None, None)})
+    profile = getattr(base_session, 'profile_name', None)
+    if isinstance(profile, str) and profile != 'default' and profile in core.available_profiles:
+        core.set_config_variable('profile', profile)
+    if region:
+        core.set_config_variable('region', region)
     if serial_number and token_code:
         params['SerialNumber'] = serial_number
         params['TokenCode'] = token_code
         creds = sts.assume_role(**params)['Credentials']
-        return boto3.Session(aws_access_key_id=creds['AccessKeyId'],
-                             aws_secret_access_key=creds['SecretAccessKey'],
-                             aws_session_token=creds['SessionToken'], region_name=region)
+        core.set_credentials(creds['AccessKeyId'], creds['SecretAccessKey'], creds['SessionToken'])
+        return boto3.Session(botocore_session=core)
     fetch = _fetcher(sts, params)
     credentials = RefreshableCredentials.create_from_metadata(
         metadata=fetch(), refresh_using=fetch, method='sts-assume-role')
@@ -57,13 +64,5 @@ def assumed_session(base_session: Any, role_arn: str, session_name: str, region:
     # AssumeRole again. Scale the windows to the session length.
     credentials._advisory_refresh_timeout = min(15 * 60, duration_seconds // 3)
     credentials._mandatory_refresh_timeout = min(10 * 60, duration_seconds // 6)
-    # The base session's profile, never the environment's AWS_PROFILE: a stale
-    # value raised ProfileNotFound after a successful AssumeRole.
-    core = botocore.session.Session(session_vars={'profile': (None, None, None, None)})
-    profile = getattr(base_session, 'profile_name', None)
-    if isinstance(profile, str) and profile != 'default' and profile in core.available_profiles:
-        core.set_config_variable('profile', profile)
     core._credentials = credentials
-    if region:
-        core.set_config_variable('region', region)
     return boto3.Session(botocore_session=core)

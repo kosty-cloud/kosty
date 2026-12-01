@@ -202,6 +202,10 @@ _ODD_LADDERS = {
     'm8g': ('medium',) + _NO_32X, 'c8g': ('medium',) + _NO_32X, 'r8g': ('medium',) + _NO_32X,
     # no 12xlarge
     'i3': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
+    'i4g': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
+    'im4gn': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
+    'i7ie': ('large', 'xlarge', '2xlarge', '3xlarge', '6xlarge', '12xlarge', '18xlarge', '24xlarge', '48xlarge'),
+    'i8ge': ('large', 'xlarge', '2xlarge', '3xlarge', '6xlarge', '12xlarge', '18xlarge', '24xlarge', '48xlarge'),
     'r4': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
     'm4': ('large', 'xlarge', '2xlarge', '4xlarge', '10xlarge', '16xlarge'),
     'i3en': ('large', 'xlarge', '2xlarge', '3xlarge', '6xlarge', '12xlarge', '24xlarge'),
@@ -255,7 +259,8 @@ def downsize(instance_type: str, monthly):
 # Families the letter rule gets wrong: AMD 7th/8th-gen and a1 start at medium,
 # Graviton storage families at large.
 _SMALLEST_EXCEPTIONS = {'m7a': 'medium', 'c7a': 'medium', 'r7a': 'medium', 'm8a': 'medium', 'a1': 'medium',
-                        'i4g': 'large', 'im4gn': 'large', 'i8g': 'large',
+                        'c8a': 'medium', 'r8a': 'medium',
+                        'i4g': 'large', 'im4gn': 'large', 'i8g': 'large', 'i8ge': 'large', 'i7ie': 'large',
                         # storage / memory families without small sizes
                         'd2': 'xlarge', 'd3': 'xlarge', 'd3en': 'xlarge', 'x1e': 'xlarge', 'x2iedn': 'xlarge',
                         'h1': '2xlarge', 'x2iezn': '2xlarge', 'x1': '16xlarge', 'x2idn': '16xlarge'}
