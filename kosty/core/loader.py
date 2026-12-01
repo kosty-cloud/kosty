@@ -505,15 +505,22 @@ class PluginLoader:
                 before = dict(_registry._checks)   # restored if the plugin fails half-way
                 warnings_before = len(_registry._warnings)
                 exec(compile(source, filepath, 'exec'), module.__dict__)
-            except Exception as e:
+            except (Exception, SystemExit) as e:   # sys.exit() / argparse at import too
                 # Rollback: remove from sys.modules on failure, and the checks it
                 # registered before failing (they ran although the plugin failed);
-                # a check it overrode is put back, with no duplicate warning
+                # a check it overrode is put back, with no duplicate warning.
+                # Checks of modules it imported (loaded on their own) stay.
                 del sys.modules[module_name]
                 if 'before' in locals():
-                    _registry._checks.clear()
-                    _registry._checks.update(before)
-                    del _registry._warnings[warnings_before:]
+                    for check_id, entry in list(_registry._checks.items()):
+                        if getattr(entry.get('func'), '__module__', None) != module_name:
+                            continue
+                        if check_id in before:
+                            _registry._checks[check_id] = before[check_id]
+                        else:
+                            del _registry._checks[check_id]
+                    _registry._warnings[warnings_before:] = [
+                        w for w in _registry._warnings[warnings_before:] if f": {module_name} overrides " not in w]
                 self._errors.append(f"Failed to exec {self._display_path(filepath)}: {type(e).__name__}: {e}")
                 return False
 

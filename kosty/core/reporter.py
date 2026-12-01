@@ -30,6 +30,7 @@ Report integrity:
 """
 
 import asyncio
+from .interrupts import run_async
 import hashlib
 import json
 import csv
@@ -352,7 +353,7 @@ class CostOptimizationReporter:
         content = json.dumps(report_data, indent=2, default=str)
 
         if save_to:
-            return asyncio.run(StorageManager(session=session).save_file(
+            return run_async(StorageManager(session=session).save_file(
                 content, filename, save_to, 'json', allow_outside_cwd=allow_outside_cwd))
 
         _write_with_hash(content, filename)
@@ -408,7 +409,7 @@ class CostOptimizationReporter:
         output.close()
 
         if save_to:
-            return asyncio.run(StorageManager(session=session).save_file(
+            return run_async(StorageManager(session=session).save_file(
                 csv_content, filename, save_to, 'csv', allow_outside_cwd=allow_outside_cwd))
 
         _write_with_hash(csv_content, filename)
