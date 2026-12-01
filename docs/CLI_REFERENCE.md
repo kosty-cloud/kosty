@@ -841,7 +841,7 @@ report's directory (`cd reports && sha256sum -c kosty_full_*.json.sha256`).
 - `3` - AWS credentials error: no, expired or rejected credentials (an expired SSO login included), failed `role_arn` / `aws_profile` (an empty MFA code included); with `--profiles`, in any profile
 - `4` - Permission denied: at least one check was refused by IAM (results are partial)
 - `5` - Service unavailable: an AWS endpoint could not be reached, or a check / account / the organization listing failed on a timeout or on throttling after retries (STS too when assuming a role: kosty.yaml `role_arn` or a `~/.aws/config` role)
-- Interrupted: Ctrl-C exits `1` ("Aborted!"), SIGTERM (`docker stop`, systemd, `kill`) exits `143` (GNU `timeout` reports its own 124 unless `--preserve-status`)
+- Interrupted: Ctrl-C exits `1` (click prints "Aborted!", except for some rapid repeated Ctrl-C), SIGTERM (`docker stop`, systemd, `kill`) exits `143` (GNU `timeout` reports its own 124 unless `--preserve-status`)
 
 When several apply, `3` wins over `4`, `4` over `5`, and `5` over `1`. Errors a check
 contained (it continued with the other resources) are listed as warnings; they never

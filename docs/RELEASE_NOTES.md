@@ -20,19 +20,18 @@ or option change.
   matches `1.5`); rds-015 is reported only in regions with RDS databases; sqs-001 and
   apigateway-002 / 003 / 004 / 008 carry an ARN, so `exclude.arns` can now drop them; ec2-002 /
   ec2-003 / ec2-001 say which service manages an instance ("managed by …"); route53-001 explains
-  Cloud Map zones.
-- **More findings that change:** lb-001 skips load balancers whose target health is
-  unknown (`unavailable`); rds-002 no longer downsizes DR replicas; iam-008 / iam-018 treat
-  `NotAction iam:*` plus `iam:*` on every resource as administrator; rds-015 requires a
-  subscription covering maintenance, configuration change and failure events (RDS.20) and
-  ignores DocumentDB / Neptune clusters; cloudtrail-001 accepts read and write from different
-  selectors.
+  Cloud Map zones; lb-001 skips load balancers whose target health is unknown
+  (`unavailable`); rds-002 no longer downsizes DR replicas; rds-003 also checks replicas of
+  Multi-AZ DB clusters; iam-008 / iam-018 treat an administrator split over statements
+  (PowerUserAccess + IAMFullAccess, `NotAction iam:*` plus `iam:*`) as administrator; rds-015
+  requires, for every DB instance, subscriptions covering maintenance, configuration change and
+  failure events (RDS.20) that can deliver, and ignores DocumentDB / Neptune; cloudtrail-001
+  accepts read and write from different selectors.
 - **Config:** a tag exclusion with a field other than `key` / `value` (e.g. `Value:`) is a
   configuration error (exit 1): it excluded every value of the key. An empty `save_to` is
   refused: `--save-to ""` exits 2 and `save_to: ""` in kosty.yaml exits 1 (3.13.0 wrote the
-  report to the current directory).
-- **Reports:** `summary.total_accounts` is always present in per-service and `ai` JSON (0 when
-  the account cannot be known).
+  report to the current directory). A tag rule's `key` and `value` must each be one text
+  (a list or an empty key, which never matched, is an error).
 - **Exit codes:**
   - 3: an AWS profile whose role cannot be assumed, a profile whose AWS config is unusable
     (also with `--profiles`), an empty or wrong MFA code, an expired SSO login.
@@ -46,9 +45,11 @@ or option change.
   - 5: `kosty public-exposure` when AWS cannot be reached, times out or throttles (it
     reported "no issues", exit 0).
   - Interrupted: Ctrl-C exits 1 ("Aborted!"), SIGTERM (`docker stop`, systemd) exits 143;
-    both stop at once, even while checks wait on AWS.
+    both stop at once, even while checks or organization calls wait on AWS (organization
+    scans waited for the call in flight, and SIGTERM did not stop them).
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
-  (it was empty), so `exclude.arns` matches them as documented.
+  (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
+  always present in per-service and `ai` JSON (0 when the account cannot be known).
 - **Severity:** sagemaker-001 (idle endpoint) is HIGH (was CRITICAL, the only CRITICAL cost check).
 - **Messages:** "N check(s) could not complete" counts checks, not messages; the closing
   banner of `kosty audit` no longer says "✅ completed" when checks failed;
@@ -491,6 +492,27 @@ or option change.
   YAML; the dashboard shows a `--profiles` summary file without empty findings cards.
 - **Tests:** behaviour tests replace source searches for the ARNs, "managed by" notes and
   other lot 99–101 changes; no test leaks a signal handler into the next.
+
+### Twenty-eighth audit
+- **Ctrl-C / `docker stop` during `--organization` scans** stop at once (the loop's executor
+  waited for the AWS call in flight; SIGTERM was not handled there); an interrupt cancels the
+  scan's asyncio tasks instead of leaving "Task exception was never retrieved" tracebacks; a
+  program embedding `kosty.cli.main(restore_signals=True)` gets SystemExit back, never an
+  immediate exit.
+- **IAM:** PowerUserAccess + IAMFullAccess, and the IAM half written on `arn:aws:iam::*:*`, are
+  administrator (seventh harness: 21,504 split-administrator cases).
+- **rds-015:** categories add up across subscriptions, per instance; subscriptions that cannot
+  deliver do not count; the text says what is missing. **cloudtrail-001** reads each trail's
+  selectors once and says when read and write are split over two trails.
+- **Costs:** the "managed by" advice fits each manager (NodePools for Karpenter / EKS Auto
+  Mode, target capacity for fleets, instance groups for EMR; warm pools only for Auto Scaling
+  groups); GPU instances keep the Capacity Reservation note; SageMaker provisioned concurrency
+  is said to be billed while idle; rds-003 checks replicas of Multi-AZ DB clusters.
+- **Config / loader:** a key overriding a merged one (`<<: *base`) is not a duplicate; tag rules
+  that can never match are refused; a plugin failing half-way keeps the checks of modules it
+  imported; a plugin calling `sys.exit()` at import is a load error, not the end of kosty.
+- **Tests:** behaviour tests for rds-002 DR replicas, rds-015 categories, split administrators
+  and the dashboard's `--profiles` view.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
