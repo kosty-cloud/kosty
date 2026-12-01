@@ -62,7 +62,7 @@ def rds_check_multi_az_dev(ctx, profile, organization, region, max_workers, regi
 @common_options
 @click.pass_context
 def rds_check_gp2_storage(ctx, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
-    """Find gp2 storage (should be gp3)"""
+    """Find gp2 storage (gp3: same price per GB; compare the baseline IOPS)"""
     execute_engine_command(ctx, 'RDS', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-rds-005')
 
 @rds.command('check-long-backup-retention')

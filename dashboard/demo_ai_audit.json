@@ -147,7 +147,7 @@
         "severity": "high",
         "Risk": "A GPU endpoint billed around the clock while serving no traffic",
         "check": "aws-sagemaker-001",
-        "monthly_savings": 1036.8
+        "monthly_savings": 0.0
       },
       {
         "AccountId": "123456789012",

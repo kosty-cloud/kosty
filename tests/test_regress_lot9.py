@@ -174,7 +174,7 @@ def test_explicit_report_file_is_not_overwritten_by_the_csv(tmp_path, monkeypatc
     json_path = asyncio.run(StorageManager().save_file('{"a": 1}', "kosty_x.json", "out/report.json", "json"))
     csv_path = asyncio.run(StorageManager().save_file("a,b\r\n", "kosty_x.csv", "out/report.json", "csv"))
     assert json_path.endswith("report.json") and csv_path.endswith("report.csv")
-    assert (tmp_path / "out" / "report.json").read_text() == '{"a": 1}'
+    assert (tmp_path / "out" / "report.json").read_text(encoding="utf-8") == '{"a": 1}'
     assert (tmp_path / "out" / "report.csv").read_bytes() == b"a,b\r\n"
 
 

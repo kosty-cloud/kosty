@@ -8,6 +8,7 @@
 - `output:` / `save_to:` in a profile block are reported as ignored by --profiles.
 """
 
+import pathlib
 import asyncio
 import json
 import os
@@ -117,7 +118,7 @@ def test_json_report_counts_scanned_accounts_and_lists_errors(tmp_path, monkeypa
             patch("kosty.core.engine.ScanEngine.run", fake_run):
         scanner = EngineScanner(True, ["us-east-1"], 2, session=object())
         reporter = asyncio.run(scanner.run_comprehensive_scan())
-        data = json.load(open(reporter.save_json_report(organization=True)))
+        data = json.loads(pathlib.Path(reporter.save_json_report(organization=True)).read_text(encoding="utf-8"))
     assert data["summary"]["total_accounts"] == 2          # 111 and 222 were scanned
     assert data["summary"]["accounts_with_findings"] == 1
     assert any("333333333333" in e and "not scanned" in e for e in data["errors"]), data.get("errors")

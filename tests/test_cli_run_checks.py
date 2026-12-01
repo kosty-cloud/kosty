@@ -118,10 +118,10 @@ def test_local_service_write_produces_sidecar(tmp_path, monkeypatch):
         StorageManager().save_file("payload", "report.json", "", "json")
     )
 
-    assert (tmp_path / "report.json").read_text() == "payload"
+    assert (tmp_path / "report.json").read_text(encoding="utf-8") == "payload"
     sidecar = tmp_path / "report.json.sha256"
     assert sidecar.exists()
-    digest, name = sidecar.read_text().strip().split("  ", 1)
+    digest, name = sidecar.read_text(encoding="utf-8").strip().split("  ", 1)
     assert name == "report.json"
     assert "/" not in name
     assert dest == "report.json"

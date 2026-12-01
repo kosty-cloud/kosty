@@ -288,13 +288,13 @@ def test_default_thresholds_match_canonical():
 def test_example_file_threshold_keys_match_canonical():
     """kosty.yaml.example top-level thresholds equal the canonical set."""
     import yaml
-    data = yaml.safe_load((REPO_ROOT / "kosty.yaml.example").read_text())
+    data = yaml.safe_load((REPO_ROOT / "kosty.yaml.example").read_text(encoding="utf-8"))
     assert set(data['thresholds'].keys()) == CANONICAL_KEYS
 
 
 def test_docs_threshold_table_matches_canonical():
     """The CONFIGURATION.md Available Thresholds table equals the canonical set."""
-    text = (REPO_ROOT / "docs" / "CONFIGURATION.md").read_text()
+    text = (REPO_ROOT / "docs" / "CONFIGURATION.md").read_text(encoding="utf-8")
     section = text.split("### Available Thresholds", 1)[1].split("##", 1)[0]
     keys = set(re.findall(r"^\|\s*`([a-z0-9_]+)`\s*\|", section, flags=re.MULTILINE))
     assert keys == CANONICAL_KEYS

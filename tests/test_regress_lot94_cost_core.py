@@ -84,7 +84,7 @@ def test_save_to_expands_the_home_directory(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     resolved = storage.resolve_local_path("~/reports/r.json", allow_outside_cwd=True) \
         if hasattr(storage, "resolve_local_path") else None
-    source = Path(storage.__file__).read_text()
+    source = Path(storage.__file__).read_text(encoding="utf-8")
     assert ".expanduser()" in source
     if resolved is not None:
         assert str(resolved).startswith(str(tmp_path))

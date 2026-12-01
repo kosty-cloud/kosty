@@ -528,7 +528,7 @@ kosty rds security-audit  # Run RDS security audit
 
 ```bash
 kosty rds check-default-username                            # Find default master usernames
-kosty rds check-gp2-storage                                 # Find gp2 storage (should be gp3)
+kosty rds check-gp2-storage                                 # Find gp2 storage (gp3: same price per GB; compare the baseline IOPS)
 kosty rds check-idle-instances [--days INTEGER RANGE]       # Find idle RDS instances
 kosty rds check-long-backup-retention                       # Find long backup retention on dev/test
 kosty rds check-multi-az-dev                                # Find Multi-AZ on dev/test

@@ -10,6 +10,7 @@ Bugs:
 The wheel is built offline (--no-build-isolation, --no-deps) into tmp_path.
 """
 
+import pathlib
 import os
 import re
 import subprocess
@@ -85,7 +86,7 @@ def test_wheel_manifest_lists_every_shipped_plugin(wheel):
 
 
 def test_dockerfile_copies_manifest_before_install():
-    dockerfile = open(os.path.join(ROOT, "Dockerfile")).read()
+    dockerfile = pathlib.Path(os.path.join(ROOT, "Dockerfile")).read_text(encoding="utf-8")
     install = dockerfile.index("pip wheel --no-cache-dir --no-deps --no-build-isolation")
     copied = re.search(r"^COPY [^\n]*\bMANIFEST\.in\b", dockerfile, re.M)
     assert copied and copied.start() < install

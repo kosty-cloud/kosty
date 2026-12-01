@@ -17,7 +17,7 @@ def _assert_sidecar(path):
     """Assert path has a sha256sum-compatible sidecar holding its digest and basename."""
     sidecar = path.with_name(path.name + ".sha256")
     assert sidecar.exists(), f"no sidecar for {path.name}"
-    digest, name = sidecar.read_text().strip().split("  ", 1)
+    digest, name = sidecar.read_text(encoding="utf-8").strip().split("  ", 1)
     assert name == path.name
     assert digest == hashlib.sha256(path.read_bytes()).hexdigest()
 
