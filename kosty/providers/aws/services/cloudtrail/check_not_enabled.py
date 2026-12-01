@@ -60,6 +60,18 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
                     risk="Control-plane API activity (IAM, security groups ...) is not recorded",
                     arn=logging[0].get('TrailARN', ''),
                 ))
+            elif any(t.get('IsMultiRegionTrail') for t in logging) and not any(
+                    t.get('IsMultiRegionTrail') and _logs_management_events(ct, t) for t in logging):
+                # a multi-region trail exists, but none records read and write events
+                multi = next(t for t in logging if t.get('IsMultiRegionTrail'))
+                findings.append(Finding(
+                    check_id="aws-cloudtrail-001", service="CloudTrail",
+                    resource_id=multi.get('Name', 'cloudtrail'), region=region, account_id=account_id,
+                    issue="Multi-region CloudTrail trail records no read and write management events",
+                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                    risk="Activity in other regions is only partly logged (CloudTrail.1: read and write)",
+                    arn=multi.get('TrailARN', ''),
+                ))
             elif not any(t.get('IsMultiRegionTrail') and _logs_management_events(ct, t) for t in logging):
                 # A stopped multi-region trail covers nothing: only the
                 # trails that log count.
@@ -104,14 +116,19 @@ def _logs_management_events(ct, trail) -> bool:
     if not basic and not advanced:
         return True   # no selectors: the default records read and write management events
     # CloudTrail.1: read AND write management events (a ReadOnly trail misses
-    # every call that changes the account)
-    if any(s.get('IncludeManagementEvents', True) and s.get('ReadWriteType', 'All') == 'All' for s in basic):
-        return True
+    # every call that changes the account). An event matching any selector is
+    # logged: read and write may come from different selectors.
+    read = write = False
+    for s in basic:
+        if s.get('IncludeManagementEvents', True):
+            mode = s.get('ReadWriteType', 'All')
+            read = read or mode in ('All', 'ReadOnly')
+            write = write or mode in ('All', 'WriteOnly')
     for selector in advanced:
         fields = selector.get('FieldSelectors') or []
-        management = any(f.get('Field') == 'eventCategory' and 'Management' in (f.get('Equals') or [])
-                         for f in fields)
-        filtered = any(f.get('Field') == 'readOnly' for f in fields)
-        if management and not filtered:
-            return True
-    return False
+        if not any(f.get('Field') == 'eventCategory' and 'Management' in (f.get('Equals') or []) for f in fields):
+            continue
+        values = [v for f in fields if f.get('Field') == 'readOnly' for v in (f.get('Equals') or [])]
+        read = read or not values or 'true' in values
+        write = write or not values or 'false' in values
+    return read and write
