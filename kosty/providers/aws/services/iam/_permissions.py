@@ -958,14 +958,20 @@ def _full_grant(perms) -> bool:
     broad = [pattern for pattern, services in perms.grants if _covers_iam(services)]
     if '*' in broad:
         return True
-    for excluded, services in perms.not_action_grants:
-        if not _covers_iam(services):
-            continue
-        if not any(fnmatch.fnmatchcase(probe, pattern) for pattern in excluded for probe in _ADMIN_PROBES):
-            return True
-        if all(any(fnmatch.fnmatchcase(pattern, granted) for granted in broad) for pattern in excluded):
-            return True   # every excluded action allowed by another statement
-    return False
+    # IAM actions are fully granted on every IAM resource too (arn:aws:iam::*:*)
+    iam_broad = broad + [pattern for pattern, services in perms.grants
+                         if not _covers_iam(services) and services & {'iam', 'iam!'}]
+
+    def covered(pattern):
+        if not any(fnmatch.fnmatchcase(probe, pattern) for probe in _ADMIN_PROBES):
+            return True   # leaves the IAM writes (organizations:*, account:*: a guardrail)
+        pool = iam_broad if pattern.startswith('iam:') else broad
+        return any(fnmatch.fnmatchcase(pattern, granted) for granted in pool)
+
+    # NotAction whose every excluded action is either harmless or allowed by
+    # another statement (PowerUserAccess + IAMFullAccess)
+    return any(_covers_iam(services) and all(covered(pattern) for pattern in excluded)
+               for excluded, services in perms.not_action_grants)
 
 
 def grants_everything(perms) -> bool:

@@ -39,6 +39,19 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
             ))
         else:
             logging = [t for t in covering if _is_logging(ct, t)]
+            # (read, write) management events of a logging trail: read lazily
+            # (the first complete trail is enough), once per trail
+            cache = {}
+
+            def coverage(index):
+                if index not in cache:
+                    cache[index] = _management_coverage(ct, logging[index])
+                return cache[index]
+
+            def complete(index):
+                return all(coverage(index))
+
+            indexes = range(len(logging))
             if not logging:
                 findings.append(Finding(
                     check_id="aws-cloudtrail-001", service="CloudTrail",
@@ -49,19 +62,21 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
                     risk="No API activity is being recorded",
                     arn=covering[0].get('TrailARN', ''),
                 ))
-            elif not any(_logs_management_events(ct, t) for t in logging):
-                # data events only (IncludeManagementEvents: false): API calls
-                # that change the account are not recorded (CloudTrail.1)
+            elif not any(complete(i) for i in indexes):
+                # data events only (IncludeManagementEvents: false), or read and
+                # write split over trails: CloudTrail.1 wants one trail with both
+                partial = any(any(coverage(i)) for i in indexes)
                 findings.append(Finding(
                     check_id="aws-cloudtrail-001", service="CloudTrail",
                     resource_id=logging[0].get('Name', 'cloudtrail'), region=region, account_id=account_id,
                     issue="CloudTrail trail(s) record no read and write management events",
                     severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                    risk="Control-plane API activity (IAM, security groups ...) is not recorded",
+                    risk=("No single trail records both read and write management events (CloudTrail.1)"
+                          if partial else "Control-plane API activity (IAM, security groups ...) is not recorded"),
                     arn=logging[0].get('TrailARN', ''),
                 ))
             elif any(t.get('IsMultiRegionTrail') for t in logging) and not any(
-                    t.get('IsMultiRegionTrail') and _logs_management_events(ct, t) for t in logging):
+                    logging[i].get('IsMultiRegionTrail') and complete(i) for i in indexes):
                 # a multi-region trail exists, but none records read and write events
                 multi = next(t for t in logging if t.get('IsMultiRegionTrail'))
                 findings.append(Finding(
@@ -72,7 +87,7 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
                     risk="Activity in other regions is only partly logged (CloudTrail.1: read and write)",
                     arn=multi.get('TrailARN', ''),
                 ))
-            elif not any(t.get('IsMultiRegionTrail') and _logs_management_events(ct, t) for t in logging):
+            elif not any(logging[i].get('IsMultiRegionTrail') and complete(i) for i in indexes):
                 # A stopped multi-region trail covers nothing: only the
                 # trails that log count.
                 findings.append(Finding(
@@ -104,17 +119,23 @@ def _is_logging(ct, trail) -> bool:
 
 
 def _logs_management_events(ct, trail) -> bool:
-    """True when the trail records management events (the default), from its
-    basic or advanced event selectors; unreadable selectors count as yes."""
+    """True when the trail records read and write management events."""
+    return all(_management_coverage(ct, trail))
+
+
+def _management_coverage(ct, trail):
+    """(read, write): the management events the trail records (the default:
+    both), from its basic or advanced event selectors; unreadable selectors
+    count as both."""
     try:
         response = ct.get_event_selectors(TrailName=trail.get('TrailARN') or trail.get('Name'))
     except Exception as exc:
         handle_check_error(exc)   # recorded (throttling, endpoint, permission ...): then assumed yes
-        return True
+        return True, True
     basic = response.get('EventSelectors') or []
     advanced = response.get('AdvancedEventSelectors') or []
     if not basic and not advanced:
-        return True   # no selectors: the default records read and write management events
+        return True, True   # no selectors: the default records read and write management events
     # CloudTrail.1: read AND write management events (a ReadOnly trail misses
     # every call that changes the account). An event matching any selector is
     # logged: read and write may come from different selectors.
@@ -131,4 +152,4 @@ def _logs_management_events(ct, trail) -> bool:
         values = [v for f in fields if f.get('Field') == 'readOnly' for v in (f.get('Equals') or [])]
         read = read or not values or 'true' in values
         write = write or not values or 'false' in values
-    return read and write
+    return read, write

@@ -17,24 +17,40 @@ def check_no_event_subscription(session: 'boto3.Session', region: str, **kwargs)
     account_id = get_account_id(session)
     findings = []
     try:
-        # no database in this region: nothing to be notified about
-        # (lazy: one page at most; Neptune / DocumentDB instances are not RDS)
-        if next(rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')), None) is None \
-                and next(rds_only(iter_items(rds, 'describe_db_clusters', 'DBClusters')), None) is None:
+        # instance events concern DB instances (Neptune / DocumentDB are not RDS)
+        instances = [db['DBInstanceIdentifier'] for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances'))
+                     if db.get('DBInstanceIdentifier')]
+        if not instances:
             return findings
-        subs = list(iter_items(rds, 'describe_event_subscriptions', 'EventSubscriptionsList'))
-        # RDS.20: maintenance, configuration change and failure events (an empty
-        # category list means every category)
+        # RDS.20: maintenance, configuration change and failure events; an event
+        # reaching any subscription is notified, so categories add up. An empty
+        # category list means every category; SourceIdsList limits the instances.
         wanted = {'maintenance', 'configuration change', 'failure'}
-        has_sub = any(s.get('SourceType') in ['db-instance', None] and s.get('Enabled')
-                      and (not s.get('EventCategoriesList') or wanted <= set(s['EventCategoriesList']))
-                      for s in subs)
-        if not has_sub:
+        subs = [s for s in iter_items(rds, 'describe_event_subscriptions', 'EventSubscriptionsList')
+                if s.get('SourceType') in ('db-instance', None) and s.get('Enabled')
+                and s.get('Status') not in ('no-permission', 'topic-not-exist')]   # cannot deliver
+        missing = {}
+        for identifier in instances:
+            categories = set()
+            for sub in subs:
+                if sub.get('SourceIdsList') and identifier not in sub['SourceIdsList']:
+                    continue
+                categories |= set(sub.get('EventCategoriesList') or wanted)
+            if not wanted <= categories:
+                missing[identifier] = sorted(wanted - categories)
+        if missing:
+            if not subs:
+                issue = "No RDS event subscription for instance events"
+            else:
+                lacking = sorted({c for cats in missing.values() for c in cats})
+                issue = (f"RDS event subscriptions miss {', '.join(lacking)} events "
+                         f"for {len(missing)} of {len(instances)} instance(s)")
             findings.append(Finding(
                 check_id="aws-rds-015", service="RDS",
                 resource_id="rds-event-subscriptions", region=region, account_id=account_id,
-                issue="No RDS event subscription for instance events", severity=Severity.MEDIUM,
+                issue=issue, severity=Severity.MEDIUM,
                 finding_type=FindingType.SECURITY, risk="Failovers and config changes go unnoticed",
+                details={'instances_not_covered': sorted(missing)[:50]},
             ))
     except Exception as _exc:
         handle_check_error(_exc)
