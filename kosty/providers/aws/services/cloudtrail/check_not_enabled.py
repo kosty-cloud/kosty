@@ -55,7 +55,7 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
                 findings.append(Finding(
                     check_id="aws-cloudtrail-001", service="CloudTrail",
                     resource_id=logging[0].get('Name', 'cloudtrail'), region=region, account_id=account_id,
-                    issue="CloudTrail trail(s) record no management events",
+                    issue="CloudTrail trail(s) record no read and write management events",
                     severity=Severity.HIGH, finding_type=FindingType.SECURITY,
                     risk="Control-plane API activity (IAM, security groups ...) is not recorded",
                     arn=logging[0].get('TrailARN', ''),
@@ -97,18 +97,21 @@ def _logs_management_events(ct, trail) -> bool:
     try:
         response = ct.get_event_selectors(TrailName=trail.get('TrailARN') or trail.get('Name'))
     except Exception as exc:
-        from kosty.providers.aws.error_utils import is_permission_error
-        if is_permission_error(exc):
-            handle_check_error(exc)
+        handle_check_error(exc)   # recorded (throttling, endpoint, permission ...): then assumed yes
         return True
     basic = response.get('EventSelectors') or []
     advanced = response.get('AdvancedEventSelectors') or []
     if not basic and not advanced:
-        return True   # no selectors: the default records management events
-    if any(s.get('IncludeManagementEvents', True) for s in basic):
+        return True   # no selectors: the default records read and write management events
+    # CloudTrail.1: read AND write management events (a ReadOnly trail misses
+    # every call that changes the account)
+    if any(s.get('IncludeManagementEvents', True) and s.get('ReadWriteType', 'All') == 'All' for s in basic):
         return True
     for selector in advanced:
-        for field in selector.get('FieldSelectors') or []:
-            if field.get('Field') == 'eventCategory' and 'Management' in (field.get('Equals') or []):
-                return True
+        fields = selector.get('FieldSelectors') or []
+        management = any(f.get('Field') == 'eventCategory' and 'Management' in (f.get('Equals') or [])
+                         for f in fields)
+        filtered = any(f.get('Field') == 'readOnly' for f in fields)
+        if management and not filtered:
+            return True
     return False

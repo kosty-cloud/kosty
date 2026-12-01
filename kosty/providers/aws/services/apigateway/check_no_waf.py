@@ -3,6 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.arn_utils import partition_of
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -24,6 +25,8 @@ def check_no_waf(session: 'boto3.Session', region: str, **kwargs) -> List[Findin
                             check_id="aws-apigateway-002", service="APIGateway",
                             resource_id=f"{api['name']}/{stage['stageName']}",
                             region=region, account_id=account_id,
+                            arn=(f"arn:{partition_of(region)}:apigateway:{region}::/restapis/{api['id']}"
+                                 f"/stages/{stage['stageName']}"),
                             issue="Stage not protected by WAF",
                             severity=Severity.HIGH, finding_type=FindingType.SECURITY,
                             risk="No protection against OWASP Top 10",
