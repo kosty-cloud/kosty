@@ -159,9 +159,13 @@ def session_or_exit(ctx, config_manager, region=None):
     *region* is the scan's first region: STS and the session use it.
     """
     import sys
-    from ..core.exceptions import AuthenticationError
+    from ..core.exceptions import AuthenticationError, AWSUnavailableError
     try:
         session = config_manager.get_aws_session(region=region)
+    except AWSUnavailableError as exc:
+        if not getattr(exc, 'printed', False):
+            print(f"\n❌ {exc}", file=sys.stderr)
+        ctx.exit(5)
     except AuthenticationError as exc:
         # Some failures (MFA without a terminal, a missing AWS_PROFILE) were not
         # printed before exiting 3; the role / profile ones already are.
@@ -427,16 +431,19 @@ def verbose_notice(verbose, output) -> None:
               f"the {output} report always holds every field.")
 
 
-def exit_with_status(ctx, errors, plugin_errors=(), saved=True, credentials_failed=False):
+def exit_with_status(ctx, errors, plugin_errors=(), saved=True, credentials_failed=False, unavailable_failed=False):
     """Exit with the documented code (docs/CLI_REFERENCE.md, "Exit Codes").
 
     Credentials (3) > permission denied (4) > service unavailable (5) >
     general error (1: refused plugins, report not saved). Findings alone
     never change the exit code. *credentials_failed*: a profile of
-    `audit --profiles` stopped on its credentials (3).
+    `audit --profiles` stopped on its credentials (3); *unavailable_failed*: one
+    could not reach AWS STS (5, unless a stronger code applies).
     """
-    from ..core.exit_codes import CREDENTIALS_ERROR, GENERAL_ERROR, exit_code_for_errors
+    from ..core.exit_codes import CREDENTIALS_ERROR, GENERAL_ERROR, SERVICE_UNAVAILABLE, exit_code_for_errors
     code = CREDENTIALS_ERROR if credentials_failed else exit_code_for_errors(errors)
+    if not code and unavailable_failed:
+        code = SERVICE_UNAVAILABLE
     if not code and (plugin_errors or saved is False):
         code = GENERAL_ERROR
     if code:
