@@ -352,6 +352,33 @@ or option change.
   names accounts not scanned; `--profiles` lines carry the profile; duplicates of a global
   resource keep the first requested region and never merge two findings of one region.
 
+### Twenty-third audit
+- **IAM permission model**, checked against 104,116 generated policy cases (multi-statement,
+  `NotAction` × `NotResource`, boundaries, paths, policy variables, other / wildcard accounts,
+  partitions, typed `Deny` forms, managed / group / inline splits): versus an oracle that
+  evaluates the policies on sample ARNs, no escalation path is missed any more. A typed `Deny`
+  must use the service's own separator and the type's exact case (`role:*`, `ROLE/*`,
+  `instance:*` match nothing); `*/*` or `?*` cover every IAM resource; Denies on wildcard
+  accounts (`99*`) and in `NotAction` form cancel the matching AssumeRole grants; a `Deny` on
+  this account's roles keeps AssumeRole into other accounts' roles; `NotResource` exceptions of
+  whole services or IAM types are counted; `arn:aws:*:*:*:*` never covers actions without
+  resource-level permissions (`datapipeline:CreatePipeline`, `ecs:RegisterTaskDefinition`);
+  EC2 image / snapshot ARNs have no account.
+  *Known limit (over-reporting only):* several `Deny` statements that block a path only
+  together are evaluated one by one, so kosty may still report that path.
+- **RDS:** Neptune and DocumentDB instances (returned by the RDS API) are skipped; rds-005
+  compares gp2 / gp3 baseline IOPS by engine and size; rds-006 reports an Aurora cluster once.
+- **AI / cost:** SageMaker instance types listed once; Bedrock endpoints looked up in every
+  partition; bedrock-003 only ignores excluded embedding model ids; bedrock-007 lists the
+  models of the next region when one refuses; eip-001 skips service-managed addresses.
+- **CLI:** a refused plugin never ends on a clean "✅" banner (strict mode with every plugin
+  refused did), in `ai audit` and the `--profiles` summary either; a profile with failed
+  checks is "Completed (incomplete …)"; organization and scan banner lines carry the
+  `[profile]` label; a listener deleted mid-scan is not "unknown".
+- **Docs / tests / demo:** MULTI_PROFILE_GUIDE console sample; the demo no longer shows savings
+  on checks that compute none; `AWS_CREDENTIAL_EXPIRATION` is cleared in the tests;
+  behaviour-level tests pin the remaining fixes.
+
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
 Minor release fixing the medium and low findings of a sixth audit. No check ID or option

@@ -136,6 +136,9 @@ _LEAKY_AWS_VARIABLES = (
     "AWS_CREDENTIAL_FILE", "AWS_LOGIN_CACHE_DIRECTORY",
     # account-based endpoints: "required" fails every DynamoDB call without an account id
     "AWS_ACCOUNT_ID_ENDPOINT_MODE",
+    # `aws configure export-credentials --format env` sets it: a past value
+    # makes botocore refuse the fake keys of the tests ("still expired")
+    "AWS_CREDENTIAL_EXPIRATION",
 )
 
 
