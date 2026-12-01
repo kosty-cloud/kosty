@@ -36,16 +36,21 @@ def check_unused_nat_gateways(session: 'boto3.Session', region: str, days=7, **k
         gateways = [gw for gw in gateways if not excluded_by_tags(gw, kwargs)
                     and not created_after(gw.get('CreateTime'), start)]  # too new to judge
         # A regional NAT gateway publishes its metrics per AZ (NatGatewayId +
-        # AvailabilityZone, VPC user guide): one series per AZ it is configured
-        # in; a NatGatewayId-only query returned nothing and made it "idle".
+        # AvailabilityZone, VPC user guide); a NatGatewayId-only query returned
+        # nothing and made it "idle". Its series are listed (ListMetrics) rather
+        # than guessed from its addresses: every AZ it used in the window, in the
+        # form CloudWatch uses. No series: traffic unknown, not judged.
         series = {}
         for gw in gateways:
             gid = gw['NatGatewayId']
             if gw.get('AvailabilityMode') == 'regional':
-                zones = sorted({a.get('AvailabilityZone') for a in gw.get('NatGatewayAddresses') or []
-                                if a.get('AvailabilityZone')})
-                series[gid] = [((gid, zone), [{'Name': 'NatGatewayId', 'Value': gid},
-                                              {'Name': 'AvailabilityZone', 'Value': zone}]) for zone in zones]
+                found = []
+                for metric in iter_items(cw, 'list_metrics', 'Metrics', Namespace='AWS/NATGateway',
+                                         MetricName='BytesOutToDestination',
+                                         Dimensions=[{'Name': 'NatGatewayId', 'Value': gid}]):
+                    dims = sorted(metric.get('Dimensions') or [], key=lambda d: d.get('Name', ''))
+                    found.append(((gid,) + tuple(d.get('Value') for d in dims), dims))
+                series[gid] = sorted(found, key=lambda entry: entry[0])
             else:
                 series[gid] = [(gid, [{'Name': 'NatGatewayId', 'Value': gid}])]
         queries = [(key, 'AWS/NATGateway', 'BytesOutToDestination', dims)
@@ -58,8 +63,13 @@ def check_unused_nat_gateways(session: 'boto3.Session', region: str, days=7, **k
                     continue  # metric unknown (error recorded, or no AZ yet), not zero traffic
                 total = sum(sum(traffic[key]) for key in keys)
                 if total == 0:
-                    # A regional NAT gateway is billed per AZ it is configured in.
-                    zones = keys if gw.get('AvailabilityMode') == 'regional' else []
+                    # A regional NAT gateway is billed per AZ it is active in
+                    # (addresses associated or being associated).
+                    zones = {a.get('AvailabilityZone') for a in gw.get('NatGatewayAddresses') or []
+                             if a.get('AvailabilityZone') and a.get('Status', 'succeeded') in ('succeeded', 'associating')
+                             } if gw.get('AvailabilityMode') == 'regional' else set()
+                    if gw.get('AvailabilityMode') == 'regional' and not zones:
+                        continue  # active in no AZ: no hourly charge
                     monthly = round(32.85 * max(1, len(zones)), 2)
                     findings.append(Finding(
                         check_id="aws-nat-001", service="NAT",

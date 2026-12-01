@@ -29,21 +29,32 @@ def _regional(zones="abc"):
                                      "AvailabilityZone": f"us-east-1{z}"} for i, z in enumerate(zones)]}
 
 
-def _nat_001(gateway, queries, values):
+def _dims(zone):
+    return [{"Name": "AvailabilityZone", "Value": zone}, {"Name": "NatGatewayId", "Value": "nat-r"}]
+
+
+def _list_series(cw, zones="abc", form="us-east-1{}"):
+    """ListMetrics answer: the per-AZ series CloudWatch holds for nat-r (lot 56)."""
+    cw.add_response("list_metrics", {"Metrics": [
+        {"Namespace": "AWS/NATGateway", "MetricName": "BytesOutToDestination", "Dimensions": _dims(form.format(z))}
+        for z in zones]}, {"Namespace": "AWS/NATGateway", "MetricName": "BytesOutToDestination",
+                           "Dimensions": [{"Name": "NatGatewayId", "Value": "nat-r"}]})
+
+
+def _nat_001(gateway, queries, values, listed="abc", form=None):
     from kosty.providers.aws.services.nat.check_unused_nat_gateways import check_unused_nat_gateways
     aws = StubbedAWS()
     aws.stub("ec2").add_response("describe_nat_gateways", {"NatGateways": [gateway]})
     cw = aws.stub("cloudwatch")
+    _list_series(cw, listed, form or ("use1-az{}" if listed.isdigit() else "us-east-1{}"))
     if queries:
         stub_metric_data(cw, queries, values, 86400, "Sum")
     with aws:
         return _clean(lambda: check_unused_nat_gateways(session=aws.session, region=aws.region))
 
 
-def _per_az(zones="abc"):
-    return [("AWS/NATGateway", "BytesOutToDestination", [{"Name": "NatGatewayId", "Value": "nat-r"},
-                                                         {"Name": "AvailabilityZone", "Value": f"us-east-1{z}"}])
-            for z in zones]
+def _per_az(zones="abc", form="us-east-1{}"):
+    return [("AWS/NATGateway", "BytesOutToDestination", _dims(form.format(z))) for z in zones]
 
 
 def test_busy_regional_nat_gateway_is_not_idle():
@@ -58,8 +69,8 @@ def test_idle_regional_nat_gateway_is_still_reported():
     assert finding.monthly_savings == pytest.approx(98.55)
 
 
-def test_regional_nat_gateway_without_an_az_is_not_judged():
-    assert _nat_001(_regional(zones=""), [], []) == []
+def test_regional_nat_gateway_without_any_series_is_not_judged():
+    assert _nat_001(_regional(zones=""), [], [], listed="") == []
 
 
 # --------------------------------------------------------------------------
@@ -144,3 +155,37 @@ def test_other_writes_on_every_resource_stay_high():
     from kosty.providers.aws.services.iam.check_wildcard_policies import _wildcard_finding
     doc = {"Statement": [{"Effect": "Allow", "Action": ["logs:PutLogEvents", "s3:PutObject"], "Resource": "*"}]}
     assert _wildcard_finding(doc)[0] == "high"
+
+
+# --------------------------------------------------------------------------
+# lot 56 (iteration 6): series listed, active AZs priced, 8th-gen Graviton ladders
+# --------------------------------------------------------------------------
+
+def test_regional_nat_series_are_listed_not_guessed():
+    """The AvailabilityZone value of the regional series is not documented (name or
+    AZ id): the series CloudWatch lists are queried, whatever their form."""
+    queries = _per_az("123", form="use1-az{}")
+    assert _nat_001(_regional(), queries, [[7.0], [0.0], [0.0]], listed="123") == []
+    [finding] = _nat_001(_regional(), queries, [[], [], []], listed="123")
+    assert finding.monthly_savings == 98.55
+
+
+def test_regional_nat_priced_on_active_azs_only():
+    gateway = _regional()
+    for address, status in zip(gateway["NatGatewayAddresses"], ("succeeded", "failed", "disassociating")):
+        address["Status"] = status
+    [finding] = _nat_001(gateway, _per_az(), [[], [], []])
+    assert finding.monthly_savings == pytest.approx(32.85)
+
+
+def test_regional_nat_active_in_no_az_is_not_priced():
+    gateway = _regional()
+    for address in gateway["NatGatewayAddresses"]:
+        address["Status"] = "failed"
+    assert _nat_001(gateway, _per_az(), [[], [], []]) == []
+
+
+@pytest.mark.parametrize("family", ["m8gd", "c8gd", "m8gn", "c8gn", "r8gn", "m8gb", "c8gb", "r8gb"])
+def test_graviton4_variants_have_no_32xlarge(family):
+    from kosty.providers.aws.services._pricing import next_smaller_size
+    assert next_smaller_size(f"{family}.48xlarge") == f"{family}.24xlarge"
