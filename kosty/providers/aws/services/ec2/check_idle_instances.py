@@ -48,7 +48,8 @@ def check_idle_instances(session: 'boto3.Session', region: str, days=7, cpu_thre
                         accelerated = is_accelerated(instance_type)
                         monthly = 0 if (note or accelerated) else ec2_monthly(instance_type)
                         if accelerated:
-                            risk = ACCELERATED_NOTE + note
+                            risk = ACCELERATED_NOTE + note + managed_by_note(
+                                inst, "lower its desired capacity; a terminated instance is replaced")
                         else:
                             # The note says why nothing is saved (Spot, Capacity
                             # Block, Dedicated Host): no "whole cost saved" then.

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.services._pricing import ebs_volume_monthly
+from kosty.providers.aws.services._pricing import managed_by_note, ebs_volume_monthly
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
@@ -41,7 +41,8 @@ def check_stopped_instances(session: 'boto3.Session', region: str, **kwargs) -> 
                                 resource_id=inst['InstanceId'], region=region, account_id=account_id,
                                 issue=f"Stopped for {(datetime.now(timezone.utc) - transition).days} days ({instance_type})",
                                 severity=Severity.HIGH, finding_type=FindingType.COST,
-                                risk="EBS volumes still billed while instance is stopped",
+                                risk="EBS volumes still billed while instance is stopped" + managed_by_note(
+                                    inst, "a stopped instance may be in its warm pool, by design"),
                                 monthly_savings=ebs_cost,
                                 details={'instance_type': instance_type, 'ebs_gb': ebs_gb,
                                          'priced_volumes': priced_volumes},

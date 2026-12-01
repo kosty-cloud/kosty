@@ -38,6 +38,8 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                 continue
             if db.get('DBInstanceClass') == 'db.serverless':
                 continue  # Aurora Serverless v2 scales itself: no fixed size to cut
+            if db.get('ReplicaMode') == 'mounted' or str(db.get('ReadReplicaSourceDBInstanceIdentifier', '')).startswith('arn:'):
+                continue  # DR standby (Oracle mounted, cross-region replica): sized like its primary
             if created_after(db.get('InstanceCreateTime'), start):
                 continue  # created inside the window: not enough history to judge
             engine, version = db['Engine'], db.get('EngineVersion', '')
