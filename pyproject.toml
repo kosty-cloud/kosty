@@ -50,7 +50,7 @@ Repository = "https://github.com/kosty-cloud/kosty"
 "Bug Reports" = "https://github.com/kosty-cloud/kosty/issues"
 
 [project.scripts]
-kosty = "kosty.cli:cli"
+kosty = "kosty.cli:main"
 
 [tool.setuptools.dynamic]
 version = {attr = "kosty.__version__"}

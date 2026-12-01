@@ -58,7 +58,7 @@ def _tolerate_narrow_encodings():
 
 @click.group(invoke_without_command=True)
 @click.option('--config-file', help='Path to configuration file (default: ./kosty.yaml or ~/.kosty/config.yaml)')
-@click.option('--profile', default='default', help='Configuration profile to use')
+@click.option('--profile', default=None, help='Configuration profile to use (default: default)')
 @click.option('--organization/--no-organization', default=False,
               help='Run across organization accounts (applies to the subcommand unless it sets its own)')
 @click.option('--region', default=None, help='AWS region (applies to the subcommand unless it sets its own)')
@@ -76,7 +76,8 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
     _tolerate_narrow_encodings()
     ctx.ensure_object(dict)
     ctx.obj['config_file'] = config_file
-    ctx.obj['profile'] = profile
+    ctx.obj['profile'] = profile or 'default'
+    ctx.obj['profile_given'] = profile is not None   # --profiles refuses an explicit one
     # Only options the user actually passed; None never overrides kosty.yaml.
     ctx.obj['group_args'] = {
         'output': output,
@@ -139,6 +140,9 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     }
 
     if profiles:
+        if profile or ctx.obj.get('profile_given'):
+            # --profiles runs every profile: a --profile was silently ignored.
+            raise click.UsageError("--profile cannot be used with --profiles (it runs every profile)")
         try:
             runner = MultiProfileRunner(config_file=ctx.obj.get('config_file'))
         except (ConfigValidationError, ConfigNotFoundError) as e:
@@ -237,7 +241,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         from ..core.storage import StorageManager
         print(f"\n🔍 Validating save location: {save_to}")
         if not asyncio.run(StorageManager(session=session).validate_save_location(save_to, allow_outside_cwd=allow_outside_cwd)):
-            print("\n🛑 Save location validation failed. Aborting scan.")
+            print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
             ctx.exit(1)
         print("✅ Save location validated successfully")
 
@@ -356,3 +360,38 @@ cli.add_command(ai_audit)
 
 if __name__ == '__main__':
     cli()
+
+
+def main(prog_name: str = 'kosty'):
+    """Console entry point (`kosty`, `python -m kosty`, Docker).
+
+    After Ctrl-C, click prints "Aborted!" and exits 1; the interpreter then
+    joined the scan's worker threads, still waiting on AWS calls (up to the
+    read timeout × retries: minutes). They are abandoned instead: nothing is
+    written after Ctrl-C.
+    """
+    import os
+    import signal
+    import threading
+    interrupted = []
+
+    def on_sigint(signum, frame):
+        interrupted.append(True)
+        signal.default_int_handler(signum, frame)   # KeyboardInterrupt, as before
+
+    try:
+        signal.signal(signal.SIGINT, on_sigint)
+    except (ValueError, OSError):   # not the main thread / no signals: keep the default
+        pass
+    try:
+        cli.main(prog_name=prog_name)
+    except SystemExit as exc:
+        if interrupted and any(t.is_alive() and not t.daemon for t in threading.enumerate()
+                               if t is not threading.main_thread()):
+            for stream in (sys.stdout, sys.stderr):
+                try:
+                    stream.flush()
+                except Exception:  # noqa: BLE001 - exiting anyway
+                    pass
+            os._exit(exc.code if isinstance(exc.code, int) else 1)
+        raise
