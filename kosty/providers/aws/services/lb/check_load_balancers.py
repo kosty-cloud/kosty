@@ -27,19 +27,31 @@ def check_no_healthy_targets(session: 'boto3.Session', region: str, **kwargs) ->
                 tgs = elb.describe_target_groups(LoadBalancerArn=lb['LoadBalancerArn'])['TargetGroups']
                 if not tgs and _only_static_actions(elb, lb):
                     continue  # redirect / fixed-response only: serving without targets
-                has_healthy = False
+                has_healthy = registered = False
                 for tg in tgs:
                     health = elb.describe_target_health(TargetGroupArn=tg['TargetGroupArn'])
+                    registered = registered or bool(health['TargetHealthDescriptions'])
                     if any(_in_service(t['TargetHealth']) for t in health['TargetHealthDescriptions']):
                         has_healthy = True
                         break
-                if not has_healthy:
+                if not has_healthy and registered:
+                    # Targets registered but all unhealthy: ALB / NLB fail open and
+                    # still route to them (ELB guide, health checks): not idle.
+                    findings.append(Finding(
+                        check_id="aws-lb-001", service="LB",
+                        resource_id=lb['LoadBalancerName'], region=region, account_id=account_id,
+                        issue="All targets unhealthy (the load balancer fails open and still routes to them)",
+                        severity=Severity.LOW, finding_type=FindingType.COST,
+                        risk="Not idle: fix the health check (or the targets) rather than deleting it",
+                        arn=lb['LoadBalancerArn'],
+                    ))
+                elif not has_healthy:
                     lb_type = str(lb.get('Type') or 'application').lower()
                     monthly = LB_MONTHLY.get(lb_type, LB_MONTHLY['application'])
                     findings.append(Finding(
                         check_id="aws-lb-001", service="LB",
                         resource_id=lb['LoadBalancerName'], region=region, account_id=account_id,
-                        issue="No healthy targets",
+                        issue="No registered targets",
                         severity=Severity.HIGH, finding_type=FindingType.COST,
                         risk=f"${monthly:.2f}/mo per {LB_LABEL.get(lb_type, 'load balancer')} with no traffic served",
                         arn=lb['LoadBalancerArn'], monthly_savings=monthly,
