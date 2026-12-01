@@ -1,0 +1,4 @@
+# Build backend of kosty (pyproject [build-system]), locked with hashes in
+# requirements-build.txt for the Docker image.
+setuptools>=77,<86
+wheel

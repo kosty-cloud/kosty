@@ -93,17 +93,20 @@ def _reset_kosty_caches():
     from kosty.providers.aws.services.iam import _authz
     from kosty.providers.aws.services.s3 import _regions
     from kosty.providers.aws.services.bedrock import _usage
+    from kosty.core import config
     session_utils._cache.clear()
     session_utils._partition_cache.clear()
     _authz.clear_cache()
     _regions.clear_cache()
     _usage.clear_cache()
+    config._WARNED.clear()   # configuration warnings printed once per process
     yield
     session_utils._cache.clear()
     session_utils._partition_cache.clear()
     _authz.clear_cache()
     _regions.clear_cache()
     _usage.clear_cache()
+    config._WARNED.clear()
 
 
 @pytest.fixture(autouse=True)

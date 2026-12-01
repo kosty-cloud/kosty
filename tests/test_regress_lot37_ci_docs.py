@@ -38,7 +38,7 @@ def test_docker_dependencies_are_pinned_by_hash():
     resolve other boto3 / botocore / PyYAML versions than the smoke-tested build."""
     dockerfile = _read("Dockerfile")
     assert "--require-hashes -r requirements-docker.txt" in dockerfile
-    assert "pip install --no-cache-dir --no-deps ." in dockerfile
+    assert "--no-deps --no-build-isolation" in dockerfile   # the build backend is locked too (3.13.1)
     lock = _read("requirements-docker.txt")
     pins = re.findall(r"^([A-Za-z0-9_.-]+)==", lock, re.M)
     for requirement in re.findall(r"^([A-Za-z0-9_.-]+)", _read("requirements.txt"), re.M):
