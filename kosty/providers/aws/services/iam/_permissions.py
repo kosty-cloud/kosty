@@ -193,7 +193,7 @@ def iam_resource_type(action: str):
     return None
 
 
-def _get_actions(iam, ptype, name):
+def _get_actions(iam, ptype, name, arn=None):
     """Collect what a principal may do on broad resources.
 
     Reads inline policies, customer-managed attached policies and, for users,
@@ -202,8 +202,16 @@ def _get_actions(iam, ptype, name):
     textbook escalation path), once per scan through _authz's cache.
     """
     perms = _Permissions()
+    # The principal's ARN (list_users / list_roles) gives its partition, account
+    # and user path; without it: 'aws', unknown account, '/'.
+    parts = str(arn or '').split(':', 5)
+    if len(parts) == 6 and parts[0] == 'arn':
+        perms.partition = parts[1] or None
+        perms.account = parts[4] or None
     if ptype == 'User':
-        perms.user_path = '/'   # not read on this path (no GetUser): the default path
+        resource = parts[5] if len(parts) == 6 else ''
+        perms.user_path = (resource[len('user'):resource.rfind('/') + 1]
+                           if resource.startswith('user/') else '') or '/'
     try:
         if ptype == 'User':
             for pn in iter_items(iam, 'list_user_policies', 'PolicyNames', UserName=name):

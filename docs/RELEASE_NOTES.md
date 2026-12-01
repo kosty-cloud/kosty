@@ -137,8 +137,8 @@ or option change.
   source; a package `__init__.py` fixed since a refused load is accepted again.
 
 ### Seventh pass (thirteenth audit)
-- **"Meaning of public":** `${aws:ResourceOrgID}` / `${aws:ResourceAccount}` /
-  `${aws:ResourceOrgPaths}` values pin the caller to the resource's own org or account (the
+- **"Meaning of public":** `${aws:ResourceOrgID}` / `${aws:ResourceAccount}` values pin the
+  caller to the resource's own org or account (the
   sixth pass treated every policy variable as unrestricted: "my organization only" bucket
   policies were reported public); `aws:userid` also accepts the account id (root) and
   `<account>:<name>` (federated users).
@@ -154,7 +154,9 @@ or option change.
 - **Follow-up checks of this pass:** the MFA profile is the one botocore uses
   (`AWS_DEFAULT_PROFILE` before `AWS_PROFILE`); a profile whose STS is unreachable fails
   before its scan; a Deny on one's own user only counts in the principal's partition and
-  account; `${aws:ResourceOrgPaths}` (multivalued) is not a pinning variable.
+  account; `${aws:ResourceOrgPaths}` (multivalued) is not a pinning variable; under
+  `--profiles`, an expired SSO login or a refused role keeps its hint; the iam-018 fallback
+  path (no authorization snapshot) knows the principal's partition, account and user path.
 
 ### Sixth pass (twelfth audit)
 - **`audit --profiles`:** each MFA profile's session (seventh pass: MFA profiles only) is
