@@ -112,13 +112,25 @@ class _Permissions:
             return False
         if self._matches(action, self.denies, self.not_action_denies):
             return False
-        grants = self.grants
+        grants, not_action_grants = self.grants, self.not_action_grants
         self_denies = list(self.self_denies) + (list(self.boundary.self_denies) if self.boundary is not None else [])
         if any(fnmatch.fnmatchcase(action, p) for p in self_denies):
-            # Denied on one's own user (identity policy or boundary): the grants
-            # on that user alone no longer count; grants on every user do.
-            grants = [(p, s) for p, s in grants if s != _SELF_ONLY]
-        return self._matches(action, grants, self.not_action_grants)
+            # Denied on one's own user (identity policy or boundary): the
+            # own-user part of every grant no longer counts; the rest does.
+            grants, not_action_grants = _without_own_user(grants), _without_own_user(not_action_grants)
+        return self._matches(action, grants, not_action_grants)
+
+
+def _without_own_user(entries):
+    """Grant entries with their own-user scope removed (entries left with nothing dropped)."""
+    out = []
+    for pattern, services in entries:
+        if 'iam/user-self' in services:
+            services = frozenset(services - {'iam/user-self'})
+            if not services:
+                continue
+        out.append((pattern, services))
+    return out
 
 
 _SELF_ONLY = frozenset({'iam/user-self'})
@@ -420,7 +432,7 @@ def _names_own_user_exactly(resources, perms) -> bool:
     return True
 
 
-def _denies_everywhere(stmt, account=None, user_path=None) -> set:
+def _denies_everywhere(stmt, account=None, user_path=None, partition=None) -> set:
     """Services (or 'service/type' entries) on which a Deny removes its actions everywhere.
 
     A Deny protecting some resources only (arn:aws:iam::*:role/admin-*), or the
@@ -447,6 +459,8 @@ def _denies_everywhere(stmt, account=None, user_path=None) -> set:
         parts = str(resource).split(':', 5)
         if len(parts) != 6 or parts[0] != 'arn' or not _this_account(parts[4], account):
             continue
+        if parts[1] not in (partition or 'aws', '*'):
+            continue   # another partition: matches none of this principal's resources
         if parts[3] not in ('', '*'):
             continue   # one region only: the action stays open in the others
         service = parts[2].lower()
@@ -481,12 +495,14 @@ def _extract(doc, perms):
         if effect == 'Deny':
             if stmt.get('Condition'):
                 continue
-            services = _denies_everywhere(stmt, perms.account, perms.user_path)
-            if not services and 'Action' in stmt and 'Resource' in stmt and _names_own_user_exactly(
-                    _as_list(stmt['Resource']), perms) and _resource_services(
-                    _as_list(stmt['Resource']), perms.account, perms.user_path) == {'iam/user-self'}:
+            services = _denies_everywhere(stmt, perms.account, perms.user_path, perms.partition)
+            if 'Action' in stmt and any(
+                    _names_own_user_exactly([r], perms)
+                    and _resource_services([r], perms.account, perms.user_path) == {'iam/user-self'}
+                    for r in _as_list(stmt.get('Resource', []))):
+                # A Deny listing one's own user (alone or with other ARNs):
+                # removes the own-user part of the grants.
                 perms.self_denies.extend(str(a).lower() for a in _as_list(stmt['Action']))
-                continue
         elif 'NotResource' in stmt:
             # Everything except the listed resources; NotResource arn:aws:iam::*:*
             # leaves no IAM resource (and no role for sts:AssumeRole).

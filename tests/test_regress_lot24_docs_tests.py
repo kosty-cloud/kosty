@@ -4,6 +4,7 @@ The first section protects CRITICAL / HIGH branches that a mutation (the
 branch disabled or inverted) left the whole suite green.
 """
 
+import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -39,15 +40,25 @@ def test_iam_008_fallback_admin_through_a_group(group_policies, flagged):
                          expected_params={"Filter": ["User", "Role", "Group", "LocalManagedPolicy"]})
     iam.add_response("list_users", {"Users": [{"UserName": "bob", "UserId": "AIDAXXXXXXXXXXXXXXXXX", "Path": "/",
                                                "Arn": f"arn:aws:iam::{ACCOUNT_ID}:user/bob", "CreateDate": NOW}]})
+    # 3.13.1 (lot 65): the fallback reads the user's policies through _get_actions
+    # (Deny statements included), no AdministratorAccess-by-name shortcut.
+    iam.add_response("list_user_policies", {"PolicyNames": []}, {"UserName": "bob"})
     iam.add_response("list_attached_user_policies", {"AttachedPolicies": []}, {"UserName": "bob"})
     iam.add_response("list_groups_for_user", {"Groups": [{"GroupName": "admins", "GroupId": "AGPAXXXXXXXXXXXXXXXXX",
                                                           "Path": "/", "Arn": "arn:aws:iam::1:group/admins",
                                                           "CreateDate": NOW}]}, {"UserName": "bob"})
+    iam.add_response("list_group_policies", {"PolicyNames": []}, {"GroupName": "admins"})
     iam.add_response("list_attached_group_policies", {"AttachedPolicies": group_policies}, {"GroupName": "admins"})
+    if not flagged:
+        arn = group_policies[0]["PolicyArn"]
+        iam.add_response("get_policy", {"Policy": {"PolicyName": "ReadOnlyAccess", "Arn": arn,
+                                                   "DefaultVersionId": "v1"}}, {"PolicyArn": arn})
+        iam.add_response("get_policy_version", {"PolicyVersion": {"VersionId": "v1", "Document": json.dumps({
+            "Statement": [{"Effect": "Allow", "Action": ["s3:Get*", "ec2:Describe*"], "Resource": "*"}]})}},
+            {"PolicyArn": arn, "VersionId": "v1"})
     if flagged:
         iam.add_response("list_mfa_devices", {"MFADevices": []}, {"UserName": "bob"})
-    with aws, patch.object(module, "grants_everything", return_value=False), \
-            patch.object(module, "_get_actions", return_value=MagicMock()):
+    with aws:
         findings = check_admin_no_mfa(session=aws.session, region=aws.region)
     assert [f.resource_id for f in findings] == (["bob"] if flagged else [])
 
