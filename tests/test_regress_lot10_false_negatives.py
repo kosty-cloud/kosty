@@ -70,10 +70,7 @@ def test_admin_detection_by_policy_content_not_name():
     aws = StubbedAWS()
     iam = aws.stub("iam")
     iam.add_response("list_users", {"Users": [_user()]})
-    iam.add_response("list_attached_user_policies", {"AttachedPolicies": [
-        {"PolicyName": "AWSCloud9Administrator", "PolicyArn": "arn:aws:iam::aws:policy/AWSCloud9Administrator"}]},
-        {"UserName": "bob"})
-    iam.add_response("list_groups_for_user", {"Groups": []}, {"UserName": "bob"})
+    # 3.13.1 (lot 65): read by content through _get_actions only (no shortcut).
     iam.add_response("list_user_policies", {"PolicyNames": ["god"]}, {"UserName": "bob"})
     iam.add_response("get_user_policy", {"UserName": "bob", "PolicyName": "god", "PolicyDocument": json.dumps(
         {"Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]})}, {"UserName": "bob", "PolicyName": "god"})
