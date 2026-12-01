@@ -88,7 +88,10 @@ class _Permissions:
                        for excluded, _services in self.not_action_grants))
 
     def passes_role_to(self, principal: str) -> bool:
-        """True when PassRole may pass a role to *principal* (ec2.amazonaws.com ...)."""
+        """True when PassRole may pass a role to *principal* (ec2.amazonaws.com ...),
+        within the permissions boundary's iam:PassedToService limit too."""
+        if self.boundary is not None and not self.boundary.passes_role_to(principal):
+            return False
         if self.passrole_unlimited or not self.passed_to:
             return True
         return any(fnmatch.fnmatchcase(principal, pattern) for pattern in self.passed_to)
@@ -136,8 +139,9 @@ def _applies(action: str, services) -> bool:
 _ACTION_RESOURCE_TYPES = {
     'lambda:createfunction': ('function',), 'lambda:invokefunction': ('function',),
     'lambda:updatefunctioncode': ('function',),
-    'ec2:runinstances': ('instance', 'subnet', 'security-group', 'network-interface', 'volume', 'image',
-                         'launch-template', 'key-pair'),
+    # Required resource types only: a key pair or a launch template is checked
+    # only when the call names one.
+    'ec2:runinstances': ('instance', 'subnet', 'security-group', 'network-interface', 'volume', 'image'),
     'cloudformation:createstack': ('stack',),
     'glue:createdevendpoint': ('devendpoint',),
     'ecs:runtask': ('task-definition',),
@@ -364,6 +368,8 @@ def _denies_everywhere(stmt, account=None) -> set:
         parts = str(resource).split(':', 5)
         if len(parts) != 6 or parts[0] != 'arn' or not _this_account(parts[4], account):
             continue
+        if parts[3] not in ('', '*'):
+            continue   # one region only: the action stays open in the others
         service = parts[2].lower()
         if parts[5] == '*':
             services.add('*' if (not service or _wild(service)) else service)
@@ -393,8 +399,6 @@ def _extract(doc, perms):
             continue
         if effect == 'Allow' and 'Action' in stmt:
             perms.named.update(str(a).lower() for a in _as_list(stmt['Action']))
-        if effect == 'Allow':
-            _note_passed_to_service(stmt, perms)
         if effect == 'Deny':
             if stmt.get('Condition'):
                 continue
@@ -408,6 +412,9 @@ def _extract(doc, perms):
             services = _resource_services(_as_list(stmt.get('Resource', [])))
         if not services:
             continue
+        if effect == 'Allow' and _applies('iam:passrole', services):
+            # Only a PassRole on every role counts (a named role is not broad).
+            _note_passed_to_service(stmt, perms)
         frozen = frozenset(services)
         if 'NotAction' in stmt:
             target = perms.not_action_grants if effect == 'Allow' else perms.not_action_denies
