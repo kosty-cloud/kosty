@@ -67,7 +67,8 @@ def test_load_balancer_listener_error_is_recorded():
             patch.object(pe, "get_account_id", return_value="123456789012"), \
             patch.object(pe.PublicExposureService, "_get_waf_acl_resource_arns", return_value=set()):
         with collect_contained_errors("t", "us-east-1") as errors:
-            assert pe.PublicExposureService()._check_load_balancers(session, "us-east-1") == []
+            [finding] = pe.PublicExposureService()._check_load_balancers(session, "us-east-1")
+    assert "HTTPS unknown (listeners unreadable)" in finding["Issue"]   # 3.13.1 (lot 87): still listed
     assert any("Throttling" in m for m in errors.messages)
 
 
