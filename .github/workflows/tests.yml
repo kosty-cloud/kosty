@@ -12,6 +12,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20   # a hung test must not hold the job for 6 hours
     strategy:
       fail-fast: false
       matrix:
@@ -58,6 +59,7 @@ jobs:
     # The lowest versions pyproject.toml accepts: pip keeps an older installed boto3
     # that satisfies the bound, so the suite must pass with it.
     runs-on: ubuntu-latest
+    timeout-minutes: 20   # a hung test must not hold the job for 6 hours
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -85,6 +87,7 @@ jobs:
     # run only when a release was published: build and run the image on every
     # PR, with the same actions as docker-publish.yml, without pushing it.
     runs-on: ubuntu-latest
+    timeout-minutes: 60   # a hung test must not hold the job for 6 hours
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

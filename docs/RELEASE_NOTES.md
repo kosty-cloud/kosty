@@ -116,6 +116,22 @@ or option change.
 - **Plugin loader:** a stray extension module next to a helper never replaces its verified
   source; a package `__init__.py` fixed since a refused load is accepted again.
 
+### Fifth pass (eleventh audit)
+- **nat-001:** a regional NAT gateway's traffic is read per AZ (its CloudWatch metrics carry
+  `NatGatewayId` and `AvailabilityZone`): busy regional gateways were reported unused.
+- **iam-018:** `iam:PutUserPolicy` / `AttachUserPolicy` / boundary changes on one's own user
+  (`user/${aws:username}`) are an escalation; the self-service credentials policy stays clean.
+- **ebs-005 / public exposure:** snapshots are not public when the region's snapshot Block
+  Public Access is `block-all-sharing` (new permission: `ec2:GetSnapshotBlockPublicAccessState`).
+- **lambda-003:** `provided.al2` (deprecated on 2026-07-31). **iam-009:** telemetry-only writes
+  (logs, X-Ray, metrics) on every resource are LOW (the Lambda console's execution policy).
+- **`audit --profiles` with MFA:** each code is used as soon as it is typed (a code asked up
+  front expired before a queued profile started); profiles whose `~/.aws/config` role asks an
+  MFA code are resolved in the main thread too (Ctrl-C at that prompt no longer hangs).
+- **Exit codes:** STS unavailable in one profile (5) wins over a general error (1); a proxy
+  that cannot be reached is "service unavailable" (5).
+- **Misc:** `python -m kosty.cli --help` (Docker) says `Usage: kosty`; CI jobs have a timeout.
+
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
 Minor release fixing the medium and low findings of a sixth audit. No check ID or option
