@@ -168,6 +168,9 @@ def _applies(action: str, services) -> bool:
     if 'iam/user-self' in minus:
         # Deny ... NotResource <own user>: everything except self-escalation.
         return action not in _SELF_ESCALATION
+    if minus == {'sts'}:
+        # Deny ... NotResource <roles>: everything except AssumeRole into them.
+        return not action.startswith('sts:')
     if minus:
         # Allow ... NotResource <every resource of these services>
         return ('iam' if prefix == 'sts' else prefix) not in minus and '*' not in minus
@@ -431,8 +434,8 @@ def _resource_services(resources, account=None, user_path=None) -> set:
                 and parts[4] != account):
             # Another account's IAM resources: IAM actions do not cross accounts
             # (no resource policies), only sts:AssumeRole into its roles does.
-            if _wild(name) and name.lower().startswith('role'):
-                services.add('sts')
+            if _wild(name) and _iam_kind(name) in (None, 'role'):
+                services.add('sts')   # *, */*, r*, role/* of that account: roles included
             continue
         if not service or _wild(service):
             services.add('*')
@@ -497,11 +500,16 @@ def _denies_everywhere(stmt, account=None, user_path=None, partition=None) -> se
         # "Everything but these": counted when the exceptions name single
         # resources. A role name in any account is broad for sts only: it does
         # not make "every user but me" broad for iam: actions.
-        broad = _resource_services(_as_list(stmt['NotResource']), account, user_path) - {'sts'}
+        excepted = _resource_services(_as_list(stmt['NotResource']), account, user_path)
+        broad = excepted - {'sts'}
         if broad == {'iam/user-self'}:
             # "Everything but my own user": still allowed on oneself.
             return {'-iam/user-self'}
-        return set() if broad else {'*'}
+        if broad:
+            return set()
+        # "Everything but these roles (in any / another account)": every
+        # action is denied except sts:AssumeRole into them.
+        return {'-sts'} if 'sts' in excepted else {'*'}
     services = set()
     for resource in _as_list(stmt.get('Resource', [])):
         if resource == '*':
