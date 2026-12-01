@@ -25,6 +25,8 @@ def _policies_granting(session, region, action, check_id, issue, risk):
     def evaluate(name, arn, doc, where=''):
         perms = _Permissions()
         perms.account = account_id
+        parts = str(arn or '').split(':')
+        perms.partition = parts[1] if len(parts) > 1 and parts[1] else None   # Deny in another partition
         _extract(doc, perms)
         if perms.allows(action):
             text = risk

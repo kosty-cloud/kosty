@@ -27,9 +27,9 @@ or option change.
   - sagemaker-001 skips asynchronous endpoints; ebs-005 honours snapshot Block Public
     Access; lambda-003 flags `provided.al2`.
   - nat-001 prices a regional NAT gateway per active AZ and reads its traffic per AZ.
-  - sg-006 counts one rule per CIDR / prefix list / group reference (AWS's quota), so
-    more groups reach its threshold; public exposure S3 no longer rates a public bucket
-    behind CloudFront "protected".
+  - sg-006 counts one rule per CIDR / prefix list / group reference, so more groups reach
+    its threshold; public exposure S3 no longer rates a public bucket behind CloudFront
+    "protected".
 - **Costs:**
   - `.metal` / `metal-NNxl` instances are priced as their real size (an m6a.metal was $63/mo
     instead of $6,055); an unknown size is "price unknown".
@@ -213,8 +213,8 @@ or option change.
   the bucket's own S3 origin counts.
 - **iam-018 / iam-008:** a Deny in another partition matches nothing; a Deny on one's own user
   applies in every form; the iam-008 fallback applies Deny statements to AdministratorAccess.
-- **"Meaning of public":** `aws:VpceAccount`, `aws:VpceOrgID`, `aws:VpceOrgPaths` and
-  `aws:SourceVpcArn` restrict the caller. **sg-006** counts rules as AWS does.
+- **sg-006** counts one rule per CIDR / group / prefix-list reference (a prefix list counts
+  as one, AWS counts its maximum entries).
 - **Costs:** ec2-002's text with a billing note, Db2 Marketplace licence note, x8aedz sizes,
   archived snapshots priced as full snapshots.
 - **Tests:** the offline suite clears the shell's AWS credentials and endpoints.
