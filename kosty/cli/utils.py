@@ -173,12 +173,27 @@ def session_or_exit(ctx, config_manager, region=None):
             print(f"\n❌ {exc}", file=sys.stderr)
         ctx.exit(3)
     try:
-        session.get_credentials()
+        credentials = session.get_credentials()
+        if hasattr(credentials, 'get_frozen_credentials'):
+            # Resolved now: a ~/.aws/config role with MFA asks its code here, and
+            # a wrong / empty code or STS down is reported before the scan.
+            credentials.get_frozen_credentials()
     except Exception as exc:
         # e.g. a failing credential_process ("vault: token expired"): its reason,
         # not "No AWS credentials found".
-        print(f"\n❌ The AWS credentials could not be loaded: {type(exc).__name__}: {exc}", file=sys.stderr)
-        ctx.exit(3)
+        from ..core.config import _sts_unavailable
+        from kosty.providers.aws.error_utils import error_code, is_credential_error
+        from kosty.providers.aws.session_utils import credentials_problem_message
+        code = error_code(exc)
+        operation = str(getattr(exc, 'operation_name', '') or '')
+        if is_credential_error(exc) or (code and operation.startswith('AssumeRole') and not _sts_unavailable(exc)):
+            # Expired SSO login, a refused role or MFA code: the usual hint.
+            problem = f"{code} on {operation}" if operation.startswith('AssumeRole') else (code or type(exc).__name__)
+            print(f"\n❌ {credentials_problem_message(problem)}\n   Reason: {type(exc).__name__}: {exc}",
+                  file=sys.stderr)
+        else:
+            print(f"\n❌ The AWS credentials could not be loaded: {type(exc).__name__}: {exc}", file=sys.stderr)
+        ctx.exit(5 if _sts_unavailable(exc) else 3)
     if not has_credentials(session):
         # Checked once here: otherwise every check probes the credential chain
         # (instance metadata, ~6 s) on its own before failing.
