@@ -24,13 +24,18 @@ def _policies_granting(session, region, action, check_id, issue, risk):
 
     def evaluate(name, arn, doc, where=''):
         perms = _Permissions()
+        perms.account = account_id
         _extract(doc, perms)
         if perms.allows(action):
+            text = risk
+            if action == 'iam:PassRole' and perms.passed_to and not perms.passrole_unlimited:
+                # limited by iam:PassedToService: say to which services
+                text = f"Can pass any role to {', '.join(sorted(perms.passed_to))} — privilege escalation"
             findings.append(Finding(
                 check_id=check_id, service="IAM",
                 resource_id=name, region=region, account_id=account_id,
                 issue=issue + where, severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                risk=risk, arn=arn,
+                risk=text, arn=arn,
             ))
 
     snap = authz.snapshot(session, iam)

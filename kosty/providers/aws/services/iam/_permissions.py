@@ -35,6 +35,9 @@ class _Permissions:
         # may pass roles to (None: some PassRole grant is not limited).
         self.passed_to = set()
         self.passrole_unlimited = False
+        # Account of the principal: a Deny on another account's resources
+        # (arn:aws:iam::<prod>:role/*) leaves this account's resources allowed.
+        self.account = None
         self.named = set()   # Action patterns of every Allow, whatever its Resource
         self.grants = []
         self.not_action_grants = []
@@ -119,7 +122,26 @@ def _applies(action: str, services) -> bool:
     if prefix == 'sts' and ('iam' in services or 'iam/role' in services):
         return True
     kind = iam_resource_type(action)
-    return kind is not None and prefix in ('iam', 'sts') and f'iam/{kind}' in services
+    if kind is not None and prefix in ('iam', 'sts') and f'iam/{kind}' in services:
+        return True
+    # Every resource of one type of another service (a Deny on function:*):
+    # covers the actions that need that resource type.
+    needed = _ACTION_RESOURCE_TYPES.get(action, ())
+    return any(f'{prefix}/{t}' in services for t in needed)
+
+
+# Resource types an action needs (any one denied blocks it); only the actions
+# of the escalation patterns. A Deny on another type (ec2:* on vpc/*) does not
+# remove them.
+_ACTION_RESOURCE_TYPES = {
+    'lambda:createfunction': ('function',), 'lambda:invokefunction': ('function',),
+    'lambda:updatefunctioncode': ('function',),
+    'ec2:runinstances': ('instance', 'subnet', 'security-group', 'network-interface', 'volume', 'image',
+                         'launch-template', 'key-pair'),
+    'cloudformation:createstack': ('stack',),
+    'glue:createdevendpoint': ('devendpoint',),
+    'ecs:runtask': ('task-definition',),
+}
 
 
 def iam_resource_type(action: str):
@@ -180,6 +202,8 @@ def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissio
     skipped when no client is given.
     """
     perms = _Permissions()
+    arn_parts = str(detail.get('Arn', '')).split(':')
+    perms.account = arn_parts[4] if len(arn_parts) > 4 and arn_parts[4] else None
     inline_key = 'UserPolicyList' if ptype == 'User' else 'RolePolicyList'
     sources = [detail]
     if ptype == 'User':
@@ -311,13 +335,20 @@ def _whole_services(resources) -> set:
     return whole
 
 
-def _denies_everywhere(stmt) -> set:
-    """Services on which a Deny statement removes its actions for every resource.
+def _this_account(field: str, account) -> bool:
+    """An ARN account field naming the principal's account ('*', empty or its id)."""
+    return field in ('', '*') or (account is not None and field == account)
 
-    A Deny protecting some resources only (arn:aws:iam::*:role/admin-*)
-    leaves the action allowed on the others, so it is not subtracted. Counted:
-    Resource ``*`` (or an ARN whose resource part is ``*``), and NotResource
-    listing exact ARNs only (everything but those few resources).
+
+def _denies_everywhere(stmt, account=None) -> set:
+    """Services (or 'service/type' entries) on which a Deny removes its actions everywhere.
+
+    A Deny protecting some resources only (arn:aws:iam::*:role/admin-*), or the
+    resources of ANOTHER account (arn:aws:iam::<prod>:role/*), leaves the action
+    allowed on this account's other resources, so it is not subtracted.
+    Counted: Resource ``*``; an ARN of this account whose resource part is
+    ``*`` (the whole service) or a type followed only by wildcards (``role/*``,
+    ``function:*`` -> that type); NotResource listing exact ARNs only.
     """
     if 'NotResource' in stmt:
         # "Everything but these": counted when the exceptions name single
@@ -331,18 +362,18 @@ def _denies_everywhere(stmt) -> set:
             services.add('*')
             continue
         parts = str(resource).split(':', 5)
-        if len(parts) == 6 and parts[0] == 'arn' and parts[5] == '*':
-            services.add('*' if (not parts[2] or _wild(parts[2])) else parts[2].lower())
-        elif len(parts) == 6 and parts[0] == 'arn' and parts[2].lower() == 'iam':
-            # role/* (any account or this one): every role, so every action on roles.
-            kind, _, name = parts[5].partition('/')
-            if name == '*' and kind and not _wild(kind) and (parts[4] == '*' or parts[4].isdigit()):
-                services.add(f'iam/{kind.lower()}')
-        elif (len(parts) == 6 and parts[0] == 'arn' and parts[2] and not _wild(parts[2])
-              and _wild(parts[3] or '*') and (_wild(parts[4]) or parts[4].isdigit() or not parts[4])
-              and re.fullmatch(r'[A-Za-z][\w-]*[:/][*/:]+', parts[5])):
-            # arn:aws:lambda:*:*:function:* — every resource of the service's type.
-            services.add(parts[2].lower())
+        if len(parts) != 6 or parts[0] != 'arn' or not _this_account(parts[4], account):
+            continue
+        service = parts[2].lower()
+        if parts[5] == '*':
+            services.add('*' if (not service or _wild(service)) else service)
+            continue
+        if not service or _wild(service):
+            continue
+        match = re.fullmatch(r'([A-Za-z][\w-]*)[:/][*/:]+', parts[5])
+        if match:
+            # role/* or function:* (this account): every resource of that type.
+            services.add(f'{service}/{match.group(1).lower()}')
     return services
 
 
@@ -367,7 +398,7 @@ def _extract(doc, perms):
         if effect == 'Deny':
             if stmt.get('Condition'):
                 continue
-            services = _denies_everywhere(stmt)
+            services = _denies_everywhere(stmt, perms.account)
         elif 'NotResource' in stmt:
             # Everything except the listed resources; NotResource arn:aws:iam::*:*
             # leaves no IAM resource (and no role for sts:AssumeRole).
@@ -428,6 +459,7 @@ def _extract_attached(iam, arn, perms):
         # well-known document: Allow * on *, no call needed
         perms.grants.append(('*', frozenset({'*'})))
         perms.named.add('*')
+        perms.passrole_unlimited = True   # Allow * passes any role to any service
         return
     try:
         from kosty.providers.aws.services.iam._authz import aws_managed_document

@@ -41,7 +41,10 @@ def check_cross_account_model_access(session: 'boto3.Session', region: str, **kw
                         if account_block is None:
                             account_block = account_pab(session, account_id, region)
                         if policies_restricted(account_block, bucket_pab(s3, bucket)):
-                            public = []
+                            # A public policy under RestrictPublicBuckets: only the
+                            # owner account and AWS services keep access, the
+                            # named accounts included (S3 Block Public Access guide).
+                            continue
                     for stmt in statements(policy):
                         if stmt in public:
                             issue = "Training data bucket has wildcard principal"
