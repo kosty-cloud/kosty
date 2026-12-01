@@ -126,6 +126,12 @@ _LEVELS = {
 _RANK = {None: 0, 'low': 1, 'medium': 2, 'high': 3}
 
 
+def _every_of_a_type(name: str) -> bool:
+    """`log-group:*`, `log-group:*:*`, `log-group:*:log-stream:*`, `function:*:*`,
+    `role/*`: one resource type followed only by wildcards (and sub-type names)."""
+    return bool(re.fullmatch(r'[A-Za-z][\w-]*[:/][*/:]*\*(?::log-stream:\*)?', name))
+
+
 def _on_every_resource(stmt) -> bool:
     """Resource "*", NotResource, or an ARN naming every resource of its service.
 
@@ -146,7 +152,7 @@ def _on_every_resource(stmt) -> bool:
         service, name = parts[2], parts[5]
         if '*' in service or set(name) <= {'*', '/'}:
             return True
-        if service.lower() != 's3' and re.fullmatch(r'[A-Za-z][\w-]*[:/][*/]+', name):
+        if service.lower() != 's3' and _every_of_a_type(name):
             return True
     return False
 
