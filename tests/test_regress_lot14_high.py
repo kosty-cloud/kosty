@@ -240,7 +240,7 @@ def test_sigint_stops_the_scan(mode):
     KeyboardInterrupt hit the main thread, the queued checks were never
     cancelled and the process only stopped once the whole scan had run
     (3.9.0's "Ctrl-C cancels" was only true for per-service commands).
-    Expected: the process exits within ~2 s of SIGINT (scan: ~5 s)."""
+    Expected: the process exits within a few seconds of SIGINT (scan: ~10 s)."""
     proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "tests", "_sigint_scan.py"), mode],
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=ROOT)
     assert proc.stderr.readline().strip() == b"started"
@@ -254,7 +254,7 @@ def test_sigint_stops_the_scan(mode):
     finally:
         if proc.poll() is None:
             proc.kill()
-    # the scan alone takes ~5 s; 4 s leaves room for a loaded machine
+    # ~9 s of scan remain after SIGINT; 4 s leaves room for a loaded machine
     assert time.monotonic() - sent < 4.0, f"{mode}: still running {time.monotonic() - sent:.1f}s after SIGINT"
     assert proc.returncode != 0
 
