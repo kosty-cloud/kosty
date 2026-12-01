@@ -47,7 +47,7 @@ jobs:
   deploy:
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 20   # a hung test must not hold the job for 6 hours
+    timeout-minutes: 20   # build and upload; a hung step must not hold the job for 6 hours
     permissions:
       contents: read
       id-token: write   # lets the action use PyPI trusted publishing once configured
