@@ -16,9 +16,12 @@ or option change.
     cannot be reached; with `--profiles`, 5 wins over 1.
   - A report that cannot be written with `--profiles` no longer hides 3 / 4 / 5.
   - 2: `--profile` together with `--profiles` (it was silently ignored), and an empty
-    `--regions` / `--region` (it scanned the configured regions).
+    `--regions` / `--region` (it scanned the configured regions), with `--profiles` too.
+  - 1: `regions: []` in kosty.yaml (it scanned us-east-1).
   - Interrupted: Ctrl-C exits 1 ("Aborted!"), SIGTERM (`docker stop`, systemd) exits 143;
     both stop at once, even while checks wait on AWS.
+- **Reports:** S3 and EC2 findings carry their ARN (it was empty), so `exclude.arns` matches
+  them as documented.
 - **Messages:** organization failures are printed on stderr; `--save-to` with console output
   says nothing is written; with `--profiles` a failed role is one "✗ Failed" line per profile.
 - **`audit --profiles` with MFA:** each profile asks its code (kosty.yaml `mfa_serial` or a
@@ -260,6 +263,23 @@ or option change.
   printed on one line.
 - **Tests:** botocore's models path and SSO caches (resolved at import) are isolated too; the
   Ctrl-C timing tests leave room for a loaded machine.
+
+### Nineteenth audit
+- **Public exposure:** a security group that could not be read is "unknown" (an open RDS
+  instance was "Exposed & Protected"); every CloudFront cache behavior must be HTTPS;
+  entries such as "VPC ✗ (public endpoint)" and unknown ones are shown in the text.
+- **IAM:** `role*` / `policy*` stay within their type; another account's IAM resources grant
+  no IAM action (AssumeRole into its roles still counts); iam-009 reads `type*` resources and
+  more data reads (DynamoDB GetRecords, Lambda configuration, log records) as sensitive;
+  iam-012 flags `Principal "*"` pinned to another account without ExternalId; ecs-001 keeps
+  the other clusters when one fails.
+- **Costs:** db.m6g / db.r6g / db.r6i / db.t4g prices; bedrock-011 knows the premium Claude
+  families whatever the version (Claude 5 was missed) and no longer recommends Titan Lite;
+  m8azn, 9th-generation Graviton and x8i sizes; more `.metal` sizes priced.
+- **CLI:** `--profiles` refuses an empty `--regions` (exit 2); `ai audit --organization`
+  names the accounts not scanned once; refused accounts are not counted as failed checks;
+  credentials reasons are one line; a failed `aws_profile` under `--profiles` is one line;
+  `regions: []` is refused; organization causes are printed once.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

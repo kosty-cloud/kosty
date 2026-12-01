@@ -150,8 +150,8 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             ctx.exit(1)
         # An invalid --region / --regions is an argument error (2), checked once
         # here: inside each profile it failed every profile (1), once per profile.
-        given = {k: v for k, v in (('region', region), ('regions', regions)) if v}
-        group_regions = {k: v for k, v in group_args(ctx).items() if k in ('region', 'regions') and v}
+        given = {k: v for k, v in (('region', region), ('regions', regions)) if v is not None}
+        group_regions = {k: v for k, v in group_args(ctx).items() if k in ('region', 'regions') and v is not None}
         if given or group_regions:
             settings_or_exit(ctx, runner.base_config, dict(cli_args, **given), group_args(ctx))
         # Same precedence as a single run: command, group, kosty.yaml, console.
