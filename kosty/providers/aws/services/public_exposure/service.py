@@ -4,6 +4,7 @@ from kosty.providers.aws.pagination import iter_items, iter_pages
 from kosty.providers.aws.services.s3._regions import bucket_location
 from typing import List, Dict, Any
 import json
+import re
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error, is_permission_error, record_check_error
 from kosty.providers.aws.policy_utils import public_statements
@@ -311,8 +312,15 @@ class PublicExposureService:
                                 for dist in (page.get('DistributionList') or {}).get('Items', []) or []:
                                     for origin in dist.get('Origins', {}).get('Items', []):
                                         cf_origins.append(origin.get('DomainName', ''))
-                        has_cf = any(bucket_name in domain for domain in cf_origins)
-                        protections.append('CloudFront ✓' if has_cf else 'CloudFront ✗')
+                        # This bucket's own S3 endpoints only (a custom origin
+                        # whose name contains the bucket's is not it).
+                        own = re.compile(rf'^{re.escape(bucket_name.lower())}\.s3([.-][a-z0-9-]+)*'
+                                         r'\.amazonaws\.com(\.cn)?$')
+                        has_cf = any(own.match(str(domain).lower()) for domain in cf_origins)
+                        # A public bucket stays reachable directly: CloudFront in
+                        # front does not protect it.
+                        protections.append('CloudFront in front, bucket still public ✗' if has_cf
+                                           else 'CloudFront ✗')
                     except Exception as _exc:
                         handle_check_error(_exc)
 
