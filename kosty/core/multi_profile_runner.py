@@ -10,6 +10,7 @@ profiles are fully isolated, so a failure in one doesn't affect the others.
 """
 
 import asyncio
+from .interrupts import run_async
 import hashlib
 import json
 import re
@@ -120,7 +121,7 @@ class MultiProfileRunner:
         """Run a full audit for one profile and return a result dict.
 
         Called from a ThreadPoolExecutor worker, so it creates its own
-        asyncio event loop via asyncio.run(). Exceptions are caught and
+        asyncio event loop via run_async(). Exceptions are caught and
         returned as error results rather than propagated — one broken
         profile shouldn't abort the others.
         """
@@ -179,7 +180,7 @@ class MultiProfileRunner:
                     raise KeyboardInterrupt
                 self._running.add(scanner)
             try:
-                reporter = asyncio.run(scanner.run_comprehensive_scan())
+                reporter = run_async(scanner.run_comprehensive_scan())
             finally:
                 with self._running_lock:
                     self._running.discard(scanner)

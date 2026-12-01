@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import click
 import asyncio
+from ..core.interrupts import run_async
 import os
 import sys
 from .. import __version__
@@ -182,7 +183,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                       file=sys.stderr)
                 ctx.exit(1)
             from ..core.storage import StorageManager
-            if not asyncio.run(StorageManager().validate_save_location(
+            if not run_async(StorageManager().validate_save_location(
                     save_to, allow_outside_cwd=allow_outside_cwd or bool(runner.base_config.get('save_to_allow_outside')))):
                 print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
                 ctx.exit(1)
@@ -249,7 +250,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     if save_to and output in ['json', 'csv', 'all']:
         from ..core.storage import StorageManager
         print(f"\n🔍 Validating save location: {save_to}")
-        if not asyncio.run(StorageManager(session=session).validate_save_location(save_to, allow_outside_cwd=allow_outside_cwd)):
+        if not run_async(StorageManager(session=session).validate_save_location(save_to, allow_outside_cwd=allow_outside_cwd)):
             print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
             ctx.exit(1)
         print("✅ Save location validated successfully")
@@ -266,7 +267,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         deep=deep,
         max_accounts=settings['max_accounts'],
     )
-    reporter = asyncio.run(scanner.run_comprehensive_scan())
+    reporter = run_async(scanner.run_comprehensive_scan())
     scan_errors = list(getattr(scanner, 'errors', None) or [])
     if any(str(e).startswith('organization:') for e in scan_errors):
         # The organization scan never started: no (empty) report, no "All
@@ -382,7 +383,8 @@ def main(prog_name: str = 'kosty', restore_signals: bool = False):
     import os
     import signal
     import threading
-    interrupted = []
+    from ..core import interrupts
+    interrupted = interrupts.reset()
     previous = {}
     for name in ('SIGINT', 'SIGTERM'):
         if hasattr(signal, name):
@@ -393,6 +395,8 @@ def main(prog_name: str = 'kosty', restore_signals: bool = False):
 
     def on_sigint(signum, frame):
         interrupted.append(signum)
+        if interrupts.cancel_running_loop():
+            return   # an asyncio scan: its tasks are cancelled (run_async raises KeyboardInterrupt)
         signal.default_int_handler(signum, frame)   # KeyboardInterrupt, as before
 
     try:
@@ -430,8 +434,10 @@ def main(prog_name: str = 'kosty', restore_signals: bool = False):
         # any thread still running (daemon ones too: the per-service engine
         # thread's pool workers inherit daemon=True, and the interpreter still
         # joins concurrent.futures workers at exit, up to the AWS read timeout)
-        if interrupted and any(t.is_alive() for t in threading.enumerate()
-                               if t is not threading.main_thread()):
+        # (not for an embedding program: its own threads are alive too, and
+        # it gets SystemExit back to decide)
+        if interrupted and not restore_signals and any(t.is_alive() for t in threading.enumerate()
+                                                       if t is not threading.main_thread()):
             for stream in (sys.stdout, sys.stderr):
                 try:
                     stream.flush()

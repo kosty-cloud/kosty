@@ -48,17 +48,24 @@ def test_stopped_and_accelerated_instances_use_the_note():
     assert "managed by Auto Scaling group web: lower its desired capacity" in risk
 
 
-def test_rds002_skips_dr_replicas():
-    from tests.test_regress_lot90_cost import _db
-    import importlib
-    mod = importlib.import_module("kosty.providers.aws.services.rds.check_oversized_instances")
-    dbs = [_db("dr", "oracle-ee", ReplicaMode="mounted", DBInstanceStatus="available"),
-           _db("xr", "mysql", ReadReplicaSourceDBInstanceIdentifier="arn:aws:rds:eu-west-1:1:db:p",
-               DBInstanceStatus="available")]
-    with patch.object(mod, "iter_items", return_value=iter(dbs)), patch.object(mod, "get_account_id", return_value="1"), \
-            patch.object(mod, "metric_values", return_value={}):
-        with collect_contained_errors("aws-rds-002", "us-east-1"):
-            assert mod.check_oversized_instances(session=MagicMock(), region="us-east-1") == []
+@pytest.mark.parametrize("extra", [{"ReplicaMode": "mounted", "Engine": "oracle-ee"},
+                                   {"ReadReplicaSourceDBInstanceIdentifier": "arn:aws:rds:eu-west-1:1:db:p"}])
+def test_rds002_skips_dr_replicas(extra):
+    """Skipped before any orderable / metric call (lot 108: the test passed with
+    the skip removed, metrics were patched empty)."""
+    from kosty.providers.aws.services.rds.check_oversized_instances import check_oversized_instances
+    from tests.aws_stubs import ACCOUNT_ID, StubbedAWS
+    from tests.test_regress_lot44_cost import OLD, _clean, _rds_002
+    db = dict({"DBInstanceIdentifier": "dr", "DBInstanceClass": "db.r5.4xlarge", "Engine": "mysql",
+               "EngineVersion": "1", "DBInstanceStatus": "available", "InstanceCreateTime": OLD, "MultiAZ": False,
+               "DBInstanceArn": f"arn:aws:rds:us-east-1:{ACCOUNT_ID}:db:dr"}, **extra)
+    aws = StubbedAWS()
+    aws.stub("rds").add_response("describe_db_instances", {"DBInstances": [db]}, {})
+    aws.stub("cloudwatch")   # no response: any call fails the check
+    with aws:
+        assert _clean(lambda: check_oversized_instances(session=aws.session, region=aws.region)) == []
+    # the same primary instance is downsized: the skip is what keeps the replica
+    assert _rds_002("db.r5.4xlarge", "mysql", ["db.r5.2xlarge", "db.r5.4xlarge"])
 
 
 def test_rds003_multi_az_text():

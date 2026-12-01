@@ -227,6 +227,7 @@ class _DuplicateKeyLoader(yaml.SafeLoader):
     """SafeLoader recording duplicate mapping keys (YAML keeps the last one silently)."""
 
     def construct_mapping(self, node, deep=False):
+        self._record_duplicates(node, deep)   # the mapping's own keys, before merges
         self.flatten_mapping(node)   # merged rules (<<: *base) keep their text too
         names = {k.value for k, _v in node.value if isinstance(k, yaml.ScalarNode)}
         if 'key' in names:
@@ -236,6 +237,11 @@ class _DuplicateKeyLoader(yaml.SafeLoader):
                 if isinstance(value_node, yaml.ScalarNode) and value_node.tag != 'tag:yaml.org,2002:null' \
                         and (value_node.tag in _TYPED_SCALAR_TAGS or value_node.tag == 'tag:yaml.org,2002:merge'):
                     value_node.tag = 'tag:yaml.org,2002:str'
+        return super().construct_mapping(node, deep=deep)
+
+    def _record_duplicates(self, node, deep):
+        """Duplicate keys written in this mapping (a key overriding a merged
+        one, `<<: *base` then `max_workers: 7`, is not a duplicate)."""
         seen = set()
         for key_node, _value in node.value:
             if key_node.tag == 'tag:yaml.org,2002:merge':
@@ -252,7 +258,6 @@ class _DuplicateKeyLoader(yaml.SafeLoader):
             if key in seen:
                 self.duplicates.append((key, key_node.start_mark.line + 1))
             seen.add(key)
-        return super().construct_mapping(node, deep=deep)
 
 
 # `=` (the YAML value type) as a plain value, e.g. `regions: [=]`: a string,
@@ -727,6 +732,10 @@ class ConfigManager:
                 # `Value:` (a typo) left the rule matching every value of the key
                 errors.append(f"Tag exclusion has unknown field(s) {', '.join(sorted(map(str, set(tag) - {'key', 'value'})))}"
                               f": only 'key' and 'value'")
+            elif not isinstance(tag['key'], str) or not tag['key'].strip():
+                errors.append("Tag exclusion 'key' must be a non-empty text (a list or an empty key never matches)")
+            elif tag.get('value') is not None and not isinstance(tag['value'], str):
+                errors.append(f"Tag exclusion value of '{tag['key']}' must be one text: one rule per value")
         
         if 'organization' in self.config and not isinstance(self.config['organization'], bool):
             errors.append("'organization' must be boolean")
