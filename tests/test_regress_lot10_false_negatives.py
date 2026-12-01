@@ -170,11 +170,8 @@ def test_redundant_nat_gateways_grouped_by_az_not_subnet():
 @pytest.mark.parametrize("model", ["anthropic.claude-sonnet-4-5-20250929-v1:0", "anthropic.claude-opus-4-1-v1:0",
                                    "anthropic.claude-3-7-sonnet-20250219-v1:0"])
 def test_recent_premium_models_are_known(model):
-    import inspect
-    from kosty.providers.aws.services.bedrock import check_premium_model_sizing as mod
-    source = inspect.getsource(mod)
-    premium = eval(source.split("premium = ", 1)[1].split("]", 1)[0] + "]")
-    assert any(p in model for p in premium)
+    from kosty.providers.aws.services.bedrock.check_premium_model_sizing import premium_model
+    assert premium_model(model)   # 3.13.1 (lot 77): by family, not a version list
 
 
 @pytest.mark.parametrize("runtime", ["nodejs20.x", "python3.10", "dotnet8"])
