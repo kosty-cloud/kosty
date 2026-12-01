@@ -227,6 +227,7 @@ class _DuplicateKeyLoader(yaml.SafeLoader):
     """SafeLoader recording duplicate mapping keys (YAML keeps the last one silently)."""
 
     def construct_mapping(self, node, deep=False):
+        self.flatten_mapping(node)   # merged rules (<<: *base) keep their text too
         names = {k.value for k, _v in node.value if isinstance(k, yaml.ScalarNode)}
         if 'key' in names:
             # an exclude.tags rule: AWS tag keys / values are text, as written
@@ -252,6 +253,11 @@ class _DuplicateKeyLoader(yaml.SafeLoader):
                 self.duplicates.append((key, key_node.start_mark.line + 1))
             seen.add(key)
         return super().construct_mapping(node, deep=deep)
+
+
+# `=` (the YAML value type) as a plain value, e.g. `regions: [=]`: a string,
+# reported by the validation of its key, not as invalid YAML
+_DuplicateKeyLoader.add_constructor('tag:yaml.org,2002:value', lambda loader, node: loader.construct_scalar(node))
 
 
 def _load_yaml_warning_duplicates(stream, config_path):
@@ -674,10 +680,6 @@ class ConfigManager:
         raise ConfigValidationError(
             f"Profile '{self.profile}' not found ({where}). Known profiles: {known}")
 
-    def _only_in_profile_block(self, key: str) -> bool:
-        """*key* comes from the selected profile's block only (not default:)."""
-        return key in (getattr(self, 'profile_block', {}) or {}) and key not in (getattr(self, 'default_block', {}) or {})
-
     def _validate_config(self) -> None:
         """Validate all config values and collect errors before raising.
 
@@ -721,6 +723,10 @@ class ConfigManager:
                 errors.append("Tag exclusion must be a dict with 'key' field")
             elif 'key' not in tag:
                 errors.append("Tag exclusion must have 'key' field")
+            elif set(tag) - {'key', 'value'}:
+                # `Value:` (a typo) left the rule matching every value of the key
+                errors.append(f"Tag exclusion has unknown field(s) {', '.join(sorted(map(str, set(tag) - {'key', 'value'})))}"
+                              f": only 'key' and 'value'")
         
         if 'organization' in self.config and not isinstance(self.config['organization'], bool):
             errors.append("'organization' must be boolean")
@@ -765,7 +771,8 @@ class ConfigManager:
         save_to = self.config.get('save_to')
         if save_to is not None and not isinstance(save_to, str):
             errors.append("'save_to' must be a path or s3:// URL (quote it in kosty.yaml)")
-        elif isinstance(save_to, str) and not save_to.strip() and not self._only_in_profile_block('save_to'):
+        elif isinstance(save_to, str) and not save_to.strip() \
+                and 'save_to' not in (getattr(self, 'profile_block', {}) or {}):
             # (a profile's save_to is ignored by --profiles: it fails only where it is used)
             errors.append("'save_to' is empty: a path or s3:// URL (or remove the key)")
         output = self.config.get('output')

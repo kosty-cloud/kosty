@@ -199,8 +199,9 @@ class PluginLoader:
         self._strict = strict
         self._plugins_root = path   # names in messages, with or without a manifest
         self._manifest = self._load_manifest(path)
+        self._manifest_root = path if self._manifest is not None else None   # per directory
         if self._manifest is not None:
-            self._manifest_root = path
+            pass
         elif strict:
             # Strict mode is fail-closed: without a readable manifest nothing
             # can be verified, so nothing is loaded.
@@ -500,15 +501,19 @@ class PluginLoader:
                     del sys.modules[module_name]
                     self._errors.append(f"Integrity check failed: {self._display_path(filepath)} changed before import")
                     return False
+                from .registry import registry as _registry
+                before = dict(_registry._checks)   # restored if the plugin fails half-way
+                warnings_before = len(_registry._warnings)
                 exec(compile(source, filepath, 'exec'), module.__dict__)
             except Exception as e:
                 # Rollback: remove from sys.modules on failure, and the checks it
-                # registered before failing (they ran although the plugin failed)
+                # registered before failing (they ran although the plugin failed);
+                # a check it overrode is put back, with no duplicate warning
                 del sys.modules[module_name]
-                from .registry import registry as _registry
-                for check_id, entry in list(_registry._checks.items()):
-                    if getattr(entry.get('func'), '__module__', None) == module_name:
-                        del _registry._checks[check_id]
+                if 'before' in locals():
+                    _registry._checks.clear()
+                    _registry._checks.update(before)
+                    del _registry._warnings[warnings_before:]
                 self._errors.append(f"Failed to exec {self._display_path(filepath)}: {type(e).__name__}: {e}")
                 return False
 
