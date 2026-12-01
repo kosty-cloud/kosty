@@ -79,7 +79,7 @@ def test_profiles_ask_the_mfa_code_in_the_main_thread(tmp_path, monkeypatch):
     input(), and the next Enter assumed the role without MFA."""
     prompts, tokens = [], []
 
-    def ask(prompt):
+    def ask(prompt=""):
         prompts.append(threading.current_thread() is threading.main_thread())
         return "123456"
 

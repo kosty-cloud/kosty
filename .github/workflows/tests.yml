@@ -87,7 +87,7 @@ jobs:
     # run only when a release was published: build and run the image on every
     # PR, with the same actions as docker-publish.yml, without pushing it.
     runs-on: ubuntu-latest
-    timeout-minutes: 60   # emulated arm64 builds; a hung step must not hold the job for 6 hours
+    timeout-minutes: 60   # image build; a hung step must not hold the job for 6 hours
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

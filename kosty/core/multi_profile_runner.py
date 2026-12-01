@@ -26,6 +26,31 @@ from .models import total_savings_of
 from .reporter import sanitize_csv_field, _write_with_hash
 
 
+def _chain_asks_mfa(manager) -> bool:
+    """True when the profile's ~/.aws/config chain assumes a role with mfa_serial.
+
+    The base profile is kosty.yaml's aws_profile, else AWS_PROFILE, else
+    "default"; its source_profile chain is followed (botocore prompts for the
+    first role with mfa_serial in it).
+    """
+    import os
+    name = manager.get('aws_profile') or os.environ.get('AWS_PROFILE') or os.environ.get('AWS_DEFAULT_PROFILE') \
+        or 'default'
+    try:
+        import botocore.session
+        profiles = botocore.session.Session().full_config.get('profiles', {})
+    except Exception:  # noqa: BLE001 - an unreadable config fails in the worker
+        return False
+    seen = set()
+    while name and name not in seen:
+        seen.add(name)
+        block = profiles.get(name) or {}
+        if block.get('role_arn') and block.get('mfa_serial'):
+            return True
+        name = block.get('source_profile')
+    return False
+
+
 class MultiProfileRunner:
     """Orchestrates parallel audits across all profiles defined in kosty.yaml.
 
@@ -179,14 +204,16 @@ class MultiProfileRunner:
             }
 
     def _prepare_session(self, profile: str, cli_args: Dict[str, Any]):
-        """The profile's session with its credentials resolved, built in the main thread.
+        """The session of a profile that may ask an MFA code, built in the main thread.
 
-        Called right before the profile gets a worker slot: any MFA prompt (a
+        Called right before the profile gets a worker slot: its MFA prompt (a
         kosty.yaml mfa_serial, or botocore's for a ~/.aws/config role, however
         reached: aws_profile, AWS_PROFILE, a source_profile chain) runs here,
         where Ctrl-C works, and the code and the credentials are fresh when the
-        scan starts. Returns None when the profile's configuration fails (the
-        worker reports it), or the error that stops this profile only.
+        scan starts. Other profiles return None and resolve their credentials
+        in their worker, in parallel (STS, SSO, credential_process can be slow).
+        None also when the configuration fails (the worker reports it); else
+        the session, or the error that stops this profile only.
         """
         from .config import _sts_unavailable
         from .exceptions import AuthenticationError, AWSUnavailableError
@@ -196,11 +223,13 @@ class MultiProfileRunner:
             regions = [r for r in settings['regions'] if not manager.should_exclude_region(r)]
         except (Exception, SystemExit):  # noqa: BLE001 - reported by the worker
             return None
-        if not regions:
-            return None
+        if not regions or not (manager.needs_mfa_token() or _chain_asks_mfa(manager)):
+            return None   # no prompt possible: resolved in its worker, in parallel
         try:
             session = manager.get_aws_session(region=regions[0])
             credentials = session.get_credentials()
+            if credentials is None:
+                return AuthenticationError(f"profile '{profile}': no AWS credentials found")
             if hasattr(credentials, 'get_frozen_credentials'):
                 credentials.get_frozen_credentials()   # resolves (and prompts) now
             return session
