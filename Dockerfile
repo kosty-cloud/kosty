@@ -2,7 +2,7 @@
 # Base images pinned by digest; Python dependencies AND the build backend
 # pinned by hash (requirements-docker.txt, requirements-build.txt): every build
 # installs the same files. Dependabot proposes base-image updates;
-# scripts/update_docker_requirements.sh refreshes the locks.
+# scripts/update_docker_requirements.sh (--upgrade) refreshes the locks.
 FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS builder
 
 WORKDIR /build

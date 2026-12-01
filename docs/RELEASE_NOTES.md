@@ -82,6 +82,27 @@ or option change.
   strict `vX.Y.Z` tags.
 - **Tests:** requirement files are checked against pyproject and their locks.
 
+### Third pass (ninth audit)
+- **IAM Deny scope:** a Deny limited to one region no longer counts as a Deny everywhere;
+  a Deny on key pairs or launch templates does not block RunInstances (they are optional).
+- **iam:PassedToService:** read from the PassRole statements on every role only (a PassRole
+  on one named role does not lift the limit), and a permissions boundary's limit applies.
+- **sagemaker-001** skips asynchronous endpoints: AWS publishes no `Invocations` metric for
+  them, so a busy async GPU endpoint was reported idle (CRITICAL).
+- **Costs:** size ladders of i4g, im4gn, i7ie and i8ge; c8a / r8a start at medium.
+- **Credentials:** an MFA role session ignores a stale `AWS_PROFILE` too; `audit --profiles`
+  exits 3 when a profile's AWS config is unusable; a throttled STS at startup is no longer
+  reported as a refused role; `mfa_serial` in `default:` is not reported when profiles set
+  `role_arn`.
+- **Plugin loader:** a helper imported directly by another plugin (bedrock -> `iam._authz`)
+  also runs its verified source.
+- **Docker:** the README command mounts `~/.aws` writable (botocore saves refreshed SSO /
+  `aws login` tokens); `scripts/update_docker_requirements.sh --upgrade` takes updates (the
+  script kept every pin).
+- **Tests and docs:** the dashboard type filter, cost/security cards and shared-volume
+  savings, and the release workflows' tag check are tested by execution; exit code 1 covers
+  plugins refused by the integrity check in the default mode too.
+
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
 Minor release fixing the medium and low findings of a sixth audit. No check ID or option
