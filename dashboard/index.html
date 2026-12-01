@@ -711,10 +711,18 @@
                                 </label>
                             </div>
                         </div>
+                        {data && data.total_profiles !== undefined && (
+                            <div role="note" className="mt-4 bg-blue-50 text-blue-900 rounded-lg px-4 py-3 text-sm">
+                                <i className="fas fa-circle-info mr-2" aria-hidden="true"></i>
+                                This is a --profiles summary ({Number(data.total_profiles) || 0} profile(s),
+                                ${(Number(data.total_savings) || 0).toFixed(2)}/month in total): it holds no findings.
+                                Open a profile's report (kosty_audit_&lt;profile&gt;_*.json) to see them.
+                            </div>
+                        )}
                         {incomplete.length > 0 && (
                             <div role="alert" className="mt-4 bg-yellow-100 text-yellow-900 rounded-lg px-4 py-3 text-sm">
                                 <i className="fas fa-triangle-exclamation mr-2" aria-hidden="true"></i>
-                                {incomplete.length} check(s) or account(s) could not complete: the results are partial.
+                                {incomplete.length} check(s), account(s) or profile(s) could not complete: the results are partial.
                                 <details className="mt-1">
                                     <summary className="cursor-pointer">Details</summary>
                                     <ul className="list-disc ml-6">

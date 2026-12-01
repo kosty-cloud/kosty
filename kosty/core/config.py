@@ -218,7 +218,8 @@ def role_session_name(suffix: str) -> str:
 
 
 _TYPED_SCALAR_TAGS = frozenset({'tag:yaml.org,2002:int', 'tag:yaml.org,2002:float', 'tag:yaml.org,2002:bool',
-                                'tag:yaml.org,2002:null', 'tag:yaml.org,2002:timestamp'})
+                                'tag:yaml.org,2002:null', 'tag:yaml.org,2002:timestamp',
+                                'tag:yaml.org,2002:value'})   # `=` as a name: no constructor
 _DUPLICATES_WARNED = set()
 
 
@@ -227,12 +228,12 @@ class _DuplicateKeyLoader(yaml.SafeLoader):
 
     def construct_mapping(self, node, deep=False):
         names = {k.value for k, _v in node.value if isinstance(k, yaml.ScalarNode)}
-        if 'key' in names and names <= {'key', 'value'}:
+        if 'key' in names:
             # an exclude.tags rule: AWS tag keys / values are text, as written
             # (value: 1.50, 0x1F, 12:30 or a date read as numbers never matched)
             for _k, value_node in node.value:
-                if isinstance(value_node, yaml.ScalarNode) and value_node.tag in _TYPED_SCALAR_TAGS \
-                        and value_node.tag != 'tag:yaml.org,2002:null':
+                if isinstance(value_node, yaml.ScalarNode) and value_node.tag != 'tag:yaml.org,2002:null' \
+                        and (value_node.tag in _TYPED_SCALAR_TAGS or value_node.tag == 'tag:yaml.org,2002:merge'):
                     value_node.tag = 'tag:yaml.org,2002:str'
         seen = set()
         for key_node, _value in node.value:
@@ -673,6 +674,10 @@ class ConfigManager:
         raise ConfigValidationError(
             f"Profile '{self.profile}' not found ({where}). Known profiles: {known}")
 
+    def _only_in_profile_block(self, key: str) -> bool:
+        """*key* comes from the selected profile's block only (not default:)."""
+        return key in (getattr(self, 'profile_block', {}) or {}) and key not in (getattr(self, 'default_block', {}) or {})
+
     def _validate_config(self) -> None:
         """Validate all config values and collect errors before raising.
 
@@ -760,7 +765,8 @@ class ConfigManager:
         save_to = self.config.get('save_to')
         if save_to is not None and not isinstance(save_to, str):
             errors.append("'save_to' must be a path or s3:// URL (quote it in kosty.yaml)")
-        elif isinstance(save_to, str) and not save_to.strip():
+        elif isinstance(save_to, str) and not save_to.strip() and not self._only_in_profile_block('save_to'):
+            # (a profile's save_to is ignored by --profiles: it fails only where it is used)
             errors.append("'save_to' is empty: a path or s3:// URL (or remove the key)")
         output = self.config.get('output')
         if output is not None and output not in _OUTPUT_FORMATS:
