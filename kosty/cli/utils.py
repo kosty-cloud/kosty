@@ -756,7 +756,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.json"
         content = _serialize_findings_json(items, service_name, total, errors=errors,
                                            accounts=accounts if organization
-                                           else (None if account_id in (None, 'unknown') else 1))
+                                           else (0 if account_id in (None, 'unknown') else 1))   # always present, as in ai
         try:
             dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
             print(f"\n📄 JSON report saved: {dest}")

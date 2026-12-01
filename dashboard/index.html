@@ -482,6 +482,9 @@
                 }
                 return incomplete;
             };
+            // A `kosty audit --profiles` summary file: per-profile totals, no findings
+            const isProfilesSummary = (currentData) =>
+                !!currentData && currentData.total_profiles !== undefined && !currentData.results;
             // kosty:data-end
 
             const getFilteredIssues = (issues) => filterGroups(issues, filters);
@@ -711,7 +714,7 @@
                                 </label>
                             </div>
                         </div>
-                        {data && data.total_profiles !== undefined && (
+                        {isProfilesSummary(data) && (
                             <div role="note" className="mt-4 bg-blue-50 text-blue-900 rounded-lg px-4 py-3 text-sm">
                                 <i className="fas fa-circle-info mr-2" aria-hidden="true"></i>
                                 This is a --profiles summary ({Number(data.total_profiles) || 0} profile(s),
@@ -749,6 +752,11 @@
                                 <div className="text-center py-12">
                                     <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
                                     <p className="mt-4 text-gray-600">Loading report...</p>
+                                </div>
+                            ) : isProfilesSummary(data) ? (
+                                // no findings to count: the notice above says where they are
+                                <div className="text-center py-12 text-gray-600">
+                                    Load a profile's report to see its findings.
                                 </div>
                             ) : (
                                 <>

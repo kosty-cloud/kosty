@@ -10,20 +10,29 @@ or option change.
   `cloudtrail:GetEventSelectors` (added to the documented policy). The first is called only in
   regions with a public EBS snapshot, the second for each logging trail (cloudtrail-001);
   without them, the checks record an AccessDenied and the run exits 4.
-- **Findings that change (lots 96–100):** lb-001 says "No registered targets" ($16.43) for a
+- **Findings that change:** lb-001 says "No registered targets" ($16.43) for a
   load balancer whose targets are absent, stopped or draining, and a LOW "All targets unhealthy
-  (… fails open …)" with no saving when they are only unhealthy (it was always HIGH); rds-003 /
+  (… fails open …)" with no saving when they are only unhealthy (it was always HIGH; a Gateway
+  Load Balancer stays HIGH, with no saving: it drops the traffic); load balancers that only
+  answer with fixed responses or redirects are no longer reported; rds-003 /
   rds-004 now carry a saving; cloudtrail-001 reports trails that record no read and write
   management events; `exclude.tags` values are compared as written (`value: 1.50` no longer
-  matches `1.5`).
-- **Findings that change (lots 102–103):** lb-001 skips load balancers whose target health is
+  matches `1.5`); rds-015 is reported only in regions with RDS databases; sqs-001 and
+  apigateway-002 / 003 / 004 / 008 carry an ARN, so `exclude.arns` can now drop them; ec2-002 /
+  ec2-003 / ec2-001 say which service manages an instance ("managed by …"); route53-001 explains
+  Cloud Map zones.
+- **More findings that change:** lb-001 skips load balancers whose target health is
   unknown (`unavailable`); rds-002 no longer downsizes DR replicas; iam-008 / iam-018 treat
   `NotAction iam:*` plus `iam:*` on every resource as administrator; rds-015 requires a
   subscription covering maintenance, configuration change and failure events (RDS.20) and
   ignores DocumentDB / Neptune clusters; cloudtrail-001 accepts read and write from different
   selectors.
 - **Config:** a tag exclusion with a field other than `key` / `value` (e.g. `Value:`) is a
-  configuration error (exit 1): it excluded every value of the key.
+  configuration error (exit 1): it excluded every value of the key. An empty `save_to` is
+  refused: `--save-to ""` exits 2 and `save_to: ""` in kosty.yaml exits 1 (3.13.0 wrote the
+  report to the current directory).
+- **Reports:** `summary.total_accounts` is always present in per-service and `ai` JSON (0 when
+  the account cannot be known).
 - **Exit codes:**
   - 3: an AWS profile whose role cannot be assumed, a profile whose AWS config is unusable
     (also with `--profiles`), an empty or wrong MFA code, an expired SSO login.
@@ -473,12 +482,15 @@ or option change.
   with provisioned concurrency.
 - **Ctrl-C / `docker stop`:** per-service and `ai` scans exit at once again (the scan's
   threads were joined for up to the AWS read timeout); `kosty.cli.main(restore_signals=True)`
-  gives an embedding program its signal handlers back.
+  gives an embedding program its signal handlers back; a second SIGTERM during teardown prints
+  no traceback.
 - **CLI / config:** `kosty audit --profile p` refuses a profile's empty `save_to` (it wrote to
   the current directory); under `--profiles` a profile's empty `save_to` is ignored whatever the
   default block says; a plugin failing half-way puts back the check it overrode; merged
   (`<<:`) tag rules keep their text; `regions: [=]` is reported as a region error, not invalid
-  YAML.
+  YAML; the dashboard shows a `--profiles` summary file without empty findings cards.
+- **Tests:** behaviour tests replace source searches for the ARNs, "managed by" notes and
+  other lot 99–101 changes; no test leaks a signal handler into the next.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

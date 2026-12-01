@@ -419,6 +419,9 @@ def main(prog_name: str = 'kosty', restore_signals: bool = False):
             # teardown (reports flushed, threads ending): a late Ctrl-C must not
             # turn the run's exit code into 130
             signal.signal(signal.SIGINT, signal.SIG_IGN)
+            # a second SIGTERM (ours) during teardown: no KeyboardInterrupt traceback
+            if hasattr(signal, 'SIGTERM') and signal.getsignal(signal.SIGTERM) is on_sigint:
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
         except (ValueError, OSError):
             pass
         code = exc.code if isinstance(exc.code, int) else 1
