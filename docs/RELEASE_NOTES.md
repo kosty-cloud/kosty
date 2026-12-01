@@ -230,6 +230,10 @@ or option change.
   denied policy.
 - **Public exposure S3:** only the bucket's own S3 endpoints count as its CloudFront origin.
   `aws:Vpce*` / `aws:SourceVpcArn` are not counted as caller restrictions (S3 does not either).
+- **CLI:** an ignored SIGINT (a background job of a script) stays ignored; Ctrl-C during an S3
+  save-location check or upload no longer waits for S3; credentials errors keep their real
+  reason (an expired credential_process is not "no terminal"); organization failures are
+  printed on stderr; `--save-to` with `--output console` says that nothing is written.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
