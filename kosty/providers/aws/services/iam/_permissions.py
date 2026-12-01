@@ -31,6 +31,10 @@ class _Permissions:
     """
 
     def __init__(self):
+        # iam:PassRole limited by iam:PassedToService: the service principals it
+        # may pass roles to (None: some PassRole grant is not limited).
+        self.passed_to = set()
+        self.passrole_unlimited = False
         self.named = set()   # Action patterns of every Allow, whatever its Resource
         self.grants = []
         self.not_action_grants = []
@@ -63,7 +67,8 @@ class _Permissions:
         not for escalation. A Deny on every resource and the boundary still apply.
         """
         action = action.lower()
-        if self.boundary is not None and not self.boundary._permits(action):
+        if self.boundary is not None and (not self.boundary._permits(action) or self.boundary._matches(
+                action, self.boundary.denies, self.boundary.not_action_denies)):
             return False
         if self._matches(action, self.denies, self.not_action_denies):
             return False
@@ -78,6 +83,12 @@ class _Permissions:
         return (any(fnmatch.fnmatchcase(action, p) for p in self.named)
                 or any(not any(fnmatch.fnmatchcase(action, p) for p in excluded)
                        for excluded, _services in self.not_action_grants))
+
+    def passes_role_to(self, principal: str) -> bool:
+        """True when PassRole may pass a role to *principal* (ec2.amazonaws.com ...)."""
+        if self.passrole_unlimited or not self.passed_to:
+            return True
+        return any(fnmatch.fnmatchcase(principal, pattern) for pattern in self.passed_to)
 
     def allows(self, action: str) -> bool:
         action = action.lower()
@@ -98,6 +109,10 @@ def _applies(action: str, services) -> bool:
     if '*' in services:
         return True
     prefix = action.split(':', 1)[0]
+    minus = {s[1:] for s in services if s.startswith('-')}
+    if minus:
+        # Allow ... NotResource <every resource of these services>
+        return ('iam' if prefix == 'sts' else prefix) not in minus and '*' not in minus
     if prefix in services:
         return True
     # sts:AssumeRole acts on IAM role ARNs (arn:aws:iam::*:role/*).
@@ -282,6 +297,20 @@ def _resource_services(resources) -> set:
     return services
 
 
+def _whole_services(resources) -> set:
+    """Services every resource of which *resources* names (arn:aws:iam::*:*, '*' -> '*')."""
+    whole = set()
+    for resource in resources:
+        resource = str(resource)
+        if resource == '*':
+            whole.add('*')
+            continue
+        parts = resource.split(':', 5)
+        if len(parts) == 6 and parts[0] == 'arn' and set(parts[5]) <= {'*'} and parts[5]:
+            whole.add('*' if (not parts[2] or _wild(parts[2])) else parts[2].lower())
+    return whole
+
+
 def _denies_everywhere(stmt) -> set:
     """Services on which a Deny statement removes its actions for every resource.
 
@@ -309,6 +338,11 @@ def _denies_everywhere(stmt) -> set:
             kind, _, name = parts[5].partition('/')
             if name == '*' and kind and not _wild(kind) and (parts[4] == '*' or parts[4].isdigit()):
                 services.add(f'iam/{kind.lower()}')
+        elif (len(parts) == 6 and parts[0] == 'arn' and parts[2] and not _wild(parts[2])
+              and _wild(parts[3] or '*') and (_wild(parts[4]) or parts[4].isdigit() or not parts[4])
+              and re.fullmatch(r'[A-Za-z][\w-]*[:/][*/:]+', parts[5])):
+            # arn:aws:lambda:*:*:function:* — every resource of the service's type.
+            services.add(parts[2].lower())
     return services
 
 
@@ -328,12 +362,17 @@ def _extract(doc, perms):
             continue
         if effect == 'Allow' and 'Action' in stmt:
             perms.named.update(str(a).lower() for a in _as_list(stmt['Action']))
+        if effect == 'Allow':
+            _note_passed_to_service(stmt, perms)
         if effect == 'Deny':
             if stmt.get('Condition'):
                 continue
             services = _denies_everywhere(stmt)
         elif 'NotResource' in stmt:
-            services = {'*'}  # everything except the listed resources
+            # Everything except the listed resources; NotResource arn:aws:iam::*:*
+            # leaves no IAM resource (and no role for sts:AssumeRole).
+            excluded = _whole_services(_as_list(stmt['NotResource']))
+            services = {f'-{s}' for s in excluded} if excluded else {'*'}
         else:
             services = _resource_services(_as_list(stmt.get('Resource', [])))
         if not services:
@@ -345,6 +384,29 @@ def _extract(doc, perms):
         else:
             target = perms.grants if effect == 'Allow' else perms.denies
             target.extend((str(a).lower(), frozen) for a in _as_list(stmt.get('Action', [])))
+
+
+_PASSED_TO_OPERATORS = ('stringequals', 'stringlike', 'stringequalsignorecase')
+
+
+def _note_passed_to_service(stmt, perms) -> None:
+    """Record whether an Allow covering iam:PassRole is limited by iam:PassedToService."""
+    if 'NotAction' in stmt:
+        covers = not any(fnmatch.fnmatchcase('iam:passrole', str(a).lower()) for a in _as_list(stmt['NotAction']))
+    else:
+        covers = any(fnmatch.fnmatchcase('iam:passrole', str(a).lower()) for a in _as_list(stmt.get('Action')))
+    if not covers:
+        return
+    services = None
+    for operator, pairs in (stmt.get('Condition') or {}).items():
+        if str(operator).lower() in _PASSED_TO_OPERATORS and isinstance(pairs, dict):
+            for key, values in pairs.items():
+                if str(key).lower() == 'iam:passedtoservice':
+                    services = {str(v).lower() for v in _as_list(values)}
+    if services is None:
+        perms.passrole_unlimited = True
+    else:
+        perms.passed_to.update(services)
 
 
 def _extract_managed(iam, arn, perms):

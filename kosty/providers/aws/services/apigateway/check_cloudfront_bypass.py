@@ -77,7 +77,9 @@ def check_cloudfront_bypass(session: 'boto3.Session', region: str, **kwargs) -> 
 # it pins the caller to the distribution. StringNotEquals, Null or a wildcard
 # value do not.
 _REFERER_POSITIVE = ('stringequals', 'stringequalsignorecase', 'stringlike')
-_REFERER_NEGATED = ('stringnotequals', 'stringnotequalsignorecase', 'stringnotlike')
+# ...IfExists too: on a Deny it also denies callers without the header.
+_REFERER_NEGATED = ('stringnotequals', 'stringnotequalsignorecase', 'stringnotlike',
+                    'stringnotequalsifexists', 'stringnotequalsignorecaseifexists', 'stringnotlikeifexists')
 
 
 def _referer_values(condition, operators):

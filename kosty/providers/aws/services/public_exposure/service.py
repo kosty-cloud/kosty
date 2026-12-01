@@ -199,8 +199,11 @@ class PublicExposureService:
                 elif open_ranges:
                     protections.append(f'SG open ports: {format_ranges(open_ranges)} ✗')
 
-                imds = inst.get('MetadataOptions', {}).get('HttpTokens', 'optional')
-                protections.append('IMDSv2 ✓' if imds == 'required' else 'IMDSv2 ✗')
+                options = inst.get('MetadataOptions', {}) or {}
+                if options.get('HttpEndpoint') == 'disabled':
+                    protections.append('IMDS disabled ✓')   # no metadata service to steal from
+                else:
+                    protections.append('IMDSv2 ✓' if options.get('HttpTokens', 'optional') == 'required' else 'IMDSv2 ✗')
 
                 results.append(self._build_finding(
                     account_id, region, inst['InstanceId'], 'EC2', protections,
