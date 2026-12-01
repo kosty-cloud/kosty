@@ -15,7 +15,12 @@ or option change.
   - 5: AWS STS throttled or unreachable while assuming a role (it was 3), and a proxy that
     cannot be reached; with `--profiles`, 5 wins over 1.
   - A report that cannot be written with `--profiles` no longer hides 3 / 4 / 5.
-  - 2: `--profile` together with `--profiles` (it was silently ignored).
+  - 2: `--profile` together with `--profiles` (it was silently ignored), and an empty
+    `--regions` / `--region` (it scanned the configured regions).
+  - Interrupted: Ctrl-C exits 1 ("Aborted!"), SIGTERM (`docker stop`, systemd) exits 143;
+    both stop at once, even while checks wait on AWS.
+- **Messages:** organization failures are printed on stderr; `--save-to` with console output
+  says nothing is written; with `--profiles` a failed role is one "✗ Failed" line per profile.
 - **`audit --profiles` with MFA:** each profile asks its code (kosty.yaml `mfa_serial` or a
   `~/.aws/config` role) in the main thread when it starts, one prompt at a time.
 - **Severity and scope:**
@@ -239,6 +244,22 @@ or option change.
 - **Tests:** the AWS isolation also covers session / module fixtures, `HOME` (`~/.aws/models`,
   SSO cache, `~/.kosty`) and `AWS_DATA_PATH`; the wheel test runs pip without its version
   check (no network).
+
+### Eighteenth audit
+- **Public exposure S3:** the rating no longer depends on what the scan could read (an
+  unreadable account Block Public Access is "unknown"); CloudFront in front is a detail;
+  `s3-fips` / `s3-external-1` origins recognised. **Load balancers:** one failing listener
+  lookup no longer drops the others.
+- **iam-009:** DynamoDB Query / Scan, FilterLogEvents, ESHttpGet, Kinesis GetRecords, Athena
+  results, CodeCommit files and launch-template data on every resource are sensitive reads.
+  **Deny scope:** `role*`, `role/?*` and partition patterns.
+- **Costs:** no licence note for BYOL platforms; c1, t1, m1, m3 sizes.
+- **CLI:** SIGTERM exits 143; per-service organization scans name the accounts not scanned
+  and do not count an organization abort as a failed check; `--profiles` prints no
+  interleaved "Aborting." block; an empty `--regions` is refused; credentials reasons are
+  printed on one line.
+- **Tests:** botocore's models path and SSO caches (resolved at import) are isolated too; the
+  Ctrl-C timing tests leave room for a loaded machine.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

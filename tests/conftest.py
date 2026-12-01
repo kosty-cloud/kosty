@@ -6,6 +6,14 @@ fixtures here are opt-in (not autouse) so existing tests keep their current
 behavior; a test that wants deterministic plugin state requests them by name.
 """
 
+# botocore resolves ~/.aws/models and its SSO / credential caches when these
+# modules are imported: import them now, with the real HOME, so the isolation
+# below must (and does) point them at the empty directory, in any test order.
+import botocore.credentials  # noqa: E402,F401
+import botocore.loaders  # noqa: E402,F401
+import botocore.tokens  # noqa: E402,F401
+import botocore.utils  # noqa: E402,F401
+
 import os
 import sys
 
@@ -137,6 +145,22 @@ def _isolate(mp, empty):
     # ~/.aws/models, the SSO token cache and ~/.kosty/config.yaml live in HOME.
     mp.setenv("HOME", str(empty))
     mp.setenv("USERPROFILE", str(empty))
+    # botocore resolved these from the real HOME when it was imported (test
+    # collection, before any fixture): point them at the empty directory too.
+    _point_botocore_caches(mp, empty)
+
+
+def _point_botocore_caches(mp, home):
+    """botocore's models path and SSO / credential caches, under *home*/.aws."""
+    import botocore.credentials
+    import botocore.loaders
+    import botocore.tokens
+    import botocore.utils
+    aws = home / ".aws"
+    mp.setattr(botocore.loaders.Loader, "CUSTOMER_DATA_PATH", str(aws / "models"))
+    mp.setattr(botocore.credentials.SSOProvider, "_SSO_TOKEN_CACHE_DIR", str(aws / "sso" / "cache"))
+    mp.setattr(botocore.tokens.SSOTokenProvider, "_SSO_TOKEN_CACHE_DIR", str(aws / "sso" / "cache"))
+    mp.setattr(botocore.utils.JSONFileCache, "CACHE_DIR", str(aws / "boto" / "cache"))
 
 
 def _empty_aws_dir(tmp_path_factory):
