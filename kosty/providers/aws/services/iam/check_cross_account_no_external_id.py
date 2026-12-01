@@ -11,6 +11,26 @@ if TYPE_CHECKING:  # annotations only
     import boto3
 
 
+def _condition_accounts(condition) -> list:
+    """Account ids a trust condition pins the caller to (aws:PrincipalAccount,
+    the account field of aws:PrincipalArn), positive operators only."""
+    accounts = []
+    for operator, pairs in (condition or {}).items():
+        op = str(operator).lower()
+        if 'not' in op or not isinstance(pairs, dict):
+            continue
+        for key, values in pairs.items():
+            for value in values if isinstance(values, list) else [values]:
+                value = str(value)
+                if str(key).lower() == 'aws:principalaccount' and value.isdigit() and len(value) == 12:
+                    accounts.append(value)
+                elif str(key).lower() == 'aws:principalarn':
+                    parts = value.split(':')
+                    if len(parts) > 4 and parts[4].isdigit() and len(parts[4]) == 12:
+                        accounts.append(parts[4])
+    return accounts
+
+
 @register_check(check_id="aws-iam-012", service="IAM", provider="aws", finding_type=FindingType.SECURITY, description="Find cross-account roles without ExternalId", region_scope="global")
 def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag roles assumable by external accounts without confused deputy protection."""
@@ -36,6 +56,19 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                         if is_wildcard_principal(principal):
                             # Anyone in any AWS account can assume this role
                             # unless a condition pins the caller down.
+                            others = [a for a in _condition_accounts(condition) if a != account_id]
+                            if restricts_caller(condition) and others and not _has_external_id(condition) \
+                                    and not _org_pinned(condition):
+                                # Principal "*" pinned to ANOTHER account: the same
+                                # confused deputy as Principal arn:aws:iam::<other>:root.
+                                findings.append(Finding(
+                                    check_id="aws-iam-012", service="IAM",
+                                    resource_id=role['RoleName'], region=region, account_id=account_id,
+                                    issue="Cross-account role without ExternalId",
+                                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                                    risk="Confused deputy attack vector", arn=role['Arn'],
+                                ))
+                                break
                             if not restricts_caller(condition):
                                 findings.append(Finding(
                                     check_id="aws-iam-012", service="IAM",
