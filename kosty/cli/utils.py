@@ -402,6 +402,7 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
         ]
 
     saved = _output_findings(findings, service_name, output, save_to, verbose=verbose,
+                             organization=bool(org.get('organization')),
                              allow_outside_cwd=allow_outside_cwd, errors=result.errors,
                              session=session)
     exit_with_status(ctx, result.errors, plugin_errors=plugin_errors, saved=saved)
@@ -490,7 +491,7 @@ def render_finding_lines(item, service=None, verbose=False):
     return lines
 
 
-def _serialize_findings_json(items, service_name, total):
+def _serialize_findings_json(items, service_name, total, errors=None):
     """Return the service-shaped JSON report as a string.
 
     Shape is preserved from earlier releases
@@ -503,6 +504,11 @@ def _serialize_findings_json(items, service_name, total):
         'service': service_name,
         'total_issues': total,
         'results': items,
+        'summary': {'total_issues': total,
+                    'accounts_with_findings': len({i.get('AccountId') for i in items if i.get('AccountId')})},
+        # checks / accounts that could not complete (dashboard banner): an
+        # account that was not scanned has no findings but is not clean
+        'errors': [str(e) for e in errors or []],
     }
     return json.dumps(report, indent=2, default=str)
 
@@ -567,16 +573,29 @@ def validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=None)
         ctx.exit(1)
 
 
-def _report_account(items) -> str:
-    """Account in a per-service report name: the one account, or 'org' for several."""
+def _report_account(items, organization=False, session=None) -> str:
+    """Account in a report name (per-service and `kosty ai`).
+
+    'org' for an organization scan or findings of several accounts; the one
+    account otherwise, the scanned one when there is no finding (its id is
+    cached by the startup STS check); 'unknown' only when it cannot be known.
+    """
     accounts = {item.get('AccountId') for item in items if item.get('AccountId')}
-    if len(accounts) > 1:
+    if organization or len(accounts) > 1:
         return 'org'
-    return next(iter(accounts)) if accounts else 'unknown'
+    if accounts:
+        return next(iter(accounts))
+    if session is not None:
+        try:
+            from kosty.providers.aws.session_utils import get_account_id
+            return get_account_id(session)
+        except Exception:
+            pass
+    return 'unknown'
 
 
 def _output_findings(findings, service_name, output, save_to=None, verbose=False,
-                     allow_outside_cwd=False, errors=None, session=None):
+                     allow_outside_cwd=False, errors=None, session=None, organization=False):
     """Display findings in the requested format.
 
     File writes go through StorageManager so --save-to accepts both s3://
@@ -605,9 +624,9 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
 
     if output in ['json', 'all']:
         timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-        account_id = _report_account(items)
+        account_id = _report_account(items, organization, session)
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.json"
-        content = _serialize_findings_json(items, service_name, total)
+        content = _serialize_findings_json(items, service_name, total, errors=errors)
         try:
             dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
             print(f"\n📄 JSON report saved: {dest}")
@@ -618,7 +637,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
 
     if output in ['csv', 'all']:
         timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-        account_id = _report_account(items)
+        account_id = _report_account(items, organization, session)
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.csv"
         # Zero findings still produce a (header-only) file so scripts that
         # expect one do not break.

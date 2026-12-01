@@ -44,13 +44,16 @@ jobs:
         with:
           fetch-depth: 0  # full history: the "on main" check below needs origin/main
 
-      - name: Released commit is on main
+      - name: Released commit is on main and the highest stable version
         id: on_main
-        # `latest` must only move for a release whose commit is on main (not a
-        # patch release cut from an older branch). release.target_commitish
-        # cannot tell: it is ignored when the tag already exists.
+        # `latest` only moves for a release whose commit is on main (not a patch
+        # release cut from an older branch) AND that is the highest stable
+        # version tagged: re-running an older release's workflow must not move
+        # `latest` back. release.target_commitish cannot tell: it is ignored
+        # when the tag already exists.
         run: |
-          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+          highest=$(git tag --list 'v[0-9]*' | grep -v -e '-' | sort -V | tail -n 1)
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main && [ "$GITHUB_REF_NAME" = "$highest" ]; then
             echo "on_main=true" >> "$GITHUB_OUTPUT"
           else
             echo "on_main=false" >> "$GITHUB_OUTPUT"
@@ -103,8 +106,10 @@ jobs:
           load: true
           push: false
           tags: kosty:smoke
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # One cache scope per platform: with the default scope the arm64
+          # export overwrote the amd64 one and the push rebuilt amd64.
+          cache-from: type=gha,scope=amd64
+          cache-to: type=gha,mode=max,scope=amd64
       - name: Build image for the smoke test (arm64)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
@@ -113,8 +118,8 @@ jobs:
           load: true
           push: false
           tags: kosty:smoke-arm64
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=arm64
+          cache-to: type=gha,mode=max,scope=arm64
       - name: Smoke test the image
         run: |
           version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' kosty/__init__.py)
@@ -136,5 +141,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # The smoke-tested layers of both platforms (no new export: the
+          # platform scopes stay those of the tested builds).
+          cache-from: |
+            type=gha,scope=amd64
+            type=gha,scope=arm64
