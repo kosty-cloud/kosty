@@ -35,6 +35,27 @@ DASHBOARD_DIR = os.path.join(
 )
 
 
+# EC2 resource id prefix -> ARN type, as kosty/providers/aws/arn_utils.py
+# (kosty 3.13.1 fills these ARNs; tests/test_regress_lot85_tests_docs.py keeps
+# this copy equal to derived_arn).
+_DEMO_EC2_TYPES = (('i-', 'instance'), ('vol-', 'volume'), ('snap-', 'snapshot'), ('sg-', 'security-group'),
+                   ('ami-', 'image'), ('eipalloc-', 'elastic-ip'), ('nat-', 'natgateway'), ('vpc-', 'vpc'),
+                   ('subnet-', 'subnet'), ('eni-', 'network-interface'), ('lt-', 'launch-template'))
+
+
+def demo_arn(service: str, resource_id: str, region: str) -> str:
+    """The ARN kosty derives for an S3 / EC2 finding without one."""
+    service = service.lower()
+    if service == 's3' and resource_id != 'account-public-access-block':
+        return f"arn:aws:s3:::{resource_id}"
+    if service in ('ec2', 'ebs', 'eip', 'nat', 'snapshots', 'sg', 'vpc') and region not in ('', 'global'):
+        for prefix, kind in _DEMO_EC2_TYPES:
+            if resource_id.startswith(prefix):
+                owner = '' if kind in ('snapshot', 'image') else DEMO_ACCOUNT
+                return f"arn:aws:ec2:{region}:{owner}:{kind}/{resource_id}"
+    return ""
+
+
 def finding(
     *,
     check_id: str,
@@ -58,11 +79,7 @@ def finding(
     """
     name = resource_name or resource_id
     if not arn:
-        # as the engine does (kosty 3.13.1): S3 / EC2 findings carry their ARN
-        from types import SimpleNamespace
-        from kosty.providers.aws.arn_utils import derived_arn
-        arn = derived_arn(SimpleNamespace(service=service, resource_id=resource_id, region=region,
-                                          account_id=DEMO_ACCOUNT))
+        arn = demo_arn(service, resource_id, region)
     item: Dict[str, Any] = {
         "AccountId": DEMO_ACCOUNT,
         "Region": region,
