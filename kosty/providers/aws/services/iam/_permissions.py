@@ -38,6 +38,10 @@ class _Permissions:
         # Account of the principal: a Deny on another account's resources
         # (arn:aws:iam::<prod>:role/*) leaves this account's resources allowed.
         self.account = None
+        # IAM path of the principal when it is a user ('/', '/dev/'): the
+        # resource user<path>${aws:username} is its own user. None for roles
+        # (aws:username does not exist for them).
+        self.user_path = None
         self.named = set()   # Action patterns of every Allow, whatever its Resource
         self.grants = []
         self.not_action_grants = []
@@ -122,6 +126,9 @@ def _applies(action: str, services) -> bool:
         return True
     prefix = action.split(':', 1)[0]
     minus = {s[1:] for s in services if s.startswith('-')}
+    if 'iam/user-self' in minus:
+        # Deny ... NotResource <own user>: everything except self-escalation.
+        return action not in _SELF_ESCALATION
     if minus:
         # Allow ... NotResource <every resource of these services>
         return ('iam' if prefix == 'sts' else prefix) not in minus and '*' not in minus
@@ -183,6 +190,8 @@ def _get_actions(iam, ptype, name):
     textbook escalation path), once per scan through _authz's cache.
     """
     perms = _Permissions()
+    if ptype == 'User':
+        perms.user_path = '/'   # not read on this path (no GetUser): the default path
     try:
         if ptype == 'User':
             for pn in iter_items(iam, 'list_user_policies', 'PolicyNames', UserName=name):
@@ -216,6 +225,8 @@ def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissio
     perms = _Permissions()
     arn_parts = str(detail.get('Arn', '')).split(':')
     perms.account = arn_parts[4] if len(arn_parts) > 4 and arn_parts[4] else None
+    if ptype == 'User':
+        perms.user_path = detail.get('Path') or '/'
     inline_key = 'UserPolicyList' if ptype == 'User' else 'RolePolicyList'
     sources = [detail]
     if ptype == 'User':
@@ -296,9 +307,10 @@ def _wild(text: str) -> bool:
 # Policy variables naming the caller itself (case-insensitive): user/${aws:username}
 # is the user's own ARN, not every user.
 _SELF_VARIABLE = re.compile(r'\$\{aws:(username|userid)\}', re.IGNORECASE)
+_USERNAME_VARIABLE = re.compile(r'\$\{aws:username\}', re.IGNORECASE)
 
 
-def _resource_services(resources) -> set:
+def _resource_services(resources, account=None, user_path=None) -> set:
     """Services whose resources *resources* cover broadly ('*' = every service).
 
     ``*`` and ``arn:aws:*:...`` cover every service; ``arn:aws:s3:::bucket/*``
@@ -319,10 +331,19 @@ def _resource_services(resources) -> set:
             continue
         service = parts[2].lower()
         name = _SELF_VARIABLE.sub('self', parts[5])
-        if service == 'iam' and name.lower() == 'user/self' and _SELF_VARIABLE.search(parts[5]):
-            # The caller's own user: enough to write an admin policy for oneself.
-            services.add('iam/user-self')
-            continue
+        if service == 'iam' and _SELF_VARIABLE.search(parts[5]):
+            # user<path>${aws:username} names the caller's own user when the
+            # principal is a user with that path, in this account: enough to
+            # write an admin policy for oneself. ${aws:userid} is the unique id
+            # (AIDA...), never a user name; roles have no aws:username.
+            prefix = 'user' + (user_path or '/')
+            if (user_path is not None and parts[5].startswith(prefix)
+                    and _USERNAME_VARIABLE.fullmatch(parts[5][len(prefix):])
+                    and (account is None or _this_account(parts[4], account))):
+                services.add('iam/user-self')
+                continue
+            # otherwise: one resource (another path / account, a role), or broad
+            # when a wildcard follows (user/${aws:username}*): the rules below
         if not service or _wild(service):
             services.add('*')
         elif _wild(name):
@@ -357,7 +378,7 @@ def _this_account(field: str, account) -> bool:
     return field in ('', '*') or (account is not None and field == account)
 
 
-def _denies_everywhere(stmt, account=None) -> set:
+def _denies_everywhere(stmt, account=None, user_path=None) -> set:
     """Services (or 'service/type' entries) on which a Deny removes its actions everywhere.
 
     A Deny protecting some resources only (arn:aws:iam::*:role/admin-*), or the
@@ -371,7 +392,10 @@ def _denies_everywhere(stmt, account=None) -> set:
         # "Everything but these": counted when the exceptions name single
         # resources. A role name in any account is broad for sts only: it does
         # not make "every user but me" broad for iam: actions.
-        broad = _resource_services(_as_list(stmt['NotResource'])) - {'sts', 'iam/user-self'}
+        broad = _resource_services(_as_list(stmt['NotResource']), account, user_path) - {'sts'}
+        if broad == {'iam/user-self'}:
+            # "Everything but my own user": still allowed on oneself.
+            return {'-iam/user-self'}
         return set() if broad else {'*'}
     services = set()
     for resource in _as_list(stmt.get('Resource', [])):
@@ -415,14 +439,14 @@ def _extract(doc, perms):
         if effect == 'Deny':
             if stmt.get('Condition'):
                 continue
-            services = _denies_everywhere(stmt, perms.account)
+            services = _denies_everywhere(stmt, perms.account, perms.user_path)
         elif 'NotResource' in stmt:
             # Everything except the listed resources; NotResource arn:aws:iam::*:*
             # leaves no IAM resource (and no role for sts:AssumeRole).
             excluded = _whole_services(_as_list(stmt['NotResource']))
             services = {f'-{s}' for s in excluded} if excluded else {'*'}
         else:
-            services = _resource_services(_as_list(stmt.get('Resource', [])))
+            services = _resource_services(_as_list(stmt.get('Resource', [])), perms.account, perms.user_path)
         if not services:
             continue
         if effect == 'Allow' and _applies('iam:passrole', services):
