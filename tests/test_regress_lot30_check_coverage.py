@@ -486,7 +486,7 @@ def test_backup_002_cross_region_copy_on_dev(plan_name, dest_region, flagged):
 
 
 @pytest.mark.parametrize("models,expected", [
-    (["anthropic.claude-sonnet-4-5-20250929-v1:0", "amazon.nova-micro-v1:0", "meta.llama3-70b-instruct-v1:0"],
+    (["anthropic.claude-sonnet-4-6", "amazon.nova-micro-v1:0", "meta.llama3-70b-instruct-v1:0"],
      ["2 cache-compatible models — verify caching is enabled in your app"]),
     (["meta.llama3-70b-instruct-v1:0", "mistral.mistral-large-2407-v1:0"], []),
 ])

@@ -33,7 +33,8 @@ def endpoint_instance_types(sm, endpoint_detail: dict) -> List[str]:
     except Exception as _exc:
         handle_check_error(_exc)
         return []
-    return [itype for variant in config.get('ProductionVariants', []) for itype in variant_instance_types(variant)]
+    variants = (config.get('ProductionVariants') or []) + (config.get('ShadowProductionVariants') or [])
+    return [itype for variant in variants for itype in variant_instance_types(variant)]
 
 
 def variant_instance_types(variant):
