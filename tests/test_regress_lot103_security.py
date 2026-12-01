@@ -67,7 +67,9 @@ def test_rds_015(clusters, subs, flagged):
     from kosty.providers.aws.services.rds import check_no_event_subscription as mod
 
     def items(client, op, key, **kw):
-        return iter({"describe_db_instances": [], "describe_db_clusters": clusters,
+        # lot 107: instance events concern instances (each cluster has one here)
+        instances = [{"DBInstanceIdentifier": c["DBClusterIdentifier"] + "-1", "Engine": c["Engine"]} for c in clusters]
+        return iter({"describe_db_instances": instances, "describe_db_clusters": clusters,
                      "describe_event_subscriptions": subs}[op])
     with patch.object(mod, "iter_items", side_effect=items), patch.object(mod, "get_account_id", return_value="1"):
         with collect_contained_errors("aws-rds-015", "us-east-1"):
