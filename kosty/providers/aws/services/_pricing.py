@@ -150,30 +150,95 @@ def billing_note(instance) -> str:
     return ''
 
 
+def capacity_reservation_note(instance) -> str:
+    """Note for an instance running in a targeted On-Demand Capacity Reservation."""
+    reservation = (instance or {}).get('CapacityReservationId')
+    if not reservation:
+        return ''
+    return (f" (Capacity Reservation {reservation}: billed whether used or not —"
+            " cancel or modify the reservation too)")
+
+
 ACCELERATED_NOTE = "GPU/accelerator use not measured (CPU only): check the accelerators before stopping it"
 
-_SIZE_ORDER = ('nano', 'micro', 'small', 'medium', 'large', 'xlarge')
+
+
+# Bare `.metal` = the family's largest size, in 'large' units (24xlarge = 48).
+# A family missing here prices its metal as unknown, never as a small size.
+_METAL_UNITS = {
+    'm5': 48, 'm5d': 48, 'c5': 48, 'c5d': 48, 'r5': 48, 'r5d': 48, 'r5b': 48, 'm5n': 48, 'r5n': 48,
+    'c5n': 36, 'z1d': 24, 'm5zn': 24, 'i3': 32, 'i3en': 48, 'i4i': 64,
+    'm6i': 64, 'c6i': 64, 'r6i': 64, 'm6id': 64, 'c6id': 64, 'r6id': 64, 'c6in': 64, 'm6in': 64, 'r6in': 64,
+    'm6a': 96, 'c6a': 96, 'r6a': 96,
+    'm6g': 32, 'c6g': 32, 'r6g': 32, 'm6gd': 32, 'c6gd': 32, 'r6gd': 32, 'c6gn': 32,
+    'm7g': 32, 'c7g': 32, 'r7g': 32, 'm7gd': 32, 'c7gd': 32, 'r7gd': 32,
+    'm8g': 96, 'c8g': 96, 'r8g': 96,
+}
 
 
 def _family_monthly(table: dict, family: str, size: str, family_of) -> float:
     """Scale a known sibling of *family* to *size* (prices are linear in size)."""
     target = _size_units(size)
-    siblings = [(t, p) for t, p in table.items() if family_of(t) == family]
-    if target is not None:
-        for known_type, known_price in siblings:
+    if target is None and size == 'metal':
+        target = _METAL_UNITS.get(family.split('.')[-1])
+    if target is None:
+        return 0.0  # unknown size: "price unknown", not the price of another size
+    for known_type, known_price in table.items():
+        if family_of(known_type) == family:
             known_units = _size_units(known_type.rsplit('.', 1)[1])
             if known_units:
                 return round(known_price / known_units * target * HOURS_PER_MONTH, 2)
-    elif siblings:
-        # metal / unknown size: at least as expensive as the largest known size
-        return round(max(p for _, p in siblings) * HOURS_PER_MONTH, 2)
     return 0.0
+
+
+# Sizes of a family, smallest first. Most families double from large up to
+# 8xlarge, then 12 / 16 / 24 / 32 / 48xlarge; some have odd steps.
+_LADDER = ('nano', 'micro', 'small', 'medium', 'large', 'xlarge', '2xlarge', '4xlarge', '8xlarge',
+           '12xlarge', '16xlarge', '24xlarge', '32xlarge', '48xlarge')
+_ODD_LADDERS = {
+    'c5': ('large', 'xlarge', '2xlarge', '4xlarge', '9xlarge', '12xlarge', '18xlarge', '24xlarge'),
+    'c5d': ('large', 'xlarge', '2xlarge', '4xlarge', '9xlarge', '12xlarge', '18xlarge', '24xlarge'),
+    'c5n': ('large', 'xlarge', '2xlarge', '4xlarge', '9xlarge', '18xlarge'),
+    'c4': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge'),
+    'z1d': ('large', 'xlarge', '2xlarge', '3xlarge', '6xlarge', '12xlarge'),
+    'm5zn': ('large', 'xlarge', '2xlarge', '3xlarge', '6xlarge', '12xlarge'),
+    'x2iezn': ('2xlarge', '4xlarge', '6xlarge', '8xlarge', '12xlarge'),
+}
+
+
+def next_smaller_size(instance_type: str):
+    """The next smaller size of the type's family ('m5.12xlarge' for m5.16xlarge), or None."""
+    family, _, size = str(instance_type).rpartition('.')
+    bare = family.split('.')[-1]
+    ladder = _ODD_LADDERS.get(bare, _LADDER)
+    units = _size_units(size)
+    if units is None:
+        return None
+    smaller = [s for s in ladder if (_size_units(s) or 0) < units]
+    return f"{family}.{smaller[-1]}" if smaller else None
+
+
+def downsize(instance_type: str, monthly):
+    """(monthly saving, target type) of moving to the next smaller size.
+
+    The difference of the two prices: from 12xlarge up the next size saves 25-33%,
+    not 50%. (0, target) when a price is unknown.
+    """
+    target = next_smaller_size(instance_type)
+    current = monthly(instance_type)
+    if not target or not current:
+        return 0.0, target
+    smaller = monthly(target)
+    return (round(current - smaller, 2) if smaller else 0.0), target
 
 
 # Families the letter rule gets wrong: AMD 7th/8th-gen and a1 start at medium,
 # Graviton storage families at large.
 _SMALLEST_EXCEPTIONS = {'m7a': 'medium', 'c7a': 'medium', 'r7a': 'medium', 'm8a': 'medium', 'a1': 'medium',
-                        'i4g': 'large', 'im4gn': 'large', 'i8g': 'large'}
+                        'i4g': 'large', 'im4gn': 'large', 'i8g': 'large',
+                        # storage / memory families without small sizes
+                        'd2': 'xlarge', 'd3': 'xlarge', 'd3en': 'xlarge', 'x1e': 'xlarge', 'x2iedn': 'xlarge',
+                        'h1': '2xlarge', 'x2iezn': '2xlarge', 'x1': '16xlarge'}
 
 
 def smallest_size(family: str) -> str:
@@ -195,9 +260,8 @@ def smallest_size(family: str) -> str:
 def is_smallest_size(instance_type: str) -> bool:
     """True when no smaller size exists in the instance's family."""
     family, _, size = str(instance_type).rpartition('.')
-    if size not in _SIZE_ORDER:
-        return False
-    return _SIZE_ORDER.index(size) <= _SIZE_ORDER.index(smallest_size(family))
+    units, smallest = _size_units(size), _size_units(smallest_size(family))
+    return units is not None and smallest is not None and units <= smallest
 
 
 def gp2_to_gp3_monthly_saving(size_gb: float) -> float:
@@ -241,11 +305,13 @@ _NAMED_SIZES = {'nano': 1 / 16, 'micro': 1 / 8, 'small': 1 / 4, 'medium': 1 / 2,
 
 
 def _size_units(size: str):
-    """Size in 'large' units (xlarge=2, 4xlarge=8), or None if unknown (metal...)."""
+    """Size in 'large' units (xlarge=2, 4xlarge=8, metal-24xl=48), or None (bare metal...)."""
     if size in _NAMED_SIZES:
         return _NAMED_SIZES[size]
     if size.endswith('xlarge') and size[:-6].isdigit():
         return int(size[:-6]) * 2
+    if size.startswith('metal-') and size.endswith('xl') and size[6:-2].isdigit():
+        return int(size[6:-2]) * 2
     return None
 
 
