@@ -1,5 +1,58 @@
 # Kosty Release Notes
 
+## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
+
+One version for every fix of the stabilisation loop (audit, fix, audit again). No check ID
+or option change.
+
+### Upgrade notes (behaviour changes)
+- **Costs:**
+  - `.metal` / `metal-NNxl` instances are priced as their real size (an m6a.metal was $63/mo
+    instead of $6,055); an unknown size is "price unknown".
+  - ec2-003 / rds-002 save the difference with the next real size and name it
+    ("downsize to m5.12xlarge"): 50% overstated every size from 12xlarge up.
+  - rds-001 needs no connection over the window, not only low CPU, and counts both
+    instances of a Multi-AZ database (rds-002 too).
+  - ec2-013 skips GPU instances; Capacity Reservations get a note (ec2-002 keeps the
+    amount, ec2-003 saves $0); sagemaker-001 ignores variants running 0 instances.
+- **Security:**
+  - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
+    services it may pass roles to.
+  - A "Deny unless" written with `StringNotEqualsIfExists` restricts the policy (it also
+    denies callers without the key).
+  - iam-009 sees `log-group:*:*` and `function:*:*`; a Deny on every resource of a type is
+    subtracted; `Allow * NotResource arn:aws:iam::*:*` is not administrator.
+  - bedrock-004 applies Deny statements of the boundary; bedrock-010 honours Block Public
+    Access; the iam-014/015 fallback reads inline policies; public exposure shows
+    "IMDS disabled" instead of "IMDSv2 ✗".
+- **Reports:** per-service and `kosty ai` reports are named after the scanned account
+  (`org` for an organization scan, no more `unknown`) and their JSON has `summary` and
+  `errors` (dashboard banner).
+- **CLI:** `AWS_PROFILE` naming a missing profile exits 3 (it crashed, exit 1); `audit
+  --profiles --region <invalid>` exits 2; `--verbose` with a file-only output says it only
+  changes the console.
+
+### Fixes
+- Authentication failures are printed before exit 3 (MFA without a terminal was silent).
+- Configuration and plugin-loader warnings are printed once per file / per process.
+- The Organizations clients use kosty.yaml timeouts and retries.
+
+### Packaging, CI, docs
+- **Docker:** the kosty wheel is built with a hash-locked setuptools / wheel
+  (`requirements-build.txt`, no build isolation) and the image ships without pip,
+  setuptools and wheel; one cache scope per smoke-tested platform, read by the push (3.13.0
+  rebuilt amd64); `latest` only moves for the highest stable version.
+- **`.gitattributes`** keeps LF line endings: a Windows source checkout no longer refuses
+  every plugin.
+- **README:** the Docker command runs as the user and reads `~/.aws` (it failed on Linux).
+- **CI:** the static gate also catches locals read before assignment and checks `scripts/`
+  and `tests/`.
+- **Tests:** guards for the mutations that survived (dashboard banner and `--profiles`
+  errors, the Docker release job, minimum versions, bedrock-004 approval tags).
+- **Docs:** CLI_REFERENCE lists the global options once (3.13.0 duplicated them),
+  ARCHITECTURE (contained permission errors), MULTI_PROFILE_GUIDE (`summary`), release
+  notes links.
+
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
 Minor release fixing the medium and low findings of a sixth audit. No check ID or option
@@ -1712,7 +1765,7 @@ kosty s3 check-public-buckets --save-to /Volumes/SharedDrive/s3-audit/
 
 ## 🤝 Contributing
 
-We welcome contributions! See our [Contributing Guide](CONTRIBUTING.md) for details on:
+We welcome contributions! See the [Contributing section of the README](https://github.com/kosty-cloud/kosty#-contributing) for details on:
 - Reporting bugs and feature requests
 - Adding new service checks
 - Improving documentation
@@ -1720,9 +1773,9 @@ We welcome contributions! See our [Contributing Guide](CONTRIBUTING.md) for deta
 
 ## 📞 Support
 
-- **Documentation**: [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)
-- **Issues**: [GitHub Issues](https://github.com/yassirkachri/kosty/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/yassirkachri/kosty/discussions)
+- **Documentation**: [DOCUMENTATION.md](DOCUMENTATION.md)
+- **Issues**: [GitHub Issues](https://github.com/kosty-cloud/kosty/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/kosty-cloud/kosty/discussions)
 
 ---
 

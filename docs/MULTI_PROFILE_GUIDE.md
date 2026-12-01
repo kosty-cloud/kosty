@@ -78,6 +78,7 @@ Each profile gets its own report with:
   "total_issues": 15,
   "total_savings": 1234.56,
   "results": { ... },
+  "summary": {"total_accounts": 1, "accounts_with_findings": 1, "total_issues": 15},
   "errors": []
 }
 ```
