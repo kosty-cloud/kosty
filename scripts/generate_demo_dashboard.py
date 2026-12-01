@@ -57,6 +57,12 @@ def finding(
     Global-scope checks (S3, IAM) pass region="global".
     """
     name = resource_name or resource_id
+    if not arn:
+        # as the engine does (kosty 3.13.1): S3 / EC2 findings carry their ARN
+        from types import SimpleNamespace
+        from kosty.providers.aws.arn_utils import derived_arn
+        arn = derived_arn(SimpleNamespace(service=service, resource_id=resource_id, region=region,
+                                          account_id=DEMO_ACCOUNT))
     item: Dict[str, Any] = {
         "AccountId": DEMO_ACCOUNT,
         "Region": region,

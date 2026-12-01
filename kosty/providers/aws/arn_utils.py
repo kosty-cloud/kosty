@@ -42,3 +42,27 @@ def derived_arn(finding) -> str:
                 owner = '' if kind in ('snapshot', 'image') else account
                 return f"arn:{partition}:ec2:{region}:{owner}:{kind}/{resource}"
     return ''
+
+
+# Public exposure resource type -> ARN template (resource ids are names there:
+# an API called "i-api" is no instance, so the type decides, not a prefix).
+_EXPOSURE_ARNS = {
+    'S3': 'arn:{p}:s3:::{id}',
+    'EC2': 'arn:{p}:ec2:{r}:{a}:instance/{id}',
+    'EBS Snapshot': 'arn:{p}:ec2:{r}::snapshot/{id}',
+    'RDS': 'arn:{p}:rds:{r}:{a}:db:{id}',
+    'RDS Snapshot': 'arn:{p}:rds:{r}:{a}:snapshot:{id}',
+    'RDS Cluster Snapshot': 'arn:{p}:rds:{r}:{a}:cluster-snapshot:{id}',
+    'Redshift': 'arn:{p}:redshift:{r}:{a}:cluster:{id}',
+}
+
+
+def exposure_arn(resource_type: str, resource_id: str, region: str, account: str, details=None) -> str:
+    """ARN of a public exposure finding: the one the check read, else built from its type."""
+    known = (details or {}).get('ARN') if isinstance(details, dict) else None
+    if known:
+        return str(known)
+    template = _EXPOSURE_ARNS.get(resource_type)
+    if not template or not resource_id or not account or region in ('', 'global'):
+        return ''
+    return template.format(p=partition_of(region), r=region, a=account, id=resource_id)
