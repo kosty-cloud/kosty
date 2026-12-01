@@ -13,6 +13,14 @@ import sys
 import time
 from unittest.mock import MagicMock
 
+# The banners carry emoji: an ASCII PYTHONIOENCODING must not crash the helper
+# (kosty's own entry point does the same).
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors='replace')
+    except (AttributeError, ValueError):
+        pass
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
 from kosty.core.engine import ScanEngine  # noqa: E402

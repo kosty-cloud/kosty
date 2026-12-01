@@ -134,6 +134,8 @@ _LEAKY_AWS_VARIABLES = (
     "AWS_DATA_PATH",
     # legacy credentials file (OriginalEC2Provider) and the `aws login` cache
     "AWS_CREDENTIAL_FILE", "AWS_LOGIN_CACHE_DIRECTORY",
+    # account-based endpoints: "required" fails every DynamoDB call without an account id
+    "AWS_ACCOUNT_ID_ENDPOINT_MODE",
 )
 
 
