@@ -248,11 +248,12 @@
                 const region = item.Region || item.region || '';
                 const volumes = item.priced_volumes;
                 if (volumes && typeof volumes === 'object' && Object.keys(volumes).length) {
-                    return Object.entries(volumes).map(([vol, cost]) => [`${account}|${region}|ebs|${vol}`, cost || 0]);
+                    // Number(): a hand-made report may give "10" (string concatenation)
+                    return Object.entries(volumes).map(([vol, cost]) => [`${account}|${region}|ebs|${vol}`, Number(cost) || 0]);
                 }
                 const service = (item.Service || item.service || '').toLowerCase();
                 const resource = item.ResourceId || item.resource_id || Math.random().toString(36);
-                return [[`${account}|${region}|${service}|${resource}`, item.monthly_savings || 0]];
+                return [[`${account}|${region}|${service}|${resource}`, Number(item.monthly_savings) || 0]];
             };
             const dedupSavings = (items) => {
                 const best = {};
