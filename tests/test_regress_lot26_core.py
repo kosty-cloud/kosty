@@ -180,7 +180,7 @@ _CTRL_C_SCRIPT = textwrap.dedent("""
 def test_ctrl_c_cancels_the_profiles_already_running(tmp_path):
     """Bug: Ctrl-C dropped the queued profiles, but the running ones scanned
     all their checks (about 5 s here) before the process could exit.
-    Expected: their engines are cancelled; the process ends within ~2 s."""
+    Expected: their engines are cancelled; the process ends well before the scan would."""
     (tmp_path / "kosty.yaml").write_text("default:\n  regions: [us-east-1]\n  max_workers: 2\nprofiles:\n  a: {}\n")
     script = tmp_path / "ctrl_c.py"
     script.write_text(_CTRL_C_SCRIPT)
