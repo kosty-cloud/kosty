@@ -227,11 +227,11 @@ def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissio
                 _extract(document, perms)
     boundary_arn = (detail.get('PermissionsBoundary') or {}).get('PermissionsBoundaryArn')
     if boundary_arn:
-        perms.boundary = _boundary(snap, boundary_arn, iam)
+        perms.boundary = _boundary(snap, boundary_arn, iam, perms.account)
     return perms
 
 
-def _boundary(snap, arn, iam):
+def _boundary(snap, arn, iam, account=None):
     """The permissions boundary *arn* as a _Permissions, or None when unreadable.
 
     An unreadable boundary is ignored (the grants are reported as if there
@@ -240,6 +240,7 @@ def _boundary(snap, arn, iam):
     boundaries: it would need a GetUser / GetRole per principal.
     """
     bounded = _Permissions()
+    bounded.account = account   # a Deny on this account's ARNs applies (lot 43, identity policies)
     if _is_aws_managed(arn):
         if iam is None:
             return None

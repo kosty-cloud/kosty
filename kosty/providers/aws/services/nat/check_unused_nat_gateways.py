@@ -44,13 +44,18 @@ def check_unused_nat_gateways(session: 'boto3.Session', region: str, days=7, **k
                     continue  # metric unknown (error recorded), not zero traffic
                 total = sum(traffic[gw['NatGatewayId']])
                 if total == 0:
+                    # A regional NAT gateway is billed per AZ it is configured in.
+                    zones = {a.get('AvailabilityZone') for a in gw.get('NatGatewayAddresses') or []
+                             if a.get('AvailabilityZone')} if gw.get('AvailabilityMode') == 'regional' else set()
+                    monthly = round(32.85 * max(1, len(zones)), 2)
                     findings.append(Finding(
                         check_id="aws-nat-001", service="NAT",
                         resource_id=gw['NatGatewayId'], region=region, account_id=account_id,
                         issue=f"NAT Gateway unused ({days} days, 0 bytes)",
                         severity=Severity.HIGH, finding_type=FindingType.COST,
-                        risk="Waste $32.85/mo per idle NAT Gateway",
-                        monthly_savings=32.85,
+                        risk=(f"Waste ${monthly:,.2f}/mo ($32.85 per AZ, {len(zones)} AZs)" if len(zones) > 1
+                              else "Waste $32.85/mo per idle NAT Gateway"),
+                        monthly_savings=monthly,
                     ))
             except Exception as _exc:
                 handle_check_error(_exc)
