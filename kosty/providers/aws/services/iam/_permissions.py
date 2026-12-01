@@ -105,6 +105,12 @@ class _Permissions:
         return self._matches(action, self.grants, self.not_action_grants)
 
 
+# Actions on one's own user (user/${aws:username}) that escalate: write or
+# attach an admin policy to oneself, drop one's own boundary.
+_SELF_ESCALATION = frozenset({'iam:putuserpolicy', 'iam:attachuserpolicy', 'iam:deleteuserpermissionsboundary',
+                              'iam:putuserpermissionsboundary'})
+
+
 def _applies(action: str, services) -> bool:
     """True when a statement covering *services* applies to *action* broadly.
 
@@ -126,6 +132,8 @@ def _applies(action: str, services) -> bool:
         return True
     kind = iam_resource_type(action)
     if kind is not None and prefix in ('iam', 'sts') and f'iam/{kind}' in services:
+        return True
+    if action in _SELF_ESCALATION and 'iam/user-self' in services:
         return True
     # Every resource of one type of another service (a Deny on function:*):
     # covers the actions that need that resource type.
@@ -311,6 +319,10 @@ def _resource_services(resources) -> set:
             continue
         service = parts[2].lower()
         name = _SELF_VARIABLE.sub('self', parts[5])
+        if service == 'iam' and name.lower() == 'user/self' and _SELF_VARIABLE.search(parts[5]):
+            # The caller's own user: enough to write an admin policy for oneself.
+            services.add('iam/user-self')
+            continue
         if not service or _wild(service):
             services.add('*')
         elif _wild(name):
@@ -359,7 +371,7 @@ def _denies_everywhere(stmt, account=None) -> set:
         # "Everything but these": counted when the exceptions name single
         # resources. A role name in any account is broad for sts only: it does
         # not make "every user but me" broad for iam: actions.
-        broad = _resource_services(_as_list(stmt['NotResource'])) - {'sts'}
+        broad = _resource_services(_as_list(stmt['NotResource'])) - {'sts', 'iam/user-self'}
         return set() if broad else {'*'}
     services = set()
     for resource in _as_list(stmt.get('Resource', [])):

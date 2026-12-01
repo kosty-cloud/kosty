@@ -157,6 +157,13 @@ def _on_every_resource(stmt) -> bool:
     return False
 
 
+# Write actions that only emit telemetry: they cannot change permissions or data.
+_TELEMETRY_WRITES = frozenset({
+    'logs:createloggroup', 'logs:createlogstream', 'logs:putlogevents',
+    'xray:puttracesegments', 'xray:puttelemetryrecords', 'cloudwatch:putmetricdata',
+})
+
+
 def _wildcard_finding(doc):
     """(level, predicate) of the broadest grant in *doc*, or (None, None).
 
@@ -208,6 +215,11 @@ def _wildcard_finding(doc):
         if all(v.startswith(_READ_ONLY_PREFIXES) for v in verbs):
             if level is None:
                 level, predicate = 'low', f'grants read-only actions on {on_every}'
+        elif all(a.lower() in _TELEMETRY_WRITES for a in actions):
+            # Logs / traces / metrics a workload writes (the Lambda console's
+            # execution policy, AWSLambdaBasicExecutionRole): no escalation.
+            if level is None:
+                level, predicate = 'low', f'writes telemetry only (logs, traces, metrics) on {on_every}'
         else:
             return 'high', f'allows write actions on {on_every}'
     return level, predicate
