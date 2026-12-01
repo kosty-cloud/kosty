@@ -19,7 +19,7 @@ Usage (programmatic):
 
 from typing import List, Optional, Dict, Any
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from .config import DEFAULT_MAX_WORKERS
 from .registry import registry
@@ -281,9 +281,7 @@ class ScanEngine:
                 future = executor.submit(self._timed_check, check, session, region, **kwargs)
                 futures[future] = (check['metadata'], region)
 
-            for future in as_completed(futures):
-                if self._cancelled.is_set():
-                    raise ScanCancelled("scan interrupted")
+            for future in self._completed(futures):
                 metadata, region = futures[future]
                 t0 = time.monotonic()
                 try:
@@ -315,6 +313,23 @@ class ScanEngine:
             raise
         executor.shutdown(wait=True)
         return findings, errors
+
+    def _completed(self, futures):
+        """Futures as they complete, checking for Ctrl-C every half second.
+
+        as_completed() blocked until the next check finished: after Ctrl-C the
+        engine thread (and asyncio.run's executor shutdown) waited for a check
+        stuck on an AWS call, up to its read timeout and retries.
+        """
+        pending = set(futures)
+        while pending:
+            if self._cancelled.is_set():
+                raise ScanCancelled("scan interrupted")
+            done, pending = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+            for future in done:
+                if self._cancelled.is_set():
+                    raise ScanCancelled("scan interrupted")
+                yield future
 
     def _timed_check(self, check, session, region, **kwargs):
         """Run _execute_check and return (findings, contained_errors, seconds).

@@ -26,6 +26,16 @@ from .models import total_savings_of
 from .reporter import sanitize_csv_field, _write_with_hash
 
 
+def _credentials_error(profile, exc):
+    """AuthenticationError (3) / AWSUnavailableError (5) for a credentials failure,
+    with the message `kosty audit` prints (hints included)."""
+    from .exceptions import AuthenticationError, AWSUnavailableError
+    from kosty.providers.aws.session_utils import describe_credentials_error
+    kind, message = describe_credentials_error(exc)
+    error_type = AWSUnavailableError if kind == 'unavailable' else AuthenticationError
+    return error_type(f"profile '{profile}': {message}")
+
+
 def _chain_asks_mfa(manager) -> bool:
     """True when the profile's ~/.aws/config chain assumes a role with mfa_serial.
 
@@ -116,8 +126,7 @@ class MultiProfileRunner:
                 from .exceptions import ConfigValidationError
                 raise ConfigValidationError(f"profile '{profile}': every region is excluded, nothing to scan")
             session = prepared or config_manager.get_aws_session(region=regions[0])
-            from .config import _sts_unavailable
-            from .exceptions import AuthenticationError, AWSUnavailableError
+            from .exceptions import AuthenticationError
             try:
                 credentials = session.get_credentials()
                 if hasattr(credentials, 'get_frozen_credentials'):
@@ -126,23 +135,10 @@ class MultiProfileRunner:
                     # every check of a "completed" scan.
                     credentials.get_frozen_credentials()
             except Exception as exc:
-                # e.g. InvalidConfigError (source_profile missing), a failing
-                # credential_process: exit 3 as for a single run; STS down: 5.
-                # An expired SSO login or a refused role keeps the usual hint.
-                if _sts_unavailable(exc):
-                    raise AWSUnavailableError(f"profile '{profile}': the AWS credentials could not be loaded: "
-                                              f"{type(exc).__name__}: {exc}") from exc
-                from kosty.providers.aws.error_utils import error_code, is_credential_error
-                from kosty.providers.aws.session_utils import credentials_problem_message
-                code = error_code(exc)
-                operation = str(getattr(exc, 'operation_name', '') or '')
-                if is_credential_error(exc) or (code and operation.startswith('AssumeRole')):
-                    problem = (f"{code} on {operation}" if operation.startswith('AssumeRole')
-                               else (code or type(exc).__name__))
-                    raise AuthenticationError(f"profile '{profile}': {credentials_problem_message(problem)} "
-                                              f"({type(exc).__name__}: {exc})") from exc
-                raise AuthenticationError(f"profile '{profile}': the AWS credentials could not be loaded: "
-                                          f"{type(exc).__name__}: {exc}") from exc
+                # InvalidConfigError, a failing credential_process, an expired SSO
+                # login, a refused role: exit 3 with the single run's message;
+                # STS down: 5.
+                raise _credentials_error(profile, exc) from exc
             if credentials is None:
                 raise AuthenticationError(f"profile '{profile}': no AWS credentials found")
             from kosty.providers.aws import session_utils
@@ -224,6 +220,14 @@ class MultiProfileRunner:
                 'timestamp': datetime.now(timezone.utc).isoformat(),
             }
 
+    def _may_ask_mfa(self, profile: str, cli_args: Dict[str, Any]) -> bool:
+        """True when the profile's credentials may ask an MFA code (no AWS call)."""
+        try:
+            manager = ConfigManager(config_file=self.config_file, profile=profile)
+            return bool(manager.needs_mfa_token() or _chain_asks_mfa(manager))
+        except (Exception, SystemExit):  # noqa: BLE001 - reported by the worker
+            return False
+
     def _prepare_session(self, profile: str, cli_args: Dict[str, Any]):
         """The session of a profile that may ask an MFA code, built in the main thread.
 
@@ -236,7 +240,6 @@ class MultiProfileRunner:
         None also when the configuration fails (the worker reports it); else
         the session, or the error that stops this profile only.
         """
-        from .config import _sts_unavailable
         from .exceptions import AuthenticationError, AWSUnavailableError
         try:
             manager = ConfigManager(config_file=self.config_file, profile=profile)
@@ -257,9 +260,7 @@ class MultiProfileRunner:
         except (AuthenticationError, AWSUnavailableError, SystemExit) as exc:
             return exc   # fails this profile only
         except Exception as exc:  # noqa: BLE001 - classified: exit 5 or 3
-            error_type = AWSUnavailableError if _sts_unavailable(exc) else AuthenticationError
-            error = error_type(f"profile '{profile}': the AWS credentials could not be loaded: "
-                               f"{type(exc).__name__}: {exc}")
+            error = _credentials_error(profile, exc)
             error.__cause__ = exc
             return error
 
@@ -280,7 +281,10 @@ class MultiProfileRunner:
         # Ctrl-C only surfaced once all of them had run.
         executor = ThreadPoolExecutor(max_workers=max_parallel)
         try:
-            pending = list(self.profiles)
+            # Profiles that may ask an MFA code go last: the others fill the
+            # slots without waiting for a code to be typed.
+            asks = {profile: self._may_ask_mfa(profile, cli_args) for profile in self.profiles}
+            pending = [p for p in self.profiles if not asks[p]] + [p for p in self.profiles if asks[p]]
             futures = {}
             while pending or futures:
                 # A profile is prepared (main thread: MFA prompts) only when a
