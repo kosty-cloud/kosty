@@ -45,6 +45,9 @@ class _Permissions:
         # Partition of the principal ('aws', 'aws-cn', 'aws-us-gov'): None on the
         # fallback path, where 'aws' is assumed.
         self.partition = None
+        # The user's own ARN (users only): naming it literally is the same as
+        # user<path>${aws:username}.
+        self.user_arn = None
         self.named = set()   # Action patterns of every Allow, whatever its Resource
         self.grants = []
         self.not_action_grants = []
@@ -289,6 +292,7 @@ def _get_actions(iam, ptype, name, arn=None):
         resource = parts[5] if len(parts) == 6 else ''
         perms.user_path = (resource[len('user'):resource.rfind('/') + 1]
                            if resource.startswith('user/') else '') or '/'
+        perms.user_arn = str(arn) if resource.startswith('user/') else None
     def guarded(read):
         # One failed read (AccessDenied on an inline policy, a policy deleted
         # meanwhile) must not lose the others (AdministratorAccess attached).
@@ -342,6 +346,7 @@ def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissio
     perms.partition = arn_parts[1] if len(arn_parts) > 1 and arn_parts[1] else None
     if ptype == 'User':
         perms.user_path = detail.get('Path') or '/'
+        perms.user_arn = detail.get('Arn') or None
     inline_key = 'UserPolicyList' if ptype == 'User' else 'RolePolicyList'
     sources = [detail]
     if ptype == 'User':
@@ -361,11 +366,12 @@ def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissio
                 _extract(document, perms)
     boundary_arn = (detail.get('PermissionsBoundary') or {}).get('PermissionsBoundaryArn')
     if boundary_arn:
-        perms.boundary = _boundary(snap, boundary_arn, iam, perms.account, perms.user_path, perms.partition)
+        perms.boundary = _boundary(snap, boundary_arn, iam, perms.account, perms.user_path, perms.partition,
+                                   perms.user_arn)
     return perms
 
 
-def _boundary(snap, arn, iam, account=None, user_path=None, partition=None):
+def _boundary(snap, arn, iam, account=None, user_path=None, partition=None, user_arn=None):
     """The permissions boundary *arn* as a _Permissions, or None when unreadable.
 
     An unreadable boundary is ignored (the grants are reported as if there
@@ -377,6 +383,7 @@ def _boundary(snap, arn, iam, account=None, user_path=None, partition=None):
     bounded.account = account   # a Deny on this account's ARNs applies (lot 43, identity policies)
     bounded.user_path = user_path   # and user<path>${aws:username} is the user's own (lot 59)
     bounded.partition = partition   # a Deny in another partition matches nothing (lot 65)
+    bounded.user_arn = user_arn
     if _is_aws_managed(arn):
         if iam is None:
             return None
@@ -458,9 +465,11 @@ def _covered_iam_kinds(name: str):
     per type: role/* and r* cover roles, role/a* or role/*/* do not); None
     when it covers every type (*, */*, ?*). Case-sensitive, as ARN matching
     (ROLE/* covers no role)."""
-    kinds = [k for k in _IAM_TYPES
-             if fnmatch.fnmatchcase(f'{k}/zq9-sample', name) and fnmatch.fnmatchcase(f'{k}/path-2/b0-other', name)]
-    return None if len(kinds) == len(_IAM_TYPES) else kinds
+    if name and set(name) <= {'*', '?'} and '*' in name or name in ('*/*', '?*/*', '*/?*', '?*/?*'):
+        return None   # every resource of every type
+    # role*, role?*, role/*, role/?*: decided by structure (two sample names
+    # let role/*-* or role/*e* pass for "every role")
+    return [k for k in _IAM_TYPES if name in (f'{k}*', f'{k}?*', f'{k}/*', f'{k}/?*')]
 
 
 # EC2 resource types whose ARNs carry no account (arn:aws:ec2:<region>::image/ami-...).
@@ -472,10 +481,17 @@ _NO_ACCOUNT_TYPES = frozenset({'image', 'snapshot'})
 _TYPE_SEPARATOR = {'lambda': ':'}
 
 
+# Names that together contain every character an IAM name or path may hold.
+_NAME_SAMPLES = ('x', 'abcdefghijklmnopqrstuvwxyz0123456789+=,.@_-',
+                 'p/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+=,.@_-/x')
+
+
 def _matched_iam_kinds(name: str):
     """IAM types a wildcard name can match (u* -> ['user']); None when it can
     match every type (*, */*, ?*)."""
-    kinds = [k for k in _IAM_TYPES if fnmatch.fnmatchcase(f'{k}/x', name)]
+    # Allow side: a type counts when the pattern can match one of its names
+    # (*-*, *e* match app-x roles): over-reporting, never a missed grant.
+    kinds = [k for k in _IAM_TYPES if any(fnmatch.fnmatchcase(f'{k}/{sample}', name) for sample in _NAME_SAMPLES)]
     return None if len(kinds) == len(_IAM_TYPES) else kinds
 
 
@@ -505,6 +521,8 @@ def _resource_services(resources, account=None, user_path=None, partition=None) 
             continue   # sessions / federated users: not the roles AssumeRole acts on
         if service == 'iam' and not parts[4]:
             continue   # IAM ARNs always carry an account: arn:aws:iam:::* matches none
+        if _matches_no_arn(service, parts):
+            continue
         name = _SELF_VARIABLE.sub('self', parts[5])
         if service == 'iam' and _SELF_VARIABLE.search(parts[5]):
             # user<path>${aws:username} names the caller's own user when the
@@ -557,6 +575,25 @@ def _resource_services(resources, account=None, user_path=None, partition=None) 
     return services
 
 
+# Services of the escalation paths whose every ARN carries a region and an
+# account (EC2 image / snapshot ARNs excepted: no account). Other services keep
+# the lenient reading (Bedrock foundation models, S3 ... have empty fields).
+_REGIONAL_ACCOUNT_SERVICES = frozenset({'ec2', 'lambda', 'glue', 'cloudformation', 'ecs', 'datapipeline'})
+
+
+def _matches_no_arn(service: str, parts) -> bool:
+    """An ARN pattern with an empty region or account field that no ARN of
+    that service has (arn:aws:lambda:*::function:*, arn:aws:ec2:::*): matches
+    nothing."""
+    if service not in _REGIONAL_ACCOUNT_SERVICES:
+        return False
+    if parts[3] == '':
+        return True
+    if parts[4] == '':
+        return not (service == 'ec2' and any(parts[5].startswith(t) for t in _NO_ACCOUNT_TYPES))
+    return False
+
+
 def _whole_services(resources, account=None, partition=None) -> set:
     """Services every resource of which *resources* names (arn:aws:iam::*:*, '*' -> '*').
 
@@ -582,11 +619,13 @@ def _whole_services(resources, account=None, partition=None) -> set:
             continue
         if not fnmatch.fnmatchcase(partition or 'aws', parts[1]) or parts[3] not in ('', '*'):
             continue
+        if parts[2] and not _wild(parts[2]) and _matches_no_arn(parts[2].lower(), parts):
+            continue
         # every service's ARNs: actions without resources ("*" only) remain
         service = 'arn*' if (not parts[2] or _wild(parts[2])) else parts[2].lower()
         if _wild(parts[4]) and parts[4] in ('*',):
             whole.add(service)
-        elif parts[4] == '' and service not in ('iam', '*', 'arn*'):
+        elif parts[4] == '' and service == 's3':
             whole.add(service)   # s3 ARNs have no account field
         elif account is not None and parts[4] == account:
             whole.add('iam!' if service == 'iam' else service)
@@ -666,6 +705,8 @@ def _denies_everywhere(stmt, account=None, user_path=None, partition=None) -> se
             continue   # IAM ARNs always carry an account: arn:aws:iam:::* matches none
         if service == 'sts':
             continue   # sts ARNs (sessions, federated users) are not the roles AssumeRole acts on
+        if _matches_no_arn(service, parts):
+            continue
         # The own account named explicitly: its IAM only, not other accounts'
         # roles (AssumeRole into those stays allowed).
         own_only = service == 'iam' and account is not None and parts[4] == account
@@ -712,6 +753,50 @@ def _other_accounts_all_roles(resources, perms):
     return accounts
 
 
+def _complete_arn(resource):
+    """An incomplete ARN (arn:aws:iam) is completed with '*' fields in identity
+    policies (IAM user guide, ARN reference)."""
+    text = str(resource)
+    if text.startswith('arn:'):
+        parts = text.split(':', 5)
+        if len(parts) < 6:
+            parts += ['*'] * (6 - len(parts))
+            return ':'.join(parts)
+    return resource
+
+
+def _names_own_user(value, user_arn) -> bool:
+    """An ARN pattern naming exactly the principal's user (its account or *,
+    its partition), not a wildcard over several users."""
+    mine, other = str(user_arn).split(':', 5), str(value).split(':', 5)
+    if len(mine) != 6 or len(other) != 6 or other[0] != 'arn' or other[2].lower() != 'iam':
+        return False
+    return (other[5] == mine[5] and fnmatch.fnmatchcase(mine[1], other[1])
+            and other[3] in ('', '*') and other[4] in ('*', mine[4]))
+
+
+def _normalized_resources(stmt, perms):
+    """*stmt* with complete ARNs, and the principal's own user ARN written as
+    user<path>${aws:username} (the form the own-user rules read)."""
+    if not isinstance(stmt, dict):
+        return stmt
+    out = None
+    for key in ('Resource', 'NotResource'):
+        if key not in stmt:
+            continue
+        values = []
+        for value in _as_list(stmt[key]):
+            value = _complete_arn(value)
+            if perms.user_arn and _names_own_user(value, perms.user_arn):
+                parts = value.split(':', 5)
+                value = ':'.join(parts[:5]) + ':user' + (perms.user_path or '/') + '${aws:username}'
+            values.append(value)
+        if values != _as_list(stmt[key]):
+            out = dict(stmt) if out is None else out
+            out[key] = values
+    return out if out is not None else stmt
+
+
 def _extract(doc, perms):
     """Add the grants and denials of a policy document on broad resources to *perms*.
 
@@ -723,6 +808,7 @@ def _extract(doc, perms):
     permissions.
     """
     for stmt in statements(doc):
+        stmt = _normalized_resources(stmt, perms)
         effect = stmt.get('Effect')
         if effect not in ('Allow', 'Deny'):
             continue
