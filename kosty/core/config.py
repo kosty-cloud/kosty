@@ -503,8 +503,11 @@ class ConfigManager:
             blocks += [(f"profile '{name}'", body) for name, body in profiles.items()]
         default_role = (self.raw_config.get('default') or {}).get('role_arn') \
             if isinstance(self.raw_config.get('default'), dict) else None
+        # Profiles inherit default: an mfa_serial there serves the profiles with a role_arn.
+        any_role = default_role or any(isinstance(body, dict) and body.get('role_arn') for _w, body in blocks[1:])
         for where, block in blocks:
-            if isinstance(block, dict) and block.get('mfa_serial') and not (block.get('role_arn') or default_role):
+            role = any_role if where == 'default' else default_role
+            if isinstance(block, dict) and block.get('mfa_serial') and not (block.get('role_arn') or role):
                 message = f"⚠️  {config_path}: mfa_serial in {where} is ignored without role_arn"
                 key = (os.path.realpath(config_path), message)
                 if key not in _WARNED:
