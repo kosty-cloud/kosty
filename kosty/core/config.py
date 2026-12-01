@@ -902,4 +902,10 @@ class ConfigManager:
             config_file = self._find_config_file() or 'no config file'
             print(f"🔑 Auth: default credential chain", file=sys.stderr)
             print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
-            return boto3.Session(region_name=region) if region else boto3.Session()
+            try:
+                return boto3.Session(region_name=region) if region else boto3.Session()
+            except Exception as e:
+                # e.g. AWS_PROFILE names a profile missing from ~/.aws/config:
+                # a credentials error (exit 3), not a traceback.
+                raise AuthenticationError(
+                    f"profile '{self.profile}': default credential chain unusable: {_summarize_auth_error(e)}") from e

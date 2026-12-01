@@ -7,7 +7,7 @@ from .. import __version__
 from ..core.config import DEFAULT_MAX_WORKERS
 from .utils import (MAX_WORKERS_RANGE, account_id_option, exit_with_status, implied_output, explicit_option, group_args,
                     load_config_or_exit, print_config_error, scanned_regions_or_exit,
-                    session_or_exit, settings_or_exit)
+                    session_or_exit, settings_or_exit, verbose_notice)
 
 from .ec2_commands import ec2
 from .s3_commands import s3
@@ -144,6 +144,12 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         except (ConfigValidationError, ConfigNotFoundError) as e:
             print_config_error(e)
             ctx.exit(1)
+        # An invalid --region / --regions is an argument error (2), checked once
+        # here: inside each profile it failed every profile (1), once per profile.
+        given = {k: v for k, v in (('region', region), ('regions', regions)) if v}
+        group_regions = {k: v for k, v in group_args(ctx).items() if k in ('region', 'regions') and v}
+        if given or group_regions:
+            settings_or_exit(ctx, runner.base_config, dict(cli_args, **given), group_args(ctx))
         # Same precedence as a single run: command, group, kosty.yaml, console.
         # --save-to on the command line alone writes JSON, as for `kosty audit`.
         output = implied_output(output or group_args(ctx).get('output')
@@ -152,6 +158,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
                   file=sys.stderr)
             ctx.exit(1)
+        verbose_notice(verbose, output)
         cli_save_to = save_to
         save_to = save_to or group_args(ctx).get('save_to') or runner.base_config.get('save_to')
         output_dir = 'output'
@@ -213,6 +220,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
               file=sys.stderr)
         ctx.exit(1)
+    verbose_notice(verbose, output)
     save_to = settings['save_to']
 
     # The opt-out is enabled by either the CLI flag or the config key.

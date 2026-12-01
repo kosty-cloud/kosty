@@ -162,7 +162,10 @@ def session_or_exit(ctx, config_manager, region=None):
     from ..core.exceptions import AuthenticationError
     try:
         session = config_manager.get_aws_session(region=region)
-    except AuthenticationError:
+    except AuthenticationError as exc:
+        # Said here too: some failures (MFA without a terminal, a missing
+        # AWS_PROFILE) were not printed before exiting 3.
+        print(f"\n❌ {exc}", file=sys.stderr)
         ctx.exit(3)
     if not has_credentials(session):
         # Checked once here: otherwise every check probes the credential chain
@@ -324,6 +327,7 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
     # to kosty.yaml `thresholds:` and then to its own default.
     kwargs = {k: v for k, v in kwargs.items() if v is not None and v != {}}
     output, save_to = resolve_output(ctx, config_manager, output, save_to)
+    verbose_notice(verbose, output)
 
     # The opt-out is enabled by either the CLI flag or the config key.
     if config_manager and config_manager.get('save_to_allow_outside', False):
@@ -406,6 +410,13 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
                              allow_outside_cwd=allow_outside_cwd, errors=result.errors,
                              session=session)
     exit_with_status(ctx, result.errors, plugin_errors=plugin_errors, saved=saved)
+
+
+def verbose_notice(verbose, output) -> None:
+    """--verbose only changes the console output: say so instead of doing nothing."""
+    if verbose and output not in ('console', 'all'):
+        print(f"ℹ️  --verbose only changes the console output (--output console or all); "
+              f"the {output} report always holds every field.")
 
 
 def exit_with_status(ctx, errors, plugin_errors=(), saved=True, credentials_failed=False):
