@@ -195,7 +195,25 @@ def _family_monthly(table: dict, family: str, size: str, family_of) -> float:
 # 8xlarge, then 12 / 16 / 24 / 32 / 48xlarge; some have odd steps.
 _LADDER = ('nano', 'micro', 'small', 'medium', 'large', 'xlarge', '2xlarge', '4xlarge', '8xlarge',
            '12xlarge', '16xlarge', '24xlarge', '32xlarge', '48xlarge')
+_NO_32X = ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '12xlarge', '16xlarge', '24xlarge', '48xlarge')
 _ODD_LADDERS = {
+    # 48xlarge without 32xlarge
+    'm7i': _NO_32X, 'c7i': _NO_32X, 'r7i': _NO_32X,
+    'm8g': ('medium',) + _NO_32X, 'c8g': ('medium',) + _NO_32X, 'r8g': ('medium',) + _NO_32X,
+    # no 12xlarge
+    'i3': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
+    'r4': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge'),
+    'm4': ('large', 'xlarge', '2xlarge', '4xlarge', '10xlarge', '16xlarge'),
+    'i3en': ('large', 'xlarge', '2xlarge', '3xlarge', '6xlarge', '12xlarge', '24xlarge'),
+    'x1': ('16xlarge', '32xlarge'),
+    'x1e': ('xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge', '32xlarge'),
+    'x2iedn': ('xlarge', '2xlarge', '4xlarge', '8xlarge', '16xlarge', '24xlarge', '32xlarge'),
+    'x2idn': ('16xlarge', '24xlarge', '32xlarge'),
+    'h1': ('2xlarge', '4xlarge', '8xlarge', '16xlarge'),
+    'd2': ('xlarge', '2xlarge', '4xlarge', '8xlarge'),
+    'd3': ('xlarge', '2xlarge', '4xlarge', '8xlarge'),
+    'd3en': ('xlarge', '2xlarge', '4xlarge', '6xlarge', '8xlarge', '12xlarge'),
+    'r7iz': ('large', 'xlarge', '2xlarge', '4xlarge', '8xlarge', '12xlarge', '16xlarge', '32xlarge'),
     'c5': ('large', 'xlarge', '2xlarge', '4xlarge', '9xlarge', '12xlarge', '18xlarge', '24xlarge'),
     'c5d': ('large', 'xlarge', '2xlarge', '4xlarge', '9xlarge', '12xlarge', '18xlarge', '24xlarge'),
     'c5n': ('large', 'xlarge', '2xlarge', '4xlarge', '9xlarge', '18xlarge'),
@@ -212,6 +230,8 @@ def next_smaller_size(instance_type: str):
     bare = family.split('.')[-1]
     ladder = _ODD_LADDERS.get(bare, _LADDER)
     units = _size_units(size)
+    if units is None and size == 'metal':
+        units = _METAL_UNITS.get(bare)   # m5.metal = m5.24xlarge: the next one is 16xlarge
     if units is None:
         return None
     smaller = [s for s in ladder if (_size_units(s) or 0) < units]
@@ -238,7 +258,7 @@ _SMALLEST_EXCEPTIONS = {'m7a': 'medium', 'c7a': 'medium', 'r7a': 'medium', 'm8a'
                         'i4g': 'large', 'im4gn': 'large', 'i8g': 'large',
                         # storage / memory families without small sizes
                         'd2': 'xlarge', 'd3': 'xlarge', 'd3en': 'xlarge', 'x1e': 'xlarge', 'x2iedn': 'xlarge',
-                        'h1': '2xlarge', 'x2iezn': '2xlarge', 'x1': '16xlarge'}
+                        'h1': '2xlarge', 'x2iezn': '2xlarge', 'x1': '16xlarge', 'x2idn': '16xlarge'}
 
 
 def smallest_size(family: str) -> str:
@@ -257,9 +277,15 @@ def smallest_size(family: str) -> str:
     return 'medium' if 'g' in generation else 'large'
 
 
+# Families with a single size (Mac, High Memory, HPC): nothing to downsize to.
+_SINGLE_SIZE_PREFIXES = ('mac', 'u-', 'u7', 'hpc')
+
+
 def is_smallest_size(instance_type: str) -> bool:
     """True when no smaller size exists in the instance's family."""
     family, _, size = str(instance_type).rpartition('.')
+    if family.startswith(_SINGLE_SIZE_PREFIXES):
+        return True
     units, smallest = _size_units(size), _size_units(smallest_size(family))
     return units is not None and smallest is not None and units <= smallest
 
@@ -367,6 +393,14 @@ def _io2_iops_monthly(iops: float) -> float:
         if remaining <= 0:
             break
     return cost
+
+
+def engine_price_note(engine) -> str:
+    """RDS prices are the MySQL rate: say so for licence-included engines (2-4x more)."""
+    engine = str(engine or '').lower()
+    if engine.startswith(('sqlserver', 'oracle', 'db2')):
+        return " (MySQL baseline price: this engine's licence-included price is higher)"
+    return ''
 
 
 def rds_monthly(instance_class: str) -> float:
