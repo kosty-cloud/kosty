@@ -50,7 +50,7 @@ kosty audit --output json --regions us-east-1,eu-west-1
 kosty audit --output all --save-to ./reports
 kosty audit --profiles --max-parallel-profiles 5
 kosty audit --verbose
-kosty audit --organization --verbose --output json
+kosty audit --organization --verbose --output all
 ```
 
 ---

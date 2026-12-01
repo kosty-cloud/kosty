@@ -48,6 +48,10 @@ from .models import Finding, ScanResult
 from .scan_progress import SingleAccountProgress, MultiAccountProgress
 
 
+# Loader / registry warnings already printed by this process.
+_PRINTED_WARNINGS: set = set()
+
+
 class EngineScanner:
     """Bridges the CLI audit command and the ScanEngine.
 
@@ -118,10 +122,12 @@ class EngineScanner:
         plugins_dir = os.path.abspath(plugins_dir)
         if os.path.isdir(plugins_dir):
             self._engine.load_plugins(plugins_dir, debug=self.debug, strict=self.strict_plugins)
-            for warning in self._engine.loader_warnings:
-                print(f"⚠️  plugin loader: {warning}", file=sys.stderr)
-            for warning in registry.warnings:
-                print(f"⚠️  registry: {warning}", file=sys.stderr)
+            # --profiles loads the plugins once per profile: each warning once.
+            for warning in [f"plugin loader: {w}" for w in self._engine.loader_warnings] + \
+                    [f"registry: {w}" for w in registry.warnings]:
+                if warning not in _PRINTED_WARNINGS:
+                    _PRINTED_WARNINGS.add(warning)
+                    print(f"⚠️  {warning}", file=sys.stderr)
 
     async def run_comprehensive_scan(self) -> CostOptimizationReporter:
         """Run all registered checks and return a populated reporter."""
@@ -446,7 +452,7 @@ class EngineScanner:
         try:
             validation_session = await self._org_session(self.session or boto3.Session())
 
-            org_client = validation_session.client('organizations')
+            org_client = validation_session.client('organizations', config=self._boto_config())
             loop = asyncio.get_running_loop()
             await loop.run_in_executor(None, org_client.list_accounts)
             return True
@@ -469,7 +475,7 @@ class EngineScanner:
         try:
             org_session = await self._org_session(session)
 
-            org_client = org_session.client('organizations')
+            org_client = org_session.client('organizations', config=self._boto_config())
             accounts = []
             paginator = org_client.get_paginator('list_accounts')
             for page in paginator.paginate():
@@ -495,6 +501,11 @@ class EngineScanner:
         if await self._caller_account(session) == self.org_admin_account_id:
             return session
         return await self._assume_role(session, self.org_admin_account_id)
+
+    def _boto_config(self):
+        """kosty.yaml timeouts and retries for the Organizations clients too."""
+        from .config import build_boto_config
+        return build_boto_config(self.config_manager)
 
     def cancel(self) -> None:
         """Stop scheduling checks (Ctrl-C from a caller running this scan in a thread)."""
