@@ -6,9 +6,11 @@ not import the kosty package. It builds in-memory finding dicts that match the
 exact shape produced by ``kosty.core.models.Finding.to_dict`` and wraps them in
 the same envelope as ``kosty.core.reporter.CostOptimizationReporter.save_json_report``.
 
-Keeping the serialization logic self-contained lets the demos match real audit
-output by construction while staying runnable in environments without network,
-AWS credentials, or the heavy runtime dependencies.
+Keeping the serialization logic self-contained lets the demos have the shape of
+real audit output while staying runnable in environments without network, AWS
+credentials, or the heavy runtime dependencies. Severities and savings follow
+what the checks emit (tests/test_regress_lot89_tests.py, lot95); issue texts of
+the main cost findings are the checks' own, the others are illustrative.
 
 Output (both anonymized by construction — demo account 123456789012, generic
 resource names, fixed fake ARN suffixes, fixed neutral timestamp):
@@ -137,21 +139,21 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     f.append(finding(
         check_id="aws-ec2-003", service="EC2", resource_id="i-0demoaaaa1111aaaa",
         resource_name="demo-web-01", finding_type="cost", severity="high",
-        monthly_savings=182.40,
-        issue="Oversized instance (m5.2xlarge) averaging 6% CPU over 14 days",
+        monthly_savings=140.16,
+        issue="Oversized (6.0% CPU, m5.2xlarge)",
         risk="Paying for compute that is never used — rightsize to m5.large",
     ))
     f.append(finding(
         check_id="aws-ec2-003", service="EC2", resource_id="i-0demoaaaa2222aaaa",
         resource_name="demo-worker-02", finding_type="cost", severity="high",
-        monthly_savings=74.00,
-        issue="Oversized instance (c5.xlarge) averaging 11% CPU over 14 days",
+        monthly_savings=62.05,
+        issue="Oversized (11.0% CPU, c5.xlarge)",
         risk="Consistent underutilization — a smaller type would serve the load",
     ))
     f.append(finding(
         check_id="aws-ec2-004", service="EC2", resource_id="i-0demoaaaa3333aaaa",
         resource_name="demo-legacy-01", finding_type="cost", severity="medium",
-        monthly_savings=23.50,
+        monthly_savings=0.0,
         issue="Previous generation instance type (m4.large)",
         risk="Current generation is 10-20% cheaper for the same performance",
     ))
@@ -172,8 +174,8 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     f.append(finding(
         check_id="aws-ebs-001", service="EBS", resource_id="vol-0demobbbb1111bbbb",
         resource_name="demo-orphan-vol-a", finding_type="cost", severity="high",
-        monthly_savings=40.00,
-        issue="Detached volume (400 GB gp3) in available state",
+        monthly_savings=32.0,
+        issue="Orphaned volume (400GB gp3)",
         risk="Billed storage attached to nothing",
     ))
     f.append(finding(
@@ -211,8 +213,8 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     f.append(finding(
         check_id="aws-rds-001", service="RDS", resource_id="demo-db-cluster",
         resource_name="demo-db-cluster", finding_type="cost", severity="high",
-        monthly_savings=240.00,
-        issue="Oversized instance (db.r5.2xlarge) averaging 8% CPU",
+        monthly_savings=700.8,
+        issue="Idle (2.1% CPU, no connection in 7 days, db.r5.2xlarge)",
         risk="Right-size to db.r5.large for the observed load",
     ))
     f.append(finding(
@@ -308,7 +310,7 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     f.append(finding(
         check_id="aws-sagemaker-001", service="SageMaker", resource_id="demo-sm-endpoint",
         resource_name="demo-sm-endpoint", finding_type="cost", severity="high",
-        monthly_savings=1036.80,
+        monthly_savings=0.0,
         issue="Idle GPU endpoint (ml.g5.xlarge) with 0 invocations in 7 days",
         risk="A GPU endpoint billed 24/7 while serving no traffic",
     ))
@@ -373,7 +375,7 @@ def demo_ai_findings() -> List[Dict[str, Any]]:
     f.append(finding(
         check_id="aws-sagemaker-001", service="SageMaker", resource_id="demo-sm-endpoint",
         resource_name="demo-sm-endpoint", finding_type="cost", severity="high",
-        monthly_savings=1036.80,
+        monthly_savings=0.0,
         issue="Idle GPU endpoint (ml.g5.xlarge) with 0 invocations in 7 days",
         risk="A GPU endpoint billed around the clock while serving no traffic",
     ))

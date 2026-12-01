@@ -14,12 +14,12 @@
         "ResourceName": "demo-web-01",
         "resource_name": "demo-web-01",
         "ARN": "arn:aws:ec2:us-east-1:123456789012:instance/i-0demoaaaa1111aaaa",
-        "Issue": "Oversized instance (m5.2xlarge) averaging 6% CPU over 14 days",
+        "Issue": "Oversized (6.0% CPU, m5.2xlarge)",
         "type": "cost",
         "severity": "high",
         "Risk": "Paying for compute that is never used \u2014 rightsize to m5.large",
         "check": "aws-ec2-003",
-        "monthly_savings": 182.4
+        "monthly_savings": 140.16
       },
       {
         "AccountId": "123456789012",
@@ -32,12 +32,12 @@
         "ResourceName": "demo-worker-02",
         "resource_name": "demo-worker-02",
         "ARN": "arn:aws:ec2:us-east-1:123456789012:instance/i-0demoaaaa2222aaaa",
-        "Issue": "Oversized instance (c5.xlarge) averaging 11% CPU over 14 days",
+        "Issue": "Oversized (11.0% CPU, c5.xlarge)",
         "type": "cost",
         "severity": "high",
         "Risk": "Consistent underutilization \u2014 a smaller type would serve the load",
         "check": "aws-ec2-003",
-        "monthly_savings": 74.0
+        "monthly_savings": 62.05
       },
       {
         "AccountId": "123456789012",
@@ -55,7 +55,7 @@
         "severity": "medium",
         "Risk": "Current generation is 10-20% cheaper for the same performance",
         "check": "aws-ec2-004",
-        "monthly_savings": 23.5
+        "monthly_savings": 0.0
       },
       {
         "AccountId": "123456789012",
@@ -104,12 +104,12 @@
         "ResourceName": "demo-orphan-vol-a",
         "resource_name": "demo-orphan-vol-a",
         "ARN": "arn:aws:ec2:us-east-1:123456789012:volume/vol-0demobbbb1111bbbb",
-        "Issue": "Detached volume (400 GB gp3) in available state",
+        "Issue": "Orphaned volume (400GB gp3)",
         "type": "cost",
         "severity": "high",
         "Risk": "Billed storage attached to nothing",
         "check": "aws-ebs-001",
-        "monthly_savings": 40.0
+        "monthly_savings": 32.0
       },
       {
         "AccountId": "123456789012",
@@ -194,12 +194,12 @@
         "ResourceName": "demo-db-cluster",
         "resource_name": "demo-db-cluster",
         "ARN": "",
-        "Issue": "Oversized instance (db.r5.2xlarge) averaging 8% CPU",
+        "Issue": "Idle (2.1% CPU, no connection in 7 days, db.r5.2xlarge)",
         "type": "cost",
         "severity": "high",
         "Risk": "Right-size to db.r5.large for the observed load",
         "check": "aws-rds-001",
-        "monthly_savings": 240.0
+        "monthly_savings": 700.8
       },
       {
         "AccountId": "123456789012",
@@ -416,7 +416,7 @@
         "severity": "high",
         "Risk": "A GPU endpoint billed 24/7 while serving no traffic",
         "check": "aws-sagemaker-001",
-        "monthly_savings": 1036.8
+        "monthly_savings": 0.0
       }
     ]
   },

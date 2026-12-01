@@ -1,5 +1,6 @@
 """Regression tests for lot 41 (3.13.1): core findings of the 7th audit."""
 
+import pathlib
 import asyncio
 from unittest.mock import MagicMock, patch
 
@@ -112,7 +113,7 @@ def test_verbose_with_json_output_is_reported(tmp_path, monkeypatch):
 def test_cli_reference_has_no_verbose_json_example():
     import os
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    text = open(os.path.join(root, "docs", "CLI_REFERENCE.md"), encoding="utf-8").read()
+    text = pathlib.Path(os.path.join(root, "docs", "CLI_REFERENCE.md")).read_text(encoding="utf-8")
     assert "--verbose --output json" not in text
 
 

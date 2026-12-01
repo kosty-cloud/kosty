@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 def test_demo_generator_does_not_import_kosty():
     """Bug (lot 81): it imported kosty: ModuleNotFoundError from a fresh checkout."""
-    source = (REPO / "scripts" / "generate_demo_dashboard.py").read_text()
+    source = (REPO / "scripts" / "generate_demo_dashboard.py").read_text(encoding="utf-8")
     assert "import kosty" not in source and "from kosty" not in source
 
 
@@ -151,6 +151,6 @@ def test_kms_key_star_is_every_key():
 def test_tests_readme_describes_every_lot_file():
     """The index named lots 19-75 while files for lots 76+ existed: it now
     describes the file pattern, which stays true for every new lot."""
-    readme = (REPO / "tests" / "README.md").read_text()
+    readme = (REPO / "tests" / "README.md").read_text(encoding="utf-8")
     assert "`test_regress_lot<N>_*.py` (N ≥ 19)" in readme
     assert any((REPO / "tests").glob("test_regress_lot19_*.py"))

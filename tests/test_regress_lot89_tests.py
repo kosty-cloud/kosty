@@ -221,10 +221,10 @@ def test_demo_severities_are_ones_the_checks_emit():
     (ec2-005 high vs CRITICAL, bedrock-007 medium vs INFO ...)."""
     import importlib.util  # noqa: F401
     import re
-    sources = {p: p.read_text() for p in (REPO / "kosty" / "providers" / "aws" / "services").rglob("*.py")}
+    sources = {p: p.read_text(encoding="utf-8") for p in (REPO / "kosty" / "providers" / "aws" / "services").rglob("*.py")}
     wrong = []
     for name in ("demo_full_audit.json", "demo_ai_audit.json"):
-        data = json.loads((REPO / "dashboard" / name).read_text())
+        data = json.loads((REPO / "dashboard" / name).read_text(encoding="utf-8"))
         items = []
 
         def walk(node):

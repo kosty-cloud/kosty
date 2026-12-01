@@ -174,6 +174,6 @@ def test_module_entry_point_names_the_program_kosty():
     import subprocess
     import sys
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    out = subprocess.run([sys.executable, "-m", "kosty.cli", "--help"], capture_output=True, text=True, timeout=60,
+    out = subprocess.run([sys.executable, "-m", "kosty.cli", "--help"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
                          cwd=root, env=dict(os.environ, PYTHONPATH=root))
     assert out.stdout.startswith("Usage: kosty "), out.stdout[:80]

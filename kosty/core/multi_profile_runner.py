@@ -63,6 +63,17 @@ def _chain_asks_mfa(manager) -> bool:
     return False
 
 
+
+def _completion_line(profile, total_issues, total_savings, errors) -> str:
+    """"[p] ✓ Completed: N issues, $X/month", marked incomplete when checks
+    failed, accounts were not scanned or the plugin loader reported errors."""
+    from .engine_scanner import _failed_check_count
+    errors = list(errors or [])
+    incomplete = _failed_check_count(errors) + sum(
+        str(e).startswith('plugin loader:') or 'account not scanned' in str(e) for e in errors)
+    return (f"[{profile}] ✓ Completed: {total_issues} issues, ${total_savings:,.2f}/month"
+            + (" (incomplete: see the warnings above)" if incomplete else ""))
+
 class MultiProfileRunner:
     """Orchestrates parallel audits across all profiles defined in kosty.yaml.
 
@@ -191,12 +202,8 @@ class MultiProfileRunner:
                 for item in cmd.get('items', [])
             )
 
-            from .engine_scanner import _failed_check_count
-            scan_errors = list(getattr(scanner, 'errors', []) or [])
-            incomplete = _failed_check_count(scan_errors) + sum(
-                str(e).startswith('plugin loader:') or 'account not scanned' in str(e) for e in scan_errors)
-            print(f"[{profile}] ✓ Completed: {total_issues} issues, ${total_savings:,.2f}/month"
-                  + (f" (incomplete: see the warnings above)" if incomplete else ""), file=sys.stderr)
+            print(_completion_line(profile, total_issues, total_savings, getattr(scanner, 'errors', [])),
+                  file=sys.stderr)
 
             return {
                 'profile': profile,

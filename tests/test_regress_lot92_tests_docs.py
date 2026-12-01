@@ -153,11 +153,14 @@ def test_profile_completion_line_says_incomplete():
 # --------------------------------------------------------------------------
 
 def test_demo_savings_only_on_checks_that_compute_them():
-    """Bug: the demo carried $486/month on checks that never compute a saving
-    (bedrock-002 budget, bedrock-007 caching advisory, ebs-007 low I/O)."""
+    """Bug: the demo carried savings on checks that never compute one
+    (bedrock-002 / 007, ebs-007, then ec2-004 and sagemaker-001: lot 95):
+    the allowed checks are derived from the check sources, not listed."""
+    sources = {p: p.read_text(encoding="utf-8")
+               for p in (REPO / "kosty" / "providers" / "aws" / "services").rglob("check_*.py")}
+    wrong = []
     for name in ("demo_full_audit.json", "demo_ai_audit.json"):
-        text = (REPO / "dashboard" / name).read_text()
-        data = json.loads(text)
+        data = json.loads((REPO / "dashboard" / name).read_text(encoding="utf-8"))
         items = []
 
         def walk(node):
@@ -172,8 +175,12 @@ def test_demo_savings_only_on_checks_that_compute_them():
                     walk(value)
         walk(data)
         for item in items:
-            if item["check"] in ("aws-bedrock-002", "aws-bedrock-007", "aws-ebs-007"):
-                assert not item.get("monthly_savings"), (name, item["check"])
+            if not item.get("monthly_savings"):
+                continue
+            text = next((t for t in sources.values() if f'check_id="{item["check"]}"' in t), "")
+            if "monthly_savings" not in text:
+                wrong.append((name, item["check"]))
+    assert wrong == []
 
 
 # --------------------------------------------------------------------------

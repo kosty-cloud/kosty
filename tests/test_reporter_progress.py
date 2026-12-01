@@ -64,7 +64,7 @@ def test_csv_summary_report(tmp_path, monkeypatch):
     r = _reporter()
     r.add_results("rds", "audit", [], "111111111111")  # empty groups are skipped
     path = r.save_csv_report(filename="summary.csv")
-    rows = list(csv.reader(io.StringIO((tmp_path / path).read_text())))
+    rows = list(csv.reader(io.StringIO((tmp_path / path).read_text(encoding="utf-8"))))
     assert rows[0][0] == "Account"
     by_service = {row[1]: row for row in rows[1:]}
     assert set(by_service) == {"ec2", "s3", "iam"}
@@ -77,7 +77,7 @@ def test_csv_summary_neutralises_formula_injection(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     r = CostOptimizationReporter()
     r.add_results("s3", "audit", [_f("=HYPERLINK(evil)")], "111111111111")
-    content = (tmp_path / r.save_csv_report(filename="x.csv")).read_text()
+    content = (tmp_path / r.save_csv_report(filename="x.csv")).read_text(encoding="utf-8")
     assert "'=HYPERLINK(evil)" in content
 
 

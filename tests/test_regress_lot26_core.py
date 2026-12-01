@@ -9,6 +9,7 @@
 - dashboard service cards never fall back to the raw (double-counted) sum.
 """
 
+import pathlib
 import asyncio
 import hashlib
 import json
@@ -258,14 +259,14 @@ def _item(service, resource, savings, severity="Low", **extra):
 def test_issue_card_has_no_raw_sum_fallback():
     """Bug: IssueCard used `totalMonthlySavings || <sum of monthly_savings>`, so a
     card whose savings all belong to another card (0) showed them again."""
-    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    text = pathlib.Path(os.path.join(ROOT, "dashboard", "index.html")).read_text(encoding="utf-8")
     card = text[text.index("const IssueCard"):text.index("return (", text.index("const IssueCard"))]
     assert "reduce(" not in card
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_cards_add_up_with_and_without_a_severity_filter():
-    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    text = pathlib.Path(os.path.join(ROOT, "dashboard", "index.html")).read_text(encoding="utf-8")
     start, end = text.index("// kosty:data-begin"), text.index("// kosty:data-end")
     report = {"results": {ACCOUNT_ID: [
         _item("ec2", "i-2", 80.0, priced_volumes={"vol-1": 80.0}),    # stopped: its volume
