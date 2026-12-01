@@ -136,6 +136,13 @@ or option change.
 - **Plugin loader:** a stray extension module next to a helper never replaces its verified
   source; a package `__init__.py` fixed since a refused load is accepted again.
 
+### Minor fixes (after the fifteenth audit)
+- The MFA prompt with stdin closed (`<&-`) exits 3 instead of a traceback.
+- iam-018: a permissions boundary's Deny on one's own user removes the own-user escalation.
+- rds-001 / rds-002: the licence note follows the instance's `LicenseModel` (none for
+  bring-your-own-license and RDS Custom for Oracle; RDS Custom for SQL Server has it).
+- MULTI_PROFILE_GUIDE explains when `--profiles` asks MFA codes.
+
 ### Seventh pass (thirteenth audit)
 - **"Meaning of public":** `${aws:ResourceOrgID}` / `${aws:ResourceAccount}` values pin the
   caller to the resource's own org or account (the

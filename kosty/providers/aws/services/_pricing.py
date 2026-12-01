@@ -406,10 +406,18 @@ def _io2_iops_monthly(iops: float) -> float:
     return cost
 
 
-def engine_price_note(engine) -> str:
-    """RDS prices are the MySQL rate: say so for licence-included engines (2-4x more)."""
+def engine_price_note(engine, license_model=None) -> str:
+    """RDS prices are the MySQL rate: say so for licence-included engines (2-4x more).
+
+    *license_model* is the instance's LicenseModel: with bring-your-own-license
+    the licence is not in the AWS price, so there is nothing to add. RDS Custom
+    for SQL Server is licence-included; RDS Custom for Oracle is BYOL only.
+    """
     engine = str(engine or '').lower()
-    if engine.startswith(('sqlserver', 'oracle', 'db2')):
+    model = str(license_model or '').lower()
+    if model == 'bring-your-own-license' or engine.startswith('custom-oracle'):
+        return ''
+    if engine.startswith(('sqlserver', 'oracle', 'db2', 'custom-sqlserver')) and model in ('', 'license-included'):
         return " (MySQL baseline price: this engine's licence-included price is higher)"
     return ''
 

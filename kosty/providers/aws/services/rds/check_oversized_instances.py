@@ -87,7 +87,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                             severity=Severity.HIGH, finding_type=FindingType.COST,
                             risk=f"Low CPU — downsize to {target or 'a smaller class'}"
                                  + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
-                                 + engine_price_note(db.get('Engine'))
+                                 + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
                                  + ("" if savings else f" (price unknown for {instance_class})"),
                             arn=db['DBInstanceArn'],
                             monthly_savings=savings,
