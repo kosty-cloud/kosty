@@ -179,7 +179,7 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     f.append(finding(
         check_id="aws-ebs-007", service="EBS", resource_id="vol-0demobbbb2222bbbb",
         resource_name="demo-lowio-vol-b", finding_type="cost", severity="medium",
-        monthly_savings=16.00,
+        monthly_savings=0.0,
         issue="In-use volume with near-zero I/O over 7 days",
         risk="Likely oversized — a smaller or cheaper volume type would suffice",
     ))
@@ -299,7 +299,7 @@ def demo_full_findings() -> List[Dict[str, Any]]:
     f.append(finding(
         check_id="aws-bedrock-002", service="Bedrock", resource_id="bedrock-budget",
         resource_name="Bedrock Budget", finding_type="cost", severity="high",
-        monthly_savings=150.00,
+        monthly_savings=0.0,
         issue="No AWS Budget configured for Bedrock spend",
         risk="Runaway GenAI usage can bill without any alert",
     ))
@@ -326,15 +326,15 @@ def demo_ai_findings() -> List[Dict[str, Any]]:
     f.append(finding(
         check_id="aws-bedrock-002", service="Bedrock", resource_id="bedrock-budget",
         resource_name="Bedrock Budget", finding_type="cost", severity="high",
-        monthly_savings=150.00,
+        monthly_savings=0.0,
         issue="No AWS Budget configured for Bedrock spend",
         risk="A stolen API key or runaway automation means unlimited GenAI spend with no alert",
     ))
     f.append(finding(
         check_id="aws-bedrock-007", service="Bedrock", resource_id="prompt-caching",
         resource_name="Prompt Caching", finding_type="cost", severity="info",
-        monthly_savings=320.00,
-        issue="Cache-compatible models available — verify prompt caching is enabled in your app",
+        monthly_savings=0.0,
+        issue="4 cache-compatible models — verify caching is enabled in your app",
         risk="Up to 90% savings on repeated system prompts and RAG contexts if caching is enabled",
     ))
     f.append(finding(
