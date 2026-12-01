@@ -48,7 +48,7 @@ def _without_global_duplicates(findings, regions=()):
         parts = arn.split(':', 5)
         if len(parts) == 6 and parts[0] == 'arn' and not parts[3]:
             return (getattr(finding, 'check_id', ''), getattr(finding, 'account_id', ''), arn,
-                    getattr(finding, 'issue', ''))
+                    getattr(finding, 'resource_id', ''), getattr(finding, 'issue', ''))
         return None
 
     best = {}
@@ -56,11 +56,13 @@ def _without_global_duplicates(findings, regions=()):
         k = key(finding)
         if k is None:
             continue
-        rank = (order.get(getattr(finding, 'region', ''), len(order)), index)
+        region = getattr(finding, 'region', '')
+        rank = (order.get(region, len(order)), index)
         if k not in best or rank < best[k][0]:
-            best[k] = (rank, id(finding))
-    winners = {winner for _rank, winner in best.values()}
-    return [f for f in findings if key(f) is None or id(f) in winners]
+            best[k] = (rank, region)
+    # Only the copies from OTHER regions are dropped: two findings of one
+    # region (two access keys of one user: same ARN, same text) both stay.
+    return [f for f in findings if key(f) is None or getattr(f, 'region', '') == best[key(f)][1]]
 
 
 class ScanEngine:

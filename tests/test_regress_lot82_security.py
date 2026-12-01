@@ -48,7 +48,7 @@ def test_deny_not_resource_own_user_and_roles_keeps_assume_role():
     stmt = {"Effect": "Deny", "Action": "*",
             "NotResource": ["arn:aws:iam::123456789012:user/${aws:username}", f"arn:aws:iam::{OTHER}:role/*"]}
     denied = _denies_everywhere(stmt, "123456789012", "/", "aws")
-    assert denied == {"-iam/user-self", "-sts"}
+    assert denied == {"-iam/user-self", "-assume-role"}   # lot 87: marker renamed
     assert not _applies("sts:AssumeRole", denied) and _applies("s3:GetObject", denied)
 
 

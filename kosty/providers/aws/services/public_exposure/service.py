@@ -7,7 +7,8 @@ import re
 from kosty.providers.aws.arn_utils import partition_of
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import (
-    handle_check_error, handled_errors, is_permission_error, is_unavailable_error, record_check_error,
+    handle_check_error, handled_errors, is_absent_resource_error, is_permission_error, is_unavailable_error,
+    record_check_error,
 )
 from kosty.providers.aws.policy_utils import public_statements
 from kosty.core.tag_utils import excluded_by_tags
@@ -188,10 +189,14 @@ class PublicExposureService:
                 # balancer (deleted meanwhile, throttled) does not drop the others.
                 try:
                     listeners = elb.describe_listeners(LoadBalancerArn=lb['LoadBalancerArn'])
+                    protections.append(self._https_protection(elb, lb, listeners['Listeners']))
                 except Exception as _exc:
                     handle_check_error(_exc)
-                    continue
-                protections.append(self._https_protection(elb, lb, listeners['Listeners']))
+                    if is_absent_resource_error(_exc):
+                        continue   # deleted meanwhile: nothing exposed any more
+                    # still listed: an exposed load balancer whose listeners
+                    # could not be read (throttled, denied) is not "not exposed"
+                    protections.append('HTTPS unknown (listeners unreadable)')
 
                 results.append(self._build_finding(
                     account_id, region, lb['LoadBalancerName'], 'ALB/NLB', protections,
@@ -216,12 +221,17 @@ class PublicExposureService:
             if any(l.get('Protocol') == 'TCP' and l.get('Port') == 443 for l in listeners):
                 return 'HTTPS unknown (TCP 443: TLS may end at the targets)'
             return 'HTTPS ✗'
-        clear = [l for l in listeners if l.get('Protocol') == 'HTTP' and self._serves_in_clear(elb, l)]
-        return 'HTTPS ✓' if 'HTTPS' in protocols and not clear else 'HTTPS ✗'
+        served = [self._serves_in_clear(elb, l) for l in listeners if l.get('Protocol') == 'HTTP']
+        if 'HTTPS' not in protocols or any(s is True for s in served):
+            return 'HTTPS ✗'
+        if any(s is None for s in served):
+            return 'HTTPS unknown (listener rules unreadable)'
+        return 'HTTPS ✓'
 
     @staticmethod
-    def _serves_in_clear(elb, listener) -> bool:
-        """An HTTP listener whose default action or one of its rules serves content."""
+    def _serves_in_clear(elb, listener):
+        """An HTTP listener whose default action or one of its rules serves
+        content: True / False, None when its rules could not be read."""
         if _serves(listener.get('DefaultActions') or []):
             return True
         if not listener.get('ListenerArn'):
@@ -237,7 +247,7 @@ class PublicExposureService:
                     return False
         except Exception as _exc:
             handle_check_error(_exc)
-            return True   # rules unknown: not shown as protected
+            return None   # rules unknown
 
     # --- EC2 Public IPs ---
     def _check_ec2_public_ips(self, session: boto3.Session, region: str, tags=None) -> List[Dict[str, Any]]:
@@ -651,7 +661,8 @@ class PublicExposureService:
 
                 results.append(self._build_finding(
                     account_id, 'global', dist['Id'], 'CloudFront', protections,
-                    {'DomainName': dist.get('DomainName'), 'Aliases': dist.get('Aliases', {}).get('Items', [])}
+                    {'DomainName': dist.get('DomainName'), 'Aliases': dist.get('Aliases', {}).get('Items', []),
+                     'ARN': dist.get('ARN', '')}
                 ))
         except Exception as e:
             handle_check_error(e)
@@ -799,7 +810,7 @@ class PublicExposureService:
             for repo in iter_items(ecr_public, 'describe_repositories', 'repositories'):
                 results.append(self._build_finding(
                     account_id, 'global', repo['repositoryName'], 'ECR Public', [],
-                    {'RepositoryUri': repo.get('repositoryUri', '')}
+                    {'RepositoryUri': repo.get('repositoryUri', ''), 'ARN': repo.get('repositoryArn', '')}
                 ))
         except Exception as _exc:
             handle_check_error(_exc)
