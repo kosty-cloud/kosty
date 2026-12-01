@@ -329,6 +329,29 @@ or option change.
   URLs, EKS, OpenSearch, API Gateway, CloudFront, ECR Public too); the demo dashboard
   generator runs again without kosty installed; tests pin the remaining mutants.
 
+### Twenty-second audit
+- **IAM permission model**, checked against a 48,028-case differential harness (3.13.1 vs
+  3.13.0 vs an oracle evaluating the policies on sample ARNs): `Allow` with `NotResource` on
+  another account's, another partition's or another service's resources is an administrator
+  again (it reported nothing since the 16th audit fixes); a `Deny` must cover every resource
+  of a type as written (`role/*/*`, `function:*:*`, `devendpoint/*` do not); a `Deny
+  NotResource` keeps AssumeRole only for role patterns; sts session ARNs and other
+  partitions grant nothing; `u*` covers users only; a `Deny` on every role of another account
+  cancels the AssumeRole grants into it.
+- **iam-009:** an API Gateway id is not a resource type.
+- **Public exposure:** a load balancer whose listeners or rules cannot be read is listed
+  with "HTTPS unknown" (it was dropped, or "✗"); CloudFront / ECR Public ARNs come from AWS.
+- **Bedrock:** bedrock-007 follows the AWS prompt-caching model table and reports Bedrock
+  used in any scanned region; bedrock-003 accepts excluded embedding models (AWS's own example
+  policy); a Bedrock endpoint that does not answer is an error again, only a region without
+  Bedrock is "not used"; bedrock-006 / 010 / 011 / 012 skip regions without Bedrock.
+- **SageMaker / CloudWatch:** sagemaker-008 reads shadow variants; cloudwatch-003 parses
+  quoted metric names.
+- **CLI:** a refused plugin is never counted as a failed check (`kosty audit` did), and the
+  per-service message names it; the hint reads the counted errors only; the closing banner
+  names accounts not scanned; `--profiles` lines carry the profile; duplicates of a global
+  resource keep the first requested region and never merge two findings of one region.
+
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
 Minor release fixing the medium and low findings of a sixth audit. No check ID or option

@@ -5,7 +5,7 @@ Two of them are regressions of lot 40 (Deny scope).
 
 import copy
 import json
-from unittest.mock import MagicMock
+from unittest.mock import patch, MagicMock
 
 import pytest
 
@@ -182,7 +182,8 @@ def test_bedrock_010_restrict_public_buckets_blocks_named_accounts_too():
         "BlockPublicAcls": True, "IgnorePublicAcls": True, "BlockPublicPolicy": True, "RestrictPublicBuckets": True}},
         {"AccountId": ACCOUNT_ID})
     s3.add_response("get_public_access_block", {"PublicAccessBlockConfiguration": {}}, {"Bucket": "train-data"})
-    with aws:
+    from kosty.providers.aws.services.bedrock import _usage
+    with aws, patch.object(_usage, "bedrock_used", return_value=True):   # 3.13.1 (lot 88): gated
         assert _clean(lambda: check_cross_account_model_access(session=aws.session, region=aws.region)) == []
 
 

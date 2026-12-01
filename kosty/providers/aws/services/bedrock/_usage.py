@@ -36,6 +36,20 @@ def _cached(session, region: str, service: str, probe) -> bool:
     return used
 
 
+def _has_endpoint(session, region: str, service: str) -> bool:
+    """True unless botocore's endpoint data says *service* has no endpoint in *region*."""
+    try:
+        regions = session.get_available_regions(service, partition_name=_partition(region))
+    except Exception:
+        return True
+    return not isinstance(regions, (list, tuple)) or region in regions
+
+
+def _partition(region: str) -> str:
+    from kosty.providers.aws.arn_utils import partition_of
+    return partition_of(region)
+
+
 def bedrock_used(session, region: str) -> bool:
     """Model invocations in the last two weeks, custom models or provisioned throughput."""
     def probe():
@@ -48,9 +62,9 @@ def bedrock_used(session, region: str) -> bool:
             return bool(bedrock.list_custom_models().get('modelSummaries')
                         or bedrock.list_provisioned_model_throughputs().get('provisionedModelSummaries'))
         except Exception as exc:
-            # No Bedrock endpoint in this region (ap-east-1 ...): nothing can
-            # be used there. CloudWatch answered, so the network is fine.
-            if type(exc).__name__ == 'EndpointConnectionError':
+            # No Bedrock endpoint in this region (ap-east-1 ...): nothing can be
+            # used there. A region that has one but did not answer is an error.
+            if type(exc).__name__ == 'EndpointConnectionError' and not _has_endpoint(session, region, 'bedrock'):
                 return False
             raise
     return _cached(session, region, 'bedrock', probe)

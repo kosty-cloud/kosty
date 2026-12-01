@@ -2,7 +2,7 @@
 
 import copy
 import json
-from unittest.mock import MagicMock
+from unittest.mock import patch, MagicMock
 
 import pytest
 
@@ -150,7 +150,8 @@ def test_bedrock_010_honours_block_public_access(restricted, flagged):
     s3.add_response("get_public_access_block", {"PublicAccessBlockConfiguration": {
         "BlockPublicAcls": False, "IgnorePublicAcls": False, "BlockPublicPolicy": False,
         "RestrictPublicBuckets": restricted}}, {"Bucket": "train-data"})
-    with aws:
+    from kosty.providers.aws.services.bedrock import _usage
+    with aws, patch.object(_usage, "bedrock_used", return_value=True):   # 3.13.1 (lot 88): gated
         findings = _clean(lambda: check_cross_account_model_access(session=aws.session, region=aws.region))
     assert bool(findings) is flagged
 
