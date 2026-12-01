@@ -164,7 +164,7 @@ def test_keyboard_interrupt_escaping_click_exits_1(capsys):
         with pytest.raises(SystemExit) as exc:
             cli_module.main()
     assert exc.value.code == 1 and "Aborted!" in capsys.readouterr().err
-    signal.signal(signal.SIGINT, signal.default_int_handler)
+    # handlers restored by the conftest fixture (lot 105: SIGTERM leaked)
 
 
 # --------------------------------------------------------------------------

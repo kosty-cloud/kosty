@@ -94,6 +94,18 @@ def loaded_registry():
 
 
 @pytest.fixture(autouse=True)
+def _restore_signal_handlers():
+    """kosty.cli.main() installs SIGINT / SIGTERM handlers: none may leak into
+    the following tests."""
+    import signal
+    saved = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, getattr(signal, "SIGTERM", None)) if sig}
+    yield
+    for sig, handler in saved.items():
+        if signal.getsignal(sig) is not handler:
+            signal.signal(sig, handler)
+
+
+@pytest.fixture(autouse=True)
 def _reset_kosty_caches():
     """Per-process caches (account ids, IAM snapshots, S3 bucket regions) must not
     leak from one test to the next."""
