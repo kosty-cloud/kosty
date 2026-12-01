@@ -29,7 +29,7 @@ def test_readme_docker_command_sets_home_and_mounts_the_current_directory():
     was not found, and reports were written to /tmp inside a --rm container."""
     readme = _read("README.md")
     block = readme[readme.index("# Docker"):readme.index("# From source")]
-    assert "-e HOME=/tmp" in block and "~/.aws:/tmp/.aws:ro" in block
+    assert "-e HOME=/tmp" in block and "~/.aws:/tmp/.aws" in block
     assert '"$PWD:/work"' in block and "-w /work" in block
 
 
