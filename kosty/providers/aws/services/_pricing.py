@@ -146,26 +146,52 @@ def platform_price_note(instance) -> str:
     return f" (Linux price: the {platform} price is higher)"
 
 
-# Tags that say a service manages the instance (a terminated one is replaced).
+# Tags that say a service manages the instance, with what to change for an
+# idle, oversized or stopped instance (each manager has its own controls).
 # Most specific first: EKS node groups and Beanstalk environments also carry
 # the aws:autoscaling:groupName of the group they manage.
-_MANAGED_TAGS = (('eks:nodegroup-name', 'EKS node group'),
-                 ('eks:kubernetes-node-pool-name', 'EKS Auto Mode node pool'),
-                 ('karpenter.sh/nodepool', 'Karpenter node pool'),
-                 ('elasticbeanstalk:environment-name', 'Elastic Beanstalk environment'),
-                 ('aws:elasticmapreduce:job-flow-id', 'EMR cluster'),
-                 ('aws:ec2spot:fleet-request-id', 'Spot Fleet'),
-                 ('aws:ec2:fleet-id', 'EC2 Fleet'),
-                 ('aws:autoscaling:groupName', 'Auto Scaling group'))
+_KUBERNETES_ADVICE = {
+    'idle': "it places pods on its nodes: adjust the NodePool limits, consolidation or pod requests",
+    'oversized': "it picks the instance type: adjust the NodePool requirements or pod requests",
+    'stopped': "it manages its nodes: check why this one is stopped",
+}
+_FLEET_ADVICE = {
+    'idle': "lower the fleet's target capacity",
+    'oversized': "change the fleet's launch template or specification",
+    'stopped': "a Spot instance stopped by an interruption restarts when capacity returns",
+}
+_MANAGED_TAGS = (
+    ('eks:nodegroup-name', 'EKS node group', {
+        'idle': "lower the node group's desired size; a terminated node is replaced",
+        'oversized': "change the node group's instance types or launch template",
+        'stopped': "the node group replaces a stopped node: check why it is stopped"}),
+    ('eks:kubernetes-node-pool-name', 'EKS Auto Mode node pool', _KUBERNETES_ADVICE),
+    ('karpenter.sh/nodepool', 'Karpenter node pool', _KUBERNETES_ADVICE),
+    ('elasticbeanstalk:environment-name', 'Elastic Beanstalk environment', {
+        'idle': "lower the environment's instance count; a terminated instance is replaced",
+        'oversized': "change the environment's instance type",
+        'stopped': "the environment replaces a stopped instance: check why it is stopped"}),
+    ('aws:elasticmapreduce:job-flow-id', 'EMR cluster', {
+        'idle': "resize the instance group or fleet, or end the cluster",
+        'oversized': "change the instance group or fleet's instance type",
+        'stopped': "the cluster manages its instances: check why this one is stopped"}),
+    ('aws:ec2spot:fleet-request-id', 'Spot Fleet', _FLEET_ADVICE),
+    ('aws:ec2:fleet-id', 'EC2 Fleet', _FLEET_ADVICE),
+    ('aws:autoscaling:groupName', 'Auto Scaling group', {
+        'idle': "lower its desired capacity; a terminated instance is replaced",
+        'oversized': "change its launch template; a resized instance is replaced by the old type",
+        'stopped': "a stopped instance may be in its warm pool, by design"}),
+)
 
 
-def managed_by_note(instance, action: str) -> str:
-    """' (managed by Auto Scaling group web: <action>)' for an instance a
-    service replaces when it is stopped or terminated; '' otherwise."""
+def managed_by_note(instance, situation: str) -> str:
+    """' (managed by Auto Scaling group web: <advice>)' for an instance a
+    service manages; '' otherwise. *situation* is 'idle', 'oversized' or
+    'stopped' (any other text is used as the advice itself)."""
     tags = {t.get('Key'): t.get('Value') for t in (instance or {}).get('Tags') or [] if isinstance(t, dict)}
-    for key, label in _MANAGED_TAGS:
+    for key, label, advice in _MANAGED_TAGS:
         if tags.get(key):
-            return f" (managed by {label} {tags[key]}: {action})"
+            return f" (managed by {label} {tags[key]}: {advice.get(situation, situation)})"
     return ''
 
 
