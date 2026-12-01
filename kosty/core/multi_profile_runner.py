@@ -29,16 +29,18 @@ from .reporter import sanitize_csv_field, _write_with_hash
 def _chain_asks_mfa(manager) -> bool:
     """True when the profile's ~/.aws/config chain assumes a role with mfa_serial.
 
-    The base profile is kosty.yaml's aws_profile, else AWS_PROFILE, else
-    "default"; its source_profile chain is followed (botocore prompts for the
-    first role with mfa_serial in it).
+    The base profile is kosty.yaml's aws_profile, else botocore's (the
+    AWS_DEFAULT_PROFILE / AWS_PROFILE environment), else "default"; its
+    source_profile chain is followed (botocore prompts for the first role
+    with mfa_serial in it).
     """
-    import os
-    name = manager.get('aws_profile') or os.environ.get('AWS_PROFILE') or os.environ.get('AWS_DEFAULT_PROFILE') \
-        or 'default'
     try:
         import botocore.session
-        profiles = botocore.session.Session().full_config.get('profiles', {})
+        core = botocore.session.Session()
+        # botocore's own resolution of the profile (AWS_DEFAULT_PROFILE before
+        # AWS_PROFILE), unless kosty.yaml names one.
+        name = manager.get('aws_profile') or core.profile or 'default'
+        profiles = core.full_config.get('profiles', {})
     except Exception:  # noqa: BLE001 - an unreadable config fails in the worker
         return False
     seen = set()
@@ -114,14 +116,21 @@ class MultiProfileRunner:
                 from .exceptions import ConfigValidationError
                 raise ConfigValidationError(f"profile '{profile}': every region is excluded, nothing to scan")
             session = prepared or config_manager.get_aws_session(region=regions[0])
-            from .exceptions import AuthenticationError
+            from .config import _sts_unavailable
+            from .exceptions import AuthenticationError, AWSUnavailableError
             try:
                 credentials = session.get_credentials()
+                if hasattr(credentials, 'get_frozen_credentials'):
+                    # Resolved now (no prompt: MFA chains are prepared in the
+                    # main thread): an unreachable STS fails the profile, not
+                    # every check of a "completed" scan.
+                    credentials.get_frozen_credentials()
             except Exception as exc:
                 # e.g. InvalidConfigError (source_profile missing), a failing
-                # credential_process: exit 3 as for a single run.
-                raise AuthenticationError(f"profile '{profile}': the AWS credentials could not be loaded: "
-                                          f"{type(exc).__name__}: {exc}") from exc
+                # credential_process: exit 3 as for a single run; STS down: 5.
+                error_type = AWSUnavailableError if _sts_unavailable(exc) else AuthenticationError
+                raise error_type(f"profile '{profile}': the AWS credentials could not be loaded: "
+                                 f"{type(exc).__name__}: {exc}") from exc
             if credentials is None:
                 raise AuthenticationError(f"profile '{profile}': no AWS credentials found")
             from kosty.providers.aws import session_utils

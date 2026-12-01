@@ -132,7 +132,7 @@ or option change.
   32xlarge.
 - **role_arn:** a throttled or unreachable STS exits 5 (retry later), not 3; an empty MFA code
   is refused instead of assuming the role without MFA; `audit --profiles` asks MFA codes in
-  the main thread (Ctrl-C at the prompt no longer hangs; final behaviour: sixth pass).
+  the main thread (Ctrl-C at the prompt no longer hangs; final behaviour: seventh pass).
 - **Plugin loader:** a stray extension module next to a helper never replaces its verified
   source; a package `__init__.py` fixed since a refused load is accepted again.
 
@@ -151,11 +151,16 @@ or option change.
   resolved every profile one after the other). No credentials are looked up twice.
 - **MFA prompt:** written to stderr (with `kosty audit > out.txt` it went into the file).
 - **ec2-002:** its text says the whole cost is saved, as computed.
+- **Follow-up checks of this pass:** the MFA profile is the one botocore uses
+  (`AWS_DEFAULT_PROFILE` before `AWS_PROFILE`); a profile whose STS is unreachable fails
+  before its scan; a Deny on one's own user only counts in the principal's partition and
+  account; `${aws:ResourceOrgPaths}` (multivalued) is not a pinning variable.
 
 ### Sixth pass (twelfth audit)
-- **`audit --profiles`:** each MFA profile's session (seventh pass: MFA profiles only) is prepared in the main thread when a worker
-  slot frees, credentials resolved: every MFA prompt (kosty.yaml, or a `~/.aws/config` role
-  reached through `aws_profile`, `AWS_PROFILE` or a `source_profile` chain) is asked there,
+- **`audit --profiles`:** each MFA profile's session (seventh pass: MFA profiles only) is
+  prepared in the main thread when a worker slot frees, credentials resolved: every MFA
+  prompt (kosty.yaml, or a `~/.aws/config` role reached through `aws_profile`,
+  `AWS_PROFILE` or a `source_profile` chain) is asked there,
   and codes and credentials are fresh when the scan starts (the fifth pass made every
   session up front).
 - **`~/.aws/config` MFA roles:** a wrong or empty code exits 3, STS down 5, before the scan
@@ -179,7 +184,7 @@ or option change.
   Public Access is `block-all-sharing` (new permission: `ec2:GetSnapshotBlockPublicAccessState`).
 - **lambda-003:** `provided.al2` (deprecated on 2026-07-31). **iam-009:** telemetry-only writes
   (logs, X-Ray, metrics) on every resource are LOW (the Lambda console's execution policy).
-- **`audit --profiles` with MFA** (final behaviour: sixth pass): each code is used as soon as
+- **`audit --profiles` with MFA** (final behaviour: seventh pass): each code is used as soon as
   it is typed (a code asked up front expired before a queued profile started); profiles whose `~/.aws/config` role asks an
   MFA code are resolved in the main thread too (Ctrl-C at that prompt no longer hangs).
 - **Exit codes:** STS unavailable in one profile (5) wins over a general error (1); a proxy

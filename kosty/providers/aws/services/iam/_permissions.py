@@ -42,6 +42,9 @@ class _Permissions:
         # resource user<path>${aws:username} is its own user. None for roles
         # (aws:username does not exist for them).
         self.user_path = None
+        # Partition of the principal ('aws', 'aws-cn', 'aws-us-gov'): None on the
+        # fallback path, where 'aws' is assumed.
+        self.partition = None
         self.named = set()   # Action patterns of every Allow, whatever its Resource
         self.grants = []
         self.not_action_grants = []
@@ -234,6 +237,7 @@ def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissio
     perms = _Permissions()
     arn_parts = str(detail.get('Arn', '')).split(':')
     perms.account = arn_parts[4] if len(arn_parts) > 4 and arn_parts[4] else None
+    perms.partition = arn_parts[1] if len(arn_parts) > 1 and arn_parts[1] else None
     if ptype == 'User':
         perms.user_path = detail.get('Path') or '/'
     inline_key = 'UserPolicyList' if ptype == 'User' else 'RolePolicyList'
@@ -388,6 +392,23 @@ def _this_account(field: str, account) -> bool:
     return field in ('', '*') or (account is not None and field == account)
 
 
+def _names_own_user_exactly(resources, perms) -> bool:
+    """Every ARN of a Deny's Resource surely names the principal's own user.
+
+    A Deny only removes the own-user grants when it matches at AWS: the
+    principal's partition, no region, and this account (``*`` / empty, or its
+    id when known: on the fallback path an explicit account may be another).
+    """
+    partition = perms.partition or 'aws'
+    for resource in resources:
+        parts = str(resource).split(':', 5)
+        if len(parts) != 6 or parts[0] != 'arn' or parts[1] not in (partition, '*') or parts[3] not in ('', '*'):
+            return False
+        if parts[4] not in ('', '*') and (perms.account is None or parts[4] != perms.account):
+            return False
+    return True
+
+
 def _denies_everywhere(stmt, account=None, user_path=None) -> set:
     """Services (or 'service/type' entries) on which a Deny removes its actions everywhere.
 
@@ -450,7 +471,8 @@ def _extract(doc, perms):
             if stmt.get('Condition'):
                 continue
             services = _denies_everywhere(stmt, perms.account, perms.user_path)
-            if not services and 'Action' in stmt and 'Resource' in stmt and _resource_services(
+            if not services and 'Action' in stmt and 'Resource' in stmt and _names_own_user_exactly(
+                    _as_list(stmt['Resource']), perms) and _resource_services(
                     _as_list(stmt['Resource']), perms.account, perms.user_path) == {'iam/user-self'}:
                 perms.self_denies.extend(str(a).lower() for a in _as_list(stmt['Action']))
                 continue
