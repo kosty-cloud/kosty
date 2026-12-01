@@ -401,29 +401,9 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
         if err not in result.errors:
             result.errors.insert(0, f"plugin loader: {err}")
 
-    from ..core.exit_codes import NOT_SCANNED_MARKER
-    org_abort = [e for e in result.errors if str(e).startswith('organization:')]
-    not_scanned = [e for e in result.errors if NOT_SCANNED_MARKER in str(e)]
-    check_errors = [e for e in result.errors if e not in org_abort and e not in not_scanned]
-    if check_errors:
-        print(
-            f"\n⚠️  {len(check_errors)} check(s) could not complete or returned partial"
-            f" results (e.g. missing permissions); re-run with --debug for per-check details.",
-            file=sys.stderr,
-        )
-    for err in not_scanned:
-        # as `kosty audit --organization`: which accounts were not scanned
-        print(f"✗ {err}", file=sys.stderr)
-    if debug:
-        for err in result.errors:
-            print(f"[DEBUG]   ✗ {err}", file=sys.stderr)
-
+    org_abort = report_scan_errors(result.errors, debug)
     if org_abort:
         # The organization scan never started: no (empty) report, as for `kosty audit`.
-        # A failed access validation was already explained by the scanner.
-        for err in org_abort:
-            if 'access validation failed' not in str(err):
-                print(f"❌ {err}", file=sys.stderr)
         exit_with_status(ctx, result.errors, plugin_errors=plugin_errors)
         return
 
@@ -439,6 +419,39 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
                              allow_outside_cwd=allow_outside_cwd, errors=result.errors,
                              session=session)
     exit_with_status(ctx, result.errors, plugin_errors=plugin_errors, saved=saved)
+
+
+def report_scan_errors(errors, debug=False) -> list:
+    """Print a scan's errors the same way for every command; return the
+    organization-abort errors (the scan never started).
+
+    Failed checks are counted; accounts not scanned are named (as `kosty audit
+    --organization`); an organization abort is not a failed check, and its
+    cause was already printed by the scanner (validation, account listing).
+    """
+    import sys
+    from ..core.exit_codes import NOT_SCANNED_MARKER
+    org_abort = [e for e in errors if str(e).startswith('organization:')]
+    not_scanned = [e for e in errors if NOT_SCANNED_MARKER in str(e)]
+    check_errors = [e for e in errors if e not in org_abort and e not in not_scanned]
+    if check_errors:
+        print(
+            f"\n⚠️  {len(check_errors)} check(s) could not complete or returned partial"
+            f" results (e.g. missing permissions); re-run with --debug for per-check details.",
+            file=sys.stderr,
+        )
+    for err in not_scanned:
+        print(f"✗ {err}", file=sys.stderr)
+    for err in org_abort:
+        if str(err).strip() == 'organization: no account to scan':
+            # nothing failed (the scanner printed nothing): every account is
+            # excluded by kosty.yaml or none is active
+            print("❌ organization: no account to scan (every account excluded or none active)",
+                  file=sys.stderr)
+    if debug:
+        for err in errors:
+            print(f"[DEBUG]   ✗ {err}", file=sys.stderr)
+    return org_abort
 
 
 def save_to_notice(save_to, output) -> None:
