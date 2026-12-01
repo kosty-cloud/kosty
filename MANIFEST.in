@@ -12,9 +12,10 @@ recursive-include tests *.py
 include requirements.txt requirements-docker.txt requirements-build.in requirements-build.txt kosty.yaml.example
 # files some tests read (policy checker, install script, Dockerfile)
 recursive-include scripts *.py
+recursive-include scripts *.sh
 recursive-include .github/workflows *.yml
 include .github/dependabot.yml
-include install.sh Dockerfile setup.py .gitattributes
+include install.sh Dockerfile setup.py .gitattributes tests/README.md
 # README screenshots are not needed to build, install or test
 prune dashboard/kosty-screenshot
 global-exclude *.pyc

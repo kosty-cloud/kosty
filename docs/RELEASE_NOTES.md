@@ -45,13 +45,42 @@ or option change.
 - **`.gitattributes`** keeps LF line endings: a Windows source checkout no longer refuses
   every plugin.
 - **README:** the Docker command runs as the user and reads `~/.aws` (it failed on Linux).
-- **CI:** the static gate also catches locals read before assignment and checks `scripts/`
-  and `tests/`.
+- **CI:** the static gate also catches a local read before it shadows an outer name, and
+  checks `scripts/` and `tests/`.
 - **Tests:** guards for the mutations that survived (dashboard banner and `--profiles`
   errors, the Docker release job, minimum versions, bedrock-004 approval tags).
 - **Docs:** CLI_REFERENCE lists the global options once (3.13.0 duplicated them),
   ARCHITECTURE (contained permission errors), MULTI_PROFILE_GUIDE (`summary`), release
   notes links.
+
+### Second pass (eighth audit)
+- **IAM Deny scope** (regressions of the first pass): a Deny on another account's roles or
+  functions no longer hides this account's escalation paths; a Deny on one resource type
+  (`ec2:*` on `vpc/*`, `bedrock:*` on `provisioned-model/*`) only removes the actions that
+  need that type.
+- **iam-003** skips accounts whose root has no password and no access key (centralized root
+  access). AdministratorAccess passes any role; PassRole+LambdaUpdate is not limited by
+  `iam:PassedToService`; iam-014 names the services a limited PassRole may pass roles to.
+- **bedrock-010:** under RestrictPublicBuckets a public policy blocks named accounts too.
+  **apigateway-010:** a deny-unless-Referer narrowed by another condition is not a restriction.
+- **Costs:** the real size ladders of m7i / c7i / r7i / m8g… (48xlarge -> 24xlarge), i3, r4,
+  m4, i3en, x1, x1e, x2iedn, x2idn, h1, d2, d3, d3en, r7iz and `.metal`; one-size families
+  (mac, u-, hpc) are never "oversized"; rds-001 skips cross-region DR replicas; rds-002 falls
+  back to the family rule when the orderable list lacks the family; RDS prices say when the
+  MySQL baseline understates a licence-included engine.
+- **Credentials:** an AWS profile whose role cannot be assumed exits 3 at startup;
+  authentication errors are printed once; a failing `credential_process` prints its reason;
+  an assumed session ignores a stale `AWS_PROFILE`; Organizations clients honour
+  `AWS_MAX_ATTEMPTS` / `retry_mode`.
+- **Plugin loader:** refused plugins are named without `--debug`; the loader runs the verified
+  bytes, so a matching `__pycache__/*.pyc` can no longer replace a plugin.
+- **Reports:** one name for the JSON and CSV of a run; per-service JSON has
+  `summary.total_accounts` for a single account; `mfa_serial` without `role_arn` is reported.
+- **Docker:** the README command also sets `HOME` (SSO caches) and mounts the current
+  directory (reports); the image smoke test now runs the checks with fake credentials and no
+  network (a refused or broken plugin fails it) and checks pip is absent; `latest` only for
+  strict `vX.Y.Z` tags.
+- **Tests:** requirement files are checked against pyproject and their locks.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
