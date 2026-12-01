@@ -1,5 +1,6 @@
 """Regression tests for lot 45 (3.13.1, iteration 2): core findings of the 8th audit."""
 
+import pathlib
 import hashlib
 import importlib.util
 import json
@@ -195,7 +196,7 @@ def test_per_service_report_counts_the_scanned_account_and_shares_one_name(tmp_p
         _cli(tmp_path, monkeypatch, "default:\n  regions: [us-east-1]\n", ["ec2", "audit", "--output", "all"])
     reports = sorted(n for n in os.listdir(tmp_path) if n.endswith((".json", ".csv")))
     assert len(reports) == 2 and reports[0].rsplit(".", 1)[0] == reports[1].rsplit(".", 1)[0], reports
-    data = json.load(open(tmp_path / [n for n in reports if n.endswith(".json")][0]))
+    data = json.loads(pathlib.Path(tmp_path / [n for n in reports if n.endswith(".json")][0]).read_text(encoding="utf-8"))
     assert data["summary"]["total_accounts"] == 1
 
 

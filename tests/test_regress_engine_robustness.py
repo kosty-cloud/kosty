@@ -104,7 +104,7 @@ def test_already_imported_tampered_module_is_unregistered(clean_registry, tmp_pa
         del sys.modules[name]
     __import__("kpkgtest.svc.check_x")
     assert registry.get_check('test-int-001') is not None
-    (svc / "check_x.py").write_text((svc / "check_x.py").read_text() + "# edited\n")
+    (svc / "check_x.py").write_text((svc / "check_x.py").read_text(encoding="utf-8") + "# edited\n")
 
     PluginLoader().load_directory(str(svc))
     assert registry.get_check('test-int-001') is None
@@ -271,7 +271,7 @@ def test_sidecar_hash_matches_the_bytes_on_disk(tmp_path):
     _write_with_hash(content, str(target))
     on_disk = target.read_bytes()
     assert on_disk == content.encode("utf-8")
-    digest = (tmp_path / "r.csv.sha256").read_text().split()[0]
+    digest = (tmp_path / "r.csv.sha256").read_text(encoding="utf-8").split()[0]
     assert digest == hashlib.sha256(on_disk).hexdigest()
 
 
@@ -373,7 +373,7 @@ def test_csv_with_zero_findings_writes_a_header_only_file(tmp_path, monkeypatch)
     assert _output_findings([], "EC2", "csv") is True
     files = list(tmp_path.glob("kosty_EC2_*.csv"))
     assert len(files) == 1
-    assert files[0].read_text().startswith("ARN,")
+    assert files[0].read_text(encoding="utf-8").startswith("ARN,")
 
 
 def test_json_save_failure_still_writes_csv_and_reports_failure(tmp_path, monkeypatch):

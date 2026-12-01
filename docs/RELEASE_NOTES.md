@@ -397,6 +397,11 @@ or option change.
   does (`ec2/__init__.py`) and are reported as "plugin loader error(s)" (a findings list
   says so too); organization banner lines carry the `[profile]` label; the `--profiles`
   summary JSON lists `incomplete_profiles`.
+- **Docs / tests / demo:** the demo's savings, amounts and main texts are the checks' own
+  (ec2-004 and sagemaker-001 compute no saving; ec2-003, ebs-001, rds-001 amounts); the rds-005
+  help text; the suite passes with `PYTHONWARNINGS=error` and an ASCII locale (files closed,
+  explicit UTF-8), and does not depend on test order; behaviour-level tests pin the remaining
+  fixes.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

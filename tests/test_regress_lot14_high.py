@@ -7,6 +7,7 @@
 - package __init__.py files are covered by the plugin integrity check.
 """
 
+import pathlib
 import hashlib
 import json
 import os
@@ -254,6 +255,8 @@ def test_sigint_stops_the_scan(mode):
     finally:
         if proc.poll() is None:
             proc.kill()
+            proc.wait()
+        proc.stderr.close()
     # ~9 s of scan remain after SIGINT; 4 s leaves room for a loaded machine
     assert time.monotonic() - sent < 4.0, f"{mode}: still running {time.monotonic() - sent:.1f}s after SIGINT"
     assert proc.returncode != 0
@@ -306,6 +309,6 @@ def test_untouched_package_init_loads(tmp_path, clean_registry):
 
 
 def test_manifest_lists_package_init_files():
-    lines = open(os.path.join(ROOT, "kosty", "providers", "aws", "services", "plugins.sha256")).read().split("\n")
+    lines = pathlib.Path(os.path.join(ROOT, "kosty", "providers", "aws", "services", "plugins.sha256")).read_text(encoding="utf-8").split("\n")
     paths = {line.split(None, 1)[1] for line in lines if line.strip()}
     assert "__init__.py" in paths and "iam/__init__.py" in paths and "s3/__init__.py" in paths

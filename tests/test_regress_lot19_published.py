@@ -7,6 +7,7 @@
   deduplicated total (each physical resource is counted once, everywhere).
 """
 
+import pathlib
 import asyncio
 import json
 import os
@@ -171,7 +172,7 @@ def test_csv_rows_add_up_to_the_total(tmp_path, monkeypatch):
     import csv
     monkeypatch.chdir(tmp_path)
     name = _reporter().save_csv_report("out.csv")
-    rows = list(csv.DictReader(open(name, encoding="utf-8")))
+    rows = list(csv.DictReader(pathlib.Path(name).read_text(encoding="utf-8").splitlines()))
     total = sum(float(r["Monthly Cost (USD)"].strip("$").replace(",", "")) for r in rows
                 if r["Monthly Cost (USD)"] != "N/A")
     assert total == 105.0
@@ -183,7 +184,7 @@ def test_dashboard_service_cards_add_up_to_the_total():
     (an instance flagged by ec2-002 and ec2-003 counted twice) while the
     header used the deduplicated total. Expected: card totals add up to the
     header total, a resource counted in the card of its largest saving."""
-    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    text = pathlib.Path(os.path.join(ROOT, "dashboard", "index.html")).read_text(encoding="utf-8")
     start, end = text.index("// kosty:data-begin"), text.index("// kosty:data-end")
     report = {"results": {ACCOUNT_ID: [
         _item("ec2", "i-1", 100.0), _item("ec2", "i-1", 50.0),          # idle + oversized: 100

@@ -4,6 +4,7 @@ The first section protects CRITICAL / HIGH branches that a mutation (the
 branch disabled or inverted) left the whole suite green.
 """
 
+import pathlib
 import json
 import os
 import sys
@@ -190,7 +191,7 @@ def test_suite_ignores_the_developer_aws_profile():
 def test_sdist_manifest_ships_what_the_tests_read():
     """Bug: the sdist could not run its own tests (scripts/, install.sh and the
     Dockerfile missing) and shipped 6 MB of screenshots."""
-    lines = [line.split() for line in open(os.path.join(ROOT, "MANIFEST.in"), encoding="utf-8")
+    lines = [line.split() for line in pathlib.Path(os.path.join(ROOT, "MANIFEST.in")).read_text(encoding="utf-8").splitlines(keepends=True)
              if line.strip() and not line.startswith("#")]
     included = {name for words in lines if words[0] == "include" for name in words[1:]}
     assert {"install.sh", "Dockerfile"} <= included
@@ -203,7 +204,7 @@ def test_dashboard_sri_hashes_are_well_formed():
     """The SRI test only checked the 'sha384-' prefix: a truncated hash passed."""
     import base64
     import re
-    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    text = pathlib.Path(os.path.join(ROOT, "dashboard", "index.html")).read_text(encoding="utf-8")
     hashes = re.findall(r'integrity="sha384-([^"]+)"', text)
     assert hashes
     for value in hashes:
@@ -249,7 +250,7 @@ def _node(script):
     import subprocess
     if shutil.which("node") is None:
         pytest.skip("node not installed")
-    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    text = pathlib.Path(os.path.join(ROOT, "dashboard", "index.html")).read_text(encoding="utf-8")
     start, end = text.index("// kosty:data-begin"), text.index("// kosty:data-end")
     out = subprocess.run(["node", "-e", text[start:end] + script], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
