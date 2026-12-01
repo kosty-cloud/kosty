@@ -114,6 +114,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "wafv2:GetWebACL",
                 "wafv2:GetLoggingConfiguration",
                 "cloudtrail:DescribeTrails",
+                "cloudtrail:GetEventSelectors",
                 "cloudtrail:GetTrailStatus",
                 "guardduty:List*",
                 "guardduty:Get*",
