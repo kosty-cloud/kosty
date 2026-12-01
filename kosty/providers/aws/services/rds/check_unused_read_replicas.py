@@ -50,6 +50,7 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
                         issue=f"Unused read replica (no connection in {days} days)",
                         severity=Severity.HIGH, finding_type=FindingType.COST,
                         risk="A replica nobody reads from: its whole instance cost is the saving"
+                             + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
                              + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
                              + ("" if monthly else f" (price unknown for {db.get('DBInstanceClass')})"),
                         arn=db['DBInstanceArn'], monthly_savings=monthly,
