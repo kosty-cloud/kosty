@@ -45,17 +45,33 @@ def check_unused_nat_gateways(session: 'boto3.Session', region: str, days=7, **k
             gid = gw['NatGatewayId']
             if gw.get('AvailabilityMode') == 'regional':
                 found = []
-                for metric in iter_items(cw, 'list_metrics', 'Metrics', Namespace='AWS/NATGateway',
-                                         MetricName='BytesOutToDestination',
-                                         Dimensions=[{'Name': 'NatGatewayId', 'Value': gid}]):
-                    dims = sorted(metric.get('Dimensions') or [], key=lambda d: d.get('Name', ''))
-                    found.append(((gid,) + tuple(d.get('Value') for d in dims), dims))
+                try:
+                    for metric in iter_items(cw, 'list_metrics', 'Metrics', Namespace='AWS/NATGateway',
+                                             MetricName='BytesOutToDestination',
+                                             Dimensions=[{'Name': 'NatGatewayId', 'Value': gid}]):
+                        dims = sorted(metric.get('Dimensions') or [], key=lambda d: d.get('Name', ''))
+                        found.append(((gid,) + tuple(d.get('Value') for d in dims), dims))
+                except Exception as _exc:
+                    # This gateway's traffic is unknown; the others are still judged.
+                    handle_check_error(_exc)
+                    found = []
                 series[gid] = sorted(found, key=lambda entry: entry[0])
             else:
                 series[gid] = [(gid, [{'Name': 'NatGatewayId', 'Value': gid}])]
-        queries = [(key, 'AWS/NATGateway', 'BytesOutToDestination', dims)
-                   for entries in series.values() for key, dims in entries]
-        traffic = metric_values(cw, queries, start, end, 86400, 'Sum') if queries else {}
+
+        def query(gateway_ids):
+            return [(key, 'AWS/NATGateway', 'BytesOutToDestination', dims)
+                    for gid in gateway_ids for key, dims in series[gid]]
+        regional_ids = {gw['NatGatewayId'] for gw in gateways if gw.get('AvailabilityMode') == 'regional'}
+        zonal = query([gw['NatGatewayId'] for gw in gateways if gw['NatGatewayId'] not in regional_ids])
+        regional = query(sorted(regional_ids))
+        # ListMetrics only lists series with data in the last 14 days: an AZ a
+        # regional gateway left earlier is not listed, so it is judged on 14 days.
+        regional_days = min(days, 14)
+        traffic = metric_values(cw, zonal, start, end, 86400, 'Sum') if zonal else {}
+        if regional:
+            traffic.update(metric_values(cw, regional, max(start, end - timedelta(days=regional_days)), end,
+                                         86400, 'Sum'))
         for gw in gateways:
             try:
                 keys = [key for key, _dims in series[gw['NatGatewayId']]]
@@ -74,7 +90,8 @@ def check_unused_nat_gateways(session: 'boto3.Session', region: str, days=7, **k
                     findings.append(Finding(
                         check_id="aws-nat-001", service="NAT",
                         resource_id=gw['NatGatewayId'], region=region, account_id=account_id,
-                        issue=f"NAT Gateway unused ({days} days, 0 bytes)",
+                        issue=f"NAT Gateway unused ({regional_days if gw['NatGatewayId'] in regional_ids else days}"
+                              " days, 0 bytes)",
                         severity=Severity.HIGH, finding_type=FindingType.COST,
                         risk=(f"Waste ${monthly:,.2f}/mo ($32.85 per AZ, {len(zones)} AZs)" if len(zones) > 1
                               else "Waste $32.85/mo per idle NAT Gateway"),
