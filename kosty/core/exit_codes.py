@@ -15,7 +15,7 @@ import re
 from typing import Iterable
 
 from kosty.providers.aws.error_utils import (
-    CREDENTIAL_ERROR_CODES, PERMISSION_ERROR_CODES, UNAVAILABLE_ERROR_CODES,
+    CREDENTIAL_ERROR_CODES, PERMISSION_ERROR_CODES, TRANSIENT_ERROR_CODES, UNAVAILABLE_ERROR_CODES,
 )
 
 SUCCESS = 0
@@ -37,10 +37,31 @@ NOT_SCANNED_MARKER = 'account not scanned'
 _CHECK_FAILURE = re.compile(r'^(?:\d{12}: )?[a-z0-9]+-[a-z0-9]+-\d+ \[[^\]]*\]: ')
 # A check or account that failed for these reasons failed because AWS could
 # not answer (network, throttling after retries): "service unavailable" (5).
-_TRANSIENT_CODES = tuple(UNAVAILABLE_ERROR_CODES) + (
-    'ReadTimeoutError', 'Throttling', 'ThrottlingException', 'RequestLimitExceeded',
-    'TooManyRequestsException', 'RequestThrottled', 'SlowDown',
-)
+_TRANSIENT_CODES = TRANSIENT_ERROR_CODES
+
+
+def failed_check_count(errors) -> int:
+    """Checks that failed or were incomplete: one per (account, check, region),
+    whatever the number of messages; not accounts not scanned, organization
+    aborts or plugin loader errors (reported on their own)."""
+    keys = set()
+    for error in errors or []:
+        text = str(error)
+        if NOT_SCANNED_MARKER in text or text.startswith((ORGANIZATION_MARKER, 'plugin loader:')):
+            continue
+        match = _CHECK_FAILURE.match(text)
+        keys.add(match.group(0) if match else text)
+    return len(keys)
+
+
+def errors_hint(errors) -> str:
+    """' (e.g. missing permissions)' / ' (AWS could not be reached)' for a warning."""
+    texts = [str(e) for e in errors or []]
+    if any(_mentions(t, PERMISSION_ERROR_CODES) for t in texts):
+        return " (e.g. missing permissions)"
+    if any(_mentions(t, _TRANSIENT_CODES) for t in texts):
+        return " (AWS could not be reached or did not answer in time)"
+    return ""
 
 
 def _failed_outright(message: str) -> bool:

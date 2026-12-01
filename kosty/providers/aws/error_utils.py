@@ -103,6 +103,13 @@ UNAVAILABLE_ERROR_CODES = frozenset({
 })
 
 
+# AWS did not answer in time or throttled after the retries (exit code 5 too).
+TRANSIENT_ERROR_CODES = tuple(UNAVAILABLE_ERROR_CODES) + (
+    'ReadTimeoutError', 'Throttling', 'ThrottlingException', 'RequestLimitExceeded',
+    'TooManyRequestsException', 'RequestThrottled', 'SlowDown',
+)
+
+
 def is_permission_error(exc: BaseException) -> bool:
     """Return True if an exception represents an AWS permission denial.
 
@@ -177,13 +184,15 @@ class _ContainedErrors:
         self.check_id = check_id
         self.region = region
         self.messages: List[str] = []
-        # every error handled, before the per-type dedup of messages
-        self.handled: List[BaseException] = []
+        # one entry per error handled (before the per-type dedup of messages):
+        # the exception when AWS could not answer, None otherwise (no traceback
+        # and response kept for the thousands of permission errors of a scan)
+        self.handled: List[Optional[BaseException]] = []
         self._seen: set = set()
 
     def add(self, exc: BaseException) -> None:
         """Record exc once per (exception type, error code)."""
-        self.handled.append(exc)
+        self.handled.append(exc if is_unavailable_error(exc) else None)
         code = _error_code(exc)
         key = (type(exc).__name__, code)
         if key in self._seen:
@@ -247,8 +256,8 @@ def error_code(exc: BaseException) -> str:
 
 
 def is_unavailable_error(exc: BaseException) -> bool:
-    """AWS could not be reached or is failing (exit code 5)."""
-    return type(exc).__name__ in UNAVAILABLE_ERROR_CODES or _error_code(exc) in UNAVAILABLE_ERROR_CODES
+    """AWS could not be reached, timed out or throttled after the retries (exit code 5)."""
+    return type(exc).__name__ in TRANSIENT_ERROR_CODES or _error_code(exc) in TRANSIENT_ERROR_CODES
 
 
 def handled_errors() -> List[BaseException]:

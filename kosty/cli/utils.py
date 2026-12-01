@@ -241,8 +241,10 @@ def _resolve_scan_params(ctx, profile, organization, region, max_workers, region
         'org_admin_account_id': org_admin_account_id,
     }, group_args(ctx))
     # First region actually scanned (exclude.regions applied), like `kosty audit`.
-    scanned = [r for r in settings['regions'] if not config_manager.should_exclude_region(r)]
-    session = session_or_exit(ctx, config_manager, region=(scanned or settings['regions'])[0])
+    # Every region excluded is a config error (exit 1): said before any
+    # credentials lookup (an MFA prompt, STS), as `kosty audit` does.
+    scanned = scanned_regions_or_exit(ctx, config_manager, settings['regions'])
+    session = session_or_exit(ctx, config_manager, region=scanned[0])
     org = {
         'organization': settings['organization'],
         'cross_account_role': settings['cross_account_role'],
@@ -436,11 +438,12 @@ def report_scan_errors(errors, debug=False) -> list:
     from ..core.exit_codes import NOT_SCANNED_MARKER
     org_abort = [e for e in errors if str(e).startswith('organization:')]
     not_scanned = [e for e in errors if NOT_SCANNED_MARKER in str(e)]
-    check_errors = [e for e in errors if e not in org_abort and e not in not_scanned]
-    if check_errors:
+    from ..core.exit_codes import errors_hint, failed_check_count
+    checks = failed_check_count(errors)
+    if checks:
         print(
-            f"\n⚠️  {len(check_errors)} check(s) could not complete or returned partial"
-            f" results (e.g. missing permissions); re-run with --debug for per-check details.",
+            f"\n⚠️  {checks} check(s) could not complete or returned partial"
+            f" results{errors_hint(errors)}; re-run with --debug for per-check details.",
             file=sys.stderr,
         )
     for err in not_scanned:
@@ -680,9 +683,9 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
     if output == 'console' or output == 'all':
         if total == 0 and errors:
             # Not a clean bill of health: some checks or accounts could not run.
-            from ..core.exit_codes import NOT_SCANNED_MARKER
+            from ..core.exit_codes import NOT_SCANNED_MARKER, failed_check_count
             accounts = sum(NOT_SCANNED_MARKER in str(e) for e in errors)
-            checks = len(errors) - accounts
+            checks = failed_check_count(errors)
             parts = ([f"{checks} check(s)"] if checks else []) + ([f"{accounts} account(s)"] if accounts else [])
             print(f"\n⚠️  {service_name.upper()}: no issues found by the checks that completed;"
                   f" {' and '.join(parts)} could not run (see warnings above)")
