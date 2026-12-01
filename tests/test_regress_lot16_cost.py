@@ -105,6 +105,10 @@ def test_new_rds_instance_is_not_idle(created, flagged):
         stub_metric_data(aws.stub("cloudwatch"), [("AWS/RDS", "CPUUtilization",
                                                    [{"Name": "DBInstanceIdentifier", "Value": "db1"}])],
                          [[1.0]], 3600, "Average")
+        # 3.13.1: idle also needs no connection
+        stub_metric_data(aws.stub("cloudwatch"), [("AWS/RDS", "DatabaseConnections",
+                                                   [{"Name": "DBInstanceIdentifier", "Value": "db1"}])],
+                         [[0.0]], 3600, "Maximum")
     with aws:
         findings = check_idle_instances(session=aws.session, region=aws.region)
     assert bool(findings) is flagged

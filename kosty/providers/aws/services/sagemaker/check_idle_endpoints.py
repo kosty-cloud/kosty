@@ -66,7 +66,12 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
                     continue  # metric unknown (error recorded), not idle
                 total = sum(sum(invocations[(ep['EndpointName'], v)]) for v in variants)
                 if total == 0:
-                    config_variants = endpoint_config_variants(sm, detail)
+                    # Variants running 0 instances (scaled to zero) cost nothing idle:
+                    # only the running ones are billed 24/7.
+                    stopped = {v.get('VariantName') for v in detail.get('ProductionVariants', []) or []
+                               if v.get('CurrentInstanceCount') == 0}
+                    config_variants = [v for v in endpoint_config_variants(sm, detail) or []
+                                       if v.get('VariantName') not in stopped]
                     if is_idle_free(config_variants):
                         continue  # serverless, no provisioned concurrency: no idle cost
                     itypes = [v['InstanceType'] for v in config_variants or [] if v.get('InstanceType')]

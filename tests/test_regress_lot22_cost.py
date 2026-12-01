@@ -373,6 +373,9 @@ def test_rds_unknown_class_says_the_price_is_unknown():
     stub_metric_data(aws.stub("cloudwatch"), [("AWS/RDS", "CPUUtilization",
                                                [{"Name": "DBInstanceIdentifier", "Value": "db1"}])],
                      [[0.5]], 3600, "Average")
+    stub_metric_data(aws.stub("cloudwatch"), [("AWS/RDS", "DatabaseConnections",
+                                               [{"Name": "DBInstanceIdentifier", "Value": "db1"}])],
+                     [[0.0]], 3600, "Maximum")   # 3.13.1: idle also needs no connection
     with aws:
         findings = check_idle_instances(session=aws.session, region=aws.region)
     assert findings and "price unknown for db.r8g.large" in findings[0].risk

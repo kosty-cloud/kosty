@@ -2,7 +2,8 @@ from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.services._pricing import ACCELERATED_NOTE, billing_note, ec2_monthly, is_accelerated
+from kosty.providers.aws.services._pricing import (ACCELERATED_NOTE, billing_note, capacity_reservation_note,
+                                                    ec2_monthly, is_accelerated)
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
@@ -49,7 +50,7 @@ def check_idle_instances(session: 'boto3.Session', region: str, days=7, cpu_thre
                         if accelerated:
                             risk = ACCELERATED_NOTE + note
                         else:
-                            risk = "80-95% of instance cost wasted" + note
+                            risk = "80-95% of instance cost wasted" + note + capacity_reservation_note(inst)
                             if not note and not monthly:
                                 risk += f" (price unknown for {instance_type})"
                         findings.append(Finding(

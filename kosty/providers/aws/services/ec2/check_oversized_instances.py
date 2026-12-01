@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.services._pricing import billing_note, ec2_monthly
+from kosty.providers.aws.services._pricing import billing_note, capacity_reservation_note, downsize, ec2_monthly
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
@@ -47,9 +47,12 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                     if avg < cpu_threshold:
                         instance_type = inst['InstanceType']
                         # Downsizing to the next smaller type saves roughly 50% of the current cost
-                        note = billing_note(inst)
-                        savings = 0 if note else round(ec2_monthly(instance_type) * 0.5, 2)
-                        risk = "30-60% waste — downsize to next smaller type" + note
+                        # A Capacity Reservation stays billed at its size: downsizing
+                        # alone adds the smaller instance on top.
+                        note = billing_note(inst) or capacity_reservation_note(inst)
+                        saving, target = downsize(instance_type, ec2_monthly)
+                        savings = 0 if note else saving
+                        risk = f"Low CPU — downsize to {target or 'a smaller type'}" + note
                         if not note and not savings:
                             risk += f" (price unknown for {instance_type})"
                         findings.append(Finding(
