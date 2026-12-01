@@ -403,7 +403,7 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
     # Plugins refused by the loader (strict mode, integrity failure) are
     # errors of this run too; they used to be dropped silently.
     for err in plugin_errors:
-        if err not in result.errors:
+        if err not in result.errors and f"plugin loader: {err}" not in result.errors:
             result.errors.insert(0, f"plugin loader: {err}")
 
     org_abort = report_scan_errors(result.errors, debug)
@@ -686,7 +686,9 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
             from ..core.exit_codes import NOT_SCANNED_MARKER, failed_check_count
             accounts = sum(NOT_SCANNED_MARKER in str(e) for e in errors)
             checks = failed_check_count(errors)
-            parts = ([f"{checks} check(s)"] if checks else []) + ([f"{accounts} account(s)"] if accounts else [])
+            plugins = sum(str(e).startswith('plugin loader:') for e in errors)
+            parts = ([f"{checks} check(s)"] if checks else []) + ([f"{accounts} account(s)"] if accounts else []) \
+                + ([f"{plugins} refused plugin file(s)"] if plugins else [])
             print(f"\n⚠️  {service_name.upper()}: no issues found by the checks that completed;"
                   f" {' and '.join(parts)} could not run (see warnings above)")
         elif total == 0:
