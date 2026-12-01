@@ -441,6 +441,9 @@ def engine_price_note(engine, license_model=None) -> str:
     """
     engine = str(engine or '').lower()
     model = str(license_model or '').lower()
+    if engine.startswith('aurora'):
+        # Aurora instances cost more than RDS ones (I/O-Optimized even more)
+        return " (MySQL baseline price: the Aurora price is higher, I/O-Optimized more)"
     if engine.startswith('db2') and model == 'marketplace-license':
         # Db2 through AWS Marketplace: "two charges", the licence and RDS.
         return " (MySQL baseline price: the Db2 Marketplace licence is billed on top)"

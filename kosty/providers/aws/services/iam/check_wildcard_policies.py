@@ -130,11 +130,24 @@ _LEVELS = {
 _RANK = {None: 0, 'low': 1, 'medium': 2, 'high': 3}
 
 
+# Resource types written "type*" (no separator) in policies.
+_RESOURCE_TYPES = frozenset({
+    'role', 'user', 'group', 'policy', 'instance-profile', 'parameter', 'secret', 'table', 'function',
+    'key', 'alias', 'log-group', 'stream', 'instance', 'volume', 'snapshot', 'image', 'layer', 'repository',
+    'cluster', 'db', 'domain', 'bucket', 'certificate', 'distribution', 'loadbalancer', 'targetgroup',
+    'state-machine', 'workgroup', 'project',
+})
+
+
 def _every_of_a_type(name: str) -> bool:
     """`log-group:*`, `log-group:*:*`, `log-group:*:log-stream:*`, `function:*:*`,
     `role/*`: one resource type followed only by wildcards (and sub-type names)."""
-    return bool(re.fullmatch(r'[A-Za-z][\w-]*[:/][*/:]*\*(?::log-stream:\*)?', name)
-                or re.fullmatch(r'[A-Za-z][\w-]*(?:[:/]\?)?\*', name))   # role*, parameter*, role/?*
+    if re.fullmatch(r'[A-Za-z][\w-]*[:/][*/:]*\*(?::log-stream:\*)?', name):
+        return True
+    # role*, parameter*, role/?*: only for a resource TYPE (an SQS queue or SNS
+    # topic ARN ends with a bare name: orders-* is a name prefix, not a type)
+    match = re.fullmatch(r'([A-Za-z][\w-]*?)(?:[:/]\?)?\*', name)
+    return bool(match) and match.group(1).lower() in _RESOURCE_TYPES
 
 
 def _on_every_resource(stmt) -> bool:

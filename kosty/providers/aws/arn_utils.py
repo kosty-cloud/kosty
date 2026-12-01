@@ -6,6 +6,9 @@ _EC2_TYPES = (('i-', 'instance'), ('vol-', 'volume'), ('snap-', 'snapshot'), ('s
               ('subnet-', 'subnet'), ('eni-', 'network-interface'), ('lt-', 'launch-template'))
 
 
+_S3_ACCOUNT_RESOURCES = frozenset({'account-public-access-block'})
+
+
 def partition_of(region: str) -> str:
     region = str(region or '')
     if region.startswith('cn-'):
@@ -29,9 +32,13 @@ def derived_arn(finding) -> str:
         return resource if resource.startswith('arn:') else ''
     partition = partition_of(region)
     if service == 's3':
-        return f"arn:{partition}:s3:::{resource}"
-    if service in ('ec2', 'ebs', 'eip', 'nat', 'snapshots', 'sg') and account and region not in ('', 'global'):
+        # account-level findings (s3-013 "account-public-access-block") are no bucket
+        return '' if resource in _S3_ACCOUNT_RESOURCES else f"arn:{partition}:s3:::{resource}"
+    if service in ('ec2', 'ebs', 'eip', 'nat', 'snapshots', 'sg', 'vpc') and account and region not in ('', 'global'):
         for prefix, kind in _EC2_TYPES:
             if resource.startswith(prefix):
-                return f"arn:{partition}:ec2:{region}:{account}:{kind}/{resource}"
+                # snapshots and images have no account in their ARN (Service
+                # Authorization Reference: arn:${Partition}:ec2:${Region}::snapshot/...)
+                owner = '' if kind in ('snapshot', 'image') else account
+                return f"arn:{partition}:ec2:{region}:{owner}:{kind}/{resource}"
     return ''

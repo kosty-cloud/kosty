@@ -5,6 +5,7 @@ from kosty.providers.aws.services.s3._regions import bucket_location
 from typing import List, Dict, Any
 import json
 import re
+from kosty.providers.aws.arn_utils import partition_of
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error, is_permission_error, record_check_error
 from kosty.providers.aws.policy_utils import public_statements
@@ -17,6 +18,13 @@ from kosty.providers.aws.sg_utils import (format_ranges, public_families, ranges
 def _passes(protection: str) -> bool:
     """A protection entry that holds (✓, wherever the mark is, and no ✗)."""
     return '✓' in protection and '✗' not in protection
+
+
+def _redirects_to_https(listener) -> bool:
+    """An HTTP listener whose default action redirects to HTTPS."""
+    actions = listener.get('DefaultActions') or []
+    return bool(actions) and all(a.get('Type') == 'redirect'
+                                 and (a.get('RedirectConfig') or {}).get('Protocol') == 'HTTPS' for a in actions)
 
 class PublicExposureService:
     """Scans all services for public-facing resources and evaluates their protection level"""
@@ -168,7 +176,11 @@ class PublicExposureService:
                     handle_check_error(_exc)
                     continue
                 has_https = any(l.get('Protocol') in ('HTTPS', 'TLS') for l in listeners['Listeners'])
-                protections.append('HTTPS ✓' if has_https else 'HTTPS ✗')
+                # A plain HTTP / TCP listener that serves (not a redirect to HTTPS)
+                # leaves the traffic in clear, whatever the other listeners do.
+                clear = [l for l in listeners['Listeners'] if l.get('Protocol') in ('HTTP', 'TCP', 'UDP', 'TCP_UDP')
+                         and not _redirects_to_https(l)]
+                protections.append('HTTPS ✓' if has_https and not clear else 'HTTPS ✗')
 
                 results.append(self._build_finding(
                     account_id, region, lb['LoadBalancerName'], 'ALB/NLB', protections,
@@ -490,7 +502,8 @@ class PublicExposureService:
                     handle_check_error(_exc)  # one API failing must not stop the others
                     continue
                 for stage in stages.get('item', []):
-                    stage_arn = f"arn:aws:apigateway:{region}::/restapis/{api['id']}/stages/{stage['stageName']}"
+                    stage_arn = (f"arn:{partition_of(region)}:apigateway:{region}::/restapis/{api['id']}"
+                                 f"/stages/{stage['stageName']}")
                     has_waf = stage.get('webAclArn', '') or stage_arn in waf_protected
                     protections.append(f"WAF ({stage['stageName']}) {'✓' if has_waf else '✗'}")
 
@@ -674,7 +687,7 @@ class PublicExposureService:
                 for sg in cluster.get('VpcSecurityGroups', []):
                     try:
                         if sg['VpcSecurityGroupId'] not in groups:
-                            protections.append("SG unknown")   # lookup failed
+                            protections.append(f"SG {sg['VpcSecurityGroupId']} unknown")   # lookup failed
                             continue
                         protections.append(self._sg_protection(
                             sg['VpcSecurityGroupId'], groups[sg['VpcSecurityGroupId']], label=False))
