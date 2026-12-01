@@ -111,6 +111,10 @@ def _covers_the_internet(values: List[str]) -> bool:
                for n in ipaddress.collapse_addresses(networks))
 
 
+# Policy variables naming the resource's own account / organization.
+_RESOURCE_VARIABLES = ('${aws:resourceaccount}', '${aws:resourceorgid}', '${aws:resourceorgpaths}')
+
+
 def _pinned(key: str, value: str, wildcard: bool) -> bool:
     """True when *value* only matches callers of one account / org / endpoint.
 
@@ -120,11 +124,19 @@ def _pinned(key: str, value: str, wildcard: bool) -> bool:
     (S3) by a literal bucket name (``arn:aws:s3:::my-bucket/*``; bucket names
     are globally unique), not ``arn:aws:s3:::logs-*``.
     """
-    if not value or '${' in value:
-        return False   # a policy variable ("${aws:PrincipalAccount}") matches every caller
+    if not value:
+        return False
+    if '${' in value:
+        # ${aws:ResourceOrgID} / ${aws:ResourceAccount}: the resource's own org or
+        # account. A caller-side variable (${aws:PrincipalAccount}) matches every
+        # caller, and an unknown one is not counted.
+        return value.strip().lower() in _RESOURCE_VARIABLES
     if key == 'aws:userid':
-        # AROAEXAMPLE:* (one role's sessions) pins; "*" or "AROA*" does not.
-        return bool(re.fullmatch(r'[A-Z0-9]{16,128}(:.*)?', value)) and '*' not in value.split(':', 1)[0]
+        # AROAEXAMPLE:* (one role's sessions), AIDA... (one user), the account id
+        # (its root) or <account>:<name> (a federated user) pin; "*" or "AROA*" do not.
+        head = value.split(':', 1)[0]
+        return '*' not in head and '?' not in head and bool(
+            re.fullmatch(r'[A-Z0-9]{16,128}(:.*)?', value) or re.fullmatch(r'\d{12}(:[^*?]+)?', value))
     if not wildcard:
         return True
     has_wildcard = '*' in value or '?' in value

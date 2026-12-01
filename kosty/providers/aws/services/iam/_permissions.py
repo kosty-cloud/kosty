@@ -46,6 +46,9 @@ class _Permissions:
         self.grants = []
         self.not_action_grants = []
         self.denies = []
+        # Action patterns denied on one's own user only (Deny ... Resource
+        # user/${aws:username}): they remove the own-user grants, not others.
+        self.self_denies = []
         self.not_action_denies = []
         self.boundary = None
 
@@ -106,7 +109,13 @@ class _Permissions:
             return False
         if self._matches(action, self.denies, self.not_action_denies):
             return False
-        return self._matches(action, self.grants, self.not_action_grants)
+        grants = self.grants
+        if any(fnmatch.fnmatchcase(action, p) for p in self.self_denies):
+            grants = [(p, s) for p, s in grants if s != _SELF_ONLY]
+        return self._matches(action, grants, self.not_action_grants)
+
+
+_SELF_ONLY = frozenset({'iam/user-self'})
 
 
 # Actions on one's own user (user/${aws:username}) that escalate: write or
@@ -246,11 +255,11 @@ def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissio
                 _extract(document, perms)
     boundary_arn = (detail.get('PermissionsBoundary') or {}).get('PermissionsBoundaryArn')
     if boundary_arn:
-        perms.boundary = _boundary(snap, boundary_arn, iam, perms.account)
+        perms.boundary = _boundary(snap, boundary_arn, iam, perms.account, perms.user_path)
     return perms
 
 
-def _boundary(snap, arn, iam, account=None):
+def _boundary(snap, arn, iam, account=None, user_path=None):
     """The permissions boundary *arn* as a _Permissions, or None when unreadable.
 
     An unreadable boundary is ignored (the grants are reported as if there
@@ -260,6 +269,7 @@ def _boundary(snap, arn, iam, account=None):
     """
     bounded = _Permissions()
     bounded.account = account   # a Deny on this account's ARNs applies (lot 43, identity policies)
+    bounded.user_path = user_path   # and user<path>${aws:username} is the user's own (lot 59)
     if _is_aws_managed(arn):
         if iam is None:
             return None
@@ -440,6 +450,10 @@ def _extract(doc, perms):
             if stmt.get('Condition'):
                 continue
             services = _denies_everywhere(stmt, perms.account, perms.user_path)
+            if not services and 'Action' in stmt and 'Resource' in stmt and _resource_services(
+                    _as_list(stmt['Resource']), perms.account, perms.user_path) == {'iam/user-self'}:
+                perms.self_denies.extend(str(a).lower() for a in _as_list(stmt['Action']))
+                continue
         elif 'NotResource' in stmt:
             # Everything except the listed resources; NotResource arn:aws:iam::*:*
             # leaves no IAM resource (and no role for sts:AssumeRole).

@@ -50,7 +50,8 @@ def check_idle_instances(session: 'boto3.Session', region: str, days=7, cpu_thre
                         if accelerated:
                             risk = ACCELERATED_NOTE + note
                         else:
-                            risk = "80-95% of instance cost wasted" + note + capacity_reservation_note(inst)
+                            risk = ("Idle: its whole cost is saved if stopped or terminated" + note
+                                    + capacity_reservation_note(inst))
                             if not note and not monthly:
                                 risk += f" (price unknown for {instance_type})"
                         findings.append(Finding(
