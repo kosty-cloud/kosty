@@ -78,6 +78,7 @@ def _probe(region, available):
     session = MagicMock()
     session.get_credentials.return_value = None
     session.get_available_regions.return_value = available
+    session.get_available_partitions.return_value = ["aws"]
     cw, bedrock = MagicMock(), MagicMock()
     cw.list_metrics.return_value = {"Metrics": []}
     bedrock.list_custom_models.side_effect = EndpointConnectionError(endpoint_url="https://bedrock")

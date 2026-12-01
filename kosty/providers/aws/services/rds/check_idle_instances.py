@@ -6,6 +6,7 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.services.rds._engines import rds_only
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from kosty.providers.aws.services._pricing import rds_monthly, engine_price_note
@@ -26,7 +27,7 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        dbs = [db for db in iter_items(rds, 'describe_db_instances', 'DBInstances')
+        dbs = [db for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances'))
                if not excluded_by_tags(db, kwargs) and db['DBInstanceStatus'] == 'available'
                and db.get('DBInstanceClass') != 'db.serverless'
                # a cross-region replica (source given as an ARN) is kept for

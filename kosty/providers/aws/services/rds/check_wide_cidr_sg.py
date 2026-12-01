@@ -4,6 +4,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.services.rds._engines import rds_only
 from kosty.providers.aws.sg_utils import security_groups_contained
 from typing import List, TYPE_CHECKING
 
@@ -19,7 +20,7 @@ def check_wide_cidr_sg(session: 'boto3.Session', region: str, **kwargs) -> List[
     account_id = get_account_id(session)
     findings = []
     try:
-        dbs = [db for db in iter_items(rds, 'describe_db_instances', 'DBInstances') if not excluded_by_tags(db, kwargs)]
+        dbs = [db for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')) if not excluded_by_tags(db, kwargs)]
         groups = security_groups_contained(ec2, [sg['VpcSecurityGroupId'] for db in dbs
                                              for sg in db.get('VpcSecurityGroups', [])])
         for db in dbs:
