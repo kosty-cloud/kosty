@@ -86,6 +86,7 @@ CREDENTIAL_ERROR_CODES = frozenset({
     "UnauthorizedSSOTokenError",     # expired SSO login (botocore, no AWS error code)
     "SSOTokenLoadError",
     "SSOError",
+    "ProfileNotFound",               # AWS_PROFILE / aws_profile names a missing profile
 })
 
 # The service could not be reached or is failing (exit code 5).
