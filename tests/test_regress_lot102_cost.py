@@ -34,11 +34,18 @@ def test_managed_by_most_specific_service(tags, label):
 
 
 def test_stopped_and_accelerated_instances_use_the_note():
-    import inspect
-    from kosty.providers.aws.services.ec2 import check_idle_instances, check_stopped_instances
-    assert "warm pool" in inspect.getsource(check_stopped_instances)
-    source = inspect.getsource(check_idle_instances)
-    assert "risk = ACCELERATED_NOTE + note + managed_by_note(" in source
+    """Behaviour (lot 105 replaced a source search): ec2-001 and ec2-002's GPU branch."""
+    from kosty.providers.aws.services.ec2.check_stopped_instances import check_stopped_instances
+    from tests.test_config_honoring import _ec2_stopped_session
+    from tests.test_regress_lot39_cost import _ec2
+    session = _ec2_stopped_session(30)
+    ec2 = session.client("ec2")
+    ec2.describe_instances.return_value["Reservations"][0]["Instances"][0]["Tags"] = [
+        {"Key": "aws:autoscaling:groupName", "Value": "web"}]
+    [finding] = check_stopped_instances(session, "us-east-1")
+    assert "managed by Auto Scaling group web: a stopped instance may be in its warm pool" in finding.risk
+    [(_sev, _saving, risk)] = _ec2("idle", "g5.xlarge", Tags=[{"Key": "aws:autoscaling:groupName", "Value": "web"}])
+    assert "managed by Auto Scaling group web: lower its desired capacity" in risk
 
 
 def test_rds002_skips_dr_replicas():
