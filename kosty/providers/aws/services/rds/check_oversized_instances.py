@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.services._pricing import rds_monthly
+from kosty.providers.aws.services._pricing import downsize, rds_monthly
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
@@ -74,14 +74,17 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                 if values:
                     avg = sum(values) / len(values)
                     if avg < cpu_threshold:
-                        # Downsizing one class saves roughly 50% — conservative estimate
-                        savings = round(rds_monthly(instance_class) * 0.5, 2)
+                        # The difference with the next smaller class (25-50%), both
+                        # instances of a Multi-AZ deployment.
+                        saving, target = downsize(instance_class, rds_monthly)
+                        savings = round(saving * (2 if db.get('MultiAZ') else 1), 2)
                         findings.append(Finding(
                             check_id="aws-rds-002", service="RDS",
                             resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
                             issue=f"Oversized ({round(avg, 1)}% CPU, {instance_class})",
                             severity=Severity.HIGH, finding_type=FindingType.COST,
-                            risk="30-60% waste — downsize to next smaller class"
+                            risk=f"Low CPU — downsize to {target or 'a smaller class'}"
+                                 + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
                                  + ("" if savings else f" (price unknown for {instance_class})"),
                             arn=db['DBInstanceArn'],
                             monthly_savings=savings,
