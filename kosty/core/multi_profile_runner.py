@@ -161,6 +161,7 @@ class MultiProfileRunner:
                 deep=cli_args.get('deep', False),
                 max_accounts=settings.get('max_accounts'),
             )
+            scanner.label = f"[{profile}] "
 
             with self._running_lock:
                 if self._cancelled:

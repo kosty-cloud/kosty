@@ -56,7 +56,9 @@ def failed_check_count(errors) -> int:
 
 def errors_hint(errors) -> str:
     """' (e.g. missing permissions)' / ' (AWS could not be reached)' for a warning."""
-    texts = [str(e) for e in errors or []]
+    # the errors failed_check_count counts: not an account's refused AssumeRole
+    texts = [str(e) for e in errors or [] if NOT_SCANNED_MARKER not in str(e)
+             and not str(e).startswith((ORGANIZATION_MARKER, 'plugin loader:'))]
     if any(_mentions(t, PERMISSION_ERROR_CODES) for t in texts):
         return " (e.g. missing permissions)"
     if any(_mentions(t, _TRANSIENT_CODES) for t in texts):
