@@ -386,6 +386,10 @@ def main(prog_name: str = 'kosty'):
         # a script) stays ignored, as asyncio.Runner does.
         if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
             signal.signal(signal.SIGINT, on_sigint)
+        # SIGTERM (`docker stop`) stops the scan as Ctrl-C does: as PID 1 in a
+        # container, Python ignored it and was killed after the grace period.
+        if hasattr(signal, 'SIGTERM') and signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+            signal.signal(signal.SIGTERM, on_sigint)
     except (ValueError, OSError):   # not the main thread / no signals: keep the default
         pass
     try:

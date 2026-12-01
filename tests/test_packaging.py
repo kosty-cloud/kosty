@@ -26,7 +26,11 @@ def _clean_source_tree(dest):
     import shutil
     listed = subprocess.run(["git", "-C", ROOT, "ls-files", "-z"], capture_output=True, text=True)
     if listed.returncode != 0:
-        return ROOT
+        # Not a git checkout (sdist, git archive): copy the tree, so the build
+        # leaves no build/ or kosty.egg-info/ in it.
+        shutil.copytree(ROOT, dest, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("build", "*.egg-info", "__pycache__", ".pytest_cache"))
+        return str(dest)
     for rel in filter(None, listed.stdout.split("\0")):
         src = os.path.join(ROOT, rel)
         if os.path.isfile(src):
@@ -47,7 +51,8 @@ def wheel(tmp_path_factory):
     out = tmp_path_factory.mktemp("wheel")
     src = _clean_source_tree(tmp_path_factory.mktemp("src"))
     result = subprocess.run(
-        [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "-q", "-w", str(out), src],
+        [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "--disable-pip-version-check",
+         "-q", "-w", str(out), src],
         capture_output=True, text=True)
     if result.returncode != 0:
         # Skipped only when the build tools are missing (offline, no

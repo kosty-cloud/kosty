@@ -36,6 +36,7 @@ def test_ctrl_c_exits_without_joining_busy_worker_threads():
         "import os, signal\n"
         "@m.cli.command('boom')\n"
         "def boom():\n"
+        "    print('scan output before ctrl-c')   # redirected stdout must be flushed\n"
         "    os.kill(os.getpid(), signal.SIGINT)   # Ctrl-C\n"
         "    time.sleep(5)\n"
         "sys.argv = ['kosty', 'boom']\n"
@@ -45,6 +46,7 @@ def test_ctrl_c_exits_without_joining_busy_worker_threads():
                          cwd=ROOT, env=dict(os.environ, PYTHONPATH=ROOT))
     assert time.monotonic() - start < 10
     assert out.returncode == 1 and "Aborted!" in out.stderr
+    assert "scan output before ctrl-c" in out.stdout
 
 
 def test_entry_points_use_main():
