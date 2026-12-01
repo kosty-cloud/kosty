@@ -37,7 +37,8 @@ def check_unused_apis(session: 'boto3.Session', region: str, days=30, **kwargs) 
                         resource_id=api['name'], region=region, account_id=account_id,
                         issue=f"API unused (0 requests in {days} days)",
                         severity=Severity.LOW, finding_type=FindingType.COST,
-                        risk="Unused API surface (REST APIs have no fixed monthly charge)",
+                        risk="Unused API surface (REST APIs have no fixed monthly charge, except a stage "
+                             "cache, billed hourly)",
                     ))
             except Exception as _exc:
                 handle_check_error(_exc)

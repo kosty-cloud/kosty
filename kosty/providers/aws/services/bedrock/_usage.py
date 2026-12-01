@@ -44,8 +44,15 @@ def bedrock_used(session, region: str) -> bool:
         if cw.list_metrics(Namespace='AWS/Bedrock').get('Metrics'):
             return True
         bedrock = session.client('bedrock', region_name=region)
-        return bool(bedrock.list_custom_models().get('modelSummaries')
-                    or bedrock.list_provisioned_model_throughputs().get('provisionedModelSummaries'))
+        try:
+            return bool(bedrock.list_custom_models().get('modelSummaries')
+                        or bedrock.list_provisioned_model_throughputs().get('provisionedModelSummaries'))
+        except Exception as exc:
+            # No Bedrock endpoint in this region (ap-east-1 ...): nothing can
+            # be used there. CloudWatch answered, so the network is fine.
+            if type(exc).__name__ == 'EndpointConnectionError':
+                return False
+            raise
     return _cached(session, region, 'bedrock', probe)
 
 

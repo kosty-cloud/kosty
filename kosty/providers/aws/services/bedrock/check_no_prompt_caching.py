@@ -17,12 +17,14 @@ def check_no_prompt_caching(session: 'boto3.Session', region: str, **kwargs) -> 
     primary = kwargs.get('primary_region')
     if primary and region != primary:
         return findings
+    from kosty.providers.aws.services.bedrock._usage import bedrock_used
+    if not bedrock_used(session, region):
+        return findings   # Bedrock unused: nothing to cache
     bedrock = session.client('bedrock', region_name=region)
     account_id = get_account_id(session)
     try:
         models = bedrock.list_foundation_models()
-        compatible = [m for m in models.get('modelSummaries', [])
-                      if 'anthropic' in m.get('providerName', '').lower() or 'amazon' in m.get('providerName', '').lower()]
+        compatible = [m for m in models.get('modelSummaries', []) if supports_prompt_caching(m)]
         if compatible:
             findings.append(Finding(
                 check_id="aws-bedrock-007", service="Bedrock",
@@ -34,3 +36,17 @@ def check_no_prompt_caching(session: 'boto3.Session', region: str, **kwargs) -> 
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+# Text models whose families support prompt caching (Bedrock user guide,
+# "Prompt caching": Claude, Amazon Nova, OpenAI GPT); not embeddings, image
+# models, Titan Text or the legacy Claude v2 / Instant.
+_CACHING_FAMILIES = ('anthropic.claude', 'amazon.nova', 'openai.gpt')
+_NO_CACHING = ('claude-v2', 'claude-instant', 'nova-canvas', 'nova-reel', 'nova-sonic')
+
+
+def supports_prompt_caching(model) -> bool:
+    model_id = str(model.get('modelId', '')).lower()
+    if not model_id.startswith(_CACHING_FAMILIES) or any(x in model_id for x in _NO_CACHING):
+        return False
+    return 'TEXT' in (model.get('outputModalities') or ['TEXT'])
