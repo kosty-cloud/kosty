@@ -834,7 +834,7 @@ report's directory (`cd reports && sha256sum -c kosty_full_*.json.sha256`).
 ## 🚀 Exit Codes
 
 - `0` - Success (findings never change the exit code)
-- `1` - General error: invalid configuration, refused plugins (strict mode), a report that could not be saved, a failed profile with `--profiles`, a check that failed outright (e.g. a plugin bug), an organization account that could not be scanned
+- `1` - General error: invalid configuration, refused plugins (failed integrity check, or not in the manifest in strict mode), a report that could not be saved, a failed profile with `--profiles`, a check that failed outright (e.g. a plugin bug), an organization account that could not be scanned
 - `2` - Invalid arguments (unknown command/option, `--max-workers` out of 1–200, `--days` / `--cpu-threshold` below 1, `--all` with a subcommand)
 - `3` - AWS credentials error: no, expired or rejected credentials (an expired SSO login included), failed `role_arn` / `aws_profile`; with `--profiles`, in any profile
 - `4` - Permission denied: at least one check was refused by IAM (results are partial)

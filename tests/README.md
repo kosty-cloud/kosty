@@ -133,7 +133,7 @@ pytest -k regress -q        # only the regression tests (tests/test_regress_*.py
 ```
 
 No credentials or network access are required. CI (`.github/workflows/tests.yml`)
-runs the same suite on Python 3.10 → 3.13 for pull requests and for pushes to
+runs the same suite on Python 3.10 → 3.14 for pull requests and for pushes to
 `main`, `release/**` and `fix/**`, plus a job at the minimum declared dependency
 versions, and fails if `plugins.sha256` is out of date. The suite neutralises the
 developer's AWS environment (`AWS_PROFILE`, config and credentials files).
