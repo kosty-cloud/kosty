@@ -100,6 +100,8 @@ def _reset_kosty_caches():
     _regions.clear_cache()
     _usage.clear_cache()
     config._WARNED.clear()   # configuration warnings printed once per process
+    from kosty.core import engine_scanner
+    engine_scanner._PRINTED_WARNINGS.clear()
     yield
     session_utils._cache.clear()
     session_utils._partition_cache.clear()
