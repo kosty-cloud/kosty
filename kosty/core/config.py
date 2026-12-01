@@ -611,6 +611,9 @@ class ConfigManager:
         if not isinstance(regions, list):
             errors.append("'regions' must be a list of region names")
             regions = []
+        elif 'regions' in self.file_config and not _split_regions(self.file_config.get('regions')):
+            # regions: [] scanned the default region silently
+            errors.append("'regions' is empty: list at least one region (or remove the key)")
         for region in regions:
             if not is_valid_region_name(region):
                 errors.append(f"Invalid region: {region}")
@@ -956,15 +959,15 @@ class ConfigManager:
                 return session
             except Exception as e:
                 config_file = self._find_config_file() or 'No config file'
-                print(f"\nError: Failed to use AWS profile", file=sys.stderr)
-                print(f"  Profile: {self.profile}", file=sys.stderr)
-                print(f"  Config: {config_file}", file=sys.stderr)
-                print(f"  AWS Profile: {aws_profile}", file=sys.stderr)
-                print(f"  Reason: {_summarize_auth_error(e)}", file=sys.stderr)
-                print(f"\nMake sure '{aws_profile}' exists in ~/.aws/credentials or ~/.aws/config\n", file=sys.stderr)
+                if not self.quiet_auth_errors:
+                    print("\n".join([
+                        "\nError: Failed to use AWS profile", f"  Profile: {self.profile}", f"  Config: {config_file}",
+                        f"  AWS Profile: {aws_profile}", f"  Reason: {_summarize_auth_error(e)}",
+                        f"\nMake sure '{aws_profile}' exists in ~/.aws/credentials or ~/.aws/config\n"]),
+                        file=sys.stderr)
                 error = AuthenticationError(
                     f"profile '{self.profile}': AWS profile '{aws_profile}' unusable: {_summarize_auth_error(e)}")
-                error.printed = True
+                error.printed = not self.quiet_auth_errors
                 raise error from e
         
         else:
