@@ -65,8 +65,10 @@ def _print_completion(kind: str, total: int, errors, label: str = '') -> None:
     from .exit_codes import NOT_SCANNED_MARKER
     failed = _failed_check_count(errors)
     accounts = sum(NOT_SCANNED_MARKER in str(e) for e in errors or [])
+    loader = sum(str(e).startswith('plugin loader:') for e in errors or [])
     problems = ([f"{failed} check(s) could not run or were incomplete"] if failed else []) \
-        + ([f"{accounts} account(s) not scanned"] if accounts else [])
+        + ([f"{accounts} account(s) not scanned"] if accounts else []) \
+        + ([f"{loader} plugin loader error(s) (see ❌ above)"] if loader else [])
     print("\n" + "=" * 60)
     if problems:
         print(f"⚠️  {label}{kind} scan completed: {'; '.join(problems)}")
@@ -162,7 +164,7 @@ class EngineScanner:
         print("=" * 60)
 
         if self.organization and not await self._validate_organization_access():
-            print("\n🛑 Scan aborted due to access validation failure", file=sys.stderr)
+            print(f"\n🛑 {self.label}Scan aborted due to access validation failure", file=sys.stderr)
             self.errors.append(f"organization: access validation failed{self._org_failure_suffix()}")
             return self.reporter
 
@@ -177,7 +179,7 @@ class EngineScanner:
                 if self.config_manager.should_exclude_service(s)
             ]
             if excluded:
-                print(f"⚠️  {', '.join(s.upper() for s in excluded)} service(s) excluded by config")
+                print(f"⚠️  {self.label}{', '.join(s.upper() for s in excluded)} service(s) excluded by config")
 
         active_services = set(
             c['metadata'].service
@@ -243,7 +245,7 @@ class EngineScanner:
         except Exception:
             pass  # unknown: the report falls back to the accounts with findings
         if self.debug and result.errors:
-            print(f"\n[DEBUG] {len(result.errors)} check error(s):", file=sys.stderr)
+            print(f"\n[DEBUG] {self.label}{len(result.errors)} check error(s):", file=sys.stderr)
             for err in result.errors:
                 print(f"[DEBUG]   ✗ {err}", file=sys.stderr)
         elif _failed_check_count(result.errors):
@@ -269,7 +271,7 @@ class EngineScanner:
         if not accounts:
             # No account, or every account excluded: an error (exit 1), as on
             # the per-service path.
-            print("❌ No account to scan in the organization (none found, or all excluded)", file=sys.stderr)
+            print(f"❌ {self.label}No account to scan in the organization (none found, or all excluded)", file=sys.stderr)
             self.errors.append(f"organization: no account to scan{self._org_failure_suffix()}")
             return
 
@@ -317,7 +319,7 @@ class EngineScanner:
                 except Exception as e:
                     # e.g. AssumeRole denied: the account was not scanned at all,
                     # which must count as an error, not as "0 issues".
-                    print(f"  ✗ {account_id}: {e}", file=sys.stderr)
+                    print(f"  ✗ {self.label}{account_id}: {e}", file=sys.stderr)
                     self.errors.append(f"{account_id}: account not scanned: {type(e).__name__}: {e}")
                     return []
 
@@ -385,7 +387,7 @@ class EngineScanner:
         """
         result = ScanResult()
         if not await self._validate_organization_access():
-            print("\n🛑 Organization scan aborted: access validation failed", file=sys.stderr)
+            print(f"\n🛑 {self.label}Organization scan aborted: access validation failed", file=sys.stderr)
             result.errors.append(f"organization: access validation failed{self._org_failure_suffix()}")
             return result
 
@@ -485,7 +487,7 @@ class EngineScanner:
             # The type too: str(EndpointConnectionError) carries no code, and the
             # exit code (5 when AWS could not answer) is read from this text.
             self._org_failure = f"{type(e).__name__}: {e}"
-            print("\n❌ Organization access validation failed:", file=sys.stderr)
+            print(f"\n❌ {self.label}Organization access validation failed:", file=sys.stderr)
             if getattr(e, 'operation_name', '') == 'AssumeRole':
                 # the role into --org-admin-account-id, not the Organizations API
                 role = f"role/{self.cross_account_role} in account {self.org_admin_account_id}"
@@ -514,7 +516,7 @@ class EngineScanner:
             return accounts
         except Exception as e:
             self._org_failure = f"{type(e).__name__}: {e}"
-            print(f"❌ Failed to list accounts: {e}", file=sys.stderr)
+            print(f"❌ {self.label}Failed to list accounts: {e}", file=sys.stderr)
             return []
 
     async def _org_session(self, session):
