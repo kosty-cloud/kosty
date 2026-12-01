@@ -395,8 +395,20 @@ def main(prog_name: str = 'kosty'):
     except (ValueError, OSError):   # not the main thread / no signals: keep the default
         pass
     try:
-        cli.main(prog_name=prog_name)
+        try:
+            cli.main(prog_name=prog_name)
+        except KeyboardInterrupt:
+            # a second Ctrl-C while the first one was handled: still exit 1, not
+            # death by SIGINT (130)
+            print("Aborted!", file=sys.stderr)
+            raise SystemExit(1)
     except SystemExit as exc:
+        try:
+            # teardown (reports flushed, threads ending): a late Ctrl-C must not
+            # turn the run's exit code into 130
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+        except (ValueError, OSError):
+            pass
         code = exc.code if isinstance(exc.code, int) else 1
         if interrupted and hasattr(signal, 'SIGTERM') and interrupted[-1] == signal.SIGTERM:
             code = 128 + signal.SIGTERM   # 143, as when the process was killed by it

@@ -278,6 +278,11 @@ def resolve_output(ctx, config_manager, output, save_to):
               file=sys.stderr)
         ctx.exit(1)
     save_to = save_to or (config_manager.get('save_to') if config_manager else None)
+    if isinstance(save_to, str) and not save_to.strip():
+        # a profile's empty save_to, used by this run (kosty.yaml): a config error
+        from ..core.exceptions import ConfigValidationError
+        print_config_error(ConfigValidationError("'save_to' is empty: a path or s3:// URL (or remove the key)"))
+        ctx.exit(1)
     return output, save_to
 
 
@@ -329,8 +334,38 @@ def _run_scan(session, reg_list, workers, config_manager, org, debug=False, **ru
 
     from ..core.engine import ScanEngine
     engine = ScanEngine(max_workers=workers)
-    return engine.run_service(session, reg_list, config_manager=config_manager,
-                              debug=debug, **run_kwargs)
+    return _off_main_thread(engine, lambda: engine.run_service(session, reg_list, config_manager=config_manager,
+                                                               debug=debug, **run_kwargs))
+
+
+def _off_main_thread(engine, run):
+    """Run *run* in a worker thread; the main thread only sleeps until it ends.
+
+    A Ctrl-C (KeyboardInterrupt) lands on the main thread: inside the engine it
+    could interrupt a lock acquire (a future's, the completion queue's) and
+    leave the lock held: the process then hung at shutdown. Here it lands in
+    time.sleep, which holds no lock, and cancels the engine instead.
+    """
+    import threading
+    import time
+    box = {}
+
+    def work():
+        try:
+            box['result'] = run()
+        except BaseException as exc:   # noqa: BLE001 - re-raised on the main thread
+            box['error'] = exc
+    worker = threading.Thread(target=work, name='kosty-engine', daemon=True)
+    try:
+        worker.start()   # inside the try: a Ctrl-C during the start cancels too
+        while worker.is_alive():
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        engine.cancel()
+        raise
+    if 'error' in box:
+        raise box['error']
+    return box['result']
 
 
 def execute_engine_command(ctx, service_name, method, output, organization, region,
