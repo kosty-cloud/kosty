@@ -2,7 +2,8 @@ from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.services._pricing import billing_note, capacity_reservation_note, downsize, ec2_monthly
+from kosty.providers.aws.services._pricing import (billing_note, capacity_reservation_note, downsize, ec2_monthly,
+                                                    platform_price_note)
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
@@ -55,6 +56,8 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                         risk = f"Low CPU — downsize to {target or 'a smaller type'}" + note
                         if not note and not savings:
                             risk += f" (price unknown for {instance_type})"
+                        elif savings:
+                            risk += platform_price_note(inst)
                         findings.append(Finding(
                             check_id="aws-ec2-003", service="EC2",
                             resource_id=inst['InstanceId'], region=region, account_id=account_id,
