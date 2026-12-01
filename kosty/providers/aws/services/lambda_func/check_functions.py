@@ -13,7 +13,7 @@ if TYPE_CHECKING:  # annotations only
     import boto3
 
 # Lambda runtimes past their AWS deprecation date (AWS Lambda "Runtime
-# deprecation policy" page, reviewed 2026-11). Update when AWS deprecates more.
+# deprecation policy" page, reviewed 2026-12: provided.al2 since 2026-07-31). Update when AWS deprecates more.
 DEPRECATED_RUNTIMES = {
     'python2.7', 'python3.6', 'python3.7', 'python3.8', 'python3.9', 'python3.10',
     'nodejs', 'nodejs4.3', 'nodejs4.3-edge', 'nodejs6.10', 'nodejs8.10', 'nodejs10.x',
@@ -21,7 +21,7 @@ DEPRECATED_RUNTIMES = {
     'java8',
     'dotnetcore1.0', 'dotnetcore2.0', 'dotnetcore2.1', 'dotnetcore3.1',
     'dotnet5.0', 'dotnet6', 'dotnet7', 'dotnet8',
-    'go1.x', 'provided',
+    'go1.x', 'provided', 'provided.al2',
     'ruby2.5', 'ruby2.7', 'ruby3.2',
 }
 

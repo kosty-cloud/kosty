@@ -35,18 +35,31 @@ def check_unused_nat_gateways(session: 'boto3.Session', region: str, days=7, **k
 
         gateways = [gw for gw in gateways if not excluded_by_tags(gw, kwargs)
                     and not created_after(gw.get('CreateTime'), start)]  # too new to judge
-        traffic = metric_values(cw, [(gw['NatGatewayId'], 'AWS/NATGateway', 'BytesOutToDestination',
-                                      [{'Name': 'NatGatewayId', 'Value': gw['NatGatewayId']}]) for gw in gateways],
-                                start, end, 86400, 'Sum') if gateways else {}
+        # A regional NAT gateway publishes its metrics per AZ (NatGatewayId +
+        # AvailabilityZone, VPC user guide): one series per AZ it is configured
+        # in; a NatGatewayId-only query returned nothing and made it "idle".
+        series = {}
+        for gw in gateways:
+            gid = gw['NatGatewayId']
+            if gw.get('AvailabilityMode') == 'regional':
+                zones = sorted({a.get('AvailabilityZone') for a in gw.get('NatGatewayAddresses') or []
+                                if a.get('AvailabilityZone')})
+                series[gid] = [((gid, zone), [{'Name': 'NatGatewayId', 'Value': gid},
+                                              {'Name': 'AvailabilityZone', 'Value': zone}]) for zone in zones]
+            else:
+                series[gid] = [(gid, [{'Name': 'NatGatewayId', 'Value': gid}])]
+        queries = [(key, 'AWS/NATGateway', 'BytesOutToDestination', dims)
+                   for entries in series.values() for key, dims in entries]
+        traffic = metric_values(cw, queries, start, end, 86400, 'Sum') if queries else {}
         for gw in gateways:
             try:
-                if gw['NatGatewayId'] not in traffic:
-                    continue  # metric unknown (error recorded), not zero traffic
-                total = sum(traffic[gw['NatGatewayId']])
+                keys = [key for key, _dims in series[gw['NatGatewayId']]]
+                if not keys or any(key not in traffic for key in keys):
+                    continue  # metric unknown (error recorded, or no AZ yet), not zero traffic
+                total = sum(sum(traffic[key]) for key in keys)
                 if total == 0:
                     # A regional NAT gateway is billed per AZ it is configured in.
-                    zones = {a.get('AvailabilityZone') for a in gw.get('NatGatewayAddresses') or []
-                             if a.get('AvailabilityZone')} if gw.get('AvailabilityMode') == 'regional' else set()
+                    zones = keys if gw.get('AvailabilityMode') == 'regional' else []
                     monthly = round(32.85 * max(1, len(zones)), 2)
                     findings.append(Finding(
                         check_id="aws-nat-001", service="NAT",
