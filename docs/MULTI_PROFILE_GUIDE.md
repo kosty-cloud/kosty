@@ -138,6 +138,7 @@ MULTI-PROFILE AUDIT SUMMARY
 Total Profiles: 3
 Successful: 3
 Failed: 0
+⚠️  Incomplete: 1 profile(s) (customer02): checks, accounts or plugins could not run, see their warnings
 
 Total Issues: 46
 Total Savings: $5,257.89/month ($63,094.68/year)

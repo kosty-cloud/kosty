@@ -6,9 +6,16 @@ One version for every fix of the stabilisation loop (audit, fix, audit again). N
 or option change.
 
 ### Upgrade notes (behaviour changes)
-- **New IAM permission:** `ec2:GetSnapshotBlockPublicAccessState` (added to the documented
-  policy). It is called only in regions with a public EBS snapshot; without it, that check
-  records an AccessDenied and the run exits 4.
+- **New IAM permissions:** `ec2:GetSnapshotBlockPublicAccessState` and
+  `cloudtrail:GetEventSelectors` (added to the documented policy). The first is called only in
+  regions with a public EBS snapshot, the second for each logging trail (cloudtrail-001);
+  without them, the checks record an AccessDenied and the run exits 4.
+- **Findings that change (lots 96–100):** lb-001 says "No registered targets" ($16.43) for a
+  load balancer whose targets are absent, stopped or draining, and a LOW "All targets unhealthy
+  (… fails open …)" with no saving when they are only unhealthy (it was always HIGH); rds-003 /
+  rds-004 now carry a saving; cloudtrail-001 reports trails that record no read and write
+  management events; `exclude.tags` values are compared as written (`value: 1.50` no longer
+  matches `1.5`).
 - **Exit codes:**
   - 3: an AWS profile whose role cannot be assumed, a profile whose AWS config is unusable
     (also with `--profiles`), an empty or wrong MFA code, an expired SSO login.
@@ -421,6 +428,27 @@ or option change.
   per-service organization reports count the accounts scanned.
 - **Ctrl-C:** the engine no longer waits on `concurrent.futures.wait()`, which an interrupt
   could leave holding the futures' locks (a rare hang after Ctrl-C or `docker stop`).
+
+### Twenty-sixth audit
+- **IAM permission model** (fifth harness, 60,020 more cases: 256,824 in all): a name with a
+  leading wildcard (`*alice`, `*/alice`, `*-exec`) grants on every IAM type again (it granted
+  nothing since the 23rd audit fixes).
+- **cloudtrail-001:** CloudTrail.1 needs read AND write management events: ReadOnly /
+  WriteOnly trails are not coverage; selector errors are recorded.
+- **rds-015** only where RDS runs; **sqs-001 / apigateway** findings carry their ARN.
+- **Costs:** lb-001 calls load balancers with stopped / draining targets idle again (only
+  unhealthy targets are still served), a Gateway Load Balancer with unhealthy targets drops
+  traffic, fixed responses are served; Oracle mounted replicas are not idle; instances of an
+  Auto Scaling group, EKS node group or Beanstalk environment say to change the group; Cloud
+  Map zones; every demo text follows its check.
+- **Ctrl-C:** per-service scans run in a worker thread and the main thread only sleeps, so an
+  interrupt can no longer land inside the engine's locks (the hang could still be produced at
+  engine level); a Ctrl-C while the first one is handled, or during teardown, still exits 1.
+- **CLI:** organization per-service and `ai` reports count the accounts actually scanned; a
+  profile's empty `save_to` fails only where it is used; loader messages name the package path
+  without a manifest too, and a plugin that fails half-way leaves no check behind; `=` / `<<`
+  are valid tag values and names; tag rules with extra keys keep their text; the dashboard
+  explains a `--profiles` summary file.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

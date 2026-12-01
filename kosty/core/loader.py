@@ -197,6 +197,7 @@ class PluginLoader:
             return 0
 
         self._strict = strict
+        self._plugins_root = path   # names in messages, with or without a manifest
         self._manifest = self._load_manifest(path)
         if self._manifest is not None:
             self._manifest_root = path
@@ -317,7 +318,7 @@ class PluginLoader:
 
     def _display_path(self, filepath: str) -> str:
         """The plugin file as the manifest names it (ec2/__init__.py, not __init__.py)."""
-        root = getattr(self, '_manifest_root', None)
+        root = getattr(self, '_manifest_root', None) or getattr(self, '_plugins_root', None)
         if root:
             try:
                 return os.path.relpath(filepath, root).replace(os.sep, '/')
@@ -501,8 +502,13 @@ class PluginLoader:
                     return False
                 exec(compile(source, filepath, 'exec'), module.__dict__)
             except Exception as e:
-                # Rollback: remove from sys.modules on failure
+                # Rollback: remove from sys.modules on failure, and the checks it
+                # registered before failing (they ran although the plugin failed)
                 del sys.modules[module_name]
+                from .registry import registry as _registry
+                for check_id, entry in list(_registry._checks.items()):
+                    if getattr(entry.get('func'), '__module__', None) == module_name:
+                        del _registry._checks[check_id]
                 self._errors.append(f"Failed to exec {self._display_path(filepath)}: {type(e).__name__}: {e}")
                 return False
 
