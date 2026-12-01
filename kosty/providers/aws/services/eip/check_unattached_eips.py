@@ -27,6 +27,8 @@ def check_unattached_eips(session: 'boto3.Session', region: str, **kwargs) -> Li
         for addr in ec2.describe_addresses().get('Addresses', []):
             if excluded_by_tags(addr, kwargs):
                 continue
+            if addr.get('ServiceManaged'):
+                continue   # managed by a service (alb, nlb, rnat, rds ...): not releasable by the user
             if not addr.get('AssociationId'):
                 # BYOIP addresses (your own pool) carry no public IPv4 charge.
                 byoip = is_byoip(addr)

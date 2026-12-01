@@ -34,7 +34,8 @@ def endpoint_instance_types(sm, endpoint_detail: dict) -> List[str]:
         handle_check_error(_exc)
         return []
     variants = (config.get('ProductionVariants') or []) + (config.get('ShadowProductionVariants') or [])
-    return [itype for variant in variants for itype in variant_instance_types(variant)]
+    # once each (a production and a shadow variant on the same type)
+    return list(dict.fromkeys(itype for variant in variants for itype in variant_instance_types(variant)))
 
 
 def variant_instance_types(variant):
