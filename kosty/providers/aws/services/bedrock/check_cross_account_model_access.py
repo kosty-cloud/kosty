@@ -3,9 +3,9 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.services.s3._pab import account_pab, bucket_pab, policies_restricted
 from kosty.providers.aws.policy_utils import public_statements, statements
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.policy_utils import statements
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -21,6 +21,7 @@ def check_cross_account_model_access(session: 'boto3.Session', region: str, **kw
     findings = []
     try:
         checked = set()
+        account_block = None
         for model in iter_items(bedrock, 'list_custom_models', 'modelSummaries'):
             try:
                 detail = bedrock.get_custom_model(modelIdentifier=model['modelName'])
@@ -34,6 +35,13 @@ def check_cross_account_model_access(session: 'boto3.Session', region: str, **kw
                 try:
                     policy = json.loads(s3.get_bucket_policy(Bucket=bucket)['Policy'])
                     public = public_statements(policy)
+                    if public:
+                        # Block Public Access (RestrictPublicBuckets) neutralises a
+                        # public policy: only the explicit external accounts remain.
+                        if account_block is None:
+                            account_block = account_pab(session, account_id, region)
+                        if policies_restricted(account_block, bucket_pab(s3, bucket)):
+                            public = []
                     for stmt in statements(policy):
                         if stmt in public:
                             issue = "Training data bucket has wildcard principal"
