@@ -52,6 +52,9 @@ class _Permissions:
         # Action patterns denied on one's own user only (Deny ... Resource
         # user/${aws:username}): they remove the own-user grants, not others.
         self.self_denies = []
+        # Deny NotAction <patterns> on one's own user: every other action is
+        # denied there (one excluded set per statement).
+        self.self_not_action_denies = []
         self.not_action_denies = []
         self.boundary = None
 
@@ -113,12 +116,21 @@ class _Permissions:
         if self._matches(action, self.denies, self.not_action_denies):
             return False
         grants, not_action_grants = self.grants, self.not_action_grants
-        self_denies = list(self.self_denies) + (list(self.boundary.self_denies) if self.boundary is not None else [])
-        if any(fnmatch.fnmatchcase(action, p) for p in self_denies):
+        if self._self_denied(action) or (self.boundary is not None and self.boundary._self_denied(action)):
             # Denied on one's own user (identity policy or boundary): the
             # own-user part of every grant no longer counts; the rest does.
             grants, not_action_grants = _without_own_user(grants), _without_own_user(not_action_grants)
+            if self.boundary is not None and not self.boundary._matches(
+                    action, _without_own_user(self.boundary.grants),
+                    _without_own_user(self.boundary.not_action_grants)):
+                return False   # the boundary only allows it on one's own user, which is denied
         return self._matches(action, grants, not_action_grants)
+
+    def _self_denied(self, action: str) -> bool:
+        """A Deny on one's own user (Action or NotAction form) covers *action*."""
+        return (any(fnmatch.fnmatchcase(action, p) for p in self.self_denies)
+                or any(not any(fnmatch.fnmatchcase(action, p) for p in excluded)
+                       for excluded in self.self_not_action_denies))
 
 
 def _without_own_user(entries):
@@ -227,25 +239,42 @@ def _get_actions(iam, ptype, name, arn=None):
         resource = parts[5] if len(parts) == 6 else ''
         perms.user_path = (resource[len('user'):resource.rfind('/') + 1]
                            if resource.startswith('user/') else '') or '/'
-    try:
-        if ptype == 'User':
-            for pn in iter_items(iam, 'list_user_policies', 'PolicyNames', UserName=name):
-                _extract(iam.get_user_policy(UserName=name, PolicyName=pn)['PolicyDocument'], perms)
-            for p in iter_items(iam, 'list_attached_user_policies', 'AttachedPolicies', UserName=name):
-                _extract_attached(iam, p['PolicyArn'], perms)
+    def guarded(read):
+        # One failed read (AccessDenied on an inline policy, a policy deleted
+        # meanwhile) must not lose the others (AdministratorAccess attached).
+        try:
+            read()
+        except Exception as _exc:
+            handle_check_error(_exc)
+
+    def read_inline(names, get_policy):
+        for pn in names:
+            guarded(lambda pn=pn: _extract(get_policy(pn)['PolicyDocument'], perms))
+
+    def read_attached(policies):
+        for p in policies:
+            guarded(lambda arn=p['PolicyArn']: _extract_attached(iam, arn, perms))
+
+    if ptype == 'User':
+        guarded(lambda: read_inline(iter_items(iam, 'list_user_policies', 'PolicyNames', UserName=name),
+                                    lambda pn: iam.get_user_policy(UserName=name, PolicyName=pn)))
+        guarded(lambda: read_attached(iter_items(iam, 'list_attached_user_policies', 'AttachedPolicies',
+                                                 UserName=name)))
+
+        def groups():
             for group in iter_items(iam, 'list_groups_for_user', 'Groups', UserName=name):
-                gname = group['GroupName']
-                for pn in iter_items(iam, 'list_group_policies', 'PolicyNames', GroupName=gname):
-                    _extract(iam.get_group_policy(GroupName=gname, PolicyName=pn)['PolicyDocument'], perms)
-                for p in iter_items(iam, 'list_attached_group_policies', 'AttachedPolicies', GroupName=gname):
-                    _extract_attached(iam, p['PolicyArn'], perms)
-        else:
-            for pn in iter_items(iam, 'list_role_policies', 'PolicyNames', RoleName=name):
-                _extract(iam.get_role_policy(RoleName=name, PolicyName=pn)['PolicyDocument'], perms)
-            for p in iter_items(iam, 'list_attached_role_policies', 'AttachedPolicies', RoleName=name):
-                _extract_attached(iam, p['PolicyArn'], perms)
-    except Exception as _exc:
-        handle_check_error(_exc)
+                g = group['GroupName']
+                guarded(lambda g=g: read_inline(
+                    iter_items(iam, 'list_group_policies', 'PolicyNames', GroupName=g),
+                    lambda pn: iam.get_group_policy(GroupName=g, PolicyName=pn)))
+                guarded(lambda g=g: read_attached(
+                    iter_items(iam, 'list_attached_group_policies', 'AttachedPolicies', GroupName=g)))
+        guarded(groups)
+    else:
+        guarded(lambda: read_inline(iter_items(iam, 'list_role_policies', 'PolicyNames', RoleName=name),
+                                    lambda pn: iam.get_role_policy(RoleName=name, PolicyName=pn)))
+        guarded(lambda: read_attached(iter_items(iam, 'list_attached_role_policies', 'AttachedPolicies',
+                                                 RoleName=name)))
     return perms
 
 
@@ -282,11 +311,11 @@ def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissio
                 _extract(document, perms)
     boundary_arn = (detail.get('PermissionsBoundary') or {}).get('PermissionsBoundaryArn')
     if boundary_arn:
-        perms.boundary = _boundary(snap, boundary_arn, iam, perms.account, perms.user_path)
+        perms.boundary = _boundary(snap, boundary_arn, iam, perms.account, perms.user_path, perms.partition)
     return perms
 
 
-def _boundary(snap, arn, iam, account=None, user_path=None):
+def _boundary(snap, arn, iam, account=None, user_path=None, partition=None):
     """The permissions boundary *arn* as a _Permissions, or None when unreadable.
 
     An unreadable boundary is ignored (the grants are reported as if there
@@ -297,6 +326,7 @@ def _boundary(snap, arn, iam, account=None, user_path=None):
     bounded = _Permissions()
     bounded.account = account   # a Deny on this account's ARNs applies (lot 43, identity policies)
     bounded.user_path = user_path   # and user<path>${aws:username} is the user's own (lot 59)
+    bounded.partition = partition   # a Deny in another partition matches nothing (lot 65)
     if _is_aws_managed(arn):
         if iam is None:
             return None
@@ -496,13 +526,15 @@ def _extract(doc, perms):
             if stmt.get('Condition'):
                 continue
             services = _denies_everywhere(stmt, perms.account, perms.user_path, perms.partition)
-            if 'Action' in stmt and any(
-                    _names_own_user_exactly([r], perms)
-                    and _resource_services([r], perms.account, perms.user_path) == {'iam/user-self'}
-                    for r in _as_list(stmt.get('Resource', []))):
+            if any(_names_own_user_exactly([r], perms)
+                   and _resource_services([r], perms.account, perms.user_path) == {'iam/user-self'}
+                   for r in _as_list(stmt.get('Resource', []))):
                 # A Deny listing one's own user (alone or with other ARNs):
                 # removes the own-user part of the grants.
-                perms.self_denies.extend(str(a).lower() for a in _as_list(stmt['Action']))
+                if 'Action' in stmt:
+                    perms.self_denies.extend(str(a).lower() for a in _as_list(stmt['Action']))
+                elif 'NotAction' in stmt:
+                    perms.self_not_action_denies.append({str(a).lower() for a in _as_list(stmt['NotAction'])})
         elif 'NotResource' in stmt:
             # Everything except the listed resources; NotResource arn:aws:iam::*:*
             # leaves no IAM resource (and no role for sts:AssumeRole).

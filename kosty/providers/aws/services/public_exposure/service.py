@@ -314,13 +314,15 @@ class PublicExposureService:
                                         cf_origins.append(origin.get('DomainName', ''))
                         # This bucket's own S3 endpoints only (a custom origin
                         # whose name contains the bucket's is not it).
-                        own = re.compile(rf'^{re.escape(bucket_name.lower())}\.s3([.-][a-z0-9-]+)*'
-                                         r'\.amazonaws\.com(\.cn)?$')
+                        own = re.compile(rf'^{re.escape(bucket_name.lower())}\.'
+                                         r'(s3|s3-website|s3-accelerate)(\.dualstack)?'
+                                         r'([.-][a-z]{2}(-gov)?-[a-z]+-\d)?\.amazonaws\.com(\.cn)?$')
                         has_cf = any(own.match(str(domain).lower()) for domain in cf_origins)
                         # A public bucket stays reachable directly: CloudFront in
-                        # front does not protect it.
-                        protections.append('CloudFront in front, bucket still public ✗' if has_cf
-                                           else 'CloudFront ✗')
+                        # front is reported, never as a protection; without it
+                        # nothing is missing (it would not protect either).
+                        if has_cf:
+                            protections.append('CloudFront in front, bucket still public ✗')
                     except Exception as _exc:
                         handle_check_error(_exc)
 
