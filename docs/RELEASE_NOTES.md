@@ -16,6 +16,14 @@ or option change.
   rds-004 now carry a saving; cloudtrail-001 reports trails that record no read and write
   management events; `exclude.tags` values are compared as written (`value: 1.50` no longer
   matches `1.5`).
+- **Findings that change (lots 102–103):** lb-001 skips load balancers whose target health is
+  unknown (`unavailable`); rds-002 no longer downsizes DR replicas; iam-008 / iam-018 treat
+  `NotAction iam:*` plus `iam:*` on every resource as administrator; rds-015 requires a
+  subscription covering maintenance, configuration change and failure events (RDS.20) and
+  ignores DocumentDB / Neptune clusters; cloudtrail-001 accepts read and write from different
+  selectors.
+- **Config:** a tag exclusion with a field other than `key` / `value` (e.g. `Value:`) is a
+  configuration error (exit 1): it excluded every value of the key.
 - **Exit codes:**
   - 3: an AWS profile whose role cannot be assumed, a profile whose AWS config is unusable
     (also with `--profiles`), an empty or wrong MFA code, an expired SSO login.
@@ -449,6 +457,28 @@ or option change.
   without a manifest too, and a plugin that fails half-way leaves no check behind; `=` / `<<`
   are valid tag values and names; tag rules with extra keys keep their text; the dashboard
   explains a `--profiles` summary file.
+
+### Twenty-seventh audit
+- **IAM permission model** (sixth harness, 47,170 more cases: 303,994 in all): no escalation
+  missed; an administrator split over two statements (`NotAction iam:*` + `iam:*`) is ADMIN,
+  and iam-008 flags such a user without MFA.
+- **cloudtrail-001:** read and write may come from different selectors; a multi-region trail
+  that misses read or write events is named. **rds-015:** DocumentDB / Neptune clusters are
+  not RDS; the subscription must cover the RDS.20 categories.
+- **Costs:** lb-001 leaves targets of unknown health alone and ignores authenticate actions
+  before a fixed response; instances are named by their most specific manager (EKS node
+  group, EKS Auto Mode, Karpenter, Beanstalk, EMR, Spot Fleet, EC2 Fleet before the Auto
+  Scaling group), also for GPU instances and stopped instances (warm pools); rds-002 skips DR
+  replicas; rds-003 says when a replica is Multi-AZ; sagemaker-001 names serverless endpoints
+  with provisioned concurrency.
+- **Ctrl-C / `docker stop`:** per-service and `ai` scans exit at once again (the scan's
+  threads were joined for up to the AWS read timeout); `kosty.cli.main(restore_signals=True)`
+  gives an embedding program its signal handlers back.
+- **CLI / config:** `kosty audit --profile p` refuses a profile's empty `save_to` (it wrote to
+  the current directory); under `--profiles` a profile's empty `save_to` is ignored whatever the
+  default block says; a plugin failing half-way puts back the check it overrode; merged
+  (`<<:`) tag rules keep their text; `regions: [=]` is reported as a region error, not invalid
+  YAML.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

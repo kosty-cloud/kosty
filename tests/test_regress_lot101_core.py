@@ -119,7 +119,7 @@ def test_yaml_value_and_merge_scalars(tmp_path):
     from kosty.core.config import ConfigManager
     (tmp_path / "kosty.yaml").write_text('default:\n  regions: [us-east-1]\nexclude:\n  tags:\n'
                                          '    - key: A\n      value: =\n    - key: B\n      value: <<\n'
-                                         '    - {key: Cost, value: 1.50, note: x}\nprofiles:\n  =:\n    regions: [eu-west-1]\n')
+                                         '    - {key: Cost, value: 1.50}\nprofiles:\n  =:\n    regions: [eu-west-1]\n')   # lot 104: extra keys refused
     manager = ConfigManager(config_file=str(tmp_path / "kosty.yaml"))
     assert manager.should_exclude_by_tags([{"Key": "A", "Value": "="}])
     assert manager.should_exclude_by_tags([{"Key": "B", "Value": "<<"}])
