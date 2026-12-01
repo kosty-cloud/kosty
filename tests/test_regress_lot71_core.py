@@ -110,5 +110,5 @@ def test_save_to_with_console_output_is_explained(tmp_path, monkeypatch):
             patch("kosty.cli.utils._run_scan", return_value=ScanResult()):
         result = CliRunner().invoke(cli, ["--config-file", "kosty.yaml", "ec2", "audit", "--output", "console",
                                           "--save-to", "reports/"])
-    assert "is ignored with --output console" in result.output
+    assert "is ignored: the output is console" in result.output
     assert not (tmp_path / "reports").exists()
