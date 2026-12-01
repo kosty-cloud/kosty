@@ -24,10 +24,9 @@ def check_no_prompt_caching(session: 'boto3.Session', region: str, **kwargs) -> 
     used = [r for r in (kwargs.get('scan_regions') or (region,)) if bedrock_used(session, r)]
     if not used:
         return findings   # Bedrock unused: nothing to cache
-    bedrock = session.client('bedrock', region_name=used[0])
     account_id = get_account_id(session)
     try:
-        models = bedrock.list_foundation_models()
+        models = _foundation_models(session, used)
         # one per model (the :28k / :200k context variants are the same model)
         compatible = sorted({re.sub(r':\d+k$', '', str(m.get('modelId', '')))
                              for m in models.get('modelSummaries', []) if supports_prompt_caching(m)})
@@ -64,3 +63,15 @@ def supports_prompt_caching(model) -> bool:
     if match:
         return (int(match.group(1)), int(match.group(2) or 0)) >= (5, 6)
     return bool(_AMAZON.match(model_id))
+
+
+def _foundation_models(session, regions):
+    """ListFoundationModels from the first used region that answers (an SCP may
+    deny one region); the last error is raised when none does."""
+    error = None
+    for name in regions:
+        try:
+            return session.client('bedrock', region_name=name).list_foundation_models()
+        except Exception as exc:   # noqa: BLE001 - next region, then raised
+            error = exc
+    raise error

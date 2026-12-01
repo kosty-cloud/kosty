@@ -1,3 +1,4 @@
+import re
 import json
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
@@ -163,6 +164,10 @@ def _assigned(value):
     return value.get('@@assign') if isinstance(value, dict) and '@@assign' in value else value
 
 
+# Foundation embedding model ids (not custom-model ARNs that merely contain "embed").
+_EMBEDDING_MODEL = re.compile(r'(?:[a-z]+\.)?(?:amazon\.titan-embed|cohere\.embed|amazon\.nova-[\w-]*embed|twelvelabs\.[\w-]*embed)')
+
+
 def _covers_all(enforcement) -> bool:
     """A guardrail configuration applied to every model: no model enforcement,
     or ALL models included and none excluded (API: modelEnforcement
@@ -177,7 +182,7 @@ def _covers_all(enforcement) -> bool:
         excluded = [excluded]
     # Embedding models return vectors, not text: excluding them (AWS's own
     # example policy) leaves every text invocation guarded.
-    excluded = [m for m in excluded if 'embed' not in str(m).lower()]
+    excluded = [m for m in excluded if not _EMBEDDING_MODEL.match(str(m).lower())]
     return (not included or any(str(m).upper() == 'ALL' for m in included)) and not excluded
 
 
