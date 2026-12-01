@@ -20,6 +20,7 @@ from .utils import (
     scanned_regions_or_exit,
     _save_errors,
     _report_account,
+    save_to_notice,
     verbose_notice,
 )
 
@@ -32,11 +33,13 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id
     )
     kwargs = {k: v for k, v in kwargs.items() if v is not None and v != {}}
+    cli_save_to = save_to
     output, save_to = resolve_output(ctx, config_manager, output, save_to)
 
     debug = ctx.obj.get('debug', False) if ctx.obj else False
     verbose = ctx.obj.get('verbose', False) if ctx.obj else False
     verbose_notice(verbose, output)
+    save_to_notice(cli_save_to, output)
     allow_outside_cwd = bool(ctx.obj.get('allow_outside_cwd')) if ctx.obj else False
     if config_manager and config_manager.get('save_to_allow_outside', False):
         allow_outside_cwd = True

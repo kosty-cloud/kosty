@@ -167,10 +167,10 @@ def describe_credentials_error(exc) -> tuple:
     reason = f"{type(exc).__name__}: {exc}"
     if _sts_unavailable(exc):
         return 'unavailable', f"AWS STS could not be reached or is throttling ({reason}); retry later."
-    if isinstance(exc, (EOFError, RuntimeError)) or (
+    if isinstance(exc, EOFError) or (isinstance(exc, RuntimeError) and 'lost sys.stdin' in str(exc)) or (
             isinstance(exc, AttributeError) and 'readline' in str(exc)):
         # botocore's MFA prompt (getpass) without a usable terminal
-        return 'credentials', "An MFA code is required but no terminal is available."
+        return 'credentials', f"An MFA code is required but no terminal is available ({reason})."
     code = error_code(exc)
     operation = str(getattr(exc, 'operation_name', '') or '')
     if is_credential_error(exc) or (code and operation.startswith('AssumeRole')):

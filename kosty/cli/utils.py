@@ -345,8 +345,10 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
     # Unset threshold flags arrive as None: drop them so each check falls back
     # to kosty.yaml `thresholds:` and then to its own default.
     kwargs = {k: v for k, v in kwargs.items() if v is not None and v != {}}
+    cli_save_to = save_to
     output, save_to = resolve_output(ctx, config_manager, output, save_to)
     verbose_notice(verbose, output)
+    save_to_notice(cli_save_to, output)
 
     # The opt-out is enabled by either the CLI flag or the config key.
     if config_manager and config_manager.get('save_to_allow_outside', False):
@@ -429,6 +431,14 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
                              allow_outside_cwd=allow_outside_cwd, errors=result.errors,
                              session=session)
     exit_with_status(ctx, result.errors, plugin_errors=plugin_errors, saved=saved)
+
+
+def save_to_notice(save_to, output) -> None:
+    """--save-to with console output writes nothing: say so instead of doing nothing."""
+    import sys
+    if save_to and output == 'console':
+        print(f"ℹ️  --save-to {save_to} is ignored with --output console (no report is written); "
+              f"use --output json, csv or all.", file=sys.stderr)
 
 
 def verbose_notice(verbose, output) -> None:
