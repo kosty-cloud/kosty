@@ -136,7 +136,9 @@ No credentials or network access are required. CI (`.github/workflows/tests.yml`
 runs the same suite on Python 3.10 → 3.14 for pull requests and for pushes to
 `main`, `release/**` and `fix/**`, plus a job at the minimum declared dependency
 versions, and fails if `plugins.sha256` is out of date. The suite neutralises the
-developer's AWS environment (`AWS_PROFILE`, config and credentials files).
+developer's AWS environment: profiles, config and credentials files, exported keys and
+role / web-identity / container credentials, endpoint overrides; instance metadata is
+disabled.
 
 ## Writing a check test with `tests/aws_stubs.py`
 
