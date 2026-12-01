@@ -5,6 +5,7 @@ command calls. It handles config resolution, plugin loading, check selection,
 execution, and output in one place so individual command files stay thin.
 """
 
+from ..core.interrupts import run_async
 import click
 import json
 import os
@@ -330,7 +331,7 @@ def _run_scan(session, reg_list, workers, config_manager, org, debug=False, **ru
             debug=debug,
             load_plugins=False,   # the command loaded them (_ensure_plugins_loaded)
         )
-        return asyncio.run(scanner.run_service_across_organization(**run_kwargs))
+        return run_async(scanner.run_service_across_organization(**run_kwargs))
 
     from ..core.engine import ScanEngine
     engine = ScanEngine(max_workers=workers)
@@ -654,7 +655,7 @@ def _persist_report(content, filename, save_to, file_format, allow_outside_cwd, 
     """
     import asyncio
     from ..core.storage import StorageManager
-    return asyncio.run(
+    return run_async(
         StorageManager(session=session).save_file(
             content, filename, save_to or '', file_format,
             allow_outside_cwd=allow_outside_cwd,
@@ -678,7 +679,7 @@ def validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=None)
         return
     from ..core.storage import StorageManager
     try:
-        ok = asyncio.run(StorageManager(session=session).validate_save_location(
+        ok = run_async(StorageManager(session=session).validate_save_location(
             save_to, allow_outside_cwd=allow_outside_cwd))
     except _save_errors() as e:
         print(f"\n❌ Save location unusable: {e}", file=sys.stderr)
