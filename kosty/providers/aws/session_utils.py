@@ -152,3 +152,28 @@ def credentials_problem_message(problem: str) -> str:
                 " or the profile in use.")
     return (f"The AWS credentials are expired or unusable ({problem}). For an SSO profile,"
             " run `aws sso login`; otherwise refresh the credentials in use.")
+
+
+def describe_credentials_error(exc) -> tuple:
+    """(kind, message) for an error raised while resolving credentials.
+
+    kind is 'unavailable' (STS throttled / unreachable: exit 5) or 'credentials'
+    (exit 3). The message carries the usual hint (expired SSO login, refused
+    role) and the reason. Shared by `kosty audit` and `--profiles` (worker and
+    main-thread preparation) so they say the same thing.
+    """
+    from kosty.core.config import _sts_unavailable
+    from kosty.providers.aws.error_utils import error_code, is_credential_error
+    reason = f"{type(exc).__name__}: {exc}"
+    if _sts_unavailable(exc):
+        return 'unavailable', f"AWS STS could not be reached or is throttling ({reason}); retry later."
+    if isinstance(exc, (EOFError, RuntimeError)) or (
+            isinstance(exc, AttributeError) and 'readline' in str(exc)):
+        # botocore's MFA prompt (getpass) without a usable terminal
+        return 'credentials', "An MFA code is required but no terminal is available."
+    code = error_code(exc)
+    operation = str(getattr(exc, 'operation_name', '') or '')
+    if is_credential_error(exc) or (code and operation.startswith('AssumeRole')):
+        problem = f"{code} on {operation}" if operation.startswith('AssumeRole') else (code or type(exc).__name__)
+        return 'credentials', f"{credentials_problem_message(problem)} (Reason: {reason})"
+    return 'credentials', f"The AWS credentials could not be loaded: {reason}"
