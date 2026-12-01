@@ -143,6 +143,21 @@ or option change.
   bring-your-own-license and RDS Custom for Oracle; RDS Custom for SQL Server has it).
 - MULTI_PROFILE_GUIDE explains when `--profiles` asks MFA codes.
 
+### Sixteenth audit
+- **Ctrl-C** stops at once, also while checks wait on AWS (it took up to two minutes).
+- **`audit --profiles`:** profiles without MFA start first and never wait for an MFA code;
+  credentials failures say the same thing as a single run (SSO / trust-policy hints, "no
+  terminal" for an MFA prompt without one); `--profile` with `--profiles` is refused (exit 2).
+- **Public exposure S3:** CloudFront in front of a public bucket is not a protection, and only
+  the bucket's own S3 origin counts.
+- **iam-018 / iam-008:** a Deny in another partition matches nothing; a Deny on one's own user
+  applies in every form; the iam-008 fallback applies Deny statements to AdministratorAccess.
+- **"Meaning of public":** `aws:VpceAccount`, `aws:VpceOrgID`, `aws:VpceOrgPaths` and
+  `aws:SourceVpcArn` restrict the caller. **sg-006** counts rules as AWS does.
+- **Costs:** ec2-002's text with a billing note, Db2 Marketplace licence note, x8aedz sizes,
+  archived snapshots priced as full snapshots.
+- **Tests:** the offline suite clears the shell's AWS credentials and endpoints.
+
 ### Seventh pass (thirteenth audit)
 - **"Meaning of public":** `${aws:ResourceOrgID}` / `${aws:ResourceAccount}` values pin the
   caller to the resource's own org or account (the

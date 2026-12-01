@@ -1,6 +1,6 @@
 """Allow `python -m kosty ...` (same as the `kosty` console script)."""
 
-from kosty.cli import cli
+from kosty.cli import main
 
 if __name__ == '__main__':
-    cli(prog_name='kosty')
+    main(prog_name='kosty')
