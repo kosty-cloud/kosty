@@ -55,7 +55,7 @@ jobs:
         run: python scripts/generate_cli_reference.py --check
 
   minimum-versions:
-    # The lowest versions setup.py accepts: pip keeps an older installed boto3
+    # The lowest versions pyproject.toml accepts: pip keeps an older installed boto3
     # that satisfies the bound, so the suite must pass with it.
     runs-on: ubuntu-latest
     steps:
