@@ -1,3 +1,4 @@
+import re
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
@@ -36,12 +37,14 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
 
     try:
         alarmed = set()
+        queried = set()   # (namespace, metric) of Metrics Insights alarms: every dimension
         for page in cw.get_paginator('describe_alarms').paginate():
             for alarm in page.get('MetricAlarms', []):
                 alarmed.add(_metric_key(alarm))
                 for query in alarm.get('Metrics', []) or []:
                     metric = (query.get('MetricStat') or {}).get('Metric') or {}
                     alarmed.add(_metric_key(metric))
+                    queried.update(_insights_metrics(query.get('Expression') or ''))
 
         for page in cw.get_paginator('list_metrics').paginate():
             for metric in page['Metrics']:
@@ -51,6 +54,8 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
                     continue
                 if _metric_key(metric) in alarmed:
                     continue  # each dimension combination is a separate billed metric
+                if (metric['Namespace'], metric['MetricName']) in queried:
+                    continue  # read by a Metrics Insights (SELECT) alarm
                 dims = ','.join(f"{d['Name']}={d['Value']}" for d in metric.get('Dimensions', []))
                 findings.append(Finding(
                     check_id="aws-cloudwatch-003", service="CloudWatch",
@@ -72,3 +77,14 @@ def _metric_key(metric):
     """(namespace, name, dimensions) identifying one billed custom metric."""
     dims = frozenset((d.get('Name'), d.get('Value')) for d in metric.get('Dimensions', []) or [])
     return (metric.get('Namespace'), metric.get('MetricName'), dims)
+
+
+_INSIGHTS = re.compile(
+    r'SELECT\s+\w+\(\s*"?([^")]+?)"?\s*\)\s+FROM\s+(?:SCHEMA\(\s*"?([^",)]+?)"?\s*[,)]|"([^"]+)"|([^\s"]+))',
+    re.IGNORECASE)
+
+
+def _insights_metrics(expression: str):
+    """(namespace, metric) pairs a Metrics Insights query reads:
+    SELECT MAX(Latency) FROM SCHEMA(MyApp, Service) / FROM "MyApp"."""
+    return {(m.group(2) or m.group(3) or m.group(4), m.group(1)) for m in _INSIGHTS.finditer(expression)}

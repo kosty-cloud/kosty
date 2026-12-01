@@ -31,6 +31,27 @@ class ScanCancelled(KeyboardInterrupt):
     """The scan was interrupted (Ctrl-C); a KeyboardInterrupt for callers."""
 
 
+
+def _without_global_duplicates(findings):
+    """One finding per (check, global resource, issue).
+
+    A regional check can report a global resource (an S3 bucket, an IAM role:
+    no region in its ARN) from every region that uses it, e.g. one training
+    bucket of custom models in two regions (bedrock-010): the same finding.
+    """
+    kept, seen = [], set()
+    for finding in findings:
+        arn = str(getattr(finding, 'arn', '') or '')
+        parts = arn.split(':', 5)
+        if len(parts) == 6 and parts[0] == 'arn' and not parts[3]:
+            key = (getattr(finding, 'check_id', ''), getattr(finding, 'account_id', ''), arn,
+                   getattr(finding, 'issue', ''))
+            if key in seen:
+                continue
+            seen.add(key)
+        kept.append(finding)
+    return kept
+
 class ScanEngine:
     """Core scan orchestrator. Provider-agnostic.
 
@@ -112,7 +133,7 @@ class ScanEngine:
             label="engine.run",
             **kwargs,
         )
-        result.findings.extend(findings)
+        result.findings.extend(_without_global_duplicates(findings))
         result.errors.extend(errors)
 
         if include_loader_errors:
@@ -197,7 +218,7 @@ class ScanEngine:
             label=f"engine.run_service service={service} check_id={check_id}",
             **kwargs,
         )
-        result.findings.extend(findings)
+        result.findings.extend(_without_global_duplicates(findings))
         result.errors.extend(errors)
 
         if include_loader_errors:
