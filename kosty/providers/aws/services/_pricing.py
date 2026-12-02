@@ -156,15 +156,20 @@ _KUBERNETES_ADVICE = {
     'stopped': "it manages its nodes: check why this one is stopped",
 }
 _FLEET_ADVICE = {
-    'idle': "lower the fleet's target capacity",
-    'oversized': "change the fleet's launch template or specification",
-    'stopped': "a Spot instance stopped by an interruption restarts when capacity returns",
+    # only a `maintain` fleet can be modified, and only it replaces instances
+    'idle': "lower a maintain fleet's target capacity; a one-time fleet does not replace a terminated instance",
+    'oversized': "change a maintain fleet's launch template or specification",
+    'stopped': lambda instance: (
+        "a Spot instance stopped by an interruption restarts when capacity returns"
+        if str((instance or {}).get('InstanceLifecycle', '')).lower() == 'spot'
+        else "check why it is stopped (a maintain fleet replaces unhealthy instances)"),
 }
 _MANAGED_TAGS = (
     ('eks:nodegroup-name', 'EKS node group', {
         'idle': "lower the node group's desired size; a terminated node is replaced",
-        'oversized': "change the node group's instance types or launch template",
-        'stopped': "the node group replaces a stopped node: check why it is stopped"}),
+        # the instance types of a node group cannot be updated in place
+        'oversized': "use a launch template version or a new node group with a smaller type",
+        'stopped': "a stopped node may be in the node group's warm pool, by design"}),
     ('eks:kubernetes-node-pool-name', 'EKS Auto Mode node pool', _KUBERNETES_ADVICE),
     ('karpenter.sh/nodepool', 'Karpenter node pool', _KUBERNETES_ADVICE),
     ('elasticbeanstalk:environment-name', 'Elastic Beanstalk environment', {
@@ -173,7 +178,8 @@ _MANAGED_TAGS = (
         'stopped': "the environment replaces a stopped instance: check why it is stopped"}),
     ('aws:elasticmapreduce:job-flow-id', 'EMR cluster', {
         'idle': "resize the instance group or fleet, or end the cluster",
-        'oversized': "change the instance group or fleet's instance type",
+        # an instance group's type cannot be modified; a fleet's can
+        'oversized': "add a smaller instance group, or change the instance fleet's types",
         'stopped': "the cluster manages its instances: check why this one is stopped"}),
     ('aws:ec2spot:fleet-request-id', 'Spot Fleet', _FLEET_ADVICE),
     ('aws:ec2:fleet-id', 'EC2 Fleet', _FLEET_ADVICE),
@@ -191,7 +197,10 @@ def managed_by_note(instance, situation: str) -> str:
     tags = {t.get('Key'): t.get('Value') for t in (instance or {}).get('Tags') or [] if isinstance(t, dict)}
     for key, label, advice in _MANAGED_TAGS:
         if tags.get(key):
-            return f" (managed by {label} {tags[key]}: {advice.get(situation, situation)})"
+            text = advice.get(situation, situation)
+            if callable(text):
+                text = text(instance)
+            return f" (managed by {label} {tags[key]}: {text})"
     return ''
 
 
@@ -214,8 +223,8 @@ def billing_note(instance) -> str:
 def capacity_reservation_note(instance) -> str:
     """Note for an instance running in a targeted On-Demand Capacity Reservation."""
     reservation = (instance or {}).get('CapacityReservationId')
-    if not reservation:
-        return ''
+    if not reservation or (instance or {}).get('InstanceLifecycle') == 'capacity-block':
+        return ''   # a Capacity Block cannot be cancelled or modified: its own note says so
     return (f" (Capacity Reservation {reservation}: billed whether used or not —"
             " cancel or modify the reservation too)")
 

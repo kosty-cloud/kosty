@@ -13,9 +13,9 @@ from kosty.providers.aws.error_utils import collect_contained_errors
     ("karpenter.sh/nodepool", "idle", "NodePool", "desired capacity"),
     ("eks:kubernetes-node-pool-name", "oversized", "NodePool requirements", "launch template; a resized"),
     ("aws:elasticmapreduce:job-flow-id", "idle", "resize the instance group or fleet", "desired capacity"),
-    ("aws:ec2spot:fleet-request-id", "stopped", "interruption", "warm pool"),
+    ("aws:ec2spot:fleet-request-id", "stopped", "check why it is stopped", "warm pool"),   # lot 109: Spot only
     ("aws:ec2:fleet-id", "idle", "target capacity", "desired capacity"),
-    ("eks:nodegroup-name", "stopped", "node group replaces", "warm pool"),
+    ("eks:nodegroup-name", "stopped", "warm pool", "interruption"),   # lot 109: EKS warm pools
     ("aws:autoscaling:groupName", "stopped", "warm pool", "interruption"),
 ])
 def test_managed_advice_fits_its_manager(key, situation, expected, unexpected):
