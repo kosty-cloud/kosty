@@ -503,7 +503,7 @@ or option change.
   administrator (seventh harness: 21,504 split-administrator cases).
 - **rds-015:** categories add up across subscriptions, per instance; subscriptions that cannot
   deliver do not count; the text says what is missing. **cloudtrail-001** reads each trail's
-  selectors once and says when read and write are split over two trails.
+  selectors once and says when no single trail records both read and write events.
 - **Costs:** the "managed by" advice fits each manager (NodePools for Karpenter / EKS Auto
   Mode, target capacity for fleets, instance groups for EMR; warm pools only for Auto Scaling
   groups); GPU instances keep the Capacity Reservation note; SageMaker provisioned concurrency
@@ -513,6 +513,28 @@ or option change.
   imported; a plugin calling `sys.exit()` at import is a load error, not the end of kosty.
 - **Tests:** behaviour tests for rds-002 DR replicas, rds-015 categories, split administrators
   and the dashboard's `--profiles` view.
+
+### Twenty-ninth audit
+- **Ctrl-C / `docker stop` while the organization account list is read** stop at once (the
+  listing is synchronous: cancelling the asyncio tasks did not stop it). Asyncio scans now run
+  in a worker thread like the per-service scans, the main thread only waits; nothing is
+  written after an interrupt; repeated signals while kosty is stopping no longer raise inside
+  its shutdown (a third SIGTERM could leave the process waiting on AWS); an interrupt that a
+  finalizer swallowed still stops the scan and never ends in exit 0. End-to-end tests run
+  `kosty` against a hanging fake AWS.
+- **IAM:** `iam:*` on some IAM resources (`*-admin`, `?ole/*`) no longer makes a split
+  administrator; the split is read on the IAM writes (a union of partial grants, `NotAction`
+  on IAM ARNs, exclusions such as `i*`); `?ole/*` names roles only; an IAM ARN with a region
+  matches nothing.
+- **rds-015:** subscriptions being deleted do not count; disabled or undeliverable ones are
+  named; categories compared without case.
+- **Costs:** no "cancel the reservation" advice for Capacity Blocks; EKS node groups have warm
+  pools; fleet advice for `maintain` and one-time fleets; the controls that really change an
+  EKS node group's or EMR instance group's type.
+- **Loader / config:** a failing plugin's checks are removed whatever function they register
+  (partials included), and a check it overrode is put back even when a module it imported
+  registered it; keys brought by a YAML merge stay text; duplicates inside a merged mapping
+  are warned.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

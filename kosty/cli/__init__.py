@@ -383,6 +383,7 @@ def main(prog_name: str = 'kosty', restore_signals: bool = False):
     import os
     import signal
     import threading
+    import time
     from ..core import interrupts
     interrupted = interrupts.reset()
     previous = {}
@@ -393,10 +394,21 @@ def main(prog_name: str = 'kosty', restore_signals: bool = False):
             except (ValueError, OSError):
                 pass
 
+    first_at = []
+
     def on_sigint(signum, frame):
         interrupted.append(signum)
+        now = time.monotonic()
+        if not first_at:
+            first_at.append(now)
+        elif now - first_at[0] < 2:
+            # a repeat while kosty is already stopping: recorded only (raised
+            # inside the shutdown, a KeyboardInterrupt escaped main() and the
+            # interpreter then joined the scan's threads); one more than 2 s
+            # later raises again, in case the first was swallowed
+            return
         if interrupts.cancel_running_loop():
-            return   # an asyncio scan: its tasks are cancelled (run_async raises KeyboardInterrupt)
+            return   # the main thread's own asyncio loop: its tasks are cancelled
         signal.default_int_handler(signum, frame)   # KeyboardInterrupt, as before
 
     try:
@@ -431,6 +443,8 @@ def main(prog_name: str = 'kosty', restore_signals: bool = False):
         code = exc.code if isinstance(exc.code, int) else 1
         if interrupted and hasattr(signal, 'SIGTERM') and interrupted[-1] == signal.SIGTERM:
             code = 128 + signal.SIGTERM   # 143, as when the process was killed by it
+        elif interrupted and code == 0:
+            code = 1   # an interrupt that reached no code path still is not a success
         # any thread still running (daemon ones too: the per-service engine
         # thread's pool workers inherit daemon=True, and the interpreter still
         # joins concurrent.futures workers at exit, up to the AWS read timeout)
@@ -449,6 +463,7 @@ def main(prog_name: str = 'kosty', restore_signals: bool = False):
         raise
     finally:
         if restore_signals:
+            interrupts.reset()   # the embedding program's next kosty calls start clean
             # a program embedding kosty gets its own handlers back (the console
             # entry point keeps SIGINT ignored for the interpreter's teardown)
             for signum, handler in previous.items():

@@ -70,6 +70,8 @@ def _write_with_hash(content: str, filename: str) -> None:
     works when run from the report directory regardless of where the report
     was written.
     """
+    from .interrupts import stop_if_interrupted
+    stop_if_interrupted()   # nothing written after Ctrl-C / SIGTERM
     # Write the exact bytes that are hashed. Text mode used the locale
     # encoding and translated '\n' to '\r\n' on Windows, so the sidecar
     # never matched the file there (and CSV rows became '\r\r\n').
