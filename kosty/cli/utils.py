@@ -359,7 +359,9 @@ def _off_main_thread(engine, run):
     worker = threading.Thread(target=work, name='kosty-engine', daemon=True)
     try:
         worker.start()   # inside the try: a Ctrl-C during the start cancels too
+        from ..core.interrupts import stop_if_interrupted
         while worker.is_alive():
+            stop_if_interrupted()   # an interrupt swallowed elsewhere (a finalizer) still stops
             time.sleep(0.1)
     except KeyboardInterrupt:
         engine.cancel()
