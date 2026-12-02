@@ -99,7 +99,10 @@ def _restore_signal_handlers():
     the following tests."""
     import signal
     saved = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, getattr(signal, "SIGTERM", None)) if sig}
+    from kosty.core import interrupts
+    interrupts.reset()   # an interrupted main() in a previous test must not stop this one
     yield
+    interrupts.reset()
     for sig, handler in saved.items():
         if signal.getsignal(sig) is not handler:
             signal.signal(sig, handler)

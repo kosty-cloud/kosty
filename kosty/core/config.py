@@ -229,6 +229,10 @@ class _DuplicateKeyLoader(yaml.SafeLoader):
     def construct_mapping(self, node, deep=False):
         self._record_duplicates(node, deep)   # the mapping's own keys, before merges
         self.flatten_mapping(node)   # merged rules (<<: *base) keep their text too
+        for key_node, _value in node.value:
+            # keys brought by a merge (an anchor not constructed yet) are names too
+            if isinstance(key_node, yaml.ScalarNode) and key_node.tag in _TYPED_SCALAR_TAGS:
+                key_node.tag = 'tag:yaml.org,2002:str'
         names = {k.value for k, _v in node.value if isinstance(k, yaml.ScalarNode)}
         if 'key' in names:
             # an exclude.tags rule: AWS tag keys / values are text, as written
@@ -241,10 +245,19 @@ class _DuplicateKeyLoader(yaml.SafeLoader):
 
     def _record_duplicates(self, node, deep):
         """Duplicate keys written in this mapping (a key overriding a merged
-        one, `<<: *base` then `max_workers: 7`, is not a duplicate)."""
+        one, `<<: *base` then `max_workers: 7`, is not a duplicate), and in
+        the mappings it merges (`<<: {a: 1, a: 2}` is never constructed alone)."""
+        checked = self.__dict__.setdefault('_duplicates_checked', set())
+        if id(node) in checked:
+            return
+        checked.add(id(node))
         seen = set()
-        for key_node, _value in node.value:
+        for key_node, value in node.value:
             if key_node.tag == 'tag:yaml.org,2002:merge':
+                merged = value.value if isinstance(value, yaml.SequenceNode) else [value]
+                for sub_node in merged:
+                    if isinstance(sub_node, yaml.MappingNode):
+                        self._record_duplicates(sub_node, deep)
                 continue
             if isinstance(key_node, yaml.ScalarNode) and key_node.tag in _TYPED_SCALAR_TAGS:
                 # a key is a name: `012345670123:` (octal), `no:` (bool), `1.50:`
