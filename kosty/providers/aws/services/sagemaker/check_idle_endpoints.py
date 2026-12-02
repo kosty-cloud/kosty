@@ -19,7 +19,8 @@ def _idle_risk(instance_types: List[str], days: int, provisioned: bool = False) 
     given because the price depends on instance type, count and region.
     """
     if any(is_gpu_instance(t) for t in instance_types):
-        return f"GPU instance billed 24/7 with no traffic in {days}d"
+        return (f"GPU instance billed 24/7 with no traffic in {days}d"
+                + (" (and serverless provisioned concurrency)" if provisioned else ""))
     if instance_types:
         return (f"Instance billed 24/7 with no traffic in {days}d"
                 + (" (and serverless provisioned concurrency)" if provisioned else ""))
