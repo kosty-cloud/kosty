@@ -63,6 +63,10 @@ class CheckRegistry:
         """
         def decorator(func: Callable) -> Callable:
             """Register func and return it unchanged so it stays callable directly."""
+            import sys
+            # the module whose code registers (a partial or a function from
+            # another module included): a failing plugin's checks are removed
+            caller = sys._getframe(1).f_globals.get('__name__')
             existing = self._checks.get(check_id)
             if existing is not None:
                 prev_module = getattr(existing['func'], '__module__', 'unknown')
@@ -85,6 +89,8 @@ class CheckRegistry:
                     region_scope=region_scope,
                 ),
                 'func': func,
+                'registered_by': caller,
+                'replaced': existing,   # put back if the registering plugin fails
             }
             return func
         return decorator
