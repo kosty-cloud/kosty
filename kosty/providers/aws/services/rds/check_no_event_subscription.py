@@ -26,20 +26,23 @@ def check_no_event_subscription(session: 'boto3.Session', region: str, **kwargs)
         # reaching any subscription is notified, so categories add up. An empty
         # category list means every category; SourceIdsList limits the instances.
         wanted = {'maintenance', 'configuration change', 'failure'}
-        subs = [s for s in iter_items(rds, 'describe_event_subscriptions', 'EventSubscriptionsList')
-                if s.get('SourceType') in ('db-instance', None) and s.get('Enabled')
-                and s.get('Status') not in ('no-permission', 'topic-not-exist')]   # cannot deliver
+        instance_subs = [s for s in iter_items(rds, 'describe_event_subscriptions', 'EventSubscriptionsList')
+                         if s.get('SourceType') in ('db-instance', None)]
+        subs = [s for s in instance_subs if s.get('Enabled')
+                and s.get('Status') not in ('no-permission', 'topic-not-exist', 'deleting')]   # cannot deliver
         missing = {}
         for identifier in instances:
             categories = set()
             for sub in subs:
                 if sub.get('SourceIdsList') and identifier not in sub['SourceIdsList']:
                     continue
-                categories |= set(sub.get('EventCategoriesList') or wanted)
+                categories |= {str(c).lower() for c in sub.get('EventCategoriesList') or wanted}
             if not wanted <= categories:
                 missing[identifier] = sorted(wanted - categories)
         if missing:
-            if not subs:
+            if not subs and instance_subs:
+                issue = "RDS event subscriptions for instance events are disabled or cannot deliver"
+            elif not subs:
                 issue = "No RDS event subscription for instance events"
             else:
                 lacking = sorted({c for cats in missing.values() for c in cats})
