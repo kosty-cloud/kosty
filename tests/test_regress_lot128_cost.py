@@ -399,18 +399,18 @@ def test_attachment_without_state_shares_the_volume():
     assert finding.details["shared_volumes"] == {"vol-y": ["i-other"]}
 
 
-def test_global_check_counted_once_whatever_the_first_region():
+def test_global_check_counted_once_whatever_the_first_region(clean_registry):
     """Review: an IAM finding carries the profile's first region; two profiles
     of one account listing other regions first counted the user twice."""
     a = _item("alice", check="aws-iam-005", service="IAM", savings=10.0, region="us-east-1")
     b = _item("alice", check="aws-iam-005", service="IAM", savings=10.0, region="eu-west-1")
     # the real registry entry (review: a patched get_check hid that
-    # region_scope lives in the entry's metadata)
-    from kosty.core.registry import registry
+    # region_scope lives in the entry's metadata). clean_registry empties the
+    # registry and evicts the check modules, so this import always re-registers
+    # aws-iam-005, whatever an earlier test left (lot 133: it skipped when
+    # another test had cleared the registry).
     import kosty.providers.aws.services.iam.check_access_keys  # noqa: F401  (registers aws-iam-005)
-    if registry.get_check("aws-iam-005") is None:
-        pytest.skip("registry cleared by another test's fixture")
-    assert registry.get_check("aws-iam-005")["metadata"].region_scope == "global"
+    assert clean_registry.get_check("aws-iam-005")["metadata"].region_scope == "global"
     _, summary = _summary(p1=_result(a), p2=_result(b))
     assert (summary["total_issues"], summary["total_savings"]) == (1, 10.0)
 
