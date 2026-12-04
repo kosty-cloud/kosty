@@ -124,7 +124,7 @@ def rejected_credentials(session: Any) -> str:
     return their error code or name; other failures (network, throttling)
     are left to the scan, which reports them.
     """
-    from kosty.providers.aws.error_utils import error_code, is_credential_error
+    from kosty.providers.aws.error_utils import error_code, is_credential_error, is_unavailable_error
     try:
         get_account_id(session)
     except Exception as exc:
@@ -132,7 +132,8 @@ def rejected_credentials(session: Any) -> str:
         if code in _REJECTED_KEY_CODES:
             return code
         operation = str(getattr(exc, 'operation_name', '') or '')
-        if code and operation.startswith('AssumeRole') and code not in _TRANSIENT_STS_CODES:
+        if (code and operation.startswith('AssumeRole') and code not in _TRANSIENT_STS_CODES
+                and not is_unavailable_error(exc)):
             # The profile assumes a role (role_arn + source_profile in
             # ~/.aws/config) and STS refused it: GetCallerIdentity itself is
             # never denied by IAM.

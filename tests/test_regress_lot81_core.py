@@ -135,10 +135,10 @@ def test_profile_with_several_config_errors_is_one_line(tmp_path, monkeypatch):
 
 
 # --------------------------------------------------------------------------
-# 8. public-exposure with AWS unreachable fails (exit 5), without stderr noise
+# 8. public-exposure with AWS unreachable: exit 5, without stderr noise
 # --------------------------------------------------------------------------
 
-def _exposure_audit(fail_all):
+def _exposure_audit(fail_all, contained=None):
     from botocore.exceptions import EndpointConnectionError
     from kosty.providers.aws.error_utils import collect_contained_errors
     from kosty.providers.aws.services.public_exposure.service import PublicExposureService
@@ -155,19 +155,34 @@ def _exposure_audit(fail_all):
         getattr(client, name).side_effect = unreachable
     from kosty.providers.aws.services.public_exposure import service as pe
     with patch.object(pe, "get_account_id", return_value="123456789012"):
-        with collect_contained_errors("aws-exposure-001", "us-east-1"):
-            if fail_all:
-                return PublicExposureService().audit(session, "us-east-1", primary_region="us-east-1")
-            with patch.object(PublicExposureService, "_check_sqs_public", return_value=[]):
-                return PublicExposureService().audit(session, "us-east-1", primary_region="us-east-1")
+        with collect_contained_errors("aws-exposure-001", "us-east-1") as collector:
+            try:
+                if fail_all:
+                    return PublicExposureService().audit(session, "us-east-1", primary_region="us-east-1")
+                with patch.object(PublicExposureService, "_check_sqs_public", return_value=[]):
+                    return PublicExposureService().audit(session, "us-east-1", primary_region="us-east-1")
+            finally:
+                if contained is not None:
+                    contained.extend(collector.messages)
 
 
 def test_public_exposure_unreachable_fails_the_check(capsys):
-    """Bug: every section contained its EndpointConnectionError: "no exposure",
-    exit 0 (CLI_REFERENCE: 5), and 14 "Error checking ..." lines per region."""
-    from botocore.exceptions import EndpointConnectionError
-    with pytest.raises(EndpointConnectionError):
-        _exposure_audit(fail_all=True)
+    """Bug (lot 81): every section contained its EndpointConnectionError: "no
+    exposure", exit 0 (CLI_REFERENCE: 5), and 14 "Error checking ..." lines per region.
+
+    Lot 81 made the check itself raise; lot 136 (maintainer's decision) drops that
+    per-check raise: one unreachable region then failed the whole aws-exposure-001
+    check, so `kosty audit` / `public-exposure` exited 5 on a partial outage (the
+    3.13.1 rule is 0 + warnings). The sections' errors are now contained, like in
+    every other check, and the engine's scan-wide rule (lot 132) still gives 5 when
+    AWS answered nothing (test_public_exposure_unreachable_everywhere_exits_5,
+    tests/test_regress_lot136_core.py). Still holds: no stderr noise, and the
+    errors are recorded as "AWS could not answer"."""
+    from kosty.core.exit_codes import is_unreachable_error
+    from kosty.providers.aws.error_utils import CONTAINED_SUFFIX
+    contained = []
+    assert _exposure_audit(fail_all=True, contained=contained) == []
+    assert contained and all(m.endswith(CONTAINED_SUFFIX) and is_unreachable_error(m) for m in contained)
     assert "Error checking" not in capsys.readouterr().err
 
 

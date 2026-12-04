@@ -15,7 +15,7 @@ import re
 from typing import Iterable
 
 from kosty.providers.aws.error_utils import (
-    CREDENTIAL_ERROR_CODES, PERMISSION_ERROR_CODES, TRANSIENT_ERROR_CODES, UNAVAILABLE_ERROR_CODES,
+    CREDENTIAL_ERROR_CODES, NOT_AN_AWS_ANSWER, PERMISSION_ERROR_CODES, TRANSIENT_ERROR_CODES, UNAVAILABLE_ERROR_CODES,
 )
 
 SUCCESS = 0
@@ -40,16 +40,19 @@ _CHECK_FAILURE = re.compile(r'^(?:\d{12}: )?[a-z0-9]+-[a-z0-9]+-\d+ \[[^\]]*\]: 
 _TRANSIENT_CODES = TRANSIENT_ERROR_CODES
 
 
-# "An error occurred (502) when calling ...": a 5xx whose body is no AWS error
-# (a proxy's HTML page): botocore's code is the HTTP status.
-_HTTP_5XX = re.compile(r'An error occurred \(5\d\d\)')
+# "An error occurred (502) when calling ...": a 5xx / 429 whose body is no AWS
+# error (a proxy's HTML page): botocore's code is the HTTP status. "(HTTP 500)":
+# a 5xx / 429 with a service-specific code (InternalServerException ...); "(HTTP
+# 403, not an AWS answer)": a page without AWS request id (error_utils.unanswered_note).
+_HTTP_UNANSWERED = re.compile(r'An error occurred \((?:5\d\d|429)\)|\(HTTP (?:5\d\d|429)\)'
+                       r'|\(HTTP \d\d\d, ' + re.escape(NOT_AN_AWS_ANSWER) + r'\)')
 
 
 def is_unreachable_error(message) -> bool:
     """A recorded error meaning AWS could not answer: unreachable, failing (5xx)
     or throttling after the retries (exit 5 for a check that failed)."""
     text = str(message)
-    return _mentions(text, _TRANSIENT_CODES) or bool(_HTTP_5XX.search(text))
+    return _mentions(text, _TRANSIENT_CODES) or bool(_HTTP_UNANSWERED.search(text))
 
 
 def failed_check_count(errors) -> int:
