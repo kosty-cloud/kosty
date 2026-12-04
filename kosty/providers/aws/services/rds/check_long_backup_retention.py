@@ -27,12 +27,14 @@ def check_long_backup_retention(session: 'boto3.Session', region: str, **kwargs)
             if retention <= 7:
                 continue
             cluster = db.get('DBClusterIdentifier')
-            if cluster:
-                if cluster in clusters:
-                    continue
-                clusters.add(cluster)
+            if cluster and cluster in clusters:
+                continue   # reported once per cluster
             name = (cluster or db['DBInstanceIdentifier']).lower()
+            # a cluster is non-production when its name or any member's name says
+            # so: marked as reported only then, whatever order the members come in
             if looks_non_production(name) or looks_non_production(db['DBInstanceIdentifier'].lower()):
+                if cluster:
+                    clusters.add(cluster)
                 resource = cluster or db['DBInstanceIdentifier']
                 arn = (db['DBInstanceArn'].rsplit(':db:', 1)[0] + f":cluster:{cluster}") if cluster else db['DBInstanceArn']
                 findings.append(Finding(

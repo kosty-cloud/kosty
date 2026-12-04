@@ -63,8 +63,14 @@ def check_unused_functions(session: 'boto3.Session', region: str, days=30, **kwa
     return findings
 
 
+# lambda-002 reads the policies of this many most recent published versions
+# of each function, and of the versions its aliases route to (every version
+# with --deep)
+RECENT_VERSIONS = 10
+
+
 @register_check(check_id="aws-lambda-002", service="Lambda", provider="aws", finding_type=FindingType.SECURITY, description="Find publicly accessible Lambda functions")
-def check_public_functions(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
+def check_public_functions(session: 'boto3.Session', region: str, deep=False, **kwargs) -> List[Finding]:
     """Flag functions with resource policies allowing wildcard principals."""
     lam = session.client('lambda', region_name=region)
     account_id = get_account_id(session)
@@ -77,21 +83,30 @@ def check_public_functions(session: 'boto3.Session', region: str, **kwargs) -> L
                 # resource policy: GetPolicy without Qualifier only reads the
                 # first, so a public policy on alias "prod" was missed.
                 targets = [(func['FunctionName'], None, func['FunctionArn'])]
+                aliased = set()   # versions an alias routes to: always read
                 try:
-                    targets += [(f"{func['FunctionName']}:{alias['Name']}", alias['Name'],
-                                 alias.get('AliasArn', func['FunctionArn']))
-                                for alias in iter_items(lam, 'list_aliases', 'Aliases',
-                                                        FunctionName=func['FunctionName'])]
+                    for alias in iter_items(lam, 'list_aliases', 'Aliases', FunctionName=func['FunctionName']):
+                        targets.append((f"{func['FunctionName']}:{alias['Name']}", alias['Name'],
+                                        alias.get('AliasArn', func['FunctionArn'])))
+                        aliased.add(str(alias.get('FunctionVersion', '')))
+                        aliased.update(str(v) for v in
+                                       ((alias.get('RoutingConfig') or {}).get('AdditionalVersionWeights') or {}))
                 except Exception as _exc:
                     handle_check_error(_exc)
                 try:
                     # each published version has its own policy too
-                    # (add-permission --qualifier 3); $LATEST is the unqualified one
-                    targets += [(f"{func['FunctionName']}:{version['Version']}", version['Version'],
-                                 version.get('FunctionArn', func['FunctionArn']))
-                                for version in iter_items(lam, 'list_versions_by_function', 'Versions',
-                                                          FunctionName=func['FunctionName'])
-                                if version.get('Version') not in (None, '$LATEST')]
+                    # (add-permission --qualifier 3); $LATEST is the unqualified one.
+                    # One GetPolicy per version: the most recent ones only, every
+                    # version with --deep (a CI publishing on each deploy has hundreds)
+                    versions = [v for v in iter_items(lam, 'list_versions_by_function', 'Versions',
+                                                      FunctionName=func['FunctionName'])
+                                if str(v.get('Version', '')).isdigit()]
+                    versions.sort(key=lambda v: int(v['Version']))
+                    if not deep:
+                        recent = {v['Version'] for v in versions[-RECENT_VERSIONS:]}
+                        versions = [v for v in versions if v['Version'] in recent or v['Version'] in aliased]
+                    targets += [(f"{func['FunctionName']}:{v['Version']}", v['Version'],
+                                 v.get('FunctionArn', func['FunctionArn'])) for v in versions]
                 except Exception as _exc:
                     handle_check_error(_exc)
                 for resource_id, qualifier, arn in targets:

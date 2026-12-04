@@ -411,7 +411,9 @@ or option change.
   literally is the own user; incomplete ARNs (`arn:aws:iam`) are completed with `*`, in iam-009
   too. Versus the oracle, the only misses left are policies with an upper-case or wildcard
   service segment, which the IAM documentation does not support.
-- **lambda-002:** published versions' resource policies are read.
+- **lambda-002:** published versions' resource policies are read (the 10 most recent versions
+  of each function and the versions its aliases route to; every version with `--deep`, now an
+  option of `kosty lambda audit`, `security-audit` and `check-public` too).
 - **Costs:** rds-005 knows RDS Custom for SQL Server; downsize targets that exist for i9g,
   i9ge, x9g / x9gd and db.x2m, and single-size u-families (u8inh ...); a few RDS prices
   aligned with the price list.
@@ -535,6 +537,20 @@ or option change.
   (partials included), and a check it overrode is put back even when a module it imported
   registered it; keys brought by a YAML merge stay text; duplicates inside a merged mapping
   are warned.
+
+### Thirtieth audit (full)
+- **lambda-002** reads the policies of the 10 most recent published versions and of the
+  versions aliases route to (every version with `--deep`, also on the `kosty lambda` commands):
+  one GetPolicy per version made thousands of calls on accounts that publish a version on
+  every deploy.
+- **Reports:** an organization per-service scan with `--output all` and accounts not scanned
+  wrote the number of failed accounts as `summary.total_accounts`; the `--profiles` summary's
+  `total_savings` is rounded to cents.
+- **RDS:** rds-001 / rds-002 report a Multi-AZ DB cluster (not Aurora) once, when every
+  instance is idle / oversized, with the cluster's ARN and the sum of its instances' savings:
+  its instances can only be rebooted, every change is made on the cluster (they were reported
+  one by one, with actions AWS refuses); rds-006 judges an Aurora cluster the same whatever
+  order its members are listed in.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

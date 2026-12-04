@@ -7,7 +7,7 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services.rds._engines import rds_only
+from kosty.providers.aws.services.rds._engines import cluster_arn, cluster_members, multi_az_cluster_member, rds_only
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from typing import List, TYPE_CHECKING
@@ -31,7 +31,10 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
         candidates = []
-        for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')):
+        listed = list(rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')))
+        members = cluster_members(listed)   # Multi-AZ DB clusters: resized as a whole
+        low_members = {}
+        for db in listed:
             if excluded_by_tags(db, kwargs):
                 continue
             if db['DBInstanceStatus'] != 'available':
@@ -83,6 +86,11 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                         # instances of a Multi-AZ deployment.
                         saving, target = downsize(instance_class, rds_monthly)
                         savings = round(saving * (2 if db.get('MultiAZ') else 1), 2)
+                        if multi_az_cluster_member(db):
+                            # its instances cannot be modified alone: the cluster is
+                            # reported once every member is oversized
+                            low_members.setdefault(db['DBClusterIdentifier'], []).append((db, avg, saving, target))
+                            continue
                         findings.append(Finding(
                             check_id="aws-rds-002", service="RDS",
                             resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
@@ -99,6 +107,26 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
             except Exception as _exc:
                 handle_check_error(_exc)
                 continue
+        for cluster, low in low_members.items():
+            if len(low) != len(members.get(cluster, ())):
+                continue   # a member is busy, or could not be judged
+            db, _avg, _saving, target = low[0]
+            savings = round(sum(s for _db, _a, s, _t in low), 2)
+            findings.append(Finding(
+                check_id="aws-rds-002", service="RDS",
+                resource_id=cluster, region=region, account_id=account_id,
+                issue=(f"Oversized Multi-AZ DB cluster ({len(low)} instances, {round(max(a for _db, a, _s, _t in low), 1)}%"
+                       f" CPU at most, {db['DBInstanceClass']})"),
+                severity=Severity.HIGH, finding_type=FindingType.COST,
+                risk=(f"Low CPU — modify the DB cluster's instance class to {target or 'a smaller class'}"
+                      " (its instances cannot be modified alone)"
+                      + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
+                      + ("" if savings else f" (price unknown for {db['DBInstanceClass']})")),
+                arn=cluster_arn(db),
+                monthly_savings=savings,
+                details={'instance_class': db['DBInstanceClass'], 'instances': len(low),
+                         'priced_instances': {m['DBInstanceIdentifier']: round(s, 2) for m, _a, s, _t in low}},
+            ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
