@@ -586,6 +586,10 @@ or option change.
   `db.m6gd`, `db.r5d`, `db.r6gd`, `db.r6id`, `db.c6gd`, `db.x2iedn` ...) are not in the price table,
   so their cluster findings say "price unknown" ($0); AWS prices such a cluster as one
   deployment ("Multi-AZ (readable standbys)", about 2.8x one instance).
+- **s3-010** reads boto3's `MFADelete` key: it read `MfaDelete` and reported every bucket, MFA
+  delete enabled or not. **Tests:** 106 behaviour tests for code a mutation audit showed
+  untested (report locations, group options, exclusions, 12 checks with no dedicated test, IAM
+  trust Denies, throttling, WAF, shadow AI, SourceIp and port boundaries, assumed sessions).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
