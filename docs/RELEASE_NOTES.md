@@ -662,6 +662,21 @@ or option change.
   still drops it.
 - **bedrock-004:** `bedrock:InvokeAgent`, `InvokeInlineAgent` and `RetrieveAndGenerate` count as
   AI use.
+- **rds-001 / rds-002:** the readers of an Aurora global database's secondary cluster
+  (`DescribeGlobalClusters` member with `IsWriter` false) and of an Aurora replica cluster
+  (`ReplicationSourceIdentifier`) are skipped as disaster recovery, like a cross-region read
+  replica: they serve no connection by design and were reported idle ("its whole cost is the
+  saving") or oversized. The global database's primary cluster is still judged; an error
+  reading the clusters is recorded and skips nothing. Covered by `rds:Describe*`.
+- **lb-003:** an ALB also needs low `ProcessedBytes` (under 1 GB in the window, the NLB rule)
+  and low `ActiveConnectionCount` (its Sum under the minutes of the window: the metric counts
+  client and target sides, so about half a client connection open on average) to be underutilized: a WebSocket or gRPC-streaming ALB with a few
+  long-lived connections is one request per connection and was reported. A metric CloudWatch
+  could not answer leaves the ALB unknown, as for the NLB.
+- **`--profiles` totals:** a finding with neither resource id nor ARN is its profile's own in
+  `total_issues` and `total_savings` alike (it was keyed by the address of a temporary object:
+  two such findings could share a key and their savings be counted once, while two profiles of
+  one account counted one issue and both savings).
 - **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
   `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
   Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"

@@ -13,7 +13,8 @@ if TYPE_CHECKING:  # annotations only
     import boto3
 
 # Load balancer type -> (namespace, metric, unit label) used to measure traffic.
-# Below this many bytes over the window, an NLB with few new flows is idle.
+# Below this many bytes over the window, an NLB with few new flows (an ALB
+# with few requests) is idle.
 NLB_IDLE_BYTES = 1e9
 
 _TRAFFIC_METRICS = {
@@ -54,6 +55,10 @@ def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwa
     ALBs are measured with AWS/ApplicationELB RequestCount and NLBs with
     AWS/NetworkELB NewFlowCount. Gateway Load Balancers are skipped: they
     publish neither metric, so they always looked like "0 requests".
+    Both also need low ProcessedBytes (a few long-lived connections move
+    data); an ALB also needs low ActiveConnectionCount: a WebSocket or gRPC
+    stream is one request for hours (the Sum of the per-minute concurrent
+    connections reaches the minutes of the window when one stays open).
     """
     elb = session.client('elbv2', region_name=region)
     cw = session.client('cloudwatch', region_name=region)
@@ -76,20 +81,26 @@ def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwa
         for lb, metric, suffix in measured:
             dims = [{'Name': 'LoadBalancer', 'Value': suffix}]
             queries.append((lb['LoadBalancerArn'], metric[0], metric[1], dims))
-            if metric[0] == 'AWS/NetworkELB':
-                # A few long-lived connections (database, MQTT) open few new
-                # flows but move a lot of data: bytes must be low too.
-                queries.append(((lb['LoadBalancerArn'], 'bytes'), metric[0], 'ProcessedBytes', dims))
+            # A few long-lived connections (database, MQTT; WebSocket, gRPC
+            # streams behind an ALB, whose ProcessedBytes counts "traffic over
+            # Websocket connections") open few new flows / requests but move
+            # data: bytes must be low too.
+            queries.append(((lb['LoadBalancerArn'], 'bytes'), metric[0], 'ProcessedBytes', dims))
+            if metric[0] == 'AWS/ApplicationELB':
+                queries.append(((lb['LoadBalancerArn'], 'connections'), metric[0], 'ActiveConnectionCount', dims))
         traffic = metric_values(cw, queries, start, end, 86400, 'Sum') if measured else {}
         for lb, metric, _suffix in measured:
             namespace, metric_name, unit = metric
             try:
                 arn = lb['LoadBalancerArn']
-                if arn not in traffic or (namespace == 'AWS/NetworkELB' and (arn, 'bytes') not in traffic):
+                needed = [arn, (arn, 'bytes')] + ([(arn, 'connections')] if namespace == 'AWS/ApplicationELB' else [])
+                if any(key not in traffic for key in needed):
                     continue  # metric unknown (error recorded), not zero traffic
                 total = sum(traffic[arn])
-                if namespace == 'AWS/NetworkELB' and sum(traffic[(arn, 'bytes')]) >= NLB_IDLE_BYTES:
+                if sum(traffic[(arn, 'bytes')]) >= NLB_IDLE_BYTES:
                     continue
+                if namespace == 'AWS/ApplicationELB' and sum(traffic[(arn, 'connections')]) >= days * 1440:
+                    continue  # on average a connection open the whole window: in use
                 if total < 100:
                     findings.append(Finding(
                         check_id="aws-lb-003", service="LB",

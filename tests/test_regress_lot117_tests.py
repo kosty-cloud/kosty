@@ -182,9 +182,13 @@ def _lb_003(requests):
     def setup(aws):
         aws.stub("elbv2").add_response("describe_load_balancers", {"LoadBalancers": [
             {"LoadBalancerArn": arn, "LoadBalancerName": "web", "Type": "application", "CreatedTime": OLD}]})
+        dims = [{"Name": "LoadBalancer", "Value": "app/web/abc"}]
+        # bytes and long-lived connections are read too (lot 131): none here
         stub_metric_data(aws.stub("cloudwatch"),
-                         [("AWS/ApplicationELB", "RequestCount", [{"Name": "LoadBalancer", "Value": "app/web/abc"}])],
-                         [requests], 86400, "Sum")
+                         [("AWS/ApplicationELB", "RequestCount", dims),
+                          ("AWS/ApplicationELB", "ProcessedBytes", dims),
+                          ("AWS/ApplicationELB", "ActiveConnectionCount", dims)],
+                         [requests, [], []], 86400, "Sum")
     return [(f.resource_id, f.issue, f.monthly_savings, f.arn) for f in _stubbed(check_underutilized_lbs, setup)]
 
 
