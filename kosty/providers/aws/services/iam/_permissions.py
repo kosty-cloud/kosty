@@ -176,8 +176,9 @@ def _account_pattern_covers(denied, granted) -> bool:
     granted = str(granted)
     if not any(c in granted for c in '*?'):
         return _glob(granted, denied)
-    return all(_glob(granted.replace('*', star).replace('?', 'x'), denied)
-               for star in ('', 'x', 'x' * 12))
+    # each wildcard expanded independently (9*9* against a Deny on *99?*)
+    from kosty.providers.aws.policy_utils import wildcards_covered
+    return _glob(granted, denied) and wildcards_covered(granted, lambda name: _glob(name, denied), str(denied))
 
 
 def _without_accounts(entries, accounts):

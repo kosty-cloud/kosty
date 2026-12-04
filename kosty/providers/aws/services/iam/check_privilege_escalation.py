@@ -125,10 +125,14 @@ def _simulate(iam, arn, pattern):
     """Confirm an escalation path via SimulatePrincipalPolicy.
 
     Only called with --deep. Returns True if all pattern actions are allowed,
-    False if one is denied whatever the request, None when inconclusive: the
+    False if one is explicitly denied whatever the request (a Deny of the
+    identity policies, boundary or SCPs), None when inconclusive: the
     simulation fails (the principal no longer exists, no
-    iam:SimulatePrincipalPolicy), evaluates nothing, or denies only for want
-    of request values (MissingContextValues: MFA, source IP ...).
+    iam:SimulatePrincipalPolicy), evaluates nothing, denies only for want of
+    request values (MissingContextValues: MFA, source IP ...), or denies only
+    implicitly: the simulation runs on resource "*", which an Allow scoped to
+    some resources (role/*, user/${aws:username}) does not match as written,
+    so an implicit deny there does not show the path is closed.
     """
     all_actions = [a for group in pattern['actions'] for a in group]
     params = {'PolicySourceArn': arn, 'ActionNames': all_actions, 'ResourceArns': ['*']}
@@ -146,6 +150,8 @@ def _simulate(iam, arn, pattern):
     if all(r.get('EvalDecision') == 'allowed' for r in results):
         return True
     denied = [r for r in results if r.get('EvalDecision') != 'allowed']
-    if all(r.get('MissingContextValues') for r in denied):
-        return None   # denied only for want of request values (MFA, source IP ...): not confirmed, kept
-    return False   # an action of the path is denied whatever the request
+    if any(r.get('EvalDecision') == 'explicitDeny' and not r.get('MissingContextValues') for r in denied):
+        return False   # an action of the path is explicitly denied whatever the request
+    # denied only implicitly (resource "*" vs a scoped Allow) or for want of
+    # request values (MFA, source IP ...): not confirmed, kept
+    return None

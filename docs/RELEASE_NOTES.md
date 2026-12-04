@@ -651,6 +651,17 @@ or option change.
   by `c: T = session.client(...)`, `session.client(service_name=...)` and `with ... as c`.
 - **Tests:** every documented `kosty.yaml` block (README, docs, `kosty.yaml.example`) loads with
   no "unknown key" warning, which guards the config key allow-lists.
+- **lb-002:** an HTTP listener whose default action redirects to HTTPS but whose rule forwards
+  (`/api/*` → target group) serves content in clear and is reported (Security Hub ELB.1), as
+  `public-exposure` already rated it.
+- **Deny coverage with `?`:** a "Deny unless from my VPC endpoint" on `b/data?*` no longer hides a
+  public Allow on `b/data*` (`?` needs one character: `b/data` itself stays public), for resources
+  and actions.
+- **iam-018 `--deep`:** a path the simulation denies only implicitly is kept (the simulation runs
+  on resource `*`, which an Allow scoped to `role/*` does not match as written); an explicit Deny
+  still drops it.
+- **bedrock-004:** `bedrock:InvokeAgent`, `InvokeInlineAgent` and `RetrieveAndGenerate` count as
+  AI use.
 - **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
   `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
   Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"
