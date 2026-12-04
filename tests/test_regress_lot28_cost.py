@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from tests.aws_stubs import StubbedAWS, stub_metric_data
+from tests.aws_stubs import StubbedAWS, stub_ec2_network, stub_metric_data
 
 OLD = datetime.now(timezone.utc) - timedelta(days=90)
 
@@ -25,6 +25,8 @@ def _ec2(check, lifecycle):
                                  {"Filters": [{"Name": "instance-state-name", "Values": ["running"]}]})
     stub_metric_data(aws.stub("cloudwatch"), [("AWS/EC2", "CPUUtilization",
                      [{"Name": "InstanceId", "Value": "i-1"}])], [[1.0, 1.5]], 3600, "Average")
+    if check == "idle":
+        stub_ec2_network(aws.stub("cloudwatch"), ["i-1"])   # lot 135: low network I/O too
     func = getattr(module, {"idle": "check_idle_instances", "oversized": "check_oversized_instances"}[check])
     with aws:
         return [(f.monthly_savings, f.risk) for f in func(session=aws.session, region=aws.region)]

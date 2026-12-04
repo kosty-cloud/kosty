@@ -59,6 +59,9 @@ def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwa
     data); an ALB also needs low ActiveConnectionCount: a WebSocket or gRPC
     stream is one request for hours (the Sum of the per-minute concurrent
     connections reaches the minutes of the window when one stays open).
+    An NLB is in use when at least one flow was open (ActiveFlowCount daily
+    Maximum >= 1) on at least half of the days: a database pool or MQTT
+    clients keep a few flows open all week, or every working day.
     """
     elb = session.client('elbv2', region_name=region)
     cw = session.client('cloudwatch', region_name=region)
@@ -89,33 +92,52 @@ def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwa
             if metric[0] == 'AWS/ApplicationELB':
                 queries.append(((lb['LoadBalancerArn'], 'connections'), metric[0], 'ActiveConnectionCount', dims))
         traffic = metric_values(cw, queries, start, end, 86400, 'Sum') if measured else {}
+        # NLB concurrent flows, read only for the NLBs the counters call quiet.
+        # ActiveFlowCount is a gauge ("Average, Maximum, Minimum"; no Sum)
+        # reported by the load balancer nodes: the daily Maximum does not
+        # depend on how many nodes report.
+        quiet_nlbs = [(lb, suffix) for lb, metric, suffix in measured
+                      if metric[0] == 'AWS/NetworkELB' and _quiet(traffic, lb['LoadBalancerArn'], metric[0], days)]
+        flows = metric_values(cw, [(lb['LoadBalancerArn'], 'AWS/NetworkELB', 'ActiveFlowCount',
+                                    [{'Name': 'LoadBalancer', 'Value': suffix}]) for lb, suffix in quiet_nlbs],
+                              start, end, 86400, 'Maximum') if quiet_nlbs else {}
         for lb, metric, _suffix in measured:
             namespace, metric_name, unit = metric
             try:
                 arn = lb['LoadBalancerArn']
-                needed = [arn, (arn, 'bytes')] + ([(arn, 'connections')] if namespace == 'AWS/ApplicationELB' else [])
-                if any(key not in traffic for key in needed):
-                    continue  # metric unknown (error recorded), not zero traffic
-                total = sum(traffic[arn])
-                if sum(traffic[(arn, 'bytes')]) >= NLB_IDLE_BYTES:
+                if not _quiet(traffic, arn, namespace, days):
                     continue
-                if namespace == 'AWS/ApplicationELB' and sum(traffic[(arn, 'connections')]) >= days * 1440:
-                    continue  # on average a connection open the whole window: in use
-                if total < 100:
-                    findings.append(Finding(
-                        check_id="aws-lb-003", service="LB",
-                        resource_id=lb['LoadBalancerName'], region=region, account_id=account_id,
-                        issue=f"Underutilized ({int(total)} {unit} in {days} days)",
-                        severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                        risk="$16.43/mo for near-zero traffic",
-                        arn=lb['LoadBalancerArn'], monthly_savings=16.43,
-                    ))
+                if namespace == 'AWS/NetworkELB':
+                    if arn not in flows:
+                        continue  # ActiveFlowCount unknown (error recorded): not shown idle
+                    if sum(1 for v in flows[arn] if v >= 1) * 2 >= days:
+                        continue  # a flow open on at least half of the days: in use
+                findings.append(Finding(
+                    check_id="aws-lb-003", service="LB",
+                    resource_id=lb['LoadBalancerName'], region=region, account_id=account_id,
+                    issue=f"Underutilized ({int(sum(traffic[arn]))} {unit} in {days} days)",
+                    severity=Severity.MEDIUM, finding_type=FindingType.COST,
+                    risk="$16.43/mo for near-zero traffic",
+                    arn=lb['LoadBalancerArn'], monthly_savings=16.43,
+                ))
             except Exception as _exc:
                 handle_check_error(_exc)
                 continue
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _quiet(traffic, arn, namespace, days) -> bool:
+    """Few requests / new flows, little data and (ALB) no connection held open."""
+    needed = [arn, (arn, 'bytes')] + ([(arn, 'connections')] if namespace == 'AWS/ApplicationELB' else [])
+    if any(key not in traffic for key in needed):
+        return False  # metric unknown (error recorded), not zero traffic
+    if sum(traffic[(arn, 'bytes')]) >= NLB_IDLE_BYTES:
+        return False
+    if namespace == 'AWS/ApplicationELB' and sum(traffic[(arn, 'connections')]) >= days * 1440:
+        return False  # on average a connection open the whole window: in use
+    return sum(traffic[arn]) < 100
 
 
 @register_check(check_id="aws-lb-004", service="LB", provider="aws", finding_type=FindingType.SECURITY, description="Find load balancers using deprecated TLS versions (ALB, NLB, Classic)")

@@ -101,7 +101,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-ec2-001` | `kosty ec2 check-stopped-instances` | cost | regional | Find instances stopped for 7+ days |
-| `aws-ec2-002` | `kosty ec2 check-idle-instances` | cost | regional | Find idle instances (<5% CPU) |
+| `aws-ec2-002` | `kosty ec2 check-idle-instances` | cost | regional | Find idle instances (<5% CPU, <=5 MB network a day) |
 | `aws-ec2-003` | `kosty ec2 check-oversized-instances` | cost | regional | Find oversized instances (<20% CPU) |
 | `aws-ec2-004` | `kosty ec2 check-previous-generation` | cost | regional | Find previous generation instance types |
 | `aws-ec2-005` | `kosty ec2 check-ssh-open` | security | regional | Find instances with SSH open to 0.0.0.0/0 |
