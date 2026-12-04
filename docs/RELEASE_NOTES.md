@@ -596,6 +596,13 @@ or option change.
   (no 12-digit account) no longer covers an AssumeRole grant on `99*`, nor `90*` one on `9?*`;
   `?am` on the own account is its IAM; a Deny on account-less ARNs (`arn:aws:*:*::*`) blocks
   PassRole+EC2 (every image) but not the IAM paths; role paths may hold `[`.
+- **IAM wildcard services by region and account:** `arn:aws:*::*:*` (no region) names IAM and other
+  region-less ARNs only, so a Deny or NotResource on it no longer hides PassRole+Lambda / EC2 /
+  CloudFormation; `arn:aws:*:*:<your account>:*` names your account's resources only, so
+  AssumeRole into other accounts stays reported. Your own user written with a wildcard account
+  (`arn:aws:iam::1111*:user/${aws:username}`) is your user (PutUserPolicy); IAM types written
+  with `?` (`r?le/b*`) are read; a Deny on an IAM ARN with a region matches nothing; a role is
+  service-linked by its `/aws-service-role/` path, not by an `AWSServiceRole` name.
 - **waf-001:** an unexpected error listing a CloudFront-scope ACL's Amplify apps makes the
   association unknown (not reported on a guess), as for the regional resource types.
 - **rds-013:** SQL Server Developer Edition (`sqlserver-dev-ee`) and RDS Custom engines
