@@ -578,6 +578,14 @@ or option change.
   code is always 1 / 143 (under `python -m kosty` it could become 130); an organization whose
   listing fails no longer adds "No account to scan"; NaN / infinite thresholds and timeouts
   are refused.
+- **`kosty ai`:** each service's issue count is printed after `exclude.arns` (the total was
+  filtered, the per-service lines were not). **Docs:** the minimum IAM policy no longer grants
+  `secretsmanager:Describe*`, `acm:Describe*` and `organizations:DescribeOrganization` (never
+  called); S3 exposure protections, `.sha256` sidecars (none on S3) and the CSV columns are
+  described as they are. Known limit: the instance classes of Multi-AZ DB clusters (`db.m5d`,
+  `db.m6gd`, `db.r5d`, `db.r6gd`, `db.r6id`, `db.c6gd`, `db.x2iedn` ...) are not in the price table,
+  so their cluster findings say "price unknown" ($0); AWS prices such a cluster as one
+  deployment ("Multi-AZ (readable standbys)", about 2.8x one instance).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

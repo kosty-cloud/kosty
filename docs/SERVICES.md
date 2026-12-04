@@ -208,7 +208,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
-| `aws-rds-001` | `kosty rds check-idle-instances` | cost | regional | Find idle RDS instances (<5% CPU) |
+| `aws-rds-001` | `kosty rds check-idle-instances` | cost | regional | Find idle RDS instances (<5% CPU and no connection) |
 | `aws-rds-002` | `kosty rds check-oversized-instances` | cost | regional | Find oversized RDS instances (<20% CPU) |
 | `aws-rds-003` | `kosty rds check-unused-replicas` | cost | regional | Find unused read replicas |
 | `aws-rds-004` | `kosty rds check-multi-az-dev` | cost | regional | Find Multi-AZ on dev/test |
@@ -334,7 +334,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 |----------|--------------|---------------------|
 | ALB/NLB | internet-facing | WAF, HTTPS |
 | EC2 | public IP assigned | SG web-only, IMDSv2 |
-| S3 | public ACL or bucket policy | CloudFront, PublicAccessBlock |
+| S3 | public ACL or bucket policy | PublicAccessBlock (a CloudFront origin is noted in the details) |
 | RDS | PubliclyAccessible=true | SG restrictions, encryption |
 | RDS Snapshots | restore=all | — (always critical) |
 | Aurora cluster snapshots | restore=all | — (always critical) |
