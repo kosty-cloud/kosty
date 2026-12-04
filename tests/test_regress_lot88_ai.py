@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from botocore.exceptions import EndpointConnectionError
+from tests.aws_stubs import strict_clients
 
 
 # --------------------------------------------------------------------------
@@ -82,7 +83,7 @@ def _probe(region, available):
     cw, bedrock = MagicMock(), MagicMock()
     cw.list_metrics.return_value = {"Metrics": []}
     bedrock.list_custom_models.side_effect = EndpointConnectionError(endpoint_url="https://bedrock")
-    session.client.side_effect = lambda name, **k: {"cloudwatch": cw, "bedrock": bedrock}[name]
+    session.client.side_effect = strict_clients({"cloudwatch": cw, "bedrock": bedrock})
     with collect_contained_errors("t", region) as errors:
         return bedrock_used(session, region), errors.messages
 
