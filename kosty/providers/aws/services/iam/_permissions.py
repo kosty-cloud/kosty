@@ -125,7 +125,8 @@ class _Permissions:
             return False
         if self.passrole_unlimited or not self.passed_to:
             return True
-        return any(_glob(principal, pattern) for pattern in self.passed_to)
+        # China partition: ec2.amazonaws.com.cn is the same service
+        return any(_glob(name, pattern) for pattern in self.passed_to for name in (principal, principal + '.cn'))
 
     def allows(self, action: str) -> bool:
         action = action.lower()

@@ -5,7 +5,8 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import public_statements
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services.s3._pab import account_pab, bucket_pab, policies_restricted
+from kosty.providers.aws.services.s3._pab import (account_pab, bucket_pab, delegates_to_access_points,
+                                                  policies_restricted, public_access_points)
 from kosty.providers.aws.services.s3._regions import bucket_location
 from typing import List, TYPE_CHECKING
 
@@ -29,6 +30,24 @@ def check_wildcard_policy(session: 'boto3.Session', region: str, **kwargs) -> Li
                 # A wildcard principal pinned by a Condition (aws:SourceVpce,
                 # aws:PrincipalOrgID, ...) or by a "Deny unless" is not open.
                 if not public_statements(policy):
+                    # Delegated to access points (not public by itself): their
+                    # own policies may open the data to everyone.
+                    # (Block Public Access of the account / bucket applies to
+                    # the access points too)
+                    if delegates_to_access_points(policy, account_id) and not policies_restricted(
+                            account_block, bucket_pab(s3, bucket['Name'])):
+                        loc = bucket_location(session, s3, bucket)
+                        points = public_access_points(session, account_id, bucket['Name'],
+                                                      loc['LocationConstraint'] or 'us-east-1')
+                        if points:
+                            findings.append(Finding(
+                                check_id="aws-s3-009", service="S3",
+                                resource_id=bucket['Name'], region=loc['LocationConstraint'] or 'us-east-1',
+                                account_id=account_id,
+                                issue=f"Access point(s) with a public policy: {', '.join(points)}",
+                                severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                                risk="Overly permissive access (the bucket policy delegates to its access points)",
+                            ))
                     continue
                 if policies_restricted(account_block, bucket_pab(s3, bucket['Name'])):
                     continue  # RestrictPublicBuckets neutralises the public policy
