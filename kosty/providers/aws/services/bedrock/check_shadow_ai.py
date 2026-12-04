@@ -15,7 +15,11 @@ if TYPE_CHECKING:  # annotations only
 _AI_PROBES = ('bedrock:invokemodel', 'bedrock:invokemodelwithresponsestream',
               # Bedrock Agents / Knowledge Bases run models on the caller's behalf
               'bedrock:invokeagent', 'bedrock:invokeinlineagent', 'bedrock:retrieveandgenerate',
-              'sagemaker:invokeendpoint', 'sagemaker:createendpoint')
+              # flows, batch inference and bidirectional streams run models too
+              'bedrock:invokeflow', 'bedrock:createmodelinvocationjob',
+              'bedrock-agentcore:invokeagentruntime', 'bedrock-agentcore:invokeagentruntimeforuser',
+              'sagemaker:invokeendpoint', 'sagemaker:invokeendpointasync',
+              'sagemaker:invokeendpointwithresponsestream', 'sagemaker:createendpoint')
 
 
 @register_check(check_id="aws-bedrock-004", service="Bedrock", provider="aws", finding_type=FindingType.SECURITY, description="Find IAM roles with AI permissions not tagged as approved", region_scope="global")
@@ -91,7 +95,7 @@ def _ai_grant(perms) -> bool:
     """
     # Any resource: a least-privilege role (InvokeModel on one model) uses AI too.
     return any(perms.names(probe)
-               and any(str(p).split(':', 1)[0] in ('bedrock', 'sagemaker') and fnmatch.fnmatchcase(probe, str(p).replace('[', '[[]'))
+               and any(str(p).split(':', 1)[0] in ('bedrock', 'bedrock-agentcore', 'sagemaker') and fnmatch.fnmatchcase(probe, str(p).replace('[', '[[]'))
                        for p in perms.named)
                for probe in _AI_PROBES)
 
