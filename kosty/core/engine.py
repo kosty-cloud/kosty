@@ -391,6 +391,11 @@ class ScanEngine:
             raise ScanCancelled("scan interrupted")
         try:
             findings, contained = self._execute_check(check, session, region, **kwargs)
+        except SystemExit as exc:
+            # a check calling sys.exit() fails alone; it ended the whole scan
+            error = RuntimeError(f"the check called sys.exit({exc.code!r})")
+            error._kosty_elapsed = time.monotonic() - start
+            raise error from None
         except Exception as exc:
             exc._kosty_elapsed = time.monotonic() - start
             raise

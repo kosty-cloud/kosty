@@ -146,7 +146,9 @@ Before importing a check file, the loader compares its SHA-256 with
 refused. With `strict_plugins: false` (default), a file missing from the manifest, or a
 missing manifest, only produces a warning. With `strict_plugins: true`, such a file is
 refused, and a missing or unreadable manifest refuses every plugin and records an error, so
-the scan runs no check.
+the scan runs no check. In both modes a check file listed in the manifest but missing from
+disk is an error (exit 1): its checks would silently not run. After removing or renaming a
+check on purpose, regenerate the manifest (`python scripts/generate_manifest.py`).
 
 The open-source manifest is unsigned and sits in the same directory as the plugins. It
 detects stray, edited or corrupted files. It does not stop someone who can write to that

@@ -230,9 +230,12 @@ class PluginLoader:
         # its whole package (and is blocked from native imports).
         candidates = []
         refused_dirs = []
+        walked = set()   # manifest-style paths of the .py files seen (symlinked dirs are not walked)
         for root, dirs, files in os.walk(path):
             dirs[:] = sorted(d for d in dirs if d != '__pycache__')
             for filename in sorted(files):
+                if filename.endswith('.py'):
+                    walked.add(os.path.relpath(os.path.join(root, filename), path).replace(os.sep, '/'))
                 if not filename.endswith('.py'):
                     continue
                 filepath = os.path.join(root, filename)
@@ -258,6 +261,16 @@ class PluginLoader:
                     candidates.append((filepath, module_name))
                 else:
                     self._refuse(module_name, filepath)
+
+        # A file listed in the manifest but gone from disk: its checks are
+        # missing (the scan said "No issues found"): a loader error
+        if self._manifest is not None:
+            for rel_path in sorted(self._manifest):
+                if rel_path.endswith('.py') and rel_path not in walked:
+                    self._errors.append(
+                        f"Missing plugin: {rel_path} is listed in plugins.sha256 but was not found (deleted, or in a"
+                        f" symlinked directory): restore it (reinstall kosty), or if it was removed on purpose run"
+                        f" scripts/generate_manifest.py")
 
         # Pass 2: import the verified files.
         loaded = 0
