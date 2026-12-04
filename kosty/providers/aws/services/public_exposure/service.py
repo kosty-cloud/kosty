@@ -364,7 +364,11 @@ class PublicExposureService:
 
                     # Check ACL
                     if not ignore_acls:
-                        acl = s3.get_bucket_acl(Bucket=bucket_name)
+                        try:
+                            acl = s3.get_bucket_acl(Bucket=bucket_name)
+                        except Exception as _exc:
+                            handle_check_error(_exc)   # recorded; the policy is still read
+                            acl = {'Grants': []}
                         for grant in acl['Grants']:
                             uri = grant.get('Grantee', {}).get('URI', '')
                             # READ_ACP exposes the ACL, not the data; WRITE_ACP lets
@@ -554,8 +558,9 @@ class PublicExposureService:
                 try:
                     stages = apigw.get_stages(restApiId=api['id'])
                 except Exception as _exc:
-                    handle_check_error(_exc)  # one API failing must not stop the others
-                    continue
+                    handle_check_error(_exc)  # recorded; the API is still listed (it was dropped)
+                    stages = {'item': []}
+                    protections.append('WAF / throttling unknown (stages unreadable)')
                 for stage in stages.get('item', []):
                     stage_arn = (f"arn:{partition_of(region)}:apigateway:{region}::/restapis/{api['id']}"
                                  f"/stages/{stage['stageName']}")
@@ -568,6 +573,7 @@ class PublicExposureService:
 
                 # Check auth on methods
                 has_unauth = False
+                auth_known = True
                 try:
                     # embed=methods returns each method's settings with the
                     # resources: no GetMethod call per method.
@@ -582,7 +588,9 @@ class PublicExposureService:
                             break
                 except Exception as _exc:
                     handle_check_error(_exc)
-                protections.append('Auth ✓' if not has_unauth else 'Auth ✗ (NONE endpoints)')
+                    auth_known = has_unauth   # an unreadable method list proves nothing
+                protections.append('Auth ✗ (NONE endpoints)' if has_unauth
+                                   else 'Auth ✓' if auth_known else 'Auth unknown (methods unreadable)')
 
                 results.append(self._build_finding(
                     account_id, region, api['name'], 'API Gateway', protections,

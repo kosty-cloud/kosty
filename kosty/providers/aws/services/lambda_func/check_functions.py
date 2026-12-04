@@ -4,7 +4,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.policy_utils import public_statements
+from kosty.providers.aws.policy_utils import public_statements, restricts_caller, statements
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.pagination import iter_items
 from typing import List, TYPE_CHECKING
@@ -118,6 +118,19 @@ def check_public_functions(session: 'boto3.Session', region: str, deep=False, **
                         # Public = Allow open to every principal without a
                         # condition pinning the caller (SourceAccount/SourceArn/
                         # PrincipalOrgID...).
+                        s3_unpinned = _s3_without_source_account(policy)
+                        if s3_unpinned and not public_statements(policy):
+                            findings.append(Finding(
+                                check_id="aws-lambda-002", service="Lambda",
+                                resource_id=resource_id, region=region, account_id=account_id,
+                                issue="S3 may invoke it without aws:SourceAccount" + (
+                                    (f" (version {qualifier})" if qualifier.isdigit() else f" (alias {qualifier})")
+                                    if qualifier else ""),
+                                severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                                risk=("A bucket ARN names no account: a bucket of that name in another account"
+                                      " could invoke it (Security Hub Lambda.1)"),
+                                arn=arn,
+                            ))
                         if public_statements(policy):
                             findings.append(Finding(
                                 check_id="aws-lambda-002", service="Lambda",
@@ -172,3 +185,33 @@ def _changed_since(last_modified, start):
         return datetime.strptime(last_modified, '%Y-%m-%dT%H:%M:%S.%f%z') > start
     except ValueError:
         return False
+
+
+def _s3_without_source_account(policy) -> bool:
+    """An Allow to the S3 service principal not pinned by aws:SourceAccount (or
+    the legacy aws:SourceOwner) to an account: S3 bucket ARNs carry no account.
+    The constraint is read, not just the key's name (StringNotEquals, Null,
+    wildcards or variables pin nothing); ...IfExists counts as the plain
+    operator, S3 always sends the key."""
+    for stmt in statements(policy):
+        if not isinstance(stmt, dict) or stmt.get('Effect') != 'Allow':
+            continue
+        principal = stmt.get('Principal')
+        services = principal.get('Service', []) if isinstance(principal, dict) else []
+        services = services if isinstance(services, list) else [services]
+        if 's3.amazonaws.com' not in [str(s).lower() for s in services]:
+            continue
+        condition = stmt.get('Condition')
+        condition = condition if isinstance(condition, dict) else {}   # malformed: pins nothing
+        blocks = []   # each operator block on its own: conditions are ANDed
+        for operator, pairs in condition.items():
+            if not isinstance(pairs, dict):
+                continue
+            source = {k: v for k, v in pairs.items() if str(k).lower() in ('aws:sourceaccount', 'aws:sourceowner')}
+            if source:
+                op = str(operator)
+                op = op[:-len('IfExists')] if op.lower().endswith('ifexists') else op
+                blocks.append({op: source})
+        if not any(restricts_caller(block) for block in blocks):
+            return True
+    return False

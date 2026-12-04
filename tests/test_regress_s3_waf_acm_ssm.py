@@ -172,7 +172,7 @@ def test_acm_lists_every_key_type():
             "CertificateArn": "arn:aws:acm:us-east-1:123456789012:certificate/abc",
             "DomainName": "ec.example.com", "KeyAlgorithm": "EC-prime256v1",
             "NotAfter": NOW + timedelta(days=5, hours=1)}]},
-        {"CertificateStatuses": ["ISSUED"], "Includes": {"keyTypes": ALL_KEY_TYPES}})
+        {"CertificateStatuses": ["ISSUED", "EXPIRED"], "Includes": {"keyTypes": ALL_KEY_TYPES}})
     with aws:
         findings = check_expiring_certificates(session=aws.session, region=aws.region)
     assert [f.resource_id for f in findings] == ["ec.example.com"]
