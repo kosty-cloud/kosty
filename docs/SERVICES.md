@@ -15,7 +15,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
-| `aws-acm-001` | `kosty acm check-expiring` | security | regional | Find certificates expiring within 30 days |
+| `aws-acm-001` | `kosty acm check-expiring` | security | regional | Find certificates expiring within 30 days, or expired and still in use |
 
 ### APIGateway (10 checks)
 

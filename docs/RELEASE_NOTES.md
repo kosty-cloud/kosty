@@ -6,10 +6,19 @@ One version for every fix of the stabilisation loop (audit, fix, audit again). N
 or option change.
 
 ### Upgrade notes (behaviour changes)
-- **New IAM permissions:** `ec2:GetSnapshotBlockPublicAccessState` and
-  `cloudtrail:GetEventSelectors` (added to the documented policy). The first is called only in
-  regions with a public EBS snapshot, the second for each logging trail (cloudtrail-001);
-  without them, the checks record an AccessDenied and the run exits 4.
+- **New IAM permissions:** 10 actions the 3.13.0 policy did not grant (added to the
+  documented policy). A role built from the 3.13.0 policy needs them: without them, the
+  checks record an AccessDenied and the run exits 4.
+  - `ec2:GetSnapshotBlockPublicAccessState`, called only in regions with a public EBS
+    snapshot (ebs-005, public exposure), and `cloudtrail:GetEventSelectors`, for each logging trail
+    (cloudtrail-001);
+  - for waf-001, which lists the resources of each Web ACL, each resource type's own action:
+    `appsync:ListResourcesForWebACL`, `cognito-idp:ListResourcesForWebACL`,
+    `amplify:ListResourcesForWebACL`, `amplifygen3:ListResourcesForWebACL`,
+    `apprunner:ListAssociatedServicesForWebAcl`,
+    `ec2:DescribeVerifiedAccessInstanceWebAclAssociations`,
+    `elasticloadbalancing:ListProxyWafAssociations` and
+    `bedrock-agentcore:GatewayListResourcesForWebACL`.
 - **Findings that change:** lb-001 says "No registered targets" ($16.43) for a
   load balancer whose targets are absent, stopped or draining, and a LOW "All targets unhealthy
   (… fails open …)" with no saving when they are only unhealthy (it was always HIGH; a Gateway
@@ -677,6 +686,13 @@ or option change.
   `total_issues` and `total_savings` alike (it was keyed by the address of a temporary object:
   two such findings could share a key and their savings be counted once, while two profiles of
   one account counted one issue and both savings).
+- **Docs:** the upgrade notes above name the 10 IAM actions the 3.13.0 policy did not grant
+  (the 8 waf-001 actions were missing), and DOCUMENTATION.md no longer says a role built from
+  an older policy keeps working; acm-001's description (`kosty acm check-expiring --help`,
+  SERVICES.md) says it also reports expired certificates still in use; the `--profiles`
+  output tree shows the `.sha256` file written next to each report. **Tests:** outside a git
+  checkout (an sdist), the packaging test no longer copies its build folder into itself when
+  `pytest --basetemp` is inside the tree (it filled the disk).
 - **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
   `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
   Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"

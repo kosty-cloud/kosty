@@ -32,6 +32,6 @@ def acm_security_audit(ctx, profile, organization, region, max_workers, regions,
 @common_options
 @click.pass_context
 def acm_check_expiring(ctx, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
-    """Find certificates expiring within 30 days"""
+    """Find certificates expiring within 30 days, or expired and still in use"""
     execute_engine_command(ctx, 'ACM', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-acm-001')
 

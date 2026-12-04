@@ -211,8 +211,11 @@ The three statements:
   Omit it otherwise; to keep it narrow, set `logs:StartQuery`'s resource to your Bedrock
   invocation log group (`arn:aws:logs:<region>:<account>:log-group:<group>:*`).
 
-Upgrading from 3.9 or earlier: this policy is narrower than the previous one (wildcards
-removed); a role built from the old one keeps working. In [organization mode](#-organization-mode) the identity that runs Kosty
+Upgrading: a role built from an older policy does not keep working as is. This policy is
+narrower than the 3.9 one (wildcards removed), but it grants actions older policies did not:
+add the new IAM permissions named in the [release notes](RELEASE_NOTES.md) of each version
+since yours (3.13.1 adds 10 to the 3.13.0 policy, among them the `aws-waf-001` actions above),
+or the checks that call them record an AccessDenied and the run exits 4. In [organization mode](#-organization-mode) the identity that runs Kosty
 also needs `sts:AssumeRole` on the cross-account role of each member account
 (`arn:aws:iam::*:role/OrganizationAccountAccessRole`, or the `--cross-account-role` you pass),
 and that role needs the policy above.

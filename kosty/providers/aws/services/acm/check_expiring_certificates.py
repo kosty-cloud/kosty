@@ -17,7 +17,7 @@ ALL_KEY_TYPES = ['RSA_1024', 'RSA_2048', 'RSA_3072', 'RSA_4096',
     service="ACM",
     provider="aws",
     finding_type=FindingType.SECURITY,
-    description="Find certificates expiring within 30 days",
+    description="Find certificates expiring within 30 days, or expired and still in use",
 )
 def check_expiring_certificates(session: 'boto3.Session', region: str, days=30, **kwargs) -> List[Finding]:
     """Flag ACM certificates approaching expiration."""

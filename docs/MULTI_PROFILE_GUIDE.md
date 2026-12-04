@@ -53,15 +53,24 @@ reported as ignored.
 
 ## Output Structure
 
-When using `--profiles`, Kosty generates:
+With `--profiles --output json`, Kosty writes one report per profile, a summary, and a
+`.sha256` sidecar next to each file (see [Verify Reports](#best-practices)):
 
 ```
 output/
 ├── kosty_audit_customer01_20250115_103000.json
+├── kosty_audit_customer01_20250115_103000.json.sha256
 ├── kosty_audit_customer02_20250115_103000.json
+├── kosty_audit_customer02_20250115_103000.json.sha256
 ├── kosty_audit_production_20250115_103000.json
-└── kosty_summary_20250115_103000.json
+├── kosty_audit_production_20250115_103000.json.sha256
+├── kosty_summary_20250115_103000.json
+└── kosty_summary_20250115_103000.json.sha256
 ```
+
+With `--output csv`, each profile gets a `.csv` report (and its `.csv.sha256`) instead of the
+`.json` one; `--output all` writes both. The summary is always JSON. `--output console`
+writes no file.
 
 ### Individual Profile Reports
 
