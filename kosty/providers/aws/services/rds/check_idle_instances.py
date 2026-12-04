@@ -9,7 +9,7 @@ from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.rds._engines import cluster_arn, cluster_members, multi_az_cluster_member, rds_only
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
-from kosty.providers.aws.services._pricing import rds_monthly, engine_price_note
+from kosty.providers.aws.services._pricing import rds_cluster_monthly, rds_monthly, engine_price_note
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -82,7 +82,11 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
             if len(idle) != len(members.get(cluster, ())):
                 continue   # a member serves connections, or could not be judged
             db = idle[0][0]
-            monthly = sum(m for _db, _avg, m in idle)
+            # the cluster's own price (readable standbys) when listed, else
+            # the sum of its instances
+            monthly = rds_cluster_monthly(db['DBInstanceClass']) or sum(m for _db, _avg, m in idle)
+            share = round(monthly / len(idle), 2)
+            last = round(monthly - share * (len(idle) - 1), 2)   # the shares add up to the total
             findings.append(Finding(
                 check_id="aws-rds-001", service="RDS",
                 resource_id=cluster, region=region, account_id=account_id,
@@ -95,7 +99,8 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                       + ("" if monthly else f" (price unknown for {db['DBInstanceClass']})")),
                 arn=cluster_arn(db),
                 monthly_savings=round(monthly, 2),
-                details={'priced_instances': {m['DBInstanceIdentifier']: round(cost, 2) for m, _a, cost in idle}},
+                details={'priced_instances': {m['DBInstanceIdentifier']: (last if i == len(idle) - 1 else share)
+                                              for i, (m, _a, _cost) in enumerate(idle)}},
             ))
     except Exception as _exc:
         handle_check_error(_exc)

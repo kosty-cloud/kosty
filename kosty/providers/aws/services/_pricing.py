@@ -103,6 +103,62 @@ RDS_HOURLY: dict = {
     'db.r6g.16xlarge': 6.874,
     'db.m6i.large': 0.171, 'db.m7g.large': 0.168, 'db.r6i.large': 0.24, 'db.r7g.large': 0.239,
     'db.t2.micro': 0.017, 'db.m4.large': 0.175, 'db.r4.large': 0.24,
+    # storage-optimized families (db.m5d, db.r6gd ...), also those of Multi-AZ DB
+    # clusters (price list 2026-12-01)
+    'db.m5d.12xlarge': 5.028, 'db.m5d.16xlarge': 6.705, 'db.m5d.24xlarge': 10.057, 'db.m5d.2xlarge': 0.838,
+    'db.m5d.4xlarge': 1.676, 'db.m5d.8xlarge': 3.352, 'db.m5d.large': 0.21, 'db.m5d.xlarge': 0.419,
+    'db.m6gd.12xlarge': 4.48, 'db.m6gd.16xlarge': 5.973, 'db.m6gd.2xlarge': 0.747, 'db.m6gd.4xlarge': 1.493,
+    'db.m6gd.8xlarge': 2.987, 'db.m6gd.large': 0.187, 'db.m6gd.xlarge': 0.373, 'db.m6id.12xlarge': 5.381,
+    'db.m6id.16xlarge': 7.174, 'db.m6id.24xlarge': 10.761, 'db.m6id.2xlarge': 0.897, 'db.m6id.32xlarge': 14.349,
+    'db.m6id.4xlarge': 1.794, 'db.m6id.8xlarge': 3.587, 'db.m6id.large': 0.224, 'db.m6id.xlarge': 0.448,
+    'db.m6idn.12xlarge': 7.08, 'db.m6idn.16xlarge': 9.44, 'db.m6idn.24xlarge': 14.16, 'db.m6idn.2xlarge': 1.18,
+    'db.m6idn.32xlarge': 18.88, 'db.m6idn.4xlarge': 2.36, 'db.m6idn.8xlarge': 4.72, 'db.m6idn.large': 0.295,
+    'db.m6idn.xlarge': 0.59, 'db.m8gd.12xlarge': 4.7424, 'db.m8gd.16xlarge': 6.3232, 'db.m8gd.24xlarge': 9.4848,
+    'db.m8gd.2xlarge': 0.7904, 'db.m8gd.48xlarge': 18.9696, 'db.m8gd.4xlarge': 1.5808, 'db.m8gd.8xlarge': 3.1616,
+    'db.m8gd.large': 0.1976, 'db.m8gd.xlarge': 0.3952, 'db.r5d.12xlarge': 6.857, 'db.r5d.16xlarge': 9.143,
+    'db.r5d.24xlarge': 13.714, 'db.r5d.2xlarge': 1.143, 'db.r5d.4xlarge': 2.286, 'db.r5d.8xlarge': 4.571,
+    'db.r5d.large': 0.286, 'db.r5d.xlarge': 0.571, 'db.r6gd.12xlarge': 6.171, 'db.r6gd.16xlarge': 8.229,
+    'db.r6gd.2xlarge': 1.029, 'db.r6gd.4xlarge': 2.057, 'db.r6gd.8xlarge': 4.114, 'db.r6gd.large': 0.257,
+    'db.r6gd.xlarge': 0.514, 'db.r6id.12xlarge': 7.157, 'db.r6id.16xlarge': 9.543, 'db.r6id.24xlarge': 14.314,
+    'db.r6id.2xlarge': 1.193, 'db.r6id.32xlarge': 19.086, 'db.r6id.4xlarge': 2.386, 'db.r6id.8xlarge': 4.771,
+    'db.r6id.large': 0.298, 'db.r6id.xlarge': 0.596, 'db.r6idn.12xlarge': 9.304, 'db.r6idn.16xlarge': 12.405,
+    'db.r6idn.24xlarge': 18.608, 'db.r6idn.2xlarge': 1.551, 'db.r6idn.32xlarge': 24.81, 'db.r6idn.4xlarge': 3.101,
+    'db.r6idn.8xlarge': 6.203, 'db.r6idn.large': 0.388, 'db.r6idn.xlarge': 0.775, 'db.r8gd.12xlarge': 6.552,
+    'db.r8gd.16xlarge': 8.736, 'db.r8gd.24xlarge': 13.104, 'db.r8gd.2xlarge': 1.092, 'db.r8gd.48xlarge': 26.208,
+    'db.r8gd.4xlarge': 2.184, 'db.r8gd.8xlarge': 4.368, 'db.r8gd.large': 0.273, 'db.r8gd.xlarge': 0.546,
+    'db.x2iedn.16xlarge': 30.432, 'db.x2iedn.24xlarge': 45.648, 'db.x2iedn.2xlarge': 3.804, 'db.x2iedn.32xlarge': 60.864,
+    'db.x2iedn.4xlarge': 7.608, 'db.x2iedn.8xlarge': 15.216, 'db.x2iedn.xlarge': 1.902,
+}
+
+# Multi-AZ DB cluster ("Multi-AZ (readable standbys)": one writer, two
+# readable standbys), MySQL / PostgreSQL on-demand, us-east-1, $/hour for the
+# whole cluster (about 2.8x one instance; price list 2026-12-01)
+RDS_CLUSTER_HOURLY: dict = {
+    'db.c6gd.12xlarge': 11.448, 'db.c6gd.16xlarge': 15.264, 'db.c6gd.2xlarge': 1.908, 'db.c6gd.4xlarge': 3.816,
+    'db.c6gd.8xlarge': 7.632, 'db.c6gd.large': 0.477, 'db.c6gd.medium': 0.2385, 'db.c6gd.xlarge': 0.954,
+    'db.m5d.12xlarge': 14.04, 'db.m5d.16xlarge': 18.72, 'db.m5d.24xlarge': 28.08, 'db.m5d.2xlarge': 2.34,
+    'db.m5d.4xlarge': 4.68, 'db.m5d.8xlarge': 9.36, 'db.m5d.large': 0.585, 'db.m5d.xlarge': 1.17,
+    'db.m6gd.12xlarge': 12.528, 'db.m6gd.16xlarge': 16.704, 'db.m6gd.2xlarge': 2.088, 'db.m6gd.4xlarge': 4.176,
+    'db.m6gd.8xlarge': 8.352, 'db.m6gd.large': 0.522, 'db.m6gd.xlarge': 1.044, 'db.m6id.12xlarge': 16.142,
+    'db.m6id.16xlarge': 21.523, 'db.m6id.24xlarge': 32.284, 'db.m6id.2xlarge': 2.69, 'db.m6id.32xlarge': 43.046,
+    'db.m6id.4xlarge': 5.381, 'db.m6id.8xlarge': 10.761, 'db.m6id.large': 0.673, 'db.m6id.xlarge': 1.345,
+    'db.m6idn.12xlarge': 21.24, 'db.m6idn.16xlarge': 28.32, 'db.m6idn.24xlarge': 42.48, 'db.m6idn.2xlarge': 3.54,
+    'db.m6idn.32xlarge': 56.64, 'db.m6idn.4xlarge': 7.08, 'db.m6idn.8xlarge': 14.16, 'db.m6idn.large': 0.885,
+    'db.m6idn.xlarge': 1.77, 'db.m8gd.12xlarge': 14.2272, 'db.m8gd.16xlarge': 18.9696, 'db.m8gd.24xlarge': 28.4544,
+    'db.m8gd.2xlarge': 2.3712, 'db.m8gd.48xlarge': 56.9088, 'db.m8gd.4xlarge': 4.7424, 'db.m8gd.8xlarge': 9.4848,
+    'db.m8gd.large': 0.5928, 'db.m8gd.xlarge': 1.1856, 'db.r5d.12xlarge': 19.296, 'db.r5d.16xlarge': 25.728,
+    'db.r5d.24xlarge': 38.592, 'db.r5d.2xlarge': 3.216, 'db.r5d.4xlarge': 6.432, 'db.r5d.8xlarge': 12.864,
+    'db.r5d.large': 0.804, 'db.r5d.xlarge': 1.608, 'db.r6gd.12xlarge': 17.338, 'db.r6gd.16xlarge': 23.117,
+    'db.r6gd.2xlarge': 2.89, 'db.r6gd.4xlarge': 5.779, 'db.r6gd.8xlarge': 11.558, 'db.r6gd.large': 0.722,
+    'db.r6gd.xlarge': 1.445, 'db.r6id.12xlarge': 21.471, 'db.r6id.16xlarge': 28.628, 'db.r6id.24xlarge': 42.943,
+    'db.r6id.2xlarge': 3.579, 'db.r6id.32xlarge': 57.257, 'db.r6id.4xlarge': 7.157, 'db.r6id.8xlarge': 14.314,
+    'db.r6id.large': 0.895, 'db.r6id.xlarge': 1.789, 'db.r6idn.12xlarge': 27.912, 'db.r6idn.16xlarge': 37.215,
+    'db.r6idn.24xlarge': 55.823, 'db.r6idn.2xlarge': 4.652, 'db.r6idn.32xlarge': 74.431, 'db.r6idn.4xlarge': 9.304,
+    'db.r6idn.8xlarge': 18.608, 'db.r6idn.large': 1.163, 'db.r6idn.xlarge': 2.326, 'db.r8gd.12xlarge': 19.656,
+    'db.r8gd.16xlarge': 26.208, 'db.r8gd.24xlarge': 39.312, 'db.r8gd.2xlarge': 3.276, 'db.r8gd.48xlarge': 78.624,
+    'db.r8gd.4xlarge': 6.552, 'db.r8gd.8xlarge': 13.104, 'db.r8gd.large': 0.819, 'db.r8gd.xlarge': 1.638,
+    'db.x2iedn.16xlarge': 91.296, 'db.x2iedn.24xlarge': 136.944, 'db.x2iedn.2xlarge': 11.412, 'db.x2iedn.32xlarge': 182.592,
+    'db.x2iedn.4xlarge': 22.824, 'db.x2iedn.8xlarge': 45.648, 'db.x2iedn.xlarge': 5.706,
 }
 
 HOURS_PER_MONTH = 730
@@ -520,6 +576,13 @@ def engine_price_note(engine, license_model=None) -> str:
     if engine.startswith(('sqlserver', 'oracle', 'db2', 'custom-sqlserver')) and model in ('', 'license-included'):
         return " (MySQL baseline price: this engine's licence-included price is higher)"
     return ''
+
+
+def rds_cluster_monthly(instance_class: str) -> float:
+    """Monthly on-demand cost of a whole Multi-AZ DB cluster of *instance_class*
+    (one writer, two readable standbys), 0.0 when the class is not listed."""
+    hourly = RDS_CLUSTER_HOURLY.get(instance_class)
+    return round(hourly * HOURS_PER_MONTH, 2) if hourly else 0.0
 
 
 def rds_monthly(instance_class: str) -> float:
