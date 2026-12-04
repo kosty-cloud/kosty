@@ -49,7 +49,7 @@ def check_low_io_volumes(session: 'boto3.Session', region: str, days=7, **kwargs
                         resource_id=vol['VolumeId'], region=region, account_id=account_id,
                         issue=f"Low I/O volume ({iops:.2g} IOPS average over {days} days)",
                         severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                        risk="Oversized — consider smaller volume or downgrade type",
+                        risk=_low_io_advice(vol),
                     ))
             except Exception as _exc:
                 handle_check_error(_exc)
@@ -57,3 +57,17 @@ def check_low_io_volumes(session: 'boto3.Session', region: str, days=7, **kwargs
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _low_io_advice(vol) -> str:
+    """What can actually be done with a quiet volume.
+
+    An EBS volume only grows (Elastic Volumes), and a snapshot restores at
+    its size or larger: a smaller volume means copying the data to a new one.
+    st1 / sc1 (HDD) start at 125 GiB and cannot be boot volumes.
+    """
+    advice = ("Little I/O: check its data is still needed. An EBS volume cannot shrink (a snapshot restores"
+              " at its size or larger): to make it smaller, copy the data to a new, smaller volume")
+    if vol.get('VolumeType') not in ('st1', 'sc1') and (vol.get('Size') or 0) >= 125:
+        advice += "; cold data costs less on sc1 / st1 (HDD), except a boot volume (not supported)"
+    return advice + ". Volume of a stopped instance: see ec2-001"

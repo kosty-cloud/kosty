@@ -302,7 +302,7 @@ _METAL_UNITS = {
     'm7g': 32, 'c7g': 32, 'r7g': 32, 'm7gd': 32, 'c7gd': 32, 'r7gd': 32,
     'm8g': 96, 'c8g': 96, 'r8g': 96,
     'm5dn': 48, 'r5dn': 48, 'm6idn': 64, 'r6idn': 64, 'x2gd': 32, 'x2idn': 64, 'x2iedn': 64, 'x2iezn': 24,
-    'c7gn': 32,
+    'c7gn': 32, 'a1': 8,   # a1.metal = a1.4xlarge (16 vCPU): the next one is 2xlarge
 }
 
 

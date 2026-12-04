@@ -338,3 +338,15 @@ def stub_metric_data(stub: Stubber, queries, values, period: int, stat: str) -> 
     results = [{'Id': f'q{i}', 'Values': list(v), 'StatusCode': 'Complete'} for i, v in enumerate(values)]
     stub.add_response('get_metric_data', {'MetricDataResults': results},
                       {'MetricDataQueries': metric_queries, 'StartTime': ANY, 'EndTime': ANY})
+
+
+def stub_ec2_network(stub: Stubber, instance_ids, bytes_per_day: float = 1e5, days: int = 7) -> None:
+    """Queue ec2-002's NetworkIn / NetworkOut answer (daily Sums) for its low-CPU instances.
+
+    The default (100 kB a day each way) is well under the idle limit of 5 MB a
+    day: the instance stays idle, as before ec2-002 read the network (lot 135).
+    """
+    stub_metric_data(stub, [("AWS/EC2", name, [{"Name": "InstanceId", "Value": instance_id}])
+                            for instance_id in instance_ids for name in ("NetworkIn", "NetworkOut")],
+                     [[bytes_per_day] * days for _id in instance_ids for _name in ("NetworkIn", "NetworkOut")],
+                     86400, "Sum")

@@ -9,6 +9,12 @@ from typing import List, TYPE_CHECKING
 if TYPE_CHECKING:  # annotations only
     import boto3
 
+# Namespaces AWS services publish to: AWS/EC2 ..., and SageMaker's
+# /aws/sagemaker/Endpoints, /aws/sagemaker/TrainingJobs ... (instance metrics).
+# Nothing to stop publishing there. CWAgent, ContainerInsights or
+# CloudWatchSynthetics are billed per metric and stay reported.
+_VENDED_PREFIXES = ('AWS/', '/aws/')
+
 
 @register_check(
     check_id="aws-cloudwatch-003",
@@ -50,8 +56,8 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
             for metric in page['Metrics']:
                 if len(findings) >= max_metrics:
                     return findings
-                if metric['Namespace'].startswith('AWS/'):
-                    continue
+                if metric['Namespace'].startswith(_VENDED_PREFIXES):
+                    continue  # published by an AWS service, not by you
                 if _metric_key(metric) in alarmed:
                     continue  # each dimension combination is a separate billed metric
                 if (metric['Namespace'], metric['MetricName']) in queried:
