@@ -693,6 +693,28 @@ or option change.
   output tree shows the `.sha256` file written next to each report. **Tests:** outside a git
   checkout (an sdist), the packaging test no longer copies its build folder into itself when
   `pytest --basetemp` is inside the tree (it filled the disk).
+- **Exit code 5 when AWS answered nothing:** a per-service command (`kosty ec2 audit`,
+  `kosty iam audit`, `kosty ai audit`, `kosty ec2 check-ssh-open` ...) with every endpoint refused,
+  failing (500 InternalFailure) or throttling exited 0: each check contained its listing error
+  ("check continued"), so nothing was scanned and the scan passed as "no issue found". When no
+  call of a scan got an answer from AWS (each check found nothing, recorded such an error and
+  got no other HTTP answer, STS aside), those checks failed: exit 5, as documented. A partial
+  outage (one check answered, one throttled bucket of a listing, Bedrock in a region without
+  a Bedrock endpoint) keeps exit 0 and the warnings. A 502 / 503 / 504 with an HTML body (a
+  proxy: botocore's error code is the HTTP status) counts as "AWS could not answer" too. Judged per account with
+  `--organization`, per profile with `--profiles`, Bedrock and SageMaker together for
+  `kosty ai audit`; `kosty audit` follows the same rule (it gave 5 only through the
+  public-exposure check's own "nothing readable" rule: 0 with `exclude.services:
+  [public_exposure]`).
+- **`kosty --help` on a narrow stdout:** with a stdout that is not UTF-8 (Windows
+  `kosty --help > help.txt`, `PYTHONIOENCODING=cp1252`), `kosty --help` died with a
+  `UnicodeEncodeError` traceback (exit 1): the emoji-tolerant output was set up in the group
+  callback, after click printed the help. It is set up first in `main()` (`kosty`,
+  `python -m kosty`, `python -m kosty.cli`), for every group's `--help` too.
+- **kosty.yaml `regions: "us-east-1,eu-west-1"`:** a comma-separated string is read as
+  `--regions` reads it (the run already split it, the validation refused it as
+  "Invalid region: us-east-1,eu-west-1"); `regions: ""` is the "regions is empty" error of
+  `regions: []`.
 - **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
   `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
   Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"

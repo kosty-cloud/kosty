@@ -18,6 +18,7 @@ Usage (programmatic):
 """
 
 from typing import List, Optional, Dict, Any
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -63,6 +64,50 @@ def _without_global_duplicates(findings, regions=()):
     # Only the copies from OTHER regions are dropped: two findings of one
     # region (two access keys of one user: same ARN, same text) both stay.
     return [f for f in findings if key(f) is None or getattr(f, 'region', '') == best[key(f)][1]]
+
+
+# Replaces CONTAINED_SUFFIX when AWS answered no check of the scan (exit 5).
+UNREACHABLE_SUFFIX = "(check failed: AWS answered no check of the scan)"
+_ACCOUNT_PREFIX = re.compile(r'^(\d{12}): ')
+
+
+def _as_unreachable_scan(errors):
+    """*errors* once AWS answered no check of the scan: the contained "AWS
+    could not answer" errors become failed checks (exit 5).
+
+    A contained error leaves the exit code at 0 when AWS answered a call of
+    the scan (Bedrock in a region without a Bedrock endpoint, one throttled
+    bucket): the rest was scanned. When AWS answered no call of any check (no
+    network, every endpoint down, failing or throttling), nothing was scanned:
+    the checks failed, they did not "find no issue" (the public-exposure rule,
+    per section, made scan-wide).
+    """
+    from kosty.providers.aws.error_utils import CONTAINED_SUFFIX
+    from .exit_codes import is_unreachable_error
+    return [str(e)[:-len(CONTAINED_SUFFIX)] + UNREACHABLE_SUFFIX
+            if str(e).endswith(CONTAINED_SUFFIX) and is_unreachable_error(e) else e
+            for e in errors]
+
+
+def unanswered_accounts(errors) -> set:
+    """Accounts ('' outside an organization scan) whose scan AWS answered no check of."""
+    return {match.group(1) if match else ''
+            for match in (_ACCOUNT_PREFIX.match(str(e)) for e in errors if str(e).endswith(UNREACHABLE_SUFFIX))}
+
+
+def restore_contained(errors, accounts):
+    """*errors* with the failures of _as_unreachable_scan contained again for
+    *accounts*: one command made of several scans (`kosty ai audit`: Bedrock,
+    then SageMaker) that AWS answered in one of them was not unreachable."""
+    from kosty.providers.aws.error_utils import CONTAINED_SUFFIX
+    restored = []
+    for error in errors:
+        text = str(error)
+        match = _ACCOUNT_PREFIX.match(text)
+        if text.endswith(UNREACHABLE_SUFFIX) and (match.group(1) if match else '') in accounts:
+            error = text[:-len(UNREACHABLE_SUFFIX)] + CONTAINED_SUFFIX
+        restored.append(error)
+    return restored
 
 
 class ScanEngine:
@@ -169,6 +214,22 @@ class ScanEngine:
                       if normalize_service_name(c['metadata'].service) not in excluded]
         return checks
 
+    @staticmethod
+    def select_service_checks(service: Optional[str] = None, check_id: Optional[str] = None,
+                              finding_type: Optional[FindingType] = None,
+                              deep: bool = False) -> List[Dict[str, Any]]:
+        """The checks run_service runs for these filters."""
+        if check_id:
+            entry = registry.get_check(check_id)
+            checks = [entry] if entry else []
+        else:
+            checks = registry.get_checks_by_service(service) if service else []
+            if finding_type is not None:
+                checks = [c for c in checks if c['metadata'].finding_type == finding_type]
+        if not deep:
+            checks = [c for c in checks if not c['metadata'].requires_deep]
+        return checks
+
     def run_service(
         self,
         session: Any,
@@ -211,17 +272,7 @@ class ScanEngine:
             ScanResult with the filtered findings and any check errors.
         """
         result = ScanResult()
-
-        if check_id:
-            entry = registry.get_check(check_id)
-            checks = [entry] if entry else []
-        else:
-            checks = registry.get_checks_by_service(service) if service else []
-            if finding_type is not None:
-                checks = [c for c in checks if c['metadata'].finding_type == finding_type]
-
-        if not deep:
-            checks = [c for c in checks if not c['metadata'].requires_deep]
+        checks = self.select_service_checks(service, check_id, finding_type, deep)
 
         findings, errors = self._run_over_regions(
             checks, session, regions,
@@ -305,6 +356,7 @@ class ScanEngine:
         """Run (check, region) pairs in one thread pool; return (findings, errors)."""
         import sys
         import time
+        from .exit_codes import is_unreachable_error
         findings = []
         errors = []
         if not tasks:
@@ -318,6 +370,12 @@ class ScanEngine:
                 future = executor.submit(self._timed_check, check, session, region, **kwargs)
                 futures[future] = (check['metadata'], region)
 
+            # A check AWS answered: it found something, AWS answered one of its
+            # calls (record_aws_answer: an empty listing is an answer, one
+            # throttled bucket of two is not "nothing answered"), or it hit no
+            # "AWS could not answer" error. Unknown (no observable client) counts
+            # as answered.
+            answered = False
             for future in self._completed(futures):
                 metadata, region = futures[future]
                 t0 = time.monotonic()
@@ -325,6 +383,9 @@ class ScanEngine:
                     check_findings, contained_errors, elapsed = future.result()
                     findings.extend(check_findings)
                     errors.extend(contained_errors)
+                    if (check_findings or getattr(contained_errors, 'aws_answered', True)
+                            or not any(is_unreachable_error(m) for m in contained_errors)):
+                        answered = True
                     if debug:
                         print(
                             f"[DEBUG] {metadata.check_id} [{region}]"
@@ -349,6 +410,8 @@ class ScanEngine:
             executor.shutdown(wait=False, cancel_futures=True)
             raise
         executor.shutdown(wait=True)
+        if not answered:
+            errors = _as_unreachable_scan(errors)
         return findings, errors
 
     def _completed(self, futures):
