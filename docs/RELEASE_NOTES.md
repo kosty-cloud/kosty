@@ -615,6 +615,17 @@ or option change.
   (`custom-sqlserver-*`, `custom-oracle-*`) are checked against the same support calendar.
 - **bedrock-010:** condition keys are ANDed: `aws:PrincipalAccount` 999999999999 with an
   `aws:PrincipalArn` in your own account pins no one (it reported 999999999999).
+- **Empty values:** `--profile ""`, `--config-file ""` and `--cross-account-role ""` (an unset
+  shell variable) exit 2 "is empty", on the group, `audit` (`--profiles` too), `kosty ai` and
+  every service command, as `--save-to ""` already did: `kosty --profile "$P" audit` with `P`
+  unset audited the default profile, and `--config-file ""` read `./kosty.yaml`. In kosty.yaml,
+  `role_arn: ""`, `aws_profile: ""`, `cross_account_role: ""`, `external_id: ""` and
+  `mfa_serial: ""` are a configuration error like `save_to: ""` (a profile's empty `role_arn`
+  scanned the ambient account); `null` still unsets a key.
+- **Core:** a check raising `GeneratorExit`, `asyncio.CancelledError`, its own
+  `KeyboardInterrupt` or another `BaseException` fails alone ("the check raised ..."), as
+  `sys.exit()` since lot 116: the scan ended with a traceback and no report. A real Ctrl-C /
+  SIGTERM still stops the scan at once (exit 1 / 143, no report).
 - **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
   `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
   Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"

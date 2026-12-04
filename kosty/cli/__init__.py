@@ -8,7 +8,8 @@ from .. import __version__
 from ..core.config import DEFAULT_MAX_WORKERS
 from .utils import (MAX_WORKERS_RANGE, account_id_option, exit_with_status, implied_output, explicit_option, group_args,
                     load_config_or_exit, print_config_error, scanned_regions_or_exit,
-                    save_to_notice, session_or_exit, settings_or_exit, verbose_notice, nonempty_save_to)
+                    save_to_notice, session_or_exit, settings_or_exit, verbose_notice, nonempty_save_to,
+                    nonempty_option)
 
 from .ec2_commands import ec2
 from .s3_commands import s3
@@ -58,8 +59,8 @@ def _tolerate_narrow_encodings():
 
 
 @click.group(invoke_without_command=True)
-@click.option('--config-file', help='Path to configuration file (default: ./kosty.yaml or ~/.kosty/config.yaml)')
-@click.option('--profile', default=None, help='Configuration profile to use (default: default)')
+@click.option('--config-file', callback=nonempty_option, help='Path to configuration file (default: ./kosty.yaml or ~/.kosty/config.yaml)')
+@click.option('--profile', default=None, callback=nonempty_option, help='Configuration profile to use (default: default)')
 @click.option('--organization/--no-organization', default=False,
               help='Run across organization accounts (applies to the subcommand unless it sets its own)')
 @click.option('--region', default=None, help='AWS region (applies to the subcommand unless it sets its own)')
@@ -68,7 +69,7 @@ def _tolerate_narrow_encodings():
 @click.option('--all', 'run_all', is_flag=True, help='Run comprehensive scan of all services (same as `kosty audit`)')
 @click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
               help='Output format for --all')
-@click.option('--cross-account-role', default=None, help='Role name for cross-account access')
+@click.option('--cross-account-role', default=None, callback=nonempty_option, help='Role name for cross-account access')
 @click.option('--org-admin-account-id', callback=account_id_option, help='Organization admin account ID (if different from current account)')
 @click.version_option(version=__version__, prog_name='Kosty')
 @click.pass_context
@@ -99,7 +100,7 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
         click.echo(ctx.get_help())
 
 @cli.command('audit')
-@click.option('--profile', help='Configuration profile to use')
+@click.option('--profile', callback=nonempty_option, help='Configuration profile to use')
 @click.option('--organization/--no-organization', default=False,
               help='Run across organization accounts (default: organization in kosty.yaml)')
 @click.option('--regions', help='Comma-separated list of regions (e.g., us-east-1,eu-west-1)')
@@ -111,7 +112,7 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
               help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')
 @click.option('--allow-outside-cwd', is_flag=True, default=False,
               help='Permit --save-to local paths outside the current working directory')
-@click.option('--cross-account-role', help='Role name for cross-account access')
+@click.option('--cross-account-role', callback=nonempty_option, help='Role name for cross-account access')
 @click.option('--org-admin-account-id', callback=account_id_option, help='Organization admin account ID')
 @click.option('--profiles', is_flag=True, help='Run audit on all profiles from config file')
 @click.option('--max-parallel-profiles', type=click.IntRange(1, 50), default=3, help='Max profiles to run in parallel (default: 3)')
