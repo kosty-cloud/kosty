@@ -120,14 +120,18 @@ def _covers_the_internet(values: List[str]) -> bool:
 _RESOURCE_VARIABLES = ('${aws:resourceaccount}', '${aws:resourceorgid}')
 
 
-def _pinned(key: str, value: str, wildcard: bool) -> bool:
+def _pinned(key: str, value: str, wildcard: bool, per_field: bool = True) -> bool:
     """True when *value* only matches callers of one account / org / endpoint.
 
     With a wildcard operator, ``arn:aws:iam::*:role/*``, ``o-*`` or
     ``vpce-*`` match callers in every AWS account: they pin nothing. An ARN is
     pinned by a literal 12-digit account field; an ARN without account field
     (S3) by a literal bucket name (``arn:aws:s3:::my-bucket/*``; bucket names
-    are globally unique), not ``arn:aws:s3:::logs-*``.
+    are globally unique), not ``arn:aws:s3:::logs-*``. Only ArnLike / ArnEquals
+    compare the six fields separately (*per_field*): with StringLike a '*'
+    before the account field crosses ':' (an IAM path may hold ':', so
+    ``arn:*:iam::111122223333:role/*`` matches a role of any account whose path
+    is ``/:iam::111122223333:role/``).
     """
     if not value:
         return False
@@ -155,6 +159,10 @@ def _pinned(key: str, value: str, wildcard: bool) -> bool:
             # bucket, whatever its region and account fields: names are global.
             name = parts[5].split('/', 1)[0]
             return bool(name) and '*' not in name and '?' not in name
+        if not per_field and key == 'aws:principalarn' and any('*' in p or '?' in p for p in parts[:4]):
+            # StringLike: a principal's path may hold ':' (an access point,
+            # topic or queue name may not): the account field is not where it seems
+            return False
         if parts[4]:
             return bool(re.fullmatch(r'\d{12}', parts[4]))
         name = parts[5].split('/', 1)[0]
@@ -174,7 +182,7 @@ def _restricting_values(operator: str, values: Any, key: str = '') -> bool:
         return not _covers_the_internet(items) and not _too_broad(items)
     wildcard = operator in _WILDCARD_OPERATORS
     # Matching any one value is enough: every value must be pinned.
-    return all(_pinned(key, v, wildcard) for v in items)
+    return all(_pinned(key, v, wildcard, per_field=operator != 'stringlike') for v in items)
 
 
 def restricts_caller(condition: Any) -> bool:
