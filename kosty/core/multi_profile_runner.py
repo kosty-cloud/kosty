@@ -348,7 +348,7 @@ class MultiProfileRunner:
     def _generate_summary(self) -> Dict[str, Any]:
         """Aggregate totals across all successful profiles."""
         total_issues = sum(r['total_issues'] for r in self.results.values())
-        total_savings = sum(r['total_savings'] for r in self.results.values())
+        total_savings = round(sum(r['total_savings'] for r in self.results.values()), 2)
 
         return {
             'timestamp': datetime.now(timezone.utc).isoformat(),

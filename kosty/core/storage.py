@@ -293,9 +293,9 @@ class StorageManager:
                                                allow_outside_cwd=allow_outside_cwd)
 
     async def _save_to_s3(self, content: str, filename: str, s3_path: str, file_format: str) -> str:
+        """Upload content to S3 with AES256 SSE and return the s3:// URL."""
         from .interrupts import stop_if_interrupted
         stop_if_interrupted()   # no upload after Ctrl-C / SIGTERM
-        """Upload content to S3 with AES256 SSE and return the s3:// URL."""
         bucket, key_prefix = self._parse_s3_path(s3_path)
         last = key_prefix.rstrip('/').rsplit('/', 1)[-1]
         if key_prefix and not key_prefix.endswith('/') and last.lower().endswith(_REPORT_SUFFIXES):

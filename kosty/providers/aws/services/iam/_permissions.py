@@ -175,9 +175,6 @@ def _without_accounts(entries, accounts):
     return out
 
 
-_SELF_ONLY = frozenset({'iam/user-self'})
-
-
 # Actions on one's own user (user/${aws:username}) that escalate: write or
 # attach an admin policy to oneself, drop one's own boundary.
 _SELF_ESCALATION = frozenset({'iam:putuserpolicy', 'iam:attachuserpolicy', 'iam:deleteuserpermissionsboundary',

@@ -242,7 +242,8 @@
             // Savings counted like the CLI (kosty/core/models.savings_entries):
             // one resource priced by several checks counts once (largest
             // saving); a stopped instance's priced volumes count per volume, so
-            // ebs-002 on the same volume is not added on top.
+            // ebs-002 on the same volume is not added on top; a Multi-AZ DB
+            // cluster's priced instances count per instance.
             const savingsEntries = (item) => {
                 const account = item.AccountId || item.account_id || '';
                 const region = item.Region || item.region || '';
@@ -250,6 +251,11 @@
                 if (volumes && typeof volumes === 'object' && Object.keys(volumes).length) {
                     // Number(): a hand-made report may give "10" (string concatenation)
                     return Object.entries(volumes).map(([vol, cost]) => [`${account}|${region}|ebs|${vol}`, Number(cost) || 0]);
+                }
+                // a Multi-AZ DB cluster prices its member instances (as the CLI)
+                const instances = item.priced_instances;
+                if (instances && typeof instances === 'object' && Object.keys(instances).length) {
+                    return Object.entries(instances).map(([db, cost]) => [`${account}|${region}|rds|${db}`, Number(cost) || 0]);
                 }
                 const service = (item.Service || item.service || '').toLowerCase();
                 const resource = item.ResourceId || item.resource_id || Math.random().toString(36);

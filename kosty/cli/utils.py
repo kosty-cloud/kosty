@@ -730,10 +730,10 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
         if total == 0 and errors:
             # Not a clean bill of health: some checks or accounts could not run.
             from ..core.exit_codes import NOT_SCANNED_MARKER, failed_check_count
-            accounts = sum(NOT_SCANNED_MARKER in str(e) for e in errors)
+            not_scanned = sum(NOT_SCANNED_MARKER in str(e) for e in errors)   # (`accounts` is the scanned count)
             checks = failed_check_count(errors)
             loader = [str(e) for e in errors if str(e).startswith('plugin loader:')]
-            parts = ([f"{checks} check(s)"] if checks else []) + ([f"{accounts} account(s)"] if accounts else [])
+            parts = ([f"{checks} check(s)"] if checks else []) + ([f"{not_scanned} account(s)"] if not_scanned else [])
             if any('Refused all plugins' in e for e in loader):
                 parts.append("every plugin (refused by the plugin loader)")
                 loader = []
