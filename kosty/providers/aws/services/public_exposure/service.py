@@ -204,6 +204,36 @@ class PublicExposureService:
                 ))
         except Exception as e:
             handle_check_error(e)
+        results.extend(self._check_classic_load_balancers(session, region))
+        return results
+
+    def _check_classic_load_balancers(self, session: boto3.Session, region: str) -> List[Dict[str, Any]]:
+        """Internet-facing Classic Load Balancers (the elb API). Like an NLB,
+        a CLB cannot use WAF (not listed); HTTPS ✓ only with an HTTPS / SSL
+        listener and no HTTP one (a CLB cannot redirect HTTP to HTTPS)."""
+        from kosty.providers.aws.services.lb._classic import classic_arn, classic_load_balancers, listeners
+        results = []
+        try:
+            _elb, balancers = classic_load_balancers(session, region)
+            account_id = self._get_account_id(session)
+            for lb in balancers:
+                if lb.get('Scheme') != 'internet-facing':
+                    continue
+                secure, clear = listeners(lb, 'HTTPS', 'SSL'), listeners(lb, 'HTTP')
+                if secure and not clear:
+                    https = 'HTTPS ✓'
+                elif not secure and not clear and any(
+                        (d.get('Listener') or {}).get('LoadBalancerPort') == 443 for d in listeners(lb, 'TCP')):
+                    https = 'HTTPS unknown (TCP 443: TLS may end at the targets)'   # as for an NLB
+                else:
+                    https = 'HTTPS ✗'
+                results.append(self._build_finding(
+                    account_id, region, lb['LoadBalancerName'], 'Classic LB', [https],
+                    {'DNSName': lb.get('DNSName'), 'Type': 'classic',
+                     'ARN': classic_arn(region, account_id, lb['LoadBalancerName'])}
+                ))
+        except Exception as e:
+            handle_check_error(e)
         return results
 
     def _https_protection(self, elb, lb, listeners) -> str:

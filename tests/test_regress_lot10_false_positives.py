@@ -233,6 +233,7 @@ def test_exposure_nlb_has_no_waf_entry_and_tls_counts_as_https():
     elb.add_response("describe_listeners", {"Listeners": [{"Protocol": "TLS", "Port": 443}]},
                      {"LoadBalancerArn": nlb["LoadBalancerArn"]})
     aws.stub("wafv2").add_response("list_web_acls", {"WebACLs": []}, {"Scope": "REGIONAL"})
+    aws.no_classic_load_balancers()
     with aws:
         result = PublicExposureService()._check_load_balancers(aws.session, aws.region)
     assert result[0]["Protections"] == ["HTTPS ✓"]
