@@ -8,11 +8,12 @@ def lambda_func(ctx):
     pass
 
 @lambda_func.command('audit')
+@click.option('--deep', is_flag=True, help='lambda-002: read the policy of every published version (default: the 10 most recent and those of aliases)')
 @common_options
 @click.pass_context
-def lambda_func_audit(ctx, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
+def lambda_func_audit(ctx, deep, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
     """Run Lambda complete audit"""
-    execute_engine_command(ctx, 'Lambda', 'audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile)
+    execute_engine_command(ctx, 'Lambda', 'audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, deep=deep)
 
 @lambda_func.command('cost-audit')
 @common_options
@@ -22,11 +23,12 @@ def lambda_func_cost_audit(ctx, profile, organization, region, max_workers, regi
     execute_engine_command(ctx, 'Lambda', 'cost_audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile)
 
 @lambda_func.command('security-audit')
+@click.option('--deep', is_flag=True, help='lambda-002: read the policy of every published version (default: the 10 most recent and those of aliases)')
 @common_options
 @click.pass_context
-def lambda_func_security_audit(ctx, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
+def lambda_func_security_audit(ctx, deep, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
     """Run Lambda security audit"""
-    execute_engine_command(ctx, 'Lambda', 'security_audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile)
+    execute_engine_command(ctx, 'Lambda', 'security_audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, deep=deep)
 
 @lambda_func.command('check-unused')
 @common_options
@@ -36,11 +38,12 @@ def lambda_func_check_unused(ctx, profile, organization, region, max_workers, re
     execute_engine_command(ctx, 'Lambda', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-lambda-001')
 
 @lambda_func.command('check-public')
+@click.option('--deep', is_flag=True, help='lambda-002: read the policy of every published version (default: the 10 most recent and those of aliases)')
 @common_options
 @click.pass_context
-def lambda_func_check_public(ctx, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
+def lambda_func_check_public(ctx, deep, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
     """Find publicly accessible functions"""
-    execute_engine_command(ctx, 'Lambda', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-lambda-002')
+    execute_engine_command(ctx, 'Lambda', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-lambda-002', deep=deep)
 
 @lambda_func.command('check-outdated-runtime')
 @common_options

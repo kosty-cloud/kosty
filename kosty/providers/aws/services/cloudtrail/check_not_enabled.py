@@ -118,11 +118,6 @@ def _is_logging(ct, trail) -> bool:
     return bool(status.get('IsLogging', True))
 
 
-def _logs_management_events(ct, trail) -> bool:
-    """True when the trail records read and write management events."""
-    return all(_management_coverage(ct, trail))
-
-
 def _management_coverage(ct, trail):
     """(read, write): the management events the trail records (the default:
     both), from its basic or advanced event selectors; unreadable selectors
