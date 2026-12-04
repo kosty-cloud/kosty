@@ -115,12 +115,42 @@ class StubbedAWS:
             self._sts_stub = None
         self.session = MagicMock()
         self.session.client.side_effect = self._client
+        # services a check asked for but the test did not stub: the KeyError is
+        # contained by the check (handle_check_error), so the test passed while
+        # part of the check never ran; __exit__ fails the test instead
+        self.unstubbed = []
+        self._allowed_unstubbed = set()
+
+    def no_account_public_access_block(self):
+        """The account has no S3 Block Public Access configuration (s3control)."""
+        self.stub("s3control").add_client_error("get_public_access_block", "NoSuchPublicAccessBlockConfiguration",
+                                                expected_params={"AccountId": self.account_id})
+        return self
+
+    def bedrock_in_use(self):
+        """Bedrock metrics in the region (the AI checks' usage probe answers yes)."""
+        self.stub("cloudwatch").add_response("list_metrics", {"Metrics": [
+            {"Namespace": "AWS/Bedrock", "MetricName": "Invocations", "Dimensions": []}]},
+            {"Namespace": "AWS/Bedrock"})
+        return self
+
+    def no_classic_load_balancers(self):
+        """No Classic Load Balancer in the region (the lb checks read them too)."""
+        self.stub("elb").add_response("describe_load_balancers", {"LoadBalancerDescriptions": []})
+        return self
+
+    def allow_unstubbed(self, *services):
+        """Services a test deliberately leaves unstubbed (the check must cope)."""
+        self._allowed_unstubbed.update(services)
+        return self
 
     def _client(self, service, *args, **kwargs):
         region = kwargs.get("region_name") or (args[0] if args else None)
         if (service, region) in self._regional:
             return self._regional[(service, region)]
         if service not in self._clients:
+            if service not in self._allowed_unstubbed:
+                self.unstubbed.append(service)
             raise KeyError(f"test did not stub AWS service {service!r}")
         return self._clients[service]
 
@@ -167,6 +197,9 @@ class StubbedAWS:
             if exc_type is None:
                 for stub in self._stubs:
                     stub.assert_no_pending_responses()
+                assert not self.unstubbed, (
+                    f"the check called unstubbed AWS service(s) {sorted(set(self.unstubbed))}: stub them, or "
+                    f"aws.allow_unstubbed(...) when the test means it")
         finally:
             assert self._stack is not None
             self._stack.close()

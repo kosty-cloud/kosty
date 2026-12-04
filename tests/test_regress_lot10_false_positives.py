@@ -204,6 +204,7 @@ def test_gateway_lb_and_nlb_without_tls_have_no_access_log_finding():
     elb.add_response("describe_load_balancers", {"LoadBalancers": [_lb("gateway", "gw"), nlb]})
     elb.add_response("describe_listeners", {"Listeners": [{"Protocol": "TCP", "Port": 443}]},
                      {"LoadBalancerArn": nlb["LoadBalancerArn"]})
+    aws.no_classic_load_balancers()
     with aws:
         assert check_no_access_logs(session=aws.session, region=aws.region) == []
 

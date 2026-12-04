@@ -687,6 +687,7 @@ def _lb_002(actions):
         elb.add_response("describe_listeners", {"Listeners": [{"Protocol": "HTTP", "Port": 80,
                                                                "DefaultActions": actions}]},
                          {"LoadBalancerArn": arn})
+        aws.stub("elb").add_response("describe_load_balancers", {"LoadBalancerDescriptions": []})   # lot 121: CLBs too
     return [(f.resource_id, f.issue) for f in _stubbed(check_http_without_redirect, setup)]
 
 
