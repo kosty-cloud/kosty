@@ -13,10 +13,13 @@ How it works (offline, no AWS call):
    them (``x.describe_things(...)``, ``x.get_paginator('list_things')``).
 2. Map each call to its API operation through the botocore service model, and
    the operation to its IAM action (service signing name + operation name,
-   with the documented exceptions in ACTION_OVERRIDES).
+   with the documented exceptions in ACTION_OVERRIDES), plus the actions of
+   other services the operation also requires (DEPENDENT_ACTIONS).
 3. Compare with the "Action" list of the JSON policy under
    "### Required Permissions" in docs/DOCUMENTATION.md (IAM wildcards and
-   case-insensitive matching, as IAM evaluates them).
+   case-insensitive matching, as IAM evaluates them). API Gateway actions are
+   HTTP verbs granted on resource paths: the request path of each call must
+   also match a "Resource" of a statement granting the verb.
 """
 
 import pathlib
@@ -89,6 +92,26 @@ ACTION_OVERRIDES = {
     ('budgets', 'DescribeBudget'): 'budgets:ViewBudget',
 }
 
+# (boto3 service, API operation) -> the other IAM actions AWS also authorizes
+# for the call. wafv2:ListResourcesForWebACL needs, per ResourceType, the
+# associated service's action: the "API operations" table of the WAF V2 page
+# of the Service Authorization Reference (appsync, elasticloadbalancing) and
+# the AWSWAFReadOnlyAccess managed policy (v14) for the other types; each
+# action is defined on its service's page.
+DEPENDENT_ACTIONS = {
+    ('wafv2', 'ListResourcesForWebACL'): (
+        'elasticloadbalancing:DescribeWebACLAssociation',         # APPLICATION_LOAD_BALANCER
+        'appsync:ListResourcesForWebACL',                         # APPSYNC
+        'cognito-idp:ListResourcesForWebACL',                     # COGNITO_USER_POOL
+        'apprunner:ListAssociatedServicesForWebAcl',              # APP_RUNNER_SERVICE
+        'ec2:DescribeVerifiedAccessInstanceWebAclAssociations',   # VERIFIED_ACCESS_INSTANCE
+        'amplify:ListResourcesForWebACL',                         # AMPLIFY
+        'amplifygen3:ListResourcesForWebACL',                     # AMPLIFY (Gen 2 apps; AWSWAFReadOnlyAccess)
+        'elasticloadbalancing:ListProxyWafAssociations',          # ELB_PROXY
+        'bedrock-agentcore:GatewayListResourcesForWebACL',        # AGENTCORE_GATEWAY
+    ),
+}
+
 _botocore = botocore.session.get_session()
 _models: Dict[str, object] = {}
 
@@ -129,28 +152,42 @@ def action_for_operation(service: str, operation: str) -> str:
 
 
 def _client_service(call: ast.Call):
-    """Return 'svc' for a ``<anything>.client('svc', ...)`` call, else None."""
+    """Return 'svc' for a ``<anything>.client('svc', ...)`` (or
+    ``.client(service_name='svc')``) call, else None."""
     func = call.func
-    if isinstance(func, ast.Attribute) and func.attr == 'client' and call.args:
-        arg = call.args[0]
-        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-            return arg.value
+    if not (isinstance(func, ast.Attribute) and func.attr == 'client'):
+        return None
+    arg = call.args[0] if call.args else next(
+        (k.value for k in call.keywords if k.arg == 'service_name'), None)
+    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+        return arg.value
     return None
+
+
+def _bindings(node: ast.AST):
+    """(targets, value) of the name bindings a node makes: ``x = v``,
+    ``x: T = v`` and ``with v as x``."""
+    if isinstance(node, ast.Assign):
+        return [(node.targets, node.value)]
+    if isinstance(node, ast.AnnAssign):
+        return [([node.target], node.value)]
+    if isinstance(node, (ast.With, ast.AsyncWith)):
+        return [([item.optional_vars], item.context_expr) for item in node.items]  # optional_vars may be None
+    return []
 
 
 def _module_clients(tree: ast.AST) -> Dict[str, str]:
     """Map variable/attribute names to the client service assigned to them."""
     names: Dict[str, str] = {}
     for node in ast.walk(tree):
-        value = getattr(node, 'value', None)
-        if isinstance(node, ast.Assign) and isinstance(value, ast.IfExp):
-            # x = s.client('svc', region_name=r) if r else s.client('svc')
-            value = value.body if isinstance(value.body, ast.Call) else value.orelse
-        if isinstance(node, ast.Assign) and isinstance(value, ast.Call):
-            service = _client_service(value)
+        for targets, value in _bindings(node):
+            if isinstance(value, ast.IfExp):
+                # x = s.client('svc', region_name=r) if r else s.client('svc')
+                value = value.body if isinstance(value.body, ast.Call) else value.orelse
+            service = _client_service(value) if isinstance(value, ast.Call) else None
             if not service:
                 continue
-            for target in node.targets:
+            for target in targets:
                 if isinstance(target, ast.Name):
                     names[target.id] = service
                 elif isinstance(target, ast.Attribute):
@@ -324,28 +361,73 @@ def required_actions(services_dir: str = SERVICES_DIR) -> Dict[str, List[str]]:
     """
     actions: Dict[str, List[str]] = {}
     for service, method, rel, line in find_calls(services_dir):
-        try:
-            action = iam_action(service, method)
-        except KeyError:
+        operation = _operation(service, method)
+        if operation is None:
             continue
-        actions.setdefault(action, []).append(f"{rel}:{line}")
+        for action in actions_for_operation(service, operation):
+            actions.setdefault(action, []).append(f"{rel}:{line}")
     return actions
 
 
-def documented_actions(doc_path: str = DOC_PATH) -> List[str]:
-    """Return the Action list of the policy under '### Required Permissions'."""
+def actions_for_operation(service: str, operation: str) -> List[str]:
+    """The IAM action of an operation followed by its DEPENDENT_ACTIONS."""
+    return [action_for_operation(service, operation)] + list(DEPENDENT_ACTIONS.get((service, operation), ()))
+
+
+def api_gateway_resource(service: str, operation: str):
+    """The resource ARN an API Gateway call is authorized on
+    (arn:aws:apigateway:us-east-1::/restapis/x/stages), or None for another
+    service. IAM resource paths have no '/v2' prefix (/apis/<id>/routes) and
+    no query string."""
+    if service not in ('apigateway', 'apigatewayv2'):
+        return None
+    path = _service_model(service).operation_model(operation).http['requestUri'].split('?', 1)[0]
+    if service == 'apigatewayv2' and path.startswith('/v2/'):
+        path = path[len('/v2'):]
+    return 'arn:aws:apigateway:us-east-1::' + re.sub(r'\{[^}]+\}', 'x', path)
+
+
+def required_resources(services_dir: str = SERVICES_DIR) -> Dict[Tuple[str, str], List[str]]:
+    """Return {(iam_action, resource_arn): ["file:line", ...]} for the calls
+    authorized on a resource path (API Gateway)."""
+    resources: Dict[Tuple[str, str], List[str]] = {}
+    for service, method, rel, line in find_calls(services_dir):
+        operation = _operation(service, method)
+        resource = api_gateway_resource(service, operation) if operation else None
+        if resource:
+            key = (action_for_operation(service, operation), resource)
+            resources.setdefault(key, []).append(f"{rel}:{line}")
+    return resources
+
+
+def documented_statements(doc_path: str = DOC_PATH) -> List[Tuple[List[str], List[str]]]:
+    """Return (actions, resources) of each Allow statement of the policy under
+    '### Required Permissions'."""
     with open(doc_path, encoding='utf-8') as f:
         text = f.read()
     section = text.split('### Required Permissions', 1)[1]
     block = re.search(r'```json\s*(\{.*?\})\s*```', section, re.S).group(1)
     policy = json.loads(block)
-    actions: List[str] = []
+    statements = []
     for statement in policy['Statement']:
         if statement.get('Effect', 'Allow') != 'Allow':
             continue  # a Deny grants nothing
-        value = statement.get('Action', [])
-        actions.extend([value] if isinstance(value, str) else value)
-    return actions
+        value, resource = statement.get('Action', []), statement.get('Resource', [])
+        statements.append(([value] if isinstance(value, str) else value,
+                           [resource] if isinstance(resource, str) else resource))
+    return statements
+
+
+def documented_actions(doc_path: str = DOC_PATH) -> List[str]:
+    """Return the Action list of the policy under '### Required Permissions'."""
+    return [action for actions, _ in documented_statements(doc_path) for action in actions]
+
+
+def is_granted_on(action: str, resource: str, statements) -> bool:
+    """True when one statement grants the action on the resource (IAM
+    wildcards; resource ARNs match case-sensitively)."""
+    return any(is_covered(action, actions) and any(fnmatch.fnmatchcase(resource, r) for r in resources)
+               for actions, resources in statements)
 
 
 def is_covered(action: str, documented: Iterable[str]) -> bool:
@@ -365,6 +447,10 @@ def missing_actions(services_dir: str = SERVICES_DIR, doc_path: str = DOC_PATH) 
         if elsewhere and elsewhere[1] in pathlib.Path(os.path.join(ROOT, elsewhere[0])).read_text(encoding="utf-8"):
             continue  # caller-side permission, documented with its feature
         missing[action] = places
+    statements = documented_statements(doc_path)
+    for (action, resource), places in sorted(required_resources(services_dir).items()):
+        if action not in missing and not is_granted_on(action, resource, statements):
+            missing[f"{action} on {resource}"] = places
     return missing
 
 

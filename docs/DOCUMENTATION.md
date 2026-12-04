@@ -71,6 +71,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "ec2:DescribeSecurityGroups",
                 "ec2:DescribeSnapshots",
                 "ec2:DescribeSubnets",
+                "ec2:DescribeVerifiedAccessInstanceWebAclAssociations",
                 "ec2:DescribeVolumes",
                 "ec2:DescribeVpcEndpoints",
                 "ec2:DescribeVpcs",
@@ -97,6 +98,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "lambda:List*",
                 "lambda:GetPolicy",
                 "elasticloadbalancing:Describe*",
+                "elasticloadbalancing:ListProxyWafAssociations",
                 "route53:List*",
                 "cloudwatch:Describe*",
                 "cloudwatch:List*",
@@ -113,6 +115,12 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "wafv2:ListResourcesForWebACL",
                 "wafv2:GetWebACL",
                 "wafv2:GetLoggingConfiguration",
+                "appsync:ListResourcesForWebACL",
+                "cognito-idp:ListResourcesForWebACL",
+                "apprunner:ListAssociatedServicesForWebAcl",
+                "amplify:ListResourcesForWebACL",
+                "amplifygen3:ListResourcesForWebACL",
+                "bedrock-agentcore:GatewayListResourcesForWebACL",
                 "cloudtrail:DescribeTrails",
                 "cloudtrail:GetEventSelectors",
                 "cloudtrail:GetTrailStatus",
@@ -191,6 +199,12 @@ The three statements:
   for the services whose wildcards would also read data (EC2 `DescribeInstanceAttribute`
   returns user data, Bedrock `Get*` agent sessions, SSM `List*` command output, WAF
   `GetSampledRequests` request samples, CloudTrail `GetQueryResults` events).
+  `wafv2:ListResourcesForWebACL` also needs, for each resource type a Web ACL can protect,
+  that service's own list action (`ListResourcesForWebACL` of `appsync`, `cognito-idp`,
+  `amplify` and `amplifygen3`, `apprunner:ListAssociatedServicesForWebAcl`, `ec2:DescribeVerifiedAccessInstanceWebAclAssociations`,
+  `elasticloadbalancing:ListProxyWafAssociations`, `bedrock-agentcore:GatewayListResourcesForWebACL`;
+  ALB is covered by `elasticloadbalancing:Describe*`): without one, `aws-waf-001` cannot tell
+  whether an ACL is attached and records the access error instead of a finding.
 - `KostyApiGatewayRead`: `apigateway:GET` only on REST / HTTP APIs and custom domains, not
   on API keys (`/apikeys`) or exports.
 - `KostyDeepLogsInsightsOptional`: only for `--deep` (`aws-bedrock-011`, `aws-bedrock-012`).
