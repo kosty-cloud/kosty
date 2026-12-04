@@ -399,6 +399,18 @@ class ScanEngine:
         except Exception as exc:
             exc._kosty_elapsed = time.monotonic() - start
             raise
+        except BaseException as exc:
+            # GeneratorExit, asyncio.CancelledError, a KeyboardInterrupt the
+            # check raised itself (a real Ctrl-C lands on the main thread,
+            # never in a check's thread): that check fails alone, as for
+            # sys.exit(), unless the scan really is being interrupted.
+            from .interrupts import INTERRUPTED   # (rebound by reset(): read it now)
+            if self._cancelled.is_set() or INTERRUPTED:
+                raise
+            message = f"the check raised {type(exc).__name__}"
+            error = RuntimeError(f"{message}: {exc}" if str(exc) else message)
+            error._kosty_elapsed = time.monotonic() - start
+            raise error from None
         from kosty.providers.aws.arn_utils import derived_arn
         for finding in findings:
             if not getattr(finding, 'arn', '') and hasattr(finding, 'arn'):

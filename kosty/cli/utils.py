@@ -52,7 +52,7 @@ def common_options(f):
     Applied to every service command so the option set stays consistent
     across all 30+ commands without repeating the definitions.
     """
-    f = click.option('--profile', help='Configuration profile to use')(f)
+    f = click.option('--profile', callback=nonempty_option, help='Configuration profile to use')(f)
     f = click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
                      help='Output format (default: output in kosty.yaml, else console)')(f)
     f = click.option('--save-to', callback=nonempty_save_to,
@@ -66,7 +66,7 @@ def common_options(f):
     f = click.option('--region', help='AWS region to scan (overrides regions in kosty.yaml)')(f)
     f = click.option('--organization/--no-organization', default=False,
                      help='Scan the entire AWS organization (default: organization in kosty.yaml)')(f)
-    f = click.option('--cross-account-role', default=None,
+    f = click.option('--cross-account-role', default=None, callback=nonempty_option,
                      help='Role name for cross-account access (default: cross_account_role in kosty.yaml, else OrganizationAccountAccessRole)')(f)
     f = click.option('--org-admin-account-id', callback=account_id_option,
                      help='Organization admin account ID (if different from current account)')(f)
@@ -259,6 +259,18 @@ def nonempty_save_to(ctx, param, value):
     """--save-to "" (an unset shell variable): a usage error, as --regions ""."""
     if value is not None and not str(value).strip():
         raise click.BadParameter("is empty", param_hint="'--save-to'")
+    return value
+
+
+def nonempty_option(ctx, param, value):
+    """--profile "" / --config-file "" / --cross-account-role "" (an unset
+    shell variable): a usage error, as --save-to "".
+
+    Taken as "not given", they audited the default profile, read ./kosty.yaml
+    instead of the intended file, or used the default role, without a word.
+    """
+    if value is not None and not str(value).strip():
+        raise click.BadParameter("is empty", param_hint=f"'{param.opts[0]}'")
     return value
 
 
