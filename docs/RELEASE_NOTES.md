@@ -582,10 +582,11 @@ or option change.
   filtered, the per-service lines were not). **Docs:** the minimum IAM policy no longer grants
   `secretsmanager:Describe*`, `acm:Describe*` and `organizations:DescribeOrganization` (never
   called); S3 exposure protections, `.sha256` sidecars (none on S3) and the CSV columns are
-  described as they are. Known limit: the instance classes of Multi-AZ DB clusters (`db.m5d`,
-  `db.m6gd`, `db.r5d`, `db.r6gd`, `db.r6id`, `db.c6gd`, `db.x2iedn` ...) are not in the price table,
-  so their cluster findings say "price unknown" ($0); AWS prices such a cluster as one
-  deployment ("Multi-AZ (readable standbys)", about 2.8x one instance).
+  described as they are.
+- **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
+  `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
+  Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"
+  deployment (about 2.8x one instance), for rds-001 and rds-002.
 - **s3-010** reads boto3's `MFADelete` key: it read `MfaDelete` and reported every bucket, MFA
   delete enabled or not. **Tests:** 106 behaviour tests for code a mutation audit showed
   untested (report locations, group options, exclusions, 12 checks with no dedicated test, IAM
