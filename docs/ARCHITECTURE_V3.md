@@ -146,6 +146,12 @@ single executor and a single file-write path (`StorageManager`) across the CLI.
   `(check continued; results may be incomplete)`. It is recorded once per check, region and
   error code. Errors meaning "no such configuration" (codes starting with `NoSuch`, or
   containing `NotFound` or `Nonexistent`) are a normal answer and are not recorded.
+  When AWS answered no call of the scan (every check that returned found nothing, recorded
+  an "AWS could not answer" error: unreachable endpoint, 5xx, throttling, and got no other
+  HTTP answer: `record_aws_answer`, a botocore `after-call` handler the engine's session puts
+  on each non-STS client, credits the check running the call), those
+  entries end with `(check failed: AWS answered no check of the scan)` instead: nothing was
+  scanned, exit code 5 (`ScanEngine._run_tasks`, once per account and per profile).
 
 `kosty audit` and the per-service commands print the number of such entries to stderr after
 the scan; `--debug` prints each one.

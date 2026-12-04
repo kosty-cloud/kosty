@@ -712,8 +712,9 @@ class ConfigManager:
         
         regions = self.config.get('regions', [])
         if isinstance(regions, str):
-            regions = [regions]
-        
+            # "us-east-1,eu-west-1", as --regions (resolve_run_settings splits it too)
+            regions = _split_regions(regions)
+
         if not isinstance(regions, list):
             errors.append("'regions' must be a list of region names")
             regions = []

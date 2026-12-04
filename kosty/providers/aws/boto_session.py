@@ -30,10 +30,13 @@ class TimeoutClientSession:
 
     def client(self, *args, **kwargs):
         """Create a client, injecting the timeout Config unless one was given."""
+        from kosty.providers.aws.error_utils import observe_aws_answers
         if 'config' not in kwargs:
             kwargs['config'] = build_boto_config(self._config_manager, _profile_retry_mode(self._session),
                                                  aws_max_attempts=_aws_max_attempts_set(self._session))
-        return self._session.client(*args, **kwargs)
+        client = self._session.client(*args, **kwargs)
+        observe_aws_answers(client)   # a scan AWS answered nothing of exits 5 (engine)
+        return client
 
     def __getattr__(self, name: str) -> Any:
         """Delegate any other attribute to the wrapped session."""
