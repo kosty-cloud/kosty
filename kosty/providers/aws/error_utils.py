@@ -58,7 +58,7 @@ repeated error is recorded once per check, region and error code.
 
 import contextvars
 from contextlib import contextmanager
-from typing import Any, Iterator, List, Optional
+from typing import Any, Iterator, Optional
 
 # botocore error codes that mean "the caller lacks permission", not "nothing found".
 PERMISSION_ERROR_CODES = frozenset({
@@ -100,13 +100,21 @@ UNAVAILABLE_ERROR_CODES = frozenset({
     "ServiceUnavailableException",
     "InternalFailure",
     "InternalError",
+    "SSLError",                      # TLS handshake failed (an inspecting proxy, a certificate mismatch)
 })
 
 
 # AWS did not answer in time or throttled after the retries (exit code 5 too).
 TRANSIENT_ERROR_CODES = tuple(UNAVAILABLE_ERROR_CODES) + (
-    'ReadTimeoutError', 'Throttling', 'ThrottlingException', 'RequestLimitExceeded',
+    'ReadTimeoutError',
+    # a body botocore cannot parse: a proxy's HTML page that is not well-formed XML
+    # (Squid's <!DOCTYPE ...><meta ...>), an empty 407, for query / EC2-protocol services
+    'ResponseParserError',
+    'Throttling', 'ThrottlingException', 'RequestLimitExceeded',
     'TooManyRequestsException', 'RequestThrottled', 'SlowDown',
+    # the other throttling codes botocore retries (retries/standard.py, data/_retry.json)
+    'ThrottledException', 'RequestThrottledException', 'ProvisionedThroughputExceededException',
+    'PriorRequestNotComplete', 'EC2ThrottledException', 'BandwidthLimitExceeded', 'TransactionInProgressException',
 )
 
 
@@ -182,10 +190,12 @@ def is_credential_error(exc: BaseException) -> bool:
 
 
 class CheckErrors(list):
-    """The messages of the errors one check contained, and whether AWS
-    answered one of its calls (``aws_answered``, set by record_aws_answer)."""
+    """The messages of the errors one check contained, whether AWS answered one
+    of its calls (``aws_answered``, set by record_aws_answer) and whether it called
+    AWS at all (``aws_called``, set by record_aws_call)."""
 
     aws_answered = False
+    aws_called = False
 
 
 class _ContainedErrors:
@@ -195,21 +205,16 @@ class _ContainedErrors:
         self.check_id = check_id
         self.region = region
         self.messages: CheckErrors = CheckErrors()
-        # one entry per error handled (before the per-type dedup of messages):
-        # the exception when AWS could not answer, None otherwise (no traceback
-        # and response kept for the thousands of permission errors of a scan)
-        self.handled: List[Optional[BaseException]] = []
-        self._seen: set = set()
+        self._seen: set = set()   # (type, code) keys only: no exception is kept
 
     def add(self, exc: BaseException) -> None:
         """Record exc once per (exception type, error code)."""
-        self.handled.append(exc if is_unavailable_error(exc) else None)
         code = _error_code(exc)
         key = (type(exc).__name__, code)
         if key in self._seen:
             return
         self._seen.add(key)
-        self.messages.append(f"{self.check_id} [{self.region}]: {type(exc).__name__}: {exc} {CONTAINED_SUFFIX}")
+        self.messages.append(f"{self.check_id} [{self.region}]: {describe_error(exc)} {CONTAINED_SUFFIX}")
 
 
 _current_check: contextvars.ContextVar[Optional[_ContainedErrors]] = contextvars.ContextVar(
@@ -263,38 +268,102 @@ def error_code(exc: BaseException) -> str:
     return _error_code(exc)
 
 
-def _is_http_5xx(code: str) -> bool:
-    """'502', '503' ...: the code botocore gives a 5xx whose body is no AWS error
-    (the HTML page of a proxy or load balancer)."""
-    return len(code) == 3 and code.isdigit() and code.startswith('5')
+def _is_http_unavailable(code: str) -> bool:
+    """'502', '503' ..., '429': the code botocore gives a 5xx / 429 whose body is no
+    AWS error (the HTML page of a proxy or load balancer)."""
+    return len(code) == 3 and code.isdigit() and (code.startswith('5') or code == '429')
+
+
+# Ends the message of an HTTP answer that says AWS could not answer when its error
+# code does not: " (HTTP 500)" for a 5xx / 429 with a service-specific code
+# (InternalServerException, ServiceException ...), NOT_AN_AWS_ANSWER for a page
+# without AWS request id or error code (a proxy's 403 / 407 HTML page).
+NOT_AN_AWS_ANSWER = "not an AWS answer"
+
+
+def _could_not_answer(status, code: str, request_id) -> bool:
+    """An HTTP answer that is no answer from AWS: a 5xx, a 429, a throttling code,
+    or an error without AWS request id and AWS error code (an HTML page of a proxy:
+    botocore's code is then empty or the HTTP status; every AWS answer has a request id)."""
+    if code in TRANSIENT_ERROR_CODES or status >= 500 or status == 429:
+        return True
+    return status >= 300 and not request_id and (not code or code.isdigit())
+
+
+def _http_answer(exc: BaseException):
+    """(status, code, request id) of the HTTP answer behind *exc*, None without one."""
+    response = getattr(exc, "response", None)
+    metadata = response.get("ResponseMetadata") if isinstance(response, dict) else None
+    status = metadata.get("HTTPStatusCode") if isinstance(metadata, dict) else None
+    if not isinstance(status, int):
+        return None
+    return status, _error_code(exc), metadata.get("RequestId")
+
+
+def unanswered_note(exc: BaseException) -> str:
+    """' (HTTP 500)' / ' (HTTP 403, not an AWS answer)' when the HTTP answer behind
+    *exc* means AWS could not answer but its error code does not say so ('' otherwise),
+    so that its recorded message says it (exit_codes.is_unreachable_error)."""
+    answer = _http_answer(exc)
+    if answer is None:
+        return ""
+    status, code, request_id = answer
+    if code in TRANSIENT_ERROR_CODES or _is_http_unavailable(code):
+        return ""   # the message already names it: "(Throttling)", "(503)"
+    if status >= 500 or status == 429:
+        return f" (HTTP {status})"
+    if _could_not_answer(status, code, request_id):
+        return f" (HTTP {status}, {NOT_AN_AWS_ANSWER})"
+    return ""
+
+
+def describe_error(exc: BaseException) -> str:
+    """'<Type>: <message>' of a recorded error, with its unanswered_note."""
+    return f"{type(exc).__name__}: {exc}{unanswered_note(exc)}"
 
 
 def is_unavailable_error(exc: BaseException) -> bool:
-    """AWS could not be reached, failed (5xx), timed out or throttled after the retries (exit code 5)."""
+    """AWS could not be reached, failed (5xx), timed out or throttled after the
+    retries, or a proxy answered in its place (exit code 5)."""
     code = _error_code(exc)
-    return type(exc).__name__ in TRANSIENT_ERROR_CODES or code in TRANSIENT_ERROR_CODES or _is_http_5xx(code)
+    if type(exc).__name__ in TRANSIENT_ERROR_CODES or code in TRANSIENT_ERROR_CODES or _is_http_unavailable(code):
+        return True
+    answer = _http_answer(exc)
+    return answer is not None and _could_not_answer(*answer)
 
 
 def record_aws_answer(http_response=None, parsed=None, **kwargs) -> None:
     """botocore ``after-call`` handler: AWS answered a call of the running check.
 
-    An answer is any HTTP response but a 5xx, a 429 or a throttling error: an empty
-    listing, a "no such configuration" 404 or an AccessDenied are answers;
-    "AWS could not answer" is not. Emitted in the thread that made the call,
-    the one the engine ran the check in (checks start no thread of their own).
+    An answer is any HTTP response from AWS but a 5xx (whatever its error code), a
+    429 or a throttling error: an empty listing, a "no such configuration" 404 or an
+    AccessDenied are answers; "AWS could not answer" is not, nor an error page
+    without AWS request id and error code (a proxy's 403 / 407 page). Emitted in the
+    thread that made the call, the one the engine ran the check in (checks start
+    no thread of their own).
     """
     collector = _current_check.get()
     if collector is None:
         return
     error = parsed.get('Error') if isinstance(parsed, dict) else None
     code = str(error.get('Code') or '') if isinstance(error, dict) else ''
+    metadata = parsed.get('ResponseMetadata') if isinstance(parsed, dict) else None
+    request_id = metadata.get('RequestId') if isinstance(metadata, dict) else None
     status = getattr(http_response, 'status_code', None)
-    if isinstance(status, int) and status < 500 and status != 429 and code not in TRANSIENT_ERROR_CODES:
+    if isinstance(status, int) and not _could_not_answer(status, code, request_id):
         collector.messages.aws_answered = True
 
 
+def record_aws_call(**kwargs) -> None:
+    """botocore ``before-call`` handler: the running check called AWS (answered or not)."""
+    collector = _current_check.get()
+    if collector is not None:
+        collector.messages.aws_called = True
+
+
 def observe_aws_answers(client: Any) -> None:
-    """Have *client* report AWS's answers to the running check (record_aws_answer).
+    """Have *client* report its calls and AWS's answers to the running check
+    (record_aws_call, record_aws_answer).
 
     STS is left out: the engine itself asks it for the account id, and it
     answers while every other endpoint is down. A client whose answers cannot
@@ -309,13 +378,8 @@ def observe_aws_answers(client: Any) -> None:
         return
     if client.meta.service_model.service_name == 'sts':
         return
+    client.meta.events.register('before-call', record_aws_call, unique_id='kosty-aws-call')
     client.meta.events.register('after-call', record_aws_answer, unique_id='kosty-aws-answer')
-
-
-def handled_errors() -> List[BaseException]:
-    """The errors the running check handled so far ([] outside the engine)."""
-    collector = _current_check.get()
-    return list(collector.handled) if collector is not None else []
 
 
 def record_check_error(exc: BaseException) -> bool:

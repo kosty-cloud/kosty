@@ -356,6 +356,7 @@ class ScanEngine:
         """Run (check, region) pairs in one thread pool; return (findings, errors)."""
         import sys
         import time
+        from kosty.providers.aws.error_utils import describe_error
         from .exit_codes import is_unreachable_error
         findings = []
         errors = []
@@ -370,12 +371,16 @@ class ScanEngine:
                 future = executor.submit(self._timed_check, check, session, region, **kwargs)
                 futures[future] = (check['metadata'], region)
 
-            # A check AWS answered: it found something, AWS answered one of its
-            # calls (record_aws_answer: an empty listing is an answer, one
-            # throttled bucket of two is not "nothing answered"), or it hit no
-            # "AWS could not answer" error. Unknown (no observable client) counts
-            # as answered.
+            # A check AWS answered: it found something, or AWS answered one of
+            # its calls (record_aws_answer: an empty listing is an answer, one
+            # throttled bucket of two is not "nothing answered"). Unknown (no
+            # observable client) counts as answered. A check that called no
+            # observable client (record_aws_call: a global check outside the
+            # primary region) and hit no "AWS could not answer" error answered
+            # nothing; it counts only when no check of the scan called one
+            # (test doubles).
             answered = False
+            silent = called = False
             for future in self._completed(futures):
                 metadata, region = futures[future]
                 t0 = time.monotonic()
@@ -383,9 +388,11 @@ class ScanEngine:
                     check_findings, contained_errors, elapsed = future.result()
                     findings.extend(check_findings)
                     errors.extend(contained_errors)
-                    if (check_findings or getattr(contained_errors, 'aws_answered', True)
-                            or not any(is_unreachable_error(m) for m in contained_errors)):
+                    called = called or getattr(contained_errors, 'aws_called', False)
+                    if check_findings or getattr(contained_errors, 'aws_answered', True):
                         answered = True
+                    elif not any(is_unreachable_error(m) for m in contained_errors):
+                        silent = True   # counts only when no check called AWS (below)
                     if debug:
                         print(
                             f"[DEBUG] {metadata.check_id} [{region}]"
@@ -394,7 +401,7 @@ class ScanEngine:
                         )
                 except Exception as e:
                     elapsed = getattr(e, '_kosty_elapsed', time.monotonic() - t0)
-                    errors.append(f"{metadata.check_id} [{region}]: {type(e).__name__}: {e}")
+                    errors.append(f"{metadata.check_id} [{region}]: {describe_error(e)}")
                     if debug:
                         print(
                             f"[DEBUG] {metadata.check_id} [{region}]"
@@ -410,7 +417,7 @@ class ScanEngine:
             executor.shutdown(wait=False, cancel_futures=True)
             raise
         executor.shutdown(wait=True)
-        if not answered:
+        if not answered and not (silent and not called):
             errors = _as_unreachable_scan(errors)
         return findings, errors
 

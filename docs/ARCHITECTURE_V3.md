@@ -147,11 +147,19 @@ single executor and a single file-write path (`StorageManager`) across the CLI.
   error code. Errors meaning "no such configuration" (codes starting with `NoSuch`, or
   containing `NotFound` or `Nonexistent`) are a normal answer and are not recorded.
   When AWS answered no call of the scan (every check that returned found nothing, recorded
-  an "AWS could not answer" error: unreachable endpoint, 5xx, throttling, and got no other
-  HTTP answer: `record_aws_answer`, a botocore `after-call` handler the engine's session puts
-  on each non-STS client, credits the check running the call), those
+  an "AWS could not answer" error: unreachable endpoint or TLS failure, 5xx whatever its
+  error code, 429, throttling, a proxy's error page without AWS request id and AWS error
+  code, or one botocore cannot parse (`ResponseParserError`), and got no other HTTP answer: `record_aws_answer`, a botocore `after-call` handler
+  the engine's session puts on each non-STS client, credits the check running the call;
+  a check that called no observable client, per `record_aws_call` on `before-call`, answered
+  nothing either), those
   entries end with `(check failed: AWS answered no check of the scan)` instead: nothing was
   scanned, exit code 5 (`ScanEngine._run_tasks`, once per account and per profile).
+  `error_utils.is_unavailable_error` (exceptions) and `exit_codes.is_unreachable_error`
+  (recorded messages) classify the same errors: a recorded message whose error code does
+  not say it carries `error_utils.unanswered_note`, `(HTTP 500)` or `(HTTP 403, not an AWS
+  answer)`. Public exposure (`aws-exposure-001`) contains the errors of its sections like
+  every other check: one region down is a partial outage (exit 0 with warnings).
 
 `kosty audit` and the per-service commands print the number of such entries to stderr after
 the scan; `--debug` prints each one.

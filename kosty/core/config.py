@@ -407,11 +407,11 @@ def resolve_run_settings(config_manager: Optional["ConfigManager"],
 
 
 def _sts_unavailable(exc) -> bool:
-    """True when AssumeRole failed because STS was throttled or unreachable."""
-    from kosty.providers.aws.error_utils import UNAVAILABLE_ERROR_CODES, error_code
+    """True when AssumeRole failed because STS was throttled, unreachable or
+    failing (a 5xx, a TLS failure, a proxy's page: is_unavailable_error)."""
+    from kosty.providers.aws.error_utils import error_code, is_unavailable_error
     from kosty.providers.aws.session_utils import _TRANSIENT_STS_CODES
-    code = error_code(exc) or type(exc).__name__
-    return code in _TRANSIENT_STS_CODES or code in UNAVAILABLE_ERROR_CODES or code == 'ReadTimeoutError'
+    return error_code(exc) in _TRANSIENT_STS_CODES or is_unavailable_error(exc)
 
 
 _MFA_PROMPT_LOCK = threading.Lock()
