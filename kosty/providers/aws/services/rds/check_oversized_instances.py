@@ -7,7 +7,8 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services.rds._engines import cluster_arn, cluster_members, multi_az_cluster_member, rds_only
+from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, cluster_arn, cluster_members,
+                                                        multi_az_cluster_member, rds_only)
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from typing import List, TYPE_CHECKING
@@ -72,6 +73,10 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
             if smallest_of_family is None and _smallest_rds_size(instance_class):
                 continue
             candidates.append(db)
+        # the readers of an Aurora global database's secondary cluster or of an
+        # Aurora replica cluster: DR, sized like their primary too
+        dr = aurora_dr_clusters(rds, candidates)
+        candidates = [db for db in candidates if db.get('DBClusterIdentifier') not in dr]
         cpu = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'CPUUtilization',
                                   [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
                                  for db in candidates], start, end, 3600, 'Average') if candidates else {}

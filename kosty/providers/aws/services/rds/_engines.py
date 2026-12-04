@@ -33,3 +33,38 @@ def cluster_members(instances) -> dict:
 def cluster_arn(db) -> str:
     """The ARN of the DB cluster of member *db*."""
     return db['DBInstanceArn'].rsplit(':db:', 1)[0] + f":cluster:{db['DBClusterIdentifier']}"
+
+
+def aurora_dr_clusters(rds, instances) -> set:
+    """Ids of the Aurora clusters of *instances* kept for disaster recovery:
+    the secondary cluster of a global database (a DescribeGlobalClusters
+    member with IsWriter false; IsWriter: "the primary cluster (that is, has
+    read-write capability)") or an Aurora replica of another cluster
+    (DescribeDBClusters ReplicationSourceIdentifier). Their readers serve no
+    connection by design, as a cross-region read replica. DescribeGlobalClusters
+    lists the global databases of every Region: a member is matched by its
+    cluster ARN. No call when no Aurora instance is listed; an error is
+    recorded and skips nothing (the cluster is still judged)."""
+    from kosty.providers.aws.error_utils import handle_check_error
+    from kosty.providers.aws.pagination import iter_items
+    aurora = [db for db in instances
+              if db.get('DBClusterIdentifier') and str(db.get('Engine', '')).lower().startswith('aurora')]
+    if not aurora:
+        return set()
+    dr = set()
+    try:
+        secondary = {member.get('DBClusterArn')
+                     for global_cluster in iter_items(rds, 'describe_global_clusters', 'GlobalClusters')
+                     for member in global_cluster.get('GlobalClusterMembers') or []
+                     if member.get('IsWriter') is False}
+        dr.update(db['DBClusterIdentifier'] for db in aurora if cluster_arn(db) in secondary)
+    except Exception as _exc:
+        handle_check_error(_exc)
+    try:
+        ids = {db['DBClusterIdentifier'] for db in aurora}
+        dr.update(cluster['DBClusterIdentifier']
+                  for cluster in iter_items(rds, 'describe_db_clusters', 'DBClusters')
+                  if cluster.get('DBClusterIdentifier') in ids and cluster.get('ReplicationSourceIdentifier'))
+    except Exception as _exc:
+        handle_check_error(_exc)
+    return dr
