@@ -144,9 +144,13 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
 def _smallest_rds_size(instance_class: str) -> bool:
     """Smallest size of an RDS family when the orderable options are unknown.
 
-    Burstable classes (db.t3, db.t4g) start at micro, the others at large.
+    Burstable classes (db.t3, db.t4g) start at micro, the others at large,
+    except the families below. Every family of the price tables (_pricing
+    RDS_HOURLY / RDS_CLUSTER_HOURLY) must start where this says
+    (tests/test_regress_lot128_cost.py).
     """
     family, _, size = str(instance_class).rpartition('.')
-    # memory families without a large size (RDS: db.x2iedn and db.x1e start at xlarge)
-    return size == {'db.x2iedn': 'xlarge', 'db.x1e': 'xlarge', 'db.x1': '16xlarge'}.get(
+    # memory families without a large size (RDS: db.x2iedn and db.x1e start at
+    # xlarge); db.c6gd (Multi-AZ DB clusters) starts at medium
+    return size == {'db.x2iedn': 'xlarge', 'db.x1e': 'xlarge', 'db.x1': '16xlarge', 'db.c6gd': 'medium'}.get(
         family, 'micro' if family.startswith('db.t') else 'large')
