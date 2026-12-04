@@ -40,6 +40,18 @@ _CHECK_FAILURE = re.compile(r'^(?:\d{12}: )?[a-z0-9]+-[a-z0-9]+-\d+ \[[^\]]*\]: 
 _TRANSIENT_CODES = TRANSIENT_ERROR_CODES
 
 
+# "An error occurred (502) when calling ...": a 5xx whose body is no AWS error
+# (a proxy's HTML page): botocore's code is the HTTP status.
+_HTTP_5XX = re.compile(r'An error occurred \(5\d\d\)')
+
+
+def is_unreachable_error(message) -> bool:
+    """A recorded error meaning AWS could not answer: unreachable, failing (5xx)
+    or throttling after the retries (exit 5 for a check that failed)."""
+    text = str(message)
+    return _mentions(text, _TRANSIENT_CODES) or bool(_HTTP_5XX.search(text))
+
+
 def failed_check_count(errors) -> int:
     """Checks that failed or were incomplete: one per (account, check, region),
     whatever the number of messages; not accounts not scanned, organization
@@ -61,7 +73,7 @@ def errors_hint(errors) -> str:
              and not str(e).startswith((ORGANIZATION_MARKER, 'plugin loader:'))]
     if any(_mentions(t, PERMISSION_ERROR_CODES) for t in texts):
         return " (e.g. missing permissions)"
-    if any(_mentions(t, _TRANSIENT_CODES) for t in texts):
+    if any(is_unreachable_error(t) for t in texts):
         return " (AWS could not be reached or did not answer in time)"
     return ""
 
@@ -100,7 +112,7 @@ def exit_code_for_errors(errors: Iterable[str]) -> int:
     # An organization scan that could not start failed outright too: throttled
     # or unreachable Organizations is "service unavailable" (5), as for an account.
     failed = [e for e in errors if _failed_outright(e) or e.startswith(ORGANIZATION_MARKER)]
-    if any(_mentions(e, _TRANSIENT_CODES) for e in failed):
+    if any(is_unreachable_error(e) for e in failed):
         return SERVICE_UNAVAILABLE
     if failed or any(e.startswith(ORGANIZATION_MARKER) for e in errors):
         return GENERAL_ERROR
