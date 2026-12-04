@@ -147,10 +147,17 @@ def test_deep_drops_a_path_with_one_action_plainly_denied():
     """Review: one denied action without missing values denies the path, even if
     another one only lacks a request value."""
     confirmed, _ = _simulate([{"EvalActionName": "iam:PassRole", "EvalDecision": "allowed"},
-                              {"EvalActionName": "lambda:CreateFunction", "EvalDecision": "implicitDeny"},
+                              {"EvalActionName": "lambda:CreateFunction", "EvalDecision": "explicitDeny"},
                               {"EvalActionName": "lambda:InvokeFunction", "EvalDecision": "implicitDeny",
                                "MissingContextValues": ["aws:MultiFactorAuthPresent"]}])
     assert confirmed is False
+
+
+def test_deep_implicit_deny_alone_is_inconclusive():
+    """Audit 32 (lot 130): implicit denies on resource "*" do not show the path is closed."""
+    confirmed, _ = _simulate([{"EvalActionName": "iam:PassRole", "EvalDecision": "allowed"},
+                              {"EvalActionName": "lambda:CreateFunction", "EvalDecision": "implicitDeny"}])
+    assert confirmed is None
 
 
 def test_deep_ignores_missing_values_of_allowed_actions():
