@@ -6,7 +6,8 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services.rds._engines import cluster_arn, cluster_members, multi_az_cluster_member, rds_only
+from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, cluster_arn, cluster_members,
+                                                        multi_az_cluster_member, rds_only)
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from kosty.providers.aws.services._pricing import rds_cluster_monthly, rds_monthly, engine_price_note
@@ -38,6 +39,10 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                # disaster recovery: unused by design, as rds-003 also assumes
                and not str(db.get('ReadReplicaSourceDBInstanceIdentifier', '')).startswith('arn:')
                and not created_after(db.get('InstanceCreateTime'), start)]  # too new to judge  # Serverless v2 scales itself
+        # the readers of an Aurora global database's secondary cluster or of an
+        # Aurora replica cluster: disaster recovery too
+        dr = aurora_dr_clusters(rds, dbs)
+        dbs = [db for db in dbs if db.get('DBClusterIdentifier') not in dr]
         cpu = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'CPUUtilization',
                                   [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
                                  for db in dbs], start, end, 3600, 'Average') if dbs else {}

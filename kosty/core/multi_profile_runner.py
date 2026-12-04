@@ -39,7 +39,8 @@ def _cross_profile_totals(results) -> tuple:
     ARN); its largest count in one profile is kept, so findings of one profile
     are never merged together. Savings are deduplicated per physical resource
     as within a report (models.savings_entries). A finding without an account
-    id stays the profile's own. A result without a reporter adds its totals.
+    id, or with neither resource id nor ARN, stays the profile's own. A result
+    without a reporter adds its totals.
     """
     from .registry import registry
 
@@ -68,11 +69,14 @@ def _cross_profile_totals(results) -> tuple:
                         listed += 1
                         scope = next((a for a in (item.get('AccountId'), account_id) if a and a != 'current'),
                                      ('profile', profile))
-                        resource = item.get('ResourceId') or item.get('ARN')
+                        # with neither id nor ARN: the profile's own finding,
+                        # in the issues and the savings alike
+                        resource = (item.get('ResourceId') or item.get('ARN')
+                                    or ('unidentified', profile, listed))
                         key = (scope, region_of(item), item.get('check'), resource)
                         own[key] = own.get(key, 0) + 1
-                        # priced by its ARN when it has no resource id (else by itself)
-                        priced = dict(item, ResourceId=resource) if resource else item
+                        # priced by its ARN when it has no resource id
+                        priced = dict(item, ResourceId=resource)
                         entries.extend((((scope,) + entry_key[1:]), value)
                                        for entry_key, value in savings_entries(dict(priced, Region=region_of(item))))
         for key, count in own.items():
