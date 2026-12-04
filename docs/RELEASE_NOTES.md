@@ -6,7 +6,7 @@ One version for every fix of the stabilisation loop (audit, fix, audit again). N
 or option change.
 
 ### Upgrade notes (behaviour changes)
-- **New IAM permissions:** 10 actions the 3.13.0 policy did not grant (added to the
+- **New IAM permissions:** 13 actions the 3.13.0 policy did not grant (added to the
   documented policy). A role built from the 3.13.0 policy needs them: without them, the
   checks record an AccessDenied and the run exits 4.
   - `ec2:GetSnapshotBlockPublicAccessState`, called only in regions with a public EBS
@@ -18,7 +18,12 @@ or option change.
     `apprunner:ListAssociatedServicesForWebAcl`,
     `ec2:DescribeVerifiedAccessInstanceWebAclAssociations`,
     `elasticloadbalancing:ListProxyWafAssociations` and
-    `bedrock-agentcore:GatewayListResourcesForWebACL`.
+    `bedrock-agentcore:GatewayListResourcesForWebACL`;
+  - for s3-009, on a bucket whose policy delegates to its access points:
+    `s3:ListAccessPoints`, `s3:GetAccessPointPolicyStatus` and `s3:GetAccessPoint`.
+- **Findings that change (later in the cycle):** s3-009 reports a bucket that delegates to an
+  Internet-origin access point with a public policy; a `StringLike` ARN condition with a wildcard
+  before the account field counts as public; bedrock-004 counts more model-invocation actions.
 - **Findings that change:** lb-001 says "No registered targets" ($16.43) for a
   load balancer whose targets are absent, stopped or draining, and a LOW "All targets unhealthy
   (… fails open …)" with no saving when they are only unhealthy (it was always HIGH; a Gateway
@@ -715,6 +720,18 @@ or option change.
   `--regions` reads it (the run already split it, the validation refused it as
   "Invalid region: us-east-1,eu-west-1"); `regions: ""` is the "regions is empty" error of
   `regions: []`.
+- **s3-009 and access points:** a bucket whose policy delegates access control to its access
+  points (`s3:DataAccessPointAccount`, the S3 guide's pattern) is not public by itself, but an
+  Internet-origin access point whose own policy S3 calls public (`GetAccessPointPolicyStatus`)
+  is now reported on the bucket (Block Public Access of the account, bucket or access point
+  respected); it was never read.
+- **StringLike on aws:PrincipalArn:** `StringLike aws:PrincipalArn "arn:*:iam::111122223333:role/*"`
+  pins no account (with StringLike a `*` crosses `:`, and an IAM path may hold `:`); `ArnLike`
+  still does, and so do other ARN keys (access point, topic, queue names hold no `:`).
+- **bedrock-004:** `bedrock:InvokeFlow`, `CreateModelInvocationJob`,
+  `sagemaker:InvokeEndpointAsync`, `InvokeEndpointWithResponseStream` and
+  `bedrock-agentcore:InvokeAgentRuntime` / `InvokeAgentRuntimeForUser` count as AI use; **iam-018:** `iam:PassedToService`
+  with a China-partition principal (`ec2.amazonaws.com.cn`) matches its service.
 - **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
   `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
   Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"
