@@ -241,7 +241,7 @@ def myservice_check_something(ctx, profile, ...):
 3. Use `get_account_id(session)` — never call STS directly
 4. Check ID format: `aws-{service}-{number:03d}`
 5. One check per file (or closely related checks in one file)
-6. After adding or modifying a plugin, regenerate the manifest: `python scripts/generate_manifest.py`
+6. After adding, modifying, removing or renaming a plugin, regenerate the manifest: `python scripts/generate_manifest.py`
 7. The `compliance_ids` field is reserved for the Pro version
 
 ### Finding Fields Reference
@@ -286,8 +286,9 @@ on one resource sets exit code 4 without discarding the findings of the other re
 credential errors stop the check (exit code 3). A bare `except: pass` hides AccessDenied, and
 the user never learns the results are partial.
 
-After adding or editing a plugin file, run `python scripts/generate_manifest.py` (the loader
-refuses files whose SHA-256 differs from `plugins.sha256`) and `python scripts/check_iam_policy.py`
+After adding, editing, removing or renaming a plugin file, run `python scripts/generate_manifest.py`
+(the loader refuses files whose SHA-256 differs from `plugins.sha256`, and a listed file that is
+missing is an error) and `python scripts/check_iam_policy.py`
 (the documented IAM policy must grant every new API call).
 
 ## Current State (v3.13.1)

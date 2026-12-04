@@ -639,8 +639,8 @@ class ConfigManager:
         """Warn about keys kosty does not know (a typo such as max_worker is ignored)."""
         unknown = [f"'{k}'" for k in self.raw_config if k not in _TOP_LEVEL_KEYS]
         blocks = [('default', self.raw_config.get('default'))]
-        blocks += [(f"profile '{name}'", body) for name, body in (self.raw_config.get('profiles') or {}).items()
-                   if isinstance(self.raw_config.get('profiles'), dict)]
+        profiles = self.raw_config.get('profiles')
+        blocks += [(f"profile '{name}'", body) for name, body in (profiles.items() if isinstance(profiles, dict) else [])]
         for where, block in blocks:
             if isinstance(block, dict):
                 unknown += [f"'{k}' in {where}" for k in block if k not in _BLOCK_KEYS]
@@ -776,7 +776,7 @@ class ConfigManager:
         for timeout_key in ('connect_timeout', 'read_timeout'):
             if timeout_key in self.config:
                 value = self.config[timeout_key]
-                if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+                if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 < value < float('inf'):
                     errors.append(f"'{timeout_key}' must be a positive number (seconds)")
 
         if 'max_retries' in self.config:
@@ -813,8 +813,8 @@ class ConfigManager:
 
         thresholds = self.get_thresholds()
         for key, value in thresholds.items():
-            if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
-                errors.append(f"Invalid threshold '{key}': {value}")
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 < value < float('inf'):
+                errors.append(f"Invalid threshold '{key}': {value}")   # (NaN and infinity too)
         
         if errors:
             # Printed once, by the CLI (load_config_or_exit), not here as well.

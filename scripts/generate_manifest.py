@@ -47,7 +47,7 @@ def main():
             if not filename.endswith('.py'):
                 continue
             abs_path = os.path.join(root, filename)
-            rel_path = os.path.relpath(abs_path, services_dir)
+            rel_path = os.path.relpath(abs_path, services_dir).replace(os.sep, '/')   # '/' on every OS
             digest = sha256_file(abs_path)
             entries.append((rel_path, digest))
 
