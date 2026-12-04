@@ -32,6 +32,9 @@ DEPRECATED_TLS_POLICIES = {
     'ELBSecurityPolicy-FS-1-1-2019-08',
     'ELBSecurityPolicy-TLS13-1-0-2021-06',
     'ELBSecurityPolicy-TLS13-1-1-2021-06',
+    # Classic Load Balancer predefined policies (all accept TLS 1.0)
+    'ELBSecurityPolicy-2015-03', 'ELBSecurityPolicy-2015-02', 'ELBSecurityPolicy-2014-10',
+    'ELBSecurityPolicy-2014-01', 'ELBSecurityPolicy-2011-08',
 }
 # Newer variants (FIPS, post-quantum ...) keep the minimum version in the name.
 _DEPRECATED_TLS_NAME = re.compile(r'TLS13-1-[01](?![0-9])|TLS-1-[01](?![0-9])|-FS-1-1-')
@@ -40,7 +43,8 @@ _DEPRECATED_TLS_NAME = re.compile(r'TLS13-1-[01](?![0-9])|TLS-1-[01](?![0-9])|-F
 def accepts_deprecated_tls(policy: str) -> bool:
     """True for an ELB security policy that accepts TLS 1.0 or TLS 1.1."""
     policy = str(policy or '')
-    return policy in DEPRECATED_TLS_POLICIES or bool(_DEPRECATED_TLS_NAME.search(policy))
+    return (policy in DEPRECATED_TLS_POLICIES or bool(_DEPRECATED_TLS_NAME.search(policy))
+            or policy.startswith('ELBSample-'))   # CLB sample policies
 
 
 @register_check(check_id="aws-lb-003", service="LB", provider="aws", finding_type=FindingType.COST, description="Find underutilized load balancers")
@@ -103,7 +107,7 @@ def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwa
     return findings
 
 
-@register_check(check_id="aws-lb-004", service="LB", provider="aws", finding_type=FindingType.SECURITY, description="Find ALBs using deprecated TLS versions")
+@register_check(check_id="aws-lb-004", service="LB", provider="aws", finding_type=FindingType.SECURITY, description="Find load balancers using deprecated TLS versions (ALB, NLB, Classic)")
 def check_deprecated_tls(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag listeners accepting TLS 1.0 or 1.1 connections."""
     elb = session.client('elbv2', region_name=region)
@@ -129,10 +133,30 @@ def check_deprecated_tls(session: 'boto3.Session', region: str, **kwargs) -> Lis
                 continue
     except Exception as _exc:
         handle_check_error(_exc)
+    try:
+        from kosty.providers.aws.services.lb._classic import classic_arn, classic_load_balancers, deprecated_policy
+        elb_classic, classic = classic_load_balancers(session, region)
+        for clb in classic:
+            try:
+                policy = deprecated_policy(elb_classic, clb, accepts_deprecated_tls)
+            except Exception as _exc:
+                handle_check_error(_exc)
+                continue
+            if policy:
+                findings.append(Finding(
+                    check_id="aws-lb-004", service="LB",
+                    resource_id=clb['LoadBalancerName'], region=region, account_id=account_id,
+                    issue=f"Deprecated TLS policy on a Classic Load Balancer: {policy}",
+                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                    risk="TLS 1.0/1.1 vulnerable to POODLE and BEAST attacks",
+                    arn=classic_arn(region, account_id, clb['LoadBalancerName']),
+                ))
+    except Exception as _exc:
+        handle_check_error(_exc)
     return findings
 
 
-@register_check(check_id="aws-lb-005", service="LB", provider="aws", finding_type=FindingType.SECURITY, description="Find ALBs without access logs enabled")
+@register_check(check_id="aws-lb-005", service="LB", provider="aws", finding_type=FindingType.SECURITY, description="Find load balancers without access logs enabled (ALB, NLB, Classic)")
 def check_no_access_logs(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag load balancers with no access logging — blind to abuse patterns."""
     elb = session.client('elbv2', region_name=region)
@@ -163,6 +187,26 @@ def check_no_access_logs(session: 'boto3.Session', region: str, **kwargs) -> Lis
             except Exception as _exc:
                 handle_check_error(_exc)
                 continue
+    except Exception as _exc:
+        handle_check_error(_exc)
+    try:
+        from kosty.providers.aws.services.lb._classic import classic_arn, classic_load_balancers
+        elb_classic, classic = classic_load_balancers(session, region)
+        for clb in classic:
+            try:
+                attrs = elb_classic.describe_load_balancer_attributes(LoadBalancerName=clb['LoadBalancerName'])
+            except Exception as _exc:
+                handle_check_error(_exc)
+                continue
+            if not ((attrs.get('LoadBalancerAttributes') or {}).get('AccessLog') or {}).get('Enabled'):
+                findings.append(Finding(
+                    check_id="aws-lb-005", service="LB",
+                    resource_id=clb['LoadBalancerName'], region=region, account_id=account_id,
+                    issue="Access logs not enabled (Classic Load Balancer)",
+                    severity=Severity.MEDIUM, finding_type=FindingType.SECURITY,
+                    risk="No visibility into request patterns for forensics",
+                    arn=classic_arn(region, account_id, clb['LoadBalancerName']),
+                ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings

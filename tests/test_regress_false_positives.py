@@ -71,6 +71,7 @@ def _custom_model(kms_arn=None):
     if kms_arn:
         detail["modelKmsKeyArn"] = kms_arn
     bedrock.add_response("get_custom_model", detail, {"modelIdentifier": "m1"})
+    aws.bedrock_in_use()
     with aws:
         return check_custom_model_no_kms(session=aws.session, region=aws.region)
 
@@ -89,6 +90,7 @@ def test_bedrock_inference_profiles_ignore_system_profiles():
     aws = StubbedAWS()
     aws.stub("bedrock").add_response("list_inference_profiles", {"inferenceProfileSummaries": []},
                                      {"typeEquals": "APPLICATION", "maxResults": 1})
+    aws.bedrock_in_use()
     with aws:
         assert len(check_no_inference_profiles(session=aws.session, region=aws.region)) == 1
 
@@ -162,6 +164,7 @@ def test_more_deprecated_tls_policies_are_flagged(policy):
     elb.add_response("describe_load_balancers", {"LoadBalancers": [lb]})
     elb.add_response("describe_listeners", {"Listeners": [{"SslPolicy": policy, "Port": 443}]},
                      {"LoadBalancerArn": lb["LoadBalancerArn"]})
+    aws.no_classic_load_balancers()
     with aws:
         assert len(check_deprecated_tls(session=aws.session, region=aws.region)) == 1
 
@@ -471,6 +474,7 @@ def test_s3_wildcard_policy_with_vpce_condition_is_not_public():
     s3.add_response("get_bucket_policy", {"Policy": json.dumps({"Statement": [{
         "Effect": "Allow", "Principal": "*", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::b1/*",
         "Condition": {"StringEquals": {"aws:SourceVpce": "vpce-123"}}}]})}, {"Bucket": "b1"})
+    aws.no_account_public_access_block()
     with aws:
         assert check_wildcard_policy(session=aws.session, region=aws.region) == []
 
