@@ -13,6 +13,8 @@ if TYPE_CHECKING:  # annotations only
 
 # Actions that mean "can run GenAI / ML workloads".
 _AI_PROBES = ('bedrock:invokemodel', 'bedrock:invokemodelwithresponsestream',
+              # Bedrock Agents / Knowledge Bases run models on the caller's behalf
+              'bedrock:invokeagent', 'bedrock:invokeinlineagent', 'bedrock:retrieveandgenerate',
               'sagemaker:invokeendpoint', 'sagemaker:createendpoint')
 
 
