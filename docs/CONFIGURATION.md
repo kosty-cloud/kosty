@@ -139,6 +139,12 @@ not the numbers or booleans YAML would read. A key written twice in kosty.yaml (
 | `strict_plugins` | boolean | Refuse plugins absent from `plugins.sha256`, and refuse all plugins when the manifest is missing or unreadable | `false` |
 | `save_to_allow_outside` | boolean | Permit `--save-to` local paths outside the current directory | `false` |
 
+An empty string (`role_arn: ""`, `aws_profile: ""`, `cross_account_role: ""`, `external_id: ""`,
+`mfa_serial: ""`, under `default:` or a profile) is a configuration error, as an empty `save_to`:
+it is not "unset" (a profile with `role_arn: ""` would scan the ambient account instead of the
+role of `default:`). To unset a key a profile inherits from `default:`, write `null` (`role_arn:
+null`) or remove it.
+
 ### Plugin integrity (`strict_plugins`)
 
 Before importing a check file, the loader compares its SHA-256 with
