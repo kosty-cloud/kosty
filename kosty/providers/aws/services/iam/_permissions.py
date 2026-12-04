@@ -212,7 +212,7 @@ def _applies(action: str, services) -> bool:
             return action in _NO_RESOURCE_LEVEL   # NotResource arn:aws:*:*:*:*: only actions without resources
         kind = iam_resource_type(action)
         if prefix == 'sts':
-            return 'iam' not in minus and 'iam/role' not in minus
+            return 'iam' not in minus and 'iam/role' not in minus and 'assume-role' not in minus
         if prefix == 'iam' and kind is not None and f'iam/{kind}' in minus:
             return False   # Allow ... NotResource arn:aws:iam::*:user/*: no user
         return prefix not in minus and not (prefix == 'iam' and 'iam!' in minus)
@@ -476,6 +476,12 @@ def _covered_iam_kinds(name: str):
     prefix = name[:-1]
     if not kinds and name.endswith('*') and prefix and not _wild(prefix):
         kinds = [k for k in _IAM_TYPES if k.startswith(prefix)]   # r* -> role, s* -> saml-provider ...
+    if not kinds and name.endswith('*') and prefix and '[' not in prefix:
+        # ('[' is literal in IAM, a character class for fnmatch: not read)
+        # A* matches every "k/<name>" when A matches a prefix of "k/" (*role*,
+        # *ole/*, ?ole*): sound for any A; role/*-* or role/a* match no such prefix
+        kinds = [k for k in _IAM_TYPES
+                 if any(fnmatch.fnmatchcase(f'{k}/'[:n], prefix) for n in range(len(k) + 2))]
     return kinds
 
 
@@ -643,6 +649,8 @@ def _whole_services(resources, account=None, partition=None) -> set:
             continue
         if parts[2] and not _wild(parts[2]) and _matches_no_arn(parts[2].lower(), parts):
             continue
+        if parts[2].lower() == 'assume-role':
+            continue   # no such service (and the name of an internal marker)
         # every service's ARNs: actions without resources ("*" only) remain
         service = 'arn*' if (not parts[2] or _wild(parts[2])) else parts[2].lower()
         if _wild(parts[4]) and parts[4] in ('*',):
@@ -700,12 +708,16 @@ def _denies_everywhere(stmt, account=None, user_path=None, partition=None) -> se
             # oneself (and AssumeRole into them).
             return {'-iam/user-self', '-assume-role'} if roles else {'-iam/user-self'}
         if broad:
-            if not roles and all(s not in ('*', 'arn*', 'iam', 'iam/user-self') and '!' not in s
-                                 and ('/' not in s or (s.startswith('iam/') and s[4:] in _IAM_TYPES))
-                                 for s in broad):
+            # (with role exceptions too when they are all typed IAM ones: Deny ...
+            # NotResource role/* denies the user / group / policy actions everywhere)
+            typed = all(s.startswith('iam/') and s[4:] in _IAM_TYPES for s in broad)
+            if (not roles or typed) and all(s not in ('*', 'arn*', 'iam', 'iam/user-self') and '!' not in s
+                                            and ('/' not in s or (s.startswith('iam/') and s[4:] in _IAM_TYPES))
+                                            for s in broad):
                 # "Everything but some S3 objects / Lambda functions": every
-                # other service's actions are denied
-                return {f'-{s}' for s in broad}
+                # other service's actions are denied; roles among the exceptions
+                # (in any account) keep AssumeRole into them
+                return {f'-{s}' for s in broad} | ({'-assume-role'} if roles else set())
             return set()
         # "Everything but these roles (in any / another account)": every
         # action is denied except sts:AssumeRole into them.
