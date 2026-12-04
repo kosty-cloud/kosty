@@ -26,6 +26,28 @@ from .utils import (
 )
 
 
+def _as_one_scan(service_errors, finding_type):
+    """The errors of the Bedrock and SageMaker scans, as those of one scan.
+
+    The engine fails the checks of a scan AWS answered no check of (exit 5):
+    the Bedrock checks all throttled while SageMaker answered is a partial
+    scan (contained errors, exit 0) as in `kosty audit`, not an unreachable
+    AWS. Per account in an organization scan.
+    """
+    from ..core.engine import ScanEngine, restore_contained, unanswered_accounts
+    from ..core.exit_codes import NOT_SCANNED_MARKER
+    answered = set()   # accounts that a service with checks answered
+    for service_name, errors in service_errors:
+        if not ScanEngine.select_service_checks(service_name, finding_type=finding_type):
+            continue   # nothing ran: no answer
+        unanswered = unanswered_accounts(errors) | {
+            str(e).split(':', 1)[0] for e in errors if NOT_SCANNED_MARKER in str(e)}
+        for other_name, other_errors in service_errors:
+            if other_name != service_name:
+                answered |= unanswered_accounts(other_errors) - unanswered
+    return [e for _name, errors in service_errors for e in restore_contained(errors, answered)]
+
+
 def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, **kwargs):
     """Run Bedrock + SageMaker through the engine, merge results, output once."""
     from ..core.models import FindingType
@@ -61,6 +83,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
     accounts_scanned = None   # organization scans: the accounts actually scanned
     all_errors = [f"plugin loader: {e}" for e in plugin_errors]
     saved = True
+    service_errors = []   # (service, errors) of each service scanned
     for service_name in ['Bedrock', 'SageMaker']:
         if config_manager and config_manager.should_exclude_service(service_name):
             # Documented as "completely skipped", as for `kosty ai bedrock audit`.
@@ -78,7 +101,9 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             # no (empty) report, as for the other commands. The scanner printed
             # a failed validation's cause; "no account to scan" is said here.
             report_scan_errors(list(result.errors), debug)
-            exit_with_status(ctx, all_errors + list(result.errors), plugin_errors=plugin_errors)
+            # with the errors of the services scanned before (Bedrock's AccessDenied: 4 over 5)
+            exit_with_status(ctx, all_errors + _as_one_scan(service_errors, finding_type_filter)
+                             + list(result.errors), plugin_errors=plugin_errors)
             return
         accounts_scanned = getattr(result, 'accounts_scanned', accounts_scanned)
         # exclude.arns before the per-service count (the total was filtered,
@@ -87,7 +112,8 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
                 if not (config_manager and f.arn and config_manager.should_exclude_arn(f.arn))]
         print(f"\n🤖 {service_name} Audit: {len(kept)} issues")
         all_findings.extend(kept)
-        all_errors.extend(result.errors)
+        service_errors.append((service_name, list(result.errors)))
+    all_errors.extend(_as_one_scan(service_errors, finding_type_filter))
 
     # Accounts not scanned are named once (console and report), not once per service.
     all_errors = list(dict.fromkeys(all_errors))

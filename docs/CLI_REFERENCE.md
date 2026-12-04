@@ -843,13 +843,15 @@ report's directory (`cd reports && sha256sum -c kosty_full_*.json.sha256`).
 - `2` - Invalid arguments (unknown command/option, `--max-workers` out of 1–200, `--days` / `--cpu-threshold` below 1, `--all` with a subcommand, an invalid or empty `--region` / `--regions`, an empty `--save-to`, `--profile`, `--config-file` or `--cross-account-role` (an unset shell variable is not the default), `--max-accounts` out of 1–50, `--profile` with `--profiles`)
 - `3` - AWS credentials error: no, expired or rejected credentials (an expired SSO login included), failed `role_arn` / `aws_profile` (an empty MFA code included); with `--profiles`, in any profile
 - `4` - Permission denied: at least one check was refused by IAM (results are partial)
-- `5` - Service unavailable: an AWS endpoint could not be reached, or a check / account / the organization listing failed on a timeout or on throttling after retries (STS too when assuming a role: kosty.yaml `role_arn` or a `~/.aws/config` role)
+- `5` - Service unavailable: an AWS endpoint could not be reached, or a check / account / the organization listing failed on a timeout or on throttling after retries (STS too when assuming a role: kosty.yaml `role_arn` or a `~/.aws/config` role), or AWS answered no call of the scan (every check found nothing, hit an unreachable endpoint, a 5xx — an HTML proxy page too — or throttling, and got no other answer from AWS; STS aside: no network, AWS down; judged per account with `--organization`, per profile with `--profiles`, Bedrock and SageMaker together for `kosty ai audit`)
 - Interrupted: Ctrl-C exits `1` (click prints "Aborted!", except for some rapid repeated Ctrl-C), SIGTERM (`docker stop`, systemd, `kill`) exits `143` (GNU `timeout` reports its own 124 unless `--preserve-status`)
 
 When several apply, `3` wins over `4`, `4` over `5`, and `5` over `1`. Errors a check
 contained (it continued with the other resources) are listed as warnings; they never
-make the code `1` or `5`, but a contained permission error (AccessDenied on one bucket)
-still gives `4` and a contained credentials error `3`: the results are partial.
+make the code `1` or `5` while AWS answered a call of the scan (a partial outage, one
+throttled bucket of a listing, Bedrock in a region without a Bedrock endpoint), but a contained permission error
+(AccessDenied on one bucket) still gives `4` and a contained credentials error `3`: the
+results are partial.
 
 ---
 

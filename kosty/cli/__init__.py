@@ -386,6 +386,9 @@ def main(prog_name: str = 'kosty', restore_signals: bool = False):
     import threading
     import time
     from ..core import interrupts
+    # Before click parses: the eager --help / --version options print before
+    # the group callback runs (cp1252 stdout: UnicodeEncodeError on an emoji).
+    _tolerate_narrow_encodings()
     interrupted = interrupts.reset()
     previous = {}
     for name in ('SIGINT', 'SIGTERM'):

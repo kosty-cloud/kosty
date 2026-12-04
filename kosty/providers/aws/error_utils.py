@@ -110,6 +110,10 @@ TRANSIENT_ERROR_CODES = tuple(UNAVAILABLE_ERROR_CODES) + (
 )
 
 
+# Ends the message of an error a check contained (it went on with the others).
+CONTAINED_SUFFIX = "(check continued; results may be incomplete)"
+
+
 def is_permission_error(exc: BaseException) -> bool:
     """Return True if an exception represents an AWS permission denial.
 
@@ -177,13 +181,20 @@ def is_credential_error(exc: BaseException) -> bool:
     return any(code in text for code in CREDENTIAL_ERROR_CODES)
 
 
+class CheckErrors(list):
+    """The messages of the errors one check contained, and whether AWS
+    answered one of its calls (``aws_answered``, set by record_aws_answer)."""
+
+    aws_answered = False
+
+
 class _ContainedErrors:
     """Errors contained by one check execution (one check, one region)."""
 
     def __init__(self, check_id: str, region: str):
         self.check_id = check_id
         self.region = region
-        self.messages: List[str] = []
+        self.messages: CheckErrors = CheckErrors()
         # one entry per error handled (before the per-type dedup of messages):
         # the exception when AWS could not answer, None otherwise (no traceback
         # and response kept for the thousands of permission errors of a scan)
@@ -198,10 +209,7 @@ class _ContainedErrors:
         if key in self._seen:
             return
         self._seen.add(key)
-        self.messages.append(
-            f"{self.check_id} [{self.region}]: {type(exc).__name__}: {exc}"
-            f" (check continued; results may be incomplete)"
-        )
+        self.messages.append(f"{self.check_id} [{self.region}]: {type(exc).__name__}: {exc} {CONTAINED_SUFFIX}")
 
 
 _current_check: contextvars.ContextVar[Optional[_ContainedErrors]] = contextvars.ContextVar(
@@ -255,9 +263,53 @@ def error_code(exc: BaseException) -> str:
     return _error_code(exc)
 
 
+def _is_http_5xx(code: str) -> bool:
+    """'502', '503' ...: the code botocore gives a 5xx whose body is no AWS error
+    (the HTML page of a proxy or load balancer)."""
+    return len(code) == 3 and code.isdigit() and code.startswith('5')
+
+
 def is_unavailable_error(exc: BaseException) -> bool:
-    """AWS could not be reached, timed out or throttled after the retries (exit code 5)."""
-    return type(exc).__name__ in TRANSIENT_ERROR_CODES or _error_code(exc) in TRANSIENT_ERROR_CODES
+    """AWS could not be reached, failed (5xx), timed out or throttled after the retries (exit code 5)."""
+    code = _error_code(exc)
+    return type(exc).__name__ in TRANSIENT_ERROR_CODES or code in TRANSIENT_ERROR_CODES or _is_http_5xx(code)
+
+
+def record_aws_answer(http_response=None, parsed=None, **kwargs) -> None:
+    """botocore ``after-call`` handler: AWS answered a call of the running check.
+
+    An answer is any HTTP response but a 5xx, a 429 or a throttling error: an empty
+    listing, a "no such configuration" 404 or an AccessDenied are answers;
+    "AWS could not answer" is not. Emitted in the thread that made the call,
+    the one the engine ran the check in (checks start no thread of their own).
+    """
+    collector = _current_check.get()
+    if collector is None:
+        return
+    error = parsed.get('Error') if isinstance(parsed, dict) else None
+    code = str(error.get('Code') or '') if isinstance(error, dict) else ''
+    status = getattr(http_response, 'status_code', None)
+    if isinstance(status, int) and status < 500 and status != 429 and code not in TRANSIENT_ERROR_CODES:
+        collector.messages.aws_answered = True
+
+
+def observe_aws_answers(client: Any) -> None:
+    """Have *client* report AWS's answers to the running check (record_aws_answer).
+
+    STS is left out: the engine itself asks it for the account id, and it
+    answers while every other endpoint is down. A client whose answers cannot
+    be observed (not a botocore client: a test double) counts as answered, so
+    the scan is never failed on what kosty could not see.
+    """
+    from botocore.client import BaseClient
+    if not isinstance(client, BaseClient):
+        collector = _current_check.get()
+        if collector is not None:
+            collector.messages.aws_answered = True
+        return
+    if client.meta.service_model.service_name == 'sts':
+        return
+    client.meta.events.register('after-call', record_aws_answer, unique_id='kosty-aws-answer')
 
 
 def handled_errors() -> List[BaseException]:

@@ -121,7 +121,7 @@ not the numbers or booleans YAML would read. A key written twice in kosty.yaml (
 | Option | Type | Description | Default |
 |--------|------|-------------|---------|
 | `organization` | boolean | Scan organization accounts | `false` |
-| `regions` | list | AWS regions to scan | `['us-east-1']` |
+| `regions` | list | AWS regions to scan (a comma-separated string, `"us-east-1,eu-west-1"`, is read as `--regions` reads it) | `['us-east-1']` |
 | `max_workers` | integer | Concurrent workers, 1–200 | `5` |
 | `output` | string | Output format (console/json/csv/all) | `console` |
 | `save_to` | string | S3 or local path for reports | `null` |
