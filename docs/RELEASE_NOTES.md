@@ -586,6 +586,16 @@ or option change.
   `secretsmanager:Describe*`, `acm:Describe*` and `organizations:DescribeOrganization` (never
   called); S3 exposure protections, `.sha256` sidecars (none on S3) and the CSV columns are
   described as they are.
+- **IAM wildcards as IAM reads them:** `[` is a literal character (fnmatch read `[a-z]` as a
+  class); `NotResource "**"`, `"?*"`, `"arn*"` cover every resource, so `Allow *` with them allows
+  nothing (it was ADMIN); a `NotAction` made of wildcards only that excludes every real action
+  (`"??*:*"`) is no half of an administrator, while `"*s*"` still is.
+- **IAM service patterns:** an ARN whose service is a pattern with letters (`arn:aws:s3*`,
+  completed `arn:aws:s3*:*:*:*`) names those services only: a Deny on it no longer hides every IAM
+  path, and `Allow *` with it as `NotResource` stays an administrator. A Deny on accounts `99?`
+  (no 12-digit account) no longer covers an AssumeRole grant on `99*`, nor `90*` one on `9?*`;
+  `?am` on the own account is its IAM; a Deny on account-less ARNs (`arn:aws:*:*::*`) blocks
+  PassRole+EC2 (every image) but not the IAM paths; role paths may hold `[`.
 - **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
   `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
   Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"

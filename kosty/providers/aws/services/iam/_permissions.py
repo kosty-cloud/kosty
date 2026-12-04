@@ -10,6 +10,12 @@ Statement, and policies inherited from groups.
 import fnmatch
 import re
 
+
+def _glob(name, pattern) -> bool:
+    """IAM wildcard matching: * and ? only. '[' is a literal character in IAM
+    (fnmatch reads [a-z] as a character class)."""
+    return fnmatch.fnmatchcase(str(name), str(pattern).replace('[', '[[]'))
+
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import statements
 from kosty.providers.aws.pagination import iter_items
@@ -84,8 +90,8 @@ class _Permissions:
 
     @staticmethod
     def _matches(action, entries, not_action_entries):
-        return (any(fnmatch.fnmatchcase(action, p) and _applies(action, services) for p, services in entries)
-                or any(not any(fnmatch.fnmatchcase(action, p) for p in excluded) and _applies(action, services)
+        return (any(_glob(action, p) and _applies(action, services) for p, services in entries)
+                or any(not any(_glob(action, p) for p in excluded) and _applies(action, services)
                        for excluded, services in not_action_entries))
 
     def names(self, action: str) -> bool:
@@ -100,7 +106,7 @@ class _Permissions:
             return False
         if self._matches(action, self.denies, self.not_action_denies):
             return False
-        return any(fnmatch.fnmatchcase(action, p) for p in self.named)
+        return any(_glob(action, p) for p in self.named)
 
     def _permits(self, action: str) -> bool:
         """An Allow (Action or NotAction form) covers *action*, on any resource.
@@ -108,8 +114,8 @@ class _Permissions:
         A boundary shaped like PowerUserAccess (Allow NotAction iam:*) names no
         action but permits everything outside IAM.
         """
-        return (any(fnmatch.fnmatchcase(action, p) for p in self.named)
-                or any(not any(fnmatch.fnmatchcase(action, p) for p in excluded)
+        return (any(_glob(action, p) for p in self.named)
+                or any(not any(_glob(action, p) for p in excluded)
                        for excluded, _services in self.not_action_grants))
 
     def passes_role_to(self, principal: str) -> bool:
@@ -119,7 +125,7 @@ class _Permissions:
             return False
         if self.passrole_unlimited or not self.passed_to:
             return True
-        return any(fnmatch.fnmatchcase(principal, pattern) for pattern in self.passed_to)
+        return any(_glob(principal, pattern) for pattern in self.passed_to)
 
     def allows(self, action: str) -> bool:
         action = action.lower()
@@ -129,7 +135,7 @@ class _Permissions:
             return False
         grants, not_action_grants = self.grants, self.not_action_grants
         denied_accounts = {acct for patterns, acct, negated in self.account_denies
-                           if any(fnmatch.fnmatchcase(action, p) for p in patterns) != negated}
+                           if any(_glob(action, p) for p in patterns) != negated}
         if denied_accounts:
             grants = _without_accounts(grants, denied_accounts)
             not_action_grants = _without_accounts(not_action_grants, denied_accounts)
@@ -145,8 +151,8 @@ class _Permissions:
 
     def _self_denied(self, action: str) -> bool:
         """A Deny on one's own user (Action or NotAction form) covers *action*."""
-        return (any(fnmatch.fnmatchcase(action, p) for p in self.self_denies)
-                or any(not any(fnmatch.fnmatchcase(action, p) for p in excluded)
+        return (any(_glob(action, p) for p in self.self_denies)
+                or any(not any(_glob(action, p) for p in excluded)
                        for excluded in self.self_not_action_denies))
 
 
@@ -162,13 +168,25 @@ def _without_own_user(entries):
     return out
 
 
+def _account_pattern_covers(denied, granted) -> bool:
+    """True when every account the *granted* pattern names matches *denied*:
+    each wildcard of *granted* is expanded to none / one / twelve characters no
+    Deny writes literally ('x'; '?' to one), so only a wildcard of the Deny
+    absorbs it: a Deny on 99? does not cover a grant on 99*, nor 90* one on 9?*."""
+    granted = str(granted)
+    if not any(c in granted for c in '*?'):
+        return _glob(granted, denied)
+    return all(_glob(granted.replace('*', star).replace('?', 'x'), denied)
+               for star in ('', 'x', 'x' * 12))
+
+
 def _without_accounts(entries, accounts):
     """Grant entries without their AssumeRole scope into *accounts* (ids or
     patterns: a Deny on 99* covers the grants on 99* or 999*; emptied entries dropped)."""
     out = []
     for pattern, services in entries:
         markers = {s for s in services if s.startswith('sts@')
-                   and any(fnmatch.fnmatchcase(s[4:], denied) for denied in accounts)}
+                   and any(_account_pattern_covers(denied, s[4:]) for denied in accounts)}
         if markers:
             services = frozenset(services - markers)
             if not services:
@@ -431,6 +449,20 @@ def _wild(text: str) -> bool:
     return '*' in text or '?' in text
 
 
+def _service_field(service: str, iam: str = 'iam'):
+    """The marker of an ARN service field naming every resource of it:
+    'arn*' for an empty or wildcard-only field (*, ?*) matching every service;
+    *iam* for a pattern with letters that matches iam (i*, ?am); None for one
+    matching only other services (s3*, lam*: not every service, the IAM
+    probes stay open). A literal service is itself."""
+    service = str(service).lower()
+    if not service or (set(service) <= {'*', '?'} and all(_glob(s, service) for s in ('ab', 'abcdefghijklmnopqrst'))):
+        return 'arn*'
+    if not _wild(service):
+        return iam if service == 'iam' else service
+    return iam if _glob('iam', service) else None
+
+
 # Policy variables naming the caller itself (case-insensitive): user/${aws:username}
 # is the user's own ARN, not every user.
 _SELF_VARIABLE = re.compile(r'\$\{aws:(username|userid)\}', re.IGNORECASE)
@@ -460,7 +492,7 @@ def _iam_kind(name: str):
 def _may_name_roles(name: str) -> bool:
     """A resource name pattern that can match roles (*, */*, r*, role/app-*)."""
     kind = _iam_kind(name)
-    return kind == 'role' or (kind is None and fnmatch.fnmatchcase('role/x', name))
+    return kind == 'role' or (kind is None and _glob('role/x', name))
 
 
 def _covered_iam_kinds(name: str):
@@ -468,8 +500,11 @@ def _covered_iam_kinds(name: str):
     per type: role/* and r* cover roles, role/a* or role/*/* do not); None
     when it covers every type (*, */*, ?*). Case-sensitive, as ARN matching
     (ROLE/* covers no role)."""
-    if name and set(name) <= {'*', '?'} and '*' in name or name in ('*/*', '?*/*', '*/?*', '?*/?*'):
-        return None   # every resource of every type
+    if (name and set(name) <= {'*', '?'} and '*' in name and name.count('?') <= 5) \
+            or name in ('*/*', '?*/*', '*/?*', '?*/?*'):
+        # every resource of every type (the shortest, mfa/x, has 5 characters:
+        # ????????* leaves role/abc)
+        return None
     # role*, role?*, role/*, role/?*: decided by structure (two sample names
     # let role/*-* or role/*e* pass for "every role")
     kinds = [k for k in _IAM_TYPES if name in (f'{k}*', f'{k}?*', f'{k}/*', f'{k}/?*')]
@@ -481,7 +516,7 @@ def _covered_iam_kinds(name: str):
         # A* matches every "k/<name>" when A matches a prefix of "k/" (*role*,
         # *ole/*, ?ole*): sound for any A; role/*-* or role/a* match no such prefix
         kinds = [k for k in _IAM_TYPES
-                 if any(fnmatch.fnmatchcase(f'{k}/'[:n], prefix) for n in range(len(k) + 2))]
+                 if any(_glob(f'{k}/'[:n], prefix) for n in range(len(k) + 2))]
     return kinds
 
 
@@ -496,7 +531,8 @@ _TYPE_SEPARATOR = {'lambda': ':'}
 
 # Names that together contain every character an IAM name or path may hold.
 _NAME_SAMPLES = ('x', 'abcdefghijklmnopqrstuvwxyz0123456789+=,.@_-',
-                 'p/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+=,.@_-/x')
+                 'p/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+=,.@_-/x',
+                 'p/!"#$%&\'()*+,-.:;<=>?[\\]^`{|}~/x')   # paths may hold any printable ASCII
 
 
 def _matched_iam_kinds(name: str):
@@ -513,9 +549,11 @@ def _matched_iam_kinds(name: str):
         head = name.split('/', 1)[0]
         if '/' not in name or '*' in head:
             return None
-        kinds = [k for k in _IAM_TYPES if fnmatch.fnmatchcase(k, head)]
+        kinds = [k for k in _IAM_TYPES if _glob(k, head)]
         return None if len(kinds) == len(_IAM_TYPES) else kinds
-    kinds = [k for k in _IAM_TYPES if any(fnmatch.fnmatchcase(f'{k}/{sample}', name) for sample in _NAME_SAMPLES)]
+    # the pattern's own literals as a name too (role/[a]*: a path holding "[a]")
+    samples = _NAME_SAMPLES + (name.replace('*', '').replace('?', 'x'),)
+    kinds = [k for k in _IAM_TYPES if any(_glob(f'{k}/{sample}', name) for sample in samples)]
     return None if len(kinds) == len(_IAM_TYPES) else kinds
 
 
@@ -539,7 +577,7 @@ def _resource_services(resources, account=None, user_path=None, partition=None) 
                 services.add('*')
             continue
         service = parts[2].lower()
-        if partition is not None and not fnmatch.fnmatchcase(partition, parts[1]):
+        if partition is not None and not _glob(partition, parts[1]):
             continue   # another partition's resources: nothing the principal can act on
         if service == 'sts':
             continue   # sessions / federated users: not the roles AssumeRole acts on
@@ -564,7 +602,7 @@ def _resource_services(resources, account=None, user_path=None, partition=None) 
             # otherwise: one resource (another path / account, a role), or broad
             # when a wildcard follows (user/${aws:username}*): the rules below
         if (service == 'iam' and account is not None and parts[4] and parts[4] != account
-                and not fnmatch.fnmatchcase(account, parts[4])):
+                and not _glob(account, parts[4])):
             # Other accounts' IAM resources (999..., or 99* not matching ours):
             # IAM actions do not cross accounts (no resource policies), only
             # sts:AssumeRole into their roles does.
@@ -622,6 +660,13 @@ def _matches_no_arn(service: str, parts) -> bool:
     return False
 
 
+# Strings a NotResource pattern must match to cover every resource / every
+# resource ARN (one character, a service-less "*", and ARNs of several shapes).
+_ARN_SAMPLES = ('arn:aws:s3:::b', 'arn:aws:iam::123456789012:role/x', 'arn:aws-cn:ec2:cn-north-1:1:instance/i-1',
+                'arn:aws:lambda:us-east-1:1:function:f')
+_EVERY_RESOURCE_SAMPLES = ('*', 'x') + _ARN_SAMPLES
+
+
 def _whole_services(resources, account=None, partition=None) -> set:
     """Services every resource of which *resources* names (arn:aws:iam::*:*, '*' -> '*').
 
@@ -632,8 +677,12 @@ def _whole_services(resources, account=None, partition=None) -> set:
     whole = set()
     for resource in resources:
         resource = str(resource)
-        if resource == '*':
+        if resource == '*' or (resource and all(_glob(sample, resource) for sample in _EVERY_RESOURCE_SAMPLES)):
+            # "**", "?*", "*?": every resource
             whole.add('*')
+            continue
+        if all(_glob(sample, resource) for sample in _ARN_SAMPLES):
+            whole.add('arn*')   # "arn*", "arn:*": every resource ARN
             continue
         parts = resource.split(':', 5)
         if not (len(parts) == 6 and parts[0] == 'arn' and parts[5] and parts[2]):
@@ -641,18 +690,20 @@ def _whole_services(resources, account=None, partition=None) -> set:
         if not set(parts[5]) <= {'*'}:
             # every resource of some IAM types (user/*, role*) in every account
             if (parts[2].lower() == 'iam' and parts[4] == '*' and parts[3] in ('', '*')
-                    and fnmatch.fnmatchcase(partition or 'aws', parts[1])):
+                    and _glob(partition or 'aws', parts[1])):
                 kinds = _covered_iam_kinds(parts[5])
                 whole.update(['iam'] if kinds is None else [f'iam/{k}' for k in kinds])
             continue
-        if not fnmatch.fnmatchcase(partition or 'aws', parts[1]) or parts[3] not in ('', '*'):
+        if not _glob(partition or 'aws', parts[1]) or parts[3] not in ('', '*'):
             continue
         if parts[2] and not _wild(parts[2]) and _matches_no_arn(parts[2].lower(), parts):
             continue
         if parts[2].lower() == 'assume-role':
             continue   # no such service (and the name of an internal marker)
         # every service's ARNs: actions without resources ("*" only) remain
-        service = 'arn*' if (not parts[2] or _wild(parts[2])) else parts[2].lower()
+        service = _service_field(parts[2])
+        if service is None:
+            continue   # s3*: some services only, not IAM
         if _wild(parts[4]) and parts[4] in ('*',):
             whole.add(service)
         elif parts[4] == '' and service == 's3':
@@ -677,7 +728,7 @@ def _names_own_user_exactly(resources, perms) -> bool:
     partition = perms.partition or 'aws'
     for resource in resources:
         parts = str(resource).split(':', 5)
-        if (len(parts) != 6 or parts[0] != 'arn' or not fnmatch.fnmatchcase(partition, parts[1])
+        if (len(parts) != 6 or parts[0] != 'arn' or not _glob(partition, parts[1])
                 or parts[3] not in ('', '*')):
             return False
         if parts[4] not in ('', '*') and (perms.account is None or parts[4] != perms.account):
@@ -730,25 +781,39 @@ def _denies_everywhere(stmt, account=None, user_path=None, partition=None) -> se
         parts = str(resource).split(':', 5)
         if len(parts) != 6 or parts[0] != 'arn' or not _this_account(parts[4], account):
             continue
-        if not fnmatch.fnmatchcase(partition or 'aws', parts[1]):
+        if not _glob(partition or 'aws', parts[1]):
             continue   # another partition (arn:aws*:... matches every partition)
         if parts[3] not in ('', '*'):
             continue   # one region only: the action stays open in the others
         service = parts[2].lower()
         if not service:
             continue   # no ARN has an empty service
-        if service == 'iam' and not parts[4]:
-            continue   # IAM ARNs always carry an account: arn:aws:iam:::* matches none
+        if not parts[4] and _service_field(service) in ('iam', 'arn*'):
+            # IAM ARNs always carry an account: arn:aws:iam:::* (or ?am) matches
+            # none; arn:aws:*:*::* only account-less ARNs: EC2 images (which
+            # RunInstances needs) and S3 (Bedrock foundation models too: left
+            # open, the over-reporting side)
+            # only a Deny on EVERY image (they carry a region) blocks
+            # RunInstances; image/ami-1 or *1 leave the others open
+            every = set(parts[5]) <= {'*', '?'} and '*' in parts[5] and parts[5].count('?') <= 1
+            if _wild(service) and _glob('ec2', service) and parts[3] and (
+                    every or re.fullmatch(r'image(?:/\??)?\*', parts[5])):
+                services.add('ec2/image')
+            if _wild(service) and _glob('s3', service) and every:
+                services.add('s3')
+            continue
         if service == 'sts':
             continue   # sts ARNs (sessions, federated users) are not the roles AssumeRole acts on
         if _matches_no_arn(service, parts):
             continue
         # The own account named explicitly: its IAM only, not other accounts'
-        # roles (AssumeRole into those stays allowed).
-        own_only = service == 'iam' and account is not None and parts[4] == account
+        # roles (AssumeRole into those stays allowed); ?am / *am are IAM too.
+        own_only = _service_field(service) == 'iam' and account is not None and parts[4] == account
         iam = 'iam!' if own_only else 'iam'
         if parts[5] == '*':
-            services.add('arn*' if (not service or _wild(service)) else (iam if service == 'iam' else service))
+            marker = _service_field(service, iam)
+            if marker is not None:   # s3*: a Deny on some services, not IAM
+                services.add(marker)
             continue
         if not service or _wild(service):
             continue
@@ -779,10 +844,10 @@ def _other_accounts_all_roles(resources, perms):
     for resource in resources:
         parts = str(resource).split(':', 5)
         if not (len(parts) == 6 and parts[0] == 'arn' and parts[2].lower() == 'iam' and parts[4]
-                and perms.account is not None and fnmatch.fnmatchcase(perms.partition or 'aws', parts[1])):
+                and perms.account is not None and _glob(perms.partition or 'aws', parts[1])):
             continue
         # another account (id or pattern not matching ours), or ours named explicitly
-        if parts[4] == perms.account or not fnmatch.fnmatchcase(perms.account, parts[4]):
+        if parts[4] == perms.account or not _glob(perms.account, parts[4]):
             kinds = _covered_iam_kinds(parts[5])
             if kinds is None or 'role' in kinds:
                 accounts.add(parts[4])
@@ -808,7 +873,7 @@ def _pattern_matches_own_user(resource, perms) -> bool:
         return False
     # only ${aws:username} is the user's name (${aws:userid} is AIDA..., never a name)
     pattern = _USERNAME_VARIABLE.sub(perms.user_arn.rsplit('/', 1)[-1], str(resource))
-    return '${' not in pattern and fnmatch.fnmatchcase(perms.user_arn, pattern)
+    return '${' not in pattern and _glob(perms.user_arn, pattern)
 
 
 def _names_own_user(value, user_arn) -> bool:
@@ -817,7 +882,7 @@ def _names_own_user(value, user_arn) -> bool:
     mine, other = str(user_arn).split(':', 5), str(value).split(':', 5)
     if len(mine) != 6 or len(other) != 6 or other[0] != 'arn' or other[2].lower() != 'iam':
         return False
-    return (other[5] == mine[5] and fnmatch.fnmatchcase(mine[1], other[1])
+    return (other[5] == mine[5] and _glob(mine[1], other[1])
             and other[3] in ('', '*') and other[4] in ('*', mine[4]))
 
 
@@ -918,9 +983,9 @@ _PASSED_TO_OPERATORS = ('stringequals', 'stringlike', 'stringequalsignorecase')
 def _note_passed_to_service(stmt, perms) -> None:
     """Record whether an Allow covering iam:PassRole is limited by iam:PassedToService."""
     if 'NotAction' in stmt:
-        covers = not any(fnmatch.fnmatchcase('iam:passrole', str(a).lower()) for a in _as_list(stmt['NotAction']))
+        covers = not any(_glob('iam:passrole', str(a).lower()) for a in _as_list(stmt['NotAction']))
     else:
-        covers = any(fnmatch.fnmatchcase('iam:passrole', str(a).lower()) for a in _as_list(stmt.get('Action')))
+        covers = any(_glob('iam:passrole', str(a).lower()) for a in _as_list(stmt.get('Action')))
     if not covers:
         return
     services = None
@@ -996,7 +1061,7 @@ def _iam_resource_scope(resources, account, partition=None):
     for resource in resources:
         parts = resource.split(':', 5) if isinstance(resource, str) else []
         if not (len(parts) == 6 and parts[0] == 'arn' and parts[2] == 'iam' and not parts[3].strip('*')
-                and fnmatch.fnmatchcase(partition or 'aws', parts[1])   # arn:aws-cn:... is not ours
+                and _glob(partition or 'aws', parts[1])   # arn:aws-cn:... is not ours
                 and ((parts[4] and not parts[4].strip('*')) or (account is not None and parts[4] == account))):
             continue
         covered = _covered_iam_kinds(parts[5])
@@ -1004,6 +1069,11 @@ def _iam_resource_scope(resources, account, partition=None):
             return 'all'
         kinds.update(covered)
     return kinds or None
+
+
+# A wildcard-only NotAction pattern matching both excludes every real AWS
+# action (service prefixes are 2+ characters: s3, ec2 ...): "??*:*" too.
+_ACTION_SAMPLES = ('ab:c', 'abcdefgh:ijklmnop')
 
 
 def _full_grant(perms) -> bool:
@@ -1023,8 +1093,11 @@ def _full_grant(perms) -> bool:
         # (not NotResource "*" / arn:*:*:*:*:*: they leave no resource)
         return (bool(services) and all(str(s).startswith('-') for s in services)
                 and not {'-*', '-arn*'} & set(services))
-    def leaves_actions(excluded):   # NotAction "*" / "*:*" excludes every action: no base
-        return not any(all(fnmatch.fnmatchcase(sample, x) for sample in ('a:b', 'zq:xy')) for x in excluded)
+    def leaves_actions(excluded):   # NotAction "*" / "*:*" / "??*:*" excludes every action: no base
+        # only a pattern of wildcards (and ':') can match every action; a short
+        # and a long action decide its length constraints ("*s*" is a base)
+        return not any(set(x) <= set('*?:') and all(_glob(sample, x) for sample in _ACTION_SAMPLES)
+                       for x in excluded)
     based = (any((_covers_iam(services) or everything_but(services)) and leaves_actions(excluded)
                  for excluded, services in perms.not_action_grants)
              or any(pattern == '*' and everything_but(services) for pattern, services in perms.grants))
@@ -1041,12 +1114,12 @@ def _full_grant(perms) -> bool:
     def allowed(probe):
         kind = iam_resource_type(probe)
         for pattern, services in perms.grants:
-            if not fnmatch.fnmatchcase(probe, pattern):
+            if not _glob(probe, pattern):
                 continue
             if (_covers_iam(services) or (services & {'iam', 'iam!'} and pattern in iam_all)
                     or (kind and services & {f'iam/{kind}', f'iam!/{kind}'} and pattern in by_type.get(kind, ()))):
                 return True
-        return any(not any(fnmatch.fnmatchcase(probe, x) for x in excluded) for excluded in not_action_sets)
+        return any(not any(_glob(probe, x) for x in excluded) for excluded in not_action_sets)
 
     return all(allowed(probe) for probe in _ADMIN_PROBES)
 
