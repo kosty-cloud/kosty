@@ -56,9 +56,12 @@ def _is_associated(session, waf, scope, acl, cf_state):
     CLOUDFRONT-scope ACLs are attached on the distribution side, so they are
     matched against the WebACLId of every distribution. REGIONAL ACLs are
     checked against every regional resource type (ALB, API Gateway, AppSync,
-    Cognito, App Runner, Verified Access); a resource type the region does not
-    support is skipped, but an unexpected error makes the answer unknown so
-    the ACL is not reported on a guess.
+    Cognito, App Runner, Verified Access, ELB proxy, AgentCore gateway); a
+    resource type the region does not support is skipped. Any other error on
+    one resource type, a permission error included (each type also needs the
+    associated service's own action, e.g. appsync:ListResourcesForWebACL),
+    is recorded through handle_check_error and makes the answer unknown, so the
+    ACL is not reported on a guess; the other types are still checked.
     """
     if scope == 'CLOUDFRONT':
         if 'ids' not in cf_state:
@@ -70,9 +73,7 @@ def _is_associated(session, waf, scope, acl, cf_state):
             if waf.list_resources_for_web_acl(WebACLArn=acl['ARN'], ResourceType='AMPLIFY').get('ResourceArns'):
                 return True
         except Exception as exc:
-            if is_permission_error(exc):
-                raise
-            if error_code(exc) not in UNSUPPORTED_TYPE_ERRORS:
+            if _unknown_association(exc):
                 return None   # unknown (as for the regional types): not reported on a guess
         return None if ids is None else False
 
@@ -81,12 +82,23 @@ def _is_associated(session, waf, scope, acl, cf_state):
         try:
             resp = waf.list_resources_for_web_acl(WebACLArn=acl['ARN'], ResourceType=resource_type)
         except Exception as exc:
-            if is_permission_error(exc):
-                raise
-            if error_code(exc) in UNSUPPORTED_TYPE_ERRORS:
-                continue  # resource type not offered in this region: nothing attached
-            unknown = True
+            # a type not offered in this region has nothing attached; any other
+            # error leaves this ACL's association unknown
+            unknown = _unknown_association(exc) or unknown
             continue
         if resp.get('ResourceArns'):
             return True
     return None if unknown else False
+
+
+def _unknown_association(exc):
+    """False for a resource type the API does not offer here (nothing attached).
+
+    Otherwise (permission error included) the error is recorded through
+    handle_check_error, which re-raises only credential errors and permission
+    errors outside the engine, and True is returned: association unknown.
+    """
+    if not is_permission_error(exc) and error_code(exc) in UNSUPPORTED_TYPE_ERRORS:
+        return False
+    handle_check_error(exc)
+    return True

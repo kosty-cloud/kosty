@@ -638,6 +638,19 @@ or option change.
   `db.c6gd.medium` cluster is no longer told to move to `db.c6gd.small` (which does not exist,
   with "price unknown"), and a `db.c6gd.large` one is no longer skipped as the smallest. A test
   checks every family of the RDS price tables against the smallest-size rule.
+- **waf-001 under the minimum IAM policy:** `wafv2:ListResourcesForWebACL` also needs each
+  resource type's own action, now in the documented policy (`appsync:`, `cognito-idp:` and
+  `amplify:ListResourcesForWebACL`, `amplifygen3:ListResourcesForWebACL`, `apprunner:ListAssociatedServicesForWebAcl`,
+  `ec2:DescribeVerifiedAccessInstanceWebAclAssociations`,
+  `elasticloadbalancing:ListProxyWafAssociations`, `bedrock-agentcore:GatewayListResourcesForWebACL`):
+  without them the check could never report. A permission (or unexpected) error on one resource
+  type is recorded and leaves that ACL's association unknown; the other types are still checked.
+- **`scripts/check_iam_policy.py`:** requires the actions an operation also needs in other
+  services (`DEPENDENT_ACTIONS`), checks API Gateway request paths against the policy's
+  `apigateway:GET` resources (`get_usage_plans` on `/usageplans` passed), and sees clients bound
+  by `c: T = session.client(...)`, `session.client(service_name=...)` and `with ... as c`.
+- **Tests:** every documented `kosty.yaml` block (README, docs, `kosty.yaml.example`) loads with
+  no "unknown key" warning, which guards the config key allow-lists.
 - **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
   `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
   Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"
