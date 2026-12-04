@@ -22,6 +22,21 @@ import pytest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
 
+def _copy_ignore(dest):
+    """copytree ignore callable: the build leftovers, and *dest* itself and every
+    folder that contains it. With `pytest --basetemp` inside the tree, dest is
+    under ROOT and copying it into itself recursed until the disk was full."""
+    import shutil
+    target = os.path.realpath(dest)
+    leftovers = shutil.ignore_patterns("build", "*.egg-info", "__pycache__", ".pytest_cache")
+
+    def ignore(directory, names):
+        holds_dest = {name for name in names
+                      if (target + os.sep).startswith(os.path.realpath(os.path.join(directory, name)) + os.sep)}
+        return set(leftovers(directory, names)) | holds_dest
+    return ignore
+
+
 def _clean_source_tree(dest):
     """Copy the git-tracked files to *dest* (a stale ./build dir must not leak in)."""
     import shutil
@@ -29,8 +44,7 @@ def _clean_source_tree(dest):
     if listed.returncode != 0:
         # Not a git checkout (sdist, git archive): copy the tree, so the build
         # leaves no build/ or kosty.egg-info/ in it.
-        shutil.copytree(ROOT, dest, dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns("build", "*.egg-info", "__pycache__", ".pytest_cache"))
+        shutil.copytree(ROOT, dest, dirs_exist_ok=True, ignore=_copy_ignore(dest))
         return str(dest)
     for rel in filter(None, listed.stdout.split("\0")):
         src = os.path.join(ROOT, rel)

@@ -170,9 +170,10 @@ def _without_own_user(entries):
 
 def _account_pattern_covers(denied, granted) -> bool:
     """True when every account the *granted* pattern names matches *denied*:
-    each wildcard of *granted* is expanded to none / one / twelve characters no
-    Deny writes literally ('x'; '?' to one), so only a wildcard of the Deny
-    absorbs it: a Deny on 99? does not cover a grant on 99*, nor 90* one on 9?*."""
+    each wildcard of *granted* is expanded independently to none / one / twelve
+    filler characters the Deny does not write ('?' to one; policy_utils.
+    wildcards_covered), so only a wildcard of the Deny absorbs it: a Deny on 99?
+    does not cover a grant on 99*, nor 90* one on 9?*, nor *99?* one on 9*9*."""
     granted = str(granted)
     if not any(c in granted for c in '*?'):
         return _glob(granted, denied)

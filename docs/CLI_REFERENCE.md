@@ -118,7 +118,7 @@ kosty acm security-audit  # Run ACM security audit
 **Individual checks**
 
 ```bash
-kosty acm check-expiring  # Find certificates expiring within 30 days
+kosty acm check-expiring  # Find certificates expiring within 30 days, or expired and still in use
 ```
 
 ### AI/ML (Bedrock + SageMaker) — `kosty ai` (3 commands)
