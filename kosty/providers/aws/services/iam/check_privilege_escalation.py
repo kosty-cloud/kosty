@@ -125,12 +125,27 @@ def _simulate(iam, arn, pattern):
     """Confirm an escalation path via SimulatePrincipalPolicy.
 
     Only called with --deep. Returns True if all pattern actions are allowed,
-    False if any are denied, None if the simulation itself fails (e.g. the
-    principal no longer exists or we lack iam:SimulatePrincipalPolicy).
+    False if one is denied whatever the request, None when inconclusive: the
+    simulation fails (the principal no longer exists, no
+    iam:SimulatePrincipalPolicy), evaluates nothing, or denies only for want
+    of request values (MissingContextValues: MFA, source IP ...).
     """
     all_actions = [a for group in pattern['actions'] for a in group]
+    params = {'PolicySourceArn': arn, 'ActionNames': all_actions, 'ResourceArns': ['*']}
+    if pattern.get('passed_to'):
+        # iam:PassedToService of the path: without it a PassRole limited to
+        # that service is an implicit deny
+        params['ContextEntries'] = [{'ContextKeyName': 'iam:PassedToService',
+                                     'ContextKeyValues': [pattern['passed_to']], 'ContextKeyType': 'string'}]
     try:
-        result = iam.simulate_principal_policy(PolicySourceArn=arn, ActionNames=all_actions, ResourceArns=['*'])
-        return all(r['EvalDecision'] == 'allowed' for r in result['EvaluationResults'])
+        results = iam.simulate_principal_policy(**params)['EvaluationResults']
     except Exception:
         return None
+    if not results:
+        return None   # nothing evaluated: not a confirmation
+    if all(r.get('EvalDecision') == 'allowed' for r in results):
+        return True
+    denied = [r for r in results if r.get('EvalDecision') != 'allowed']
+    if all(r.get('MissingContextValues') for r in denied):
+        return None   # denied only for want of request values (MFA, source IP ...): not confirmed, kept
+    return False   # an action of the path is denied whatever the request
