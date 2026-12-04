@@ -83,6 +83,13 @@ def _external_accounts(stmt, account_id: str) -> List[str]:
     principal = stmt.get('Principal')
     aws = principal.get('AWS', []) if isinstance(principal, dict) else []
     accounts = []
+    if principal == '*' or aws == '*' or (isinstance(aws, list) and '*' in aws):
+        # Principal "*" pinned by a condition to other accounts (aws:PrincipalAccount,
+        # aws:PrincipalArn): not public, but shared with them
+        from kosty.providers.aws.services.iam.check_cross_account_no_external_id import _condition_accounts
+        for account in _condition_accounts(stmt.get('Condition')):
+            if account != account_id and account not in accounts:
+                accounts.append(account)
     for value in aws if isinstance(aws, list) else [aws]:
         value = str(value)
         account = value if value.isdigit() else (value.split(':')[4] if value.startswith('arn:') and
