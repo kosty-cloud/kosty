@@ -559,6 +559,10 @@ or option change.
   source IP): it dropped real paths. A statement allowing nothing (`NotAction "*"`,
   `NotResource "*"`) is no longer read as half of an administrator. A new harness (54,000
   cases) misses no escalation path.
+- **IAM Denies read more precisely:** a Deny with `NotResource` on roles (`role/*`, `r*`) denies
+  the user / group / policy actions everywhere, and a name such as `*role*` covers every role:
+  they were ignored, so administrators and escalation paths were over-reported (251 harness
+  cases were wrongly ADMIN). No escalation path the AWS evaluation allows is lost.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
