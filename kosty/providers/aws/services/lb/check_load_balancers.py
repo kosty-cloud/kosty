@@ -85,7 +85,7 @@ def check_no_healthy_targets(session: 'boto3.Session', region: str, **kwargs) ->
     return findings
 
 
-@register_check(check_id="aws-lb-002", service="LB", provider="aws", finding_type=FindingType.SECURITY, description="Find HTTP listeners without HTTPS redirect")
+@register_check(check_id="aws-lb-002", service="LB", provider="aws", finding_type=FindingType.SECURITY, description="Find HTTP listeners without HTTPS redirect (ALB, Classic)")
 def check_http_without_redirect(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag listeners accepting plaintext HTTP without forcing TLS."""
     elb = session.client('elbv2', region_name=region)
@@ -111,6 +111,22 @@ def check_http_without_redirect(session: 'boto3.Session', region: str, **kwargs)
             except Exception as _exc:
                 handle_check_error(_exc)
                 continue
+    except Exception as _exc:
+        handle_check_error(_exc)
+    # Classic Load Balancers cannot redirect: an HTTP listener serves plaintext (ELB.3)
+    try:
+        from kosty.providers.aws.services.lb._classic import classic_arn, classic_load_balancers, listeners
+        _elb, classic = classic_load_balancers(session, region)
+        for clb in classic:
+            if listeners(clb, 'HTTP'):
+                findings.append(Finding(
+                    check_id="aws-lb-002", service="LB",
+                    resource_id=clb['LoadBalancerName'], region=region, account_id=account_id,
+                    issue="HTTP listener on a Classic Load Balancer (it cannot redirect to HTTPS)",
+                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                    risk="Traffic in plaintext — credentials and data exposed",
+                    arn=classic_arn(region, account_id, clb['LoadBalancerName']),
+                ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings

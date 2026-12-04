@@ -168,6 +168,7 @@ def test_s3_buckets_read_every_page():
         {"Grantee": {"Type": "Group", "URI": "http://acs.amazonaws.com/groups/global/AllUsers"},
          "Permission": "READ"}]}, {"Bucket": "late"})
     s3.add_response("get_bucket_location", {"LocationConstraint": "eu-west-1"}, {"Bucket": "late"})
+    aws.no_account_public_access_block()
     with aws:
         assert [f.resource_id for f in check_public_read(session=aws.session, region=aws.region)] == ["late"]
 

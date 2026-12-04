@@ -26,6 +26,7 @@ def _s3_acl_run(check, uri, permission):
     s3.add_response("get_bucket_acl", {"Owner": {"ID": "o"}, "Grants": [
         {"Grantee": {"Type": "Group", "URI": uri}, "Permission": permission}]}, {"Bucket": "b1"})
     s3.add_response("get_bucket_location", {"LocationConstraint": "eu-west-1"}, {"Bucket": "b1"})
+    aws.no_account_public_access_block()
     with aws:
         return check(session=aws.session, region=aws.region)
 
@@ -55,6 +56,7 @@ def test_s3_public_read_ignores_read_acp():
     s3.add_response("list_buckets", {"Buckets": [{"Name": "b1", "CreationDate": NOW}]})
     s3.add_response("get_bucket_acl", {"Owner": {"ID": "o"}, "Grants": [
         {"Grantee": {"Type": "Group", "URI": ALL_USERS}, "Permission": "READ_ACP"}]}, {"Bucket": "b1"})
+    aws.no_account_public_access_block()
     with aws:
         assert check_public_read(session=aws.session, region=aws.region) == []
 

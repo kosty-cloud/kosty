@@ -252,5 +252,6 @@ def test_s3_wildcard_policy_reads_single_statement():
         "Effect": "Allow", "Principal": "*", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::b1/*"}})},
         {"Bucket": "b1"})
     s3.add_response("get_bucket_location", {"LocationConstraint": "eu-west-1"}, {"Bucket": "b1"})
+    aws.no_account_public_access_block()
     with aws:
         assert len(check_wildcard_policy(session=aws.session, region=aws.region)) == 1

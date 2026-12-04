@@ -490,8 +490,8 @@ kosty lb security-audit  # Run LB security audit
 
 ```bash
 kosty lb check-classic-lb      # Find Classic Load Balancers
-kosty lb check-deprecated-tls  # Find ALBs using deprecated TLS
-kosty lb check-no-access-logs  # Find ALBs without access logs
+kosty lb check-deprecated-tls  # Find load balancers (ALB, NLB, Classic) using deprecated TLS
+kosty lb check-no-access-logs  # Find load balancers (ALB, NLB, Classic) without access logs
 kosty lb check-no-https        # Find HTTP listeners without HTTPS redirect
 kosty lb check-no-targets      # Find load balancers with no healthy targets
 kosty lb check-underutilized   # Find underutilized load balancers
