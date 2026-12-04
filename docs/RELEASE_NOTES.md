@@ -570,7 +570,10 @@ or option change.
   a condition to another account; public exposure keeps an API Gateway or a bucket whose
   settings cannot be read (they were dropped) and says "Auth unknown" instead of "Auth ✓" when
   the methods cannot be listed. Known limit: lb-002 / lb-004 / lb-005 read Application and
-  Network Load Balancers, not Classic Load Balancers.
+  Network Load Balancers, and since lot 121 Classic Load Balancers too: an HTTP listener (it
+  cannot redirect, Security Hub ELB.3), an SSL policy accepting SSLv3 / TLS 1.0 / TLS 1.1, and
+  access logs not enabled are reported for them (`elasticloadbalancing:Describe*` already
+  covers the calls).
 - **Core:** a check file listed in `plugins.sha256` but deleted is a loader error (exit 1; the
   scan said "No issues found"), and a command for a check that is not registered exits 1; a
   check calling `sys.exit()` fails alone instead of ending the scan; `profiles:` written as a

@@ -124,6 +124,7 @@ def _bedrock(check_name, rows):
                                                "roleArn": f"arn:aws:iam::{ACCOUNT_ID}:role/r"}}}, {})
     aws.stub("logs")
     table = [[{"field": k, "value": str(v)} for k, v in row.items()] for row in rows]
+    aws.bedrock_in_use()
     with aws, patch.object(module, "run_query", return_value=table):
         return [f.resource_id for f in getattr(module, func)(session=aws.session, region=aws.region, deep=True)]
 

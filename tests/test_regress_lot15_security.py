@@ -192,6 +192,9 @@ def test_training_bucket_cross_account(principal, expected):
     aws.stub("s3").add_response("get_bucket_policy", {"Policy": json.dumps(_doc(
         {"Effect": "Allow", "Principal": principal, "Action": "s3:GetObject", "Resource": "arn:aws:s3:::train/*"}))},
         {"Bucket": "train"})
+    aws.bedrock_in_use()
+    if principal == "*":
+        aws.no_account_public_access_block()   # read only for a public policy
     with aws:
         assert len(check_cross_account_model_access(session=aws.session, region=aws.region)) == expected
 
