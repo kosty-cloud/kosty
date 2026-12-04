@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 from botocore.stub import ANY
 
-from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_metric_data
+from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_ec2_network, stub_metric_data
 
 OLD = datetime.now(timezone.utc) - timedelta(days=400)
 NAT_DIMS = lambda gw: [{"Name": "NatGatewayId", "Value": gw}]  # noqa: E731
@@ -105,6 +105,7 @@ def test_ec2_002_says_when_the_price_is_unknown():
         {"Filters": [{"Name": "instance-state-name", "Values": ["running"]}]})
     stub_metric_data(aws.stub("cloudwatch"), [("AWS/EC2", "CPUUtilization", [{"Name": "InstanceId", "Value": "i-1"}])],
                      [[1.0]], 3600, "Average")
+    stub_ec2_network(aws.stub("cloudwatch"), ["i-1"])   # lot 135: low network I/O too
     with aws:
         findings = check_idle_instances(session=aws.session, region=aws.region)
     assert len(findings) == 1
@@ -153,6 +154,9 @@ def test_lb_003_nlb_needs_low_bytes_too(processed_bytes, flagged):
     stub_metric_data(aws.stub("cloudwatch"), [("AWS/NetworkELB", "NewFlowCount", dims),
                                               ("AWS/NetworkELB", "ProcessedBytes", dims)],
                      [[10.0], [processed_bytes]], 86400, "Sum")
+    if flagged:   # lot 135: a quiet NLB also needs no flow held open (none here)
+        stub_metric_data(aws.stub("cloudwatch"), [("AWS/NetworkELB", "ActiveFlowCount", dims)],
+                         [[0.0] * 7], 86400, "Maximum")
     with aws:
         assert bool(check_underutilized_lbs(session=aws.session, region=aws.region)) is flagged
 

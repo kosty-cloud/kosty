@@ -31,8 +31,13 @@ def check_no_spot_training(session: 'boto3.Session', region: str, **kwargs) -> L
                 detail = sm.describe_training_job(TrainingJobName=job['TrainingJobName'])
                 duration = detail.get('TrainingTimeInSeconds', 0)
                 # Managed warm pools (KeepAlivePeriodInSeconds) cannot use Spot.
-                warm_pool = (detail.get('ResourceConfig') or {}).get('KeepAlivePeriodInSeconds')
-                if not detail.get('EnableManagedSpotTraining', False) and duration > 3600 and not warm_pool:
+                resources = detail.get('ResourceConfig') or {}
+                warm_pool = resources.get('KeepAlivePeriodInSeconds')
+                # A training plan's Reserved Capacity is paid upfront and cannot
+                # be cancelled: Spot would save nothing.
+                training_plan = resources.get('TrainingPlanArn')
+                if (not detail.get('EnableManagedSpotTraining', False) and duration > 3600 and not warm_pool
+                        and not training_plan):
                     findings.append(Finding(
                         check_id="aws-sagemaker-003", service="SageMaker",
                         resource_id=job['TrainingJobName'], region=region, account_id=account_id,

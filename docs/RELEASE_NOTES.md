@@ -40,7 +40,11 @@ or option change.
   (PowerUserAccess + IAMFullAccess, `NotAction iam:*` plus `iam:*`) as administrator; rds-015
   requires, for every DB instance, subscriptions covering maintenance, configuration change and
   failure events (RDS.20) that can deliver, and ignores DocumentDB / Neptune; cloudtrail-001
-  accepts read and write from different selectors.
+  accepts read and write from different selectors; ec2-002 also needs network I/O of 5 MB a
+  day or less (a low-CPU NAT, proxy or VPN instance is no longer idle); lb-003 skips an NLB
+  with a flow open (`ActiveFlowCount` daily Maximum) on at least half of the days; cloudwatch-003 skips SageMaker's
+  `/aws/sagemaker/...` metrics; sagemaker-003 skips training jobs on a training plan. These
+  use no new IAM action (`cloudwatch:GetMetricData`, `sagemaker:DescribeTrainingJob`).
 - **Config:** a tag exclusion with a field other than `key` / `value` (e.g. `Value:`) is a
   configuration error (exit 1): it excluded every value of the key. An empty `save_to` is
   refused: `--save-to ""` exits 2 and `save_to: ""` in kosty.yaml exits 1 (3.13.0 wrote the
@@ -732,6 +736,31 @@ or option change.
   `sagemaker:InvokeEndpointAsync`, `InvokeEndpointWithResponseStream` and
   `bedrock-agentcore:InvokeAgentRuntime` / `InvokeAgentRuntimeForUser` count as AI use; **iam-018:** `iam:PassedToService`
   with a China-partition principal (`ec2.amazonaws.com.cn`) matches its service.
+- **ec2-002:** an instance was idle from its CPU alone: a NAT, proxy, VPN or bastion instance
+  moving gigabytes a day at 1-2% CPU was HIGH "its whole cost is saved if stopped or
+  terminated". A low-CPU instance also needs `NetworkIn` + `NetworkOut` of 5 MB a day or less
+  over the window (Trusted Advisor's "Low utilization Amazon EC2 instances" limit), read in one
+  batched `GetMetricData` call for the low-CPU instances only; a network metric CloudWatch
+  could not answer leaves the instance unreported (error recorded). The finding's details
+  carry `network_bytes_per_day`.
+- **lb-003:** an NLB in front of a database pool or MQTT clients (few new flows, little data,
+  flows open all week) was underutilized. A quiet NLB is in use when at least one flow was open
+  (`ActiveFlowCount`, a gauge: its daily Maximum, whatever the number of nodes) on at least half
+  of the days of the window, as the ALB's `ActiveConnectionCount` rule. Read only for the NLBs the counters call quiet; unknown, the NLB
+  is not reported.
+- **ebs-007:** "Oversized — consider smaller volume or downgrade type" could not be followed:
+  an EBS volume only grows and a snapshot restores at its size or larger. The text says to
+  check the data is still needed and to copy it to a new, smaller volume; sc1 / st1 (HDD) only
+  for a volume of 125 GiB or more that is not a boot volume; a volume of a stopped instance is
+  ec2-001's.
+- **ec2-003:** `a1.metal` (= `a1.4xlarge`) was told to "downsize to a smaller type (price
+  unknown)": it is told `a1.2xlarge` (A1 prices are still unknown).
+- **cloudwatch-003:** SageMaker's endpoint and job instance metrics (`/aws/sagemaker/Endpoints`,
+  `/aws/sagemaker/TrainingJobs` ...) are published by SageMaker, not by the account: they are
+  no longer reported as custom metrics to stop publishing. `CWAgent`, `ContainerInsights`,
+  `CloudWatchSynthetics` (billed per metric) still are.
+- **sagemaker-003:** a training job on a SageMaker training plan (`ResourceConfig.TrainingPlanArn`:
+  Reserved Capacity paid upfront, which cannot be cancelled) is no longer told to use Spot.
 - **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
   `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
   Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"
