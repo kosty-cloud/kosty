@@ -626,6 +626,18 @@ or option change.
   `KeyboardInterrupt` or another `BaseException` fails alone ("the check raised ..."), as
   `sys.exit()` since lot 116: the scan ended with a traceback and no report. A real Ctrl-C /
   SIGTERM still stops the scan at once (exit 1 / 143, no report).
+- **`--profiles` totals:** a resource seen by several profiles (two profiles of one account, an
+  organization profile and a member account's) is counted once in the summary's
+  `total_issues` / `total_savings` (it was counted once per profile); the per-profile lines are
+  unchanged and the console and `kosty_summary_*.json` (`totals_note`) say they may add up to
+  more. Profiles of different accounts are still added.
+- **ec2-001:** a Multi-Attach volume also attached to another instance is no saving of the
+  stopped instance (it stays billed while the other one uses it): it is left out of the
+  figure and named in the risk text and `shared_volumes`.
+- **rds-002:** `db.c6gd` (Multi-AZ DB clusters) starts at medium: without the orderable list, a
+  `db.c6gd.medium` cluster is no longer told to move to `db.c6gd.small` (which does not exist,
+  with "price unknown"), and a `db.c6gd.large` one is no longer skipped as the smallest. A test
+  checks every family of the RDS price tables against the smallest-size rule.
 - **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
   `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
   Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"
