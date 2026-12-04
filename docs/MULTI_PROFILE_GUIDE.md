@@ -87,7 +87,14 @@ Each profile gets its own report with:
 
 Aggregated view across all profiles. `errors` holds the profiles that failed (credentials,
 configuration); `incomplete_profiles` the ones that ran but whose checks, accounts or plugins
-could not all run (the console says "(incomplete …)" for them):
+could not all run (the console says "(incomplete …)" for them).
+
+`total_issues` and `total_savings` count a resource seen by several profiles once: two
+profiles of one account, or an organization profile and a member account's profile, scan the
+same resources. A finding is the same when its account, region, check and resource (id or ARN)
+are; savings are deduplicated per resource as within one report. The `profiles` lines keep
+each profile's own figures, so they may add up to more than the totals (`totals_note` says
+so). Profiles of different accounts are simply added.
 
 ```json
 {
@@ -97,6 +104,7 @@ could not all run (the console says "(incomplete …)" for them):
   "failed_profiles": 0,
   "total_issues": 46,
   "total_savings": 5257.89,
+  "totals_note": "A resource seen by several profiles (profiles of one account, an organization profile and a member account's) is counted once in the totals: the profiles' figures may add up to more.",
   "profiles": {
     "customer01": {
       "issues": 15,
@@ -142,6 +150,7 @@ Failed: 0
 
 Total Issues: 46
 Total Savings: $5,257.89/month ($63,094.68/year)
+A resource seen by several profiles (profiles of one account, an organization profile and a member account's) is counted once in the totals: the profiles' figures may add up to more.
 
 ----------------------------------------------------------------------
 Profile              Issues     Monthly Savings     
