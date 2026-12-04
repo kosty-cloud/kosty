@@ -23,8 +23,66 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from .config import ConfigManager, resolve_run_settings
 from .engine_scanner import EngineScanner
-from .models import total_savings_of
+from .models import deduplicated_savings, savings_entries, total_savings_of
 from .reporter import sanitize_csv_field, _write_with_hash
+
+# Said with the cross-profile totals (console and kosty_summary_*.json).
+TOTALS_NOTE = ("A resource seen by several profiles (profiles of one account, an organization profile "
+               "and a member account's) is counted once in the totals: the profiles' figures may add "
+               "up to more.")
+
+
+def _cross_profile_totals(results) -> tuple:
+    """(issues, monthly savings) of the profiles' results, each finding counted once.
+
+    A finding is identified by its account, region, check and resource (id or
+    ARN); its largest count in one profile is kept, so findings of one profile
+    are never merged together. Savings are deduplicated per physical resource
+    as within a report (models.savings_entries). A finding without an account
+    id stays the profile's own. A result without a reporter adds its totals.
+    """
+    from .registry import registry
+
+    def region_of(item):
+        # a global check (IAM, S3...) carries the profile's first region: one
+        # IAM user is one resource whatever region lists the profiles have
+        meta = (registry.get_check(str(item.get('check'))) or {}).get('metadata')
+        return None if getattr(meta, 'region_scope', None) == 'global' else item.get('Region')
+
+    counts, entries = {}, []
+    issues, savings = 0, 0.0
+    plain = sum(r.get('total_savings') or 0 for r in results.values())
+    for profile, result in results.items():
+        accounts = getattr(result.get('reporter'), 'results', None)
+        if not isinstance(accounts, dict):
+            issues += result['total_issues']
+            savings += result['total_savings']
+            continue
+        own, listed = {}, 0
+        for account_id, services in accounts.items():
+            for checks in services.values():
+                for command in checks.values():
+                    for item in command.get('items', []):
+                        if not isinstance(item, dict):
+                            continue   # counted below, as the profile's own
+                        listed += 1
+                        scope = next((a for a in (item.get('AccountId'), account_id) if a and a != 'current'),
+                                     ('profile', profile))
+                        resource = item.get('ResourceId') or item.get('ARN')
+                        key = (scope, region_of(item), item.get('check'), resource)
+                        own[key] = own.get(key, 0) + 1
+                        # priced by its ARN when it has no resource id (else by itself)
+                        priced = dict(item, ResourceId=resource) if resource else item
+                        entries.extend((((scope,) + entry_key[1:]), value)
+                                       for entry_key, value in savings_entries(dict(priced, Region=region_of(item))))
+        for key, count in own.items():
+            counts[key] = max(counts.get(key, 0), count)
+        issues += max(result['total_issues'] - listed, 0)   # counted without their items
+    total = savings + deduplicated_savings(entries)
+    keys = [k for k, _ in entries]
+    if len(keys) == len(set(keys)):
+        total = plain   # no resource seen twice: the plain sum of the profile lines (same cents)
+    return issues + sum(counts.values()), round(total, 2)
 
 
 def _credentials_error(profile, exc):
@@ -346,9 +404,13 @@ class MultiProfileRunner:
             scanner.cancel()
 
     def _generate_summary(self) -> Dict[str, Any]:
-        """Aggregate totals across all successful profiles."""
-        total_issues = sum(r['total_issues'] for r in self.results.values())
-        total_savings = round(sum(r['total_savings'] for r in self.results.values()), 2)
+        """Aggregate totals across all successful profiles.
+
+        A resource seen by several profiles (two profiles of one account, an
+        organization profile and a member account's) is counted once in the
+        totals; the per-profile lines keep each profile's own figures.
+        """
+        total_issues, total_savings = _cross_profile_totals(self.results)
 
         return {
             'timestamp': datetime.now(timezone.utc).isoformat(),
@@ -357,6 +419,7 @@ class MultiProfileRunner:
             'failed_profiles': len(self.errors),
             'total_issues': total_issues,
             'total_savings': total_savings,
+            'totals_note': TOTALS_NOTE,
             'profiles': {
                 profile: {
                     'issues': result['total_issues'],
@@ -496,6 +559,8 @@ class MultiProfileRunner:
                   f"or plugins could not run, see their warnings")
         print(f"\nTotal Issues: {summary['total_issues']}")
         print(f"Total Savings: ${summary['total_savings']:,.2f}/month (${summary['total_savings'] * 12:,.2f}/year)")
+        if summary['total_profiles'] > 1:
+            print(TOTALS_NOTE)
         print("\n" + "-" * 70)
         print(f"{'Profile':<20} {'Issues':<10} {'Monthly Savings':<20}")
         print("-" * 70)
