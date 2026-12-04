@@ -88,6 +88,7 @@ def check_no_healthy_targets(session: 'boto3.Session', region: str, **kwargs) ->
 @register_check(check_id="aws-lb-002", service="LB", provider="aws", finding_type=FindingType.SECURITY, description="Find HTTP listeners without HTTPS redirect (ALB, Classic)")
 def check_http_without_redirect(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag listeners accepting plaintext HTTP without forcing TLS."""
+    from kosty.providers.aws.services.public_exposure.service import PublicExposureService
     elb = session.client('elbv2', region_name=region)
     account_id = get_account_id(session)
     findings = []
@@ -99,11 +100,15 @@ def check_http_without_redirect(session: 'boto3.Session', region: str, **kwargs)
                     if listener.get('Protocol') == 'HTTP':
                         actions = listener.get('DefaultActions', [])
                         has_redirect = any(a.get('Type') == 'redirect' and a.get('RedirectConfig', {}).get('Protocol') == 'HTTPS' for a in actions)
-                        if not has_redirect:
+                        # a rule forwarding in clear (path /api/* -> forward) serves
+                        # plaintext even behind a default redirect (ELB.1)
+                        in_clear = has_redirect and PublicExposureService._serves_in_clear(elb, listener) is True
+                        if not has_redirect or in_clear:
                             findings.append(Finding(
                                 check_id="aws-lb-002", service="LB",
                                 resource_id=lb['LoadBalancerName'], region=region, account_id=account_id,
-                                issue="HTTP listener without HTTPS redirect",
+                                issue=("HTTP listener redirects to HTTPS but a rule serves content in clear" if in_clear
+                                       else "HTTP listener without HTTPS redirect"),
                                 severity=Severity.HIGH, finding_type=FindingType.SECURITY,
                                 risk="Traffic in plaintext — credentials and data exposed",
                                 arn=lb['LoadBalancerArn'],

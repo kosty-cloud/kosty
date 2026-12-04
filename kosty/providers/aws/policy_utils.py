@@ -1,6 +1,7 @@
 """Helpers for reading resource-based policy documents in check plugins."""
 
 import fnmatch
+import itertools
 import json
 import re
 from typing import Any, Dict, List
@@ -257,7 +258,38 @@ def _covered(granted: List[Any], denied: List[Any], fold_case: bool = True) -> b
     SNS / SQS names are case-sensitive: a Deny on b/public/* leaves b/Public/*)."""
     fold = (lambda v: str(v).lower()) if fold_case else str
     return bool(granted) and all(
-        any(fnmatch.fnmatchcase(fold(g), fold(d).replace('[', '[[]')) for d in denied) for g in granted)
+        any(_within(fold(g), fold(d)) for d in denied) for g in granted)
+
+
+def _within(granted: str, denied: str) -> bool:
+    """Every string the *granted* pattern matches also matches *denied*.
+
+    Matching the pattern text itself is not enough: a '?' of the Deny consumes
+    a '*' of the grant, which may be empty (b/data* grants b/data, b/data?*
+    does not deny it). The grant's wildcards are also expanded to none / one /
+    twelve characters the Deny does not write literally, so only a wildcard of
+    the Deny can absorb them."""
+    def match(name):   # '*' and '?' only: '[' is literal in IAM
+        return fnmatch.fnmatchcase(name, denied.replace('[', '[[]'))
+    if not match(granted):
+        return False
+    if '*' not in granted and '?' not in granted:
+        return True
+    return wildcards_covered(granted, match, denied)
+
+
+def wildcards_covered(granted: str, match, denied: str) -> bool:
+    """True when *match* accepts every expansion of the *granted* pattern:
+    each '*' independently none / one / twelve characters absent from
+    *denied*, each '?' one such character (a uniform expansion missed b/a*aa*
+    against a Deny on b/*aa?*: b/Xaa is granted, not denied). More than six
+    '*' is not decided (False: the conservative answer)."""
+    filler = next((c for c in '\x01\x02\x03\x04\x05\x06\x07' if c not in denied), None)
+    parts = granted.replace('?', filler or '').split('*')
+    if filler is None or len(parts) > 7:
+        return False
+    return all(match(''.join(p + s for p, s in zip(parts, stars + ('',))))
+               for stars in itertools.product(('', filler, filler * 12), repeat=len(parts) - 1))
 
 
 def _denied_by(allow: Dict[str, Any], deny: Dict[str, Any]) -> bool:

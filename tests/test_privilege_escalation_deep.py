@@ -87,9 +87,9 @@ def test_privilege_escalation_runs_without_deep(clean_registry):
 
 
 def test_privilege_escalation_deep_drops_rejected_path(clean_registry):
-    """With deep=True _simulate runs, and a path it rejects is dropped."""
+    """With deep=True _simulate runs, and a path it explicitly denies is dropped."""
     _load_iam_check()
-    iam = _iam_client(eval_decision="implicitDeny")
+    iam = _iam_client(eval_decision="explicitDeny")
 
     result = ScanEngine(max_workers=1).run(_session(iam), ["us-east-1"], deep=True)
 
@@ -167,3 +167,14 @@ def test_iam_audit_commands_accept_deep():
             outcome = CliRunner().invoke(cli, ["iam", command, "--deep"])
         assert outcome.exit_code == 0, outcome.output
         assert execute.call_args.kwargs["deep"] is True
+
+
+def test_privilege_escalation_deep_keeps_an_implicitly_denied_path(clean_registry):
+    """Audit 32: the simulation runs on resource "*", which an Allow scoped to
+    role/* or user/${aws:username} does not match as written: an implicit deny
+    there does not close the path, which is kept (not confirmed)."""
+    _load_iam_check()
+    iam = _iam_client(eval_decision="implicitDeny")
+    result = ScanEngine(max_workers=1).run(_session(iam), ["us-east-1"], deep=True)
+    iam.simulate_principal_policy.assert_called()
+    assert [f.resource_id for f in result.findings] == ["alice"]
