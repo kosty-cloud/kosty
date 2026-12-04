@@ -16,7 +16,7 @@ if TYPE_CHECKING:  # annotations only
     import boto3
 
 
-@register_check(check_id="aws-rds-001", service="RDS", provider="aws", finding_type=FindingType.COST, description="Find idle RDS instances (<5% CPU)")
+@register_check(check_id="aws-rds-001", service="RDS", provider="aws", finding_type=FindingType.COST, description="Find idle RDS instances (<5% CPU and no connection)")
 def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5, **kwargs) -> List[Finding]:
     """Flag databases burning money with near-zero utilization."""
     rds = session.client('rds', region_name=region)
