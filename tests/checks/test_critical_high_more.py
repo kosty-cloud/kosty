@@ -95,6 +95,8 @@ def test_s3_003_lifecycle_missing_on_a_bucket_with_data():
                             expected_params={"Bucket": name})
         s3.add_response("list_objects_v2", {"Contents": contents} if contents else {},
                         {"Bucket": name, "MaxKeys": 1})
+        if not contents:   # no current object: the check looks for old versions too (none)
+            s3.add_response("list_object_versions", {}, {"Bucket": name, "MaxKeys": 1})
     with aws:
         findings = check_no_lifecycle(session=aws.session, region=aws.region)
     assert [(f.resource_id, f.severity.value) for f in findings] == [("data", "high")]

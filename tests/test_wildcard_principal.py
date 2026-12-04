@@ -8,10 +8,10 @@ import json
 
 import boto3
 import pytest
-from botocore.stub import Stubber
 from unittest.mock import MagicMock
 
 from kosty.providers.aws import session_utils
+from tests.aws_stubs import strict_clients, RecordingStubber
 
 REGION = "us-east-1"
 ACCOUNT_ID = "123456789012"
@@ -45,26 +45,34 @@ def _run_s3_check(statement):
     from kosty.providers.aws.services.s3.check_wildcard_policy import check_wildcard_policy
 
     s3 = boto3.client("s3", region_name=REGION, aws_access_key_id="x", aws_secret_access_key="y")
-    s3_stub = Stubber(s3)
+    s3_stub = RecordingStubber(s3)
     s3_stub.add_response("list_buckets", {"Buckets": [{"Name": "data-bucket"}]})
     s3_stub.add_response(
         "get_bucket_policy",
         {"Policy": json.dumps({"Version": "2012-10-17", "Statement": [statement]})},
         {"Bucket": "data-bucket"},
     )
-    # Queued for Deny too, so a Deny finding cannot be hidden by a missing stub.
+    # Queued for Deny too, so a Deny finding cannot be hidden by a missing stub:
+    # no bucket Block Public Access, then the bucket's region.
+    s3_stub.add_client_error("get_public_access_block", "NoSuchPublicAccessBlockConfiguration",
+                             expected_params={"Bucket": "data-bucket"})
     s3_stub.add_response("get_bucket_location", {"LocationConstraint": "eu-west-1"},
                          {"Bucket": "data-bucket"})
+    # no account Block Public Access either
+    s3control = boto3.client("s3control", region_name=REGION, aws_access_key_id="x", aws_secret_access_key="y")
+    s3control_stub = RecordingStubber(s3control)
+    s3control_stub.add_client_error("get_public_access_block", "NoSuchPublicAccessBlockConfiguration",
+                                    expected_params={"AccountId": ACCOUNT_ID})
 
     sts = boto3.client("sts", region_name=REGION, aws_access_key_id="x", aws_secret_access_key="y")
-    sts_stub = Stubber(sts)
+    sts_stub = RecordingStubber(sts)
     sts_stub.add_response("get_caller_identity", {"Account": ACCOUNT_ID, "UserId": "AIDA",
                                                   "Arn": "arn:aws:iam::x:user/x"})
-    clients = {"s3": s3, "sts": sts}
+    clients = {"s3": s3, "sts": sts, "s3control": s3control}
     session = MagicMock()
-    session.client.side_effect = lambda service, *a, **kw: clients[service]
+    session.client.side_effect = strict_clients(clients)
 
-    with s3_stub, sts_stub:
+    with s3_stub, sts_stub, s3control_stub:
         return check_wildcard_policy(session=session, region=REGION)
 
 
@@ -98,7 +106,7 @@ def test_public_exposure_sqs_flags_all_forms(principal):
     sts.get_caller_identity.return_value = {"Account": ACCOUNT_ID}
     clients = {"sqs": sqs, "sts": sts}
     session = MagicMock()
-    session.client.side_effect = lambda service, *a, **kw: clients[service]
+    session.client.side_effect = strict_clients(clients)
 
     results = PublicExposureService()._check_sqs_public(session, REGION)
 

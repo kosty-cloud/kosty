@@ -12,11 +12,13 @@ import asyncio
 import importlib
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from botocore.exceptions import ClientError
 from click.testing import CliRunner
 
 from kosty.core.engine import ScanEngine
 from kosty.core.models import ScanResult
 from kosty.providers.aws import session_utils
+from tests.aws_stubs import strict_clients
 
 ACCOUNT_ID = "123456789012"
 USER_ARN = f"arn:aws:iam::{ACCOUNT_ID}:user/alice"
@@ -33,6 +35,12 @@ def _iam_client(eval_decision="allowed"):
 
     def _paginator(name):
         paginator = MagicMock()
+        if name == "get_account_authorization_details":
+            # the snapshot is refused: the per-resource path, on purpose (it
+            # was a KeyError from this dict)
+            paginator.paginate.side_effect = ClientError(
+                {"Error": {"Code": "AccessDenied", "Message": "x"}}, "GetAccountAuthorizationDetails")
+            return paginator
         paginator.paginate.return_value = pages[name]
         return paginator
 
@@ -54,7 +62,7 @@ def _session(iam):
     sts.get_caller_identity.return_value = {"Account": ACCOUNT_ID}
     clients = {"iam": iam, "sts": sts}
     session = MagicMock()
-    session.client.side_effect = lambda service, *a, **kw: clients[service]
+    session.client.side_effect = strict_clients(clients)
     return session
 
 

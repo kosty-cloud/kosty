@@ -33,6 +33,14 @@ def _cloudtrail(region, trails, logging=None):
     ct.add_response("describe_trails", {"trailList": trails}, {"includeShadowTrails": True})
     for trail, is_logging in zip(trails, logging or []):
         ct.add_response("get_trail_status", {"IsLogging": is_logging}, {"Name": trail["TrailARN"]})
+    logging_trails = [t for t, is_logging in zip(trails, logging or []) if is_logging]
+    if logging_trails:
+        # the first logging trail records read and write management events (the
+        # default selector): it covers the region
+        ct.add_response("get_event_selectors", {
+            "TrailARN": logging_trails[0]["TrailARN"],
+            "EventSelectors": [{"ReadWriteType": "All", "IncludeManagementEvents": True}]},
+            {"TrailName": logging_trails[0]["TrailARN"]})
     with aws:
         return check_not_enabled(session=aws.session, region=region)
 
@@ -273,6 +281,10 @@ def _lambda_public(policy):
     lam = aws.stub("lambda")
     lam.add_response("list_functions", {"Functions": [{
         "FunctionName": "fn", "FunctionArn": f"arn:aws:lambda:us-east-1:{ACCOUNT_ID}:function:fn"}]})
+    # no alias, no published version: only the unqualified policy is read
+    lam.add_response("list_aliases", {"Aliases": []}, {"FunctionName": "fn"})
+    lam.add_response("list_versions_by_function", {"Versions": [{"FunctionName": "fn", "Version": "$LATEST"}]},
+                     {"FunctionName": "fn"})
     lam.add_response("get_policy", {"Policy": json.dumps(policy)}, {"FunctionName": "fn"})
     with aws:
         return check_public_functions(session=aws.session, region=aws.region)
@@ -354,6 +366,11 @@ def test_elasticache_preferred_transit_mode_is_flagged():
     aws.stub("elasticache").add_response("describe_replication_groups", {"ReplicationGroups": [
         {"ReplicationGroupId": "rg", "TransitEncryptionEnabled": True, "TransitEncryptionMode": "preferred"},
         {"ReplicationGroupId": "ok", "TransitEncryptionEnabled": True, "TransitEncryptionMode": "required"},
+    ]})
+    # the groups' nodes only (no standalone cluster): already read through their group
+    aws.stub("elasticache").add_response("describe_cache_clusters", {"CacheClusters": [
+        {"CacheClusterId": "rg-001", "ReplicationGroupId": "rg"},
+        {"CacheClusterId": "ok-001", "ReplicationGroupId": "ok"},
     ]})
     with aws:
         findings = check_no_encryption_in_transit(session=aws.session, region=aws.region)

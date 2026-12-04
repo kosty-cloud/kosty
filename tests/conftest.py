@@ -239,3 +239,14 @@ def _isolate_aws_environment(monkeypatch, tmp_path_factory):
     that needs them sets its own with monkeypatch.
     """
     _isolate(monkeypatch, _empty_aws_dir(tmp_path_factory))
+
+
+@pytest.fixture(autouse=True)
+def _fail_on_silent_aws_gaps():
+    """A hand-made session asked for a service the test did not provide, or a
+    RecordingStubber outside StubbedAWS refused a call: the check contained
+    the error, so the test passed while part of the check never ran."""
+    from tests import aws_stubs
+    aws_stubs.reset_guard()
+    yield
+    aws_stubs.assert_no_silent_aws_gaps()

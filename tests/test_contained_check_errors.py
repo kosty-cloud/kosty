@@ -9,13 +9,13 @@ are a normal answer and are not recorded. No AWS call is made.
 
 import boto3
 from botocore.exceptions import ClientError
-from botocore.stub import Stubber
 from unittest.mock import MagicMock
 
 from kosty.core.engine import ScanEngine
 from kosty.core.models import CheckMetadata, Finding, FindingType, Severity
 from kosty.providers.aws import session_utils
 from kosty.providers.aws.error_utils import handle_check_error
+from tests.aws_stubs import strict_clients, RecordingStubber
 
 REGION = "us-east-1"
 
@@ -104,14 +104,14 @@ def test_permission_error_is_recorded_once(clean_registry, monkeypatch):
     session_utils._cache.clear()
     bedrock = boto3.client("bedrock", region_name=REGION,
                            aws_access_key_id="x", aws_secret_access_key="y")
-    stub = Stubber(bedrock)
+    stub = RecordingStubber(bedrock)
     stub.add_client_error("list_guardrails", service_error_code="AccessDeniedException",
                           http_status_code=403)
     sts = MagicMock()
     sts.get_caller_identity.return_value = {"Account": "123456789012"}
     clients = {"bedrock": bedrock, "sts": sts}
     session = MagicMock()
-    session.client.side_effect = lambda service, *a, **kw: clients[service]
+    session.client.side_effect = strict_clients(clients)
 
     with stub:
         result = ScanEngine(max_workers=1).run_service(session, [REGION], check_id="aws-bedrock-003")
@@ -129,14 +129,14 @@ def test_real_check_contained_error_is_recorded(clean_registry, monkeypatch):
     session_utils._cache.clear()
     bedrock = boto3.client("bedrock", region_name=REGION,
                            aws_access_key_id="x", aws_secret_access_key="y")
-    stub = Stubber(bedrock)
+    stub = RecordingStubber(bedrock)
     stub.add_client_error("list_guardrails", service_error_code="ThrottlingException",
                           http_status_code=429)
     sts = MagicMock()
     sts.get_caller_identity.return_value = {"Account": "123456789012"}
     clients = {"bedrock": bedrock, "sts": sts}
     session = MagicMock()
-    session.client.side_effect = lambda service, *a, **kw: clients[service]
+    session.client.side_effect = strict_clients(clients)
 
     with stub:
         result = ScanEngine(max_workers=1).run_service(session, [REGION], check_id="aws-bedrock-003")

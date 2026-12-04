@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from botocore.exceptions import ClientError
 
-from tests.aws_stubs import ACCOUNT_ID, StubbedAWS
+from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, strict_clients
 from tests.test_regress_lot20_security_high import _role
 from tests.test_regress_lot25_iam import _iam_018, _user
 from tests.test_regress_lot43_security import _iam_018 as _iam_018_roles
@@ -34,7 +34,7 @@ def _s3_exposure(origin):
         {"DistributionList": {"Items": [{"Origins": {"Items": [{"DomainName": origin}]}}]}}]
     clients = {"s3": s3, "s3control": s3control, "cloudfront": cf}
     session = MagicMock()
-    session.client.side_effect = lambda name, **kw: clients[name]
+    session.client.side_effect = strict_clients(clients)
     with patch.object(pe, "iter_items", return_value=iter([{"Name": "logs"}])), \
             patch.object(pe, "get_account_id", return_value=ACCOUNT_ID), \
             patch.object(pe, "bucket_location", return_value={"LocationConstraint": "eu-west-1"}):

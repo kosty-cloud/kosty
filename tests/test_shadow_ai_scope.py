@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 
 from kosty.core.engine import ScanEngine
 from kosty.providers.aws import session_utils
+from tests.aws_stubs import strict_clients
 
 ACCOUNT_ID = "123456789012"
 
@@ -35,7 +36,7 @@ def _session():
     sts.get_caller_identity.return_value = {"Account": ACCOUNT_ID}
     clients = {"iam": iam, "sts": sts}
     session = MagicMock()
-    session.client.side_effect = lambda service, *a, **kw: clients[service]
+    session.client.side_effect = strict_clients(clients)
     return session
 
 

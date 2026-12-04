@@ -231,9 +231,13 @@ def test_iam_escalation_policies_read_single_statement(check_name, action):
     statement object and the policy was skipped (no CRITICAL finding)."""
     from kosty.providers.aws.services.iam import check_escalation_policies as mod
     check = getattr(mod, check_name)
-    aws = StubbedAWS()
+    aws = StubbedAWS().no_iam_authorization_details()  # per-resource path
     iam = aws.stub("iam")
     arn = f"arn:aws:iam::{ACCOUNT_ID}:policy/p"
+    # no user, group or role holds an inline policy: the managed policy alone grants it
+    iam.add_response("list_users", {"Users": []})
+    iam.add_response("list_groups", {"Groups": []})
+    iam.add_response("list_roles", {"Roles": []})
     iam.add_response("list_policies", {"Policies": [{"PolicyName": "p", "Arn": arn, "DefaultVersionId": "v1"}]},
                      {"Scope": "Local", "OnlyAttached": True})  # unattached policies grant nothing (lot 21)
     iam.add_response("get_policy_version",
@@ -251,6 +255,8 @@ def test_s3_wildcard_policy_reads_single_statement():
     s3.add_response("get_bucket_policy", {"Policy": json.dumps({"Statement": {
         "Effect": "Allow", "Principal": "*", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::b1/*"}})},
         {"Bucket": "b1"})
+    s3.add_client_error("get_public_access_block", "NoSuchPublicAccessBlockConfiguration",   # no bucket BPA
+                        expected_params={"Bucket": "b1"})
     s3.add_response("get_bucket_location", {"LocationConstraint": "eu-west-1"}, {"Bucket": "b1"})
     aws.no_account_public_access_block()
     with aws:

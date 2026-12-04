@@ -8,6 +8,7 @@ from botocore.exceptions import ClientError
 
 from kosty.providers.aws.error_utils import collect_contained_errors
 from tests.test_regress_lot39_cost import _ec2
+from tests.aws_stubs import strict_clients
 
 
 # --------------------------------------------------------------------------
@@ -31,7 +32,7 @@ def _s3_rating(account_bpa, origin):
         {"DistributionList": {"Items": [{"Origins": {"Items": [{"DomainName": origin}]}}] if origin else []}}]
     clients = {"s3": s3, "s3control": s3control, "cloudfront": cf}
     session = MagicMock()
-    session.client.side_effect = lambda name, **kw: clients[name]
+    session.client.side_effect = strict_clients(clients)
     with patch.object(pe, "iter_items", return_value=iter([{"Name": "logs"}])), \
             patch.object(pe, "get_account_id", return_value="123456789012"), \
             patch.object(pe, "bucket_location", return_value={"LocationConstraint": "eu-west-1"}):
