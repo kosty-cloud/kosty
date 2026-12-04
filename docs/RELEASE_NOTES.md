@@ -598,6 +598,10 @@ or option change.
   PassRole+EC2 (every image) but not the IAM paths; role paths may hold `[`.
 - **waf-001:** an unexpected error listing a CloudFront-scope ACL's Amplify apps makes the
   association unknown (not reported on a guess), as for the regional resource types.
+- **rds-013:** SQL Server Developer Edition (`sqlserver-dev-ee`) and RDS Custom engines
+  (`custom-sqlserver-*`, `custom-oracle-*`) are checked against the same support calendar.
+- **bedrock-010:** condition keys are ANDed: `aws:PrincipalAccount` 999999999999 with an
+  `aws:PrincipalArn` in your own account pins no one (it reported 999999999999).
 - **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
   `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
   Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"

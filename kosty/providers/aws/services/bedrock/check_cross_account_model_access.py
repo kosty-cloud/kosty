@@ -76,6 +76,35 @@ def check_cross_account_model_access(session: 'boto3.Session', region: str, **kw
     return findings
 
 
+def _pinned_accounts(condition) -> List[str]:
+    """Accounts a condition pins the caller to. Condition keys are ANDed: when
+    aws:PrincipalAccount and aws:PrincipalArn both pin accounts, only the
+    accounts in both remain (999999999999 AND arn:...:<own>:... is no one)."""
+    from kosty.providers.aws.services.iam.check_cross_account_no_external_id import _condition_accounts
+    accounts = _condition_accounts(condition)
+    if not isinstance(condition, dict):
+        return accounts
+    per_key = {}
+    for operator, pairs in condition.items():
+        if 'not' in str(operator).lower() or not isinstance(pairs, dict):
+            continue
+        for key, values in pairs.items():
+            key = str(key).lower()
+            if key not in ('aws:principalaccount', 'aws:principalarn'):
+                continue
+            values = values if isinstance(values, list) else [values]
+            pinned = _condition_accounts({operator: {key: values}})
+            if len(pinned) == len(values):   # every value names an account: the key pins
+                per_key.setdefault(key, []).append(set(pinned))
+    sets = [s for blocks in per_key.values() for s in blocks]
+    if not sets:
+        return accounts
+    # every key that pins accounts restricts the others (PrincipalAccount 999
+    # with an ARN list naming 888 and *: only 999)
+    common = set.intersection(*sets)
+    return [a for a in accounts if a in common]
+
+
 def _external_accounts(stmt, account_id: str) -> List[str]:
     """Accounts other than *account_id* an Allow statement grants (AWS principals)."""
     if not isinstance(stmt, dict) or stmt.get('Effect') != 'Allow':
@@ -86,8 +115,7 @@ def _external_accounts(stmt, account_id: str) -> List[str]:
     if principal == '*' or aws == '*' or (isinstance(aws, list) and '*' in aws):
         # Principal "*" pinned by a condition to other accounts (aws:PrincipalAccount,
         # aws:PrincipalArn): not public, but shared with them
-        from kosty.providers.aws.services.iam.check_cross_account_no_external_id import _condition_accounts
-        for account in _condition_accounts(stmt.get('Condition')):
+        for account in _pinned_accounts(stmt.get('Condition')):
             if account != account_id and account not in accounts:
                 accounts.append(account)
     for value in aws if isinstance(aws, list) else [aws]:
