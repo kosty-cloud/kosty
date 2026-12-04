@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_metric_data
+from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_metric_data, strict_clients
 
 OLD = datetime(2025, 1, 1, tzinfo=timezone.utc)
 
@@ -57,7 +57,7 @@ def test_region_without_bedrock_is_not_used():
     cw, bedrock = MagicMock(), MagicMock()
     cw.list_metrics.return_value = {"Metrics": []}
     bedrock.list_custom_models.side_effect = EndpointConnectionError(endpoint_url="https://bedrock.ap-east-1")
-    session.client.side_effect = lambda name, **k: {"cloudwatch": cw, "bedrock": bedrock}[name]
+    session.client.side_effect = strict_clients({"cloudwatch": cw, "bedrock": bedrock})
     assert bedrock_used(session, "ap-east-1") is False
 
 

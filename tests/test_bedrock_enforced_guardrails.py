@@ -16,11 +16,11 @@ from datetime import datetime, timezone
 
 import boto3
 import pytest
-from botocore.stub import Stubber
 from unittest.mock import MagicMock
 
 from kosty.core.models import Severity
 from kosty.providers.aws import session_utils
+from tests.aws_stubs import strict_clients, RecordingStubber
 
 REGION = "us-east-1"
 ACCOUNT_ID = "123456789012"
@@ -62,26 +62,31 @@ def _run(guardrails, enforced_configs, org_response=None, org_error=None):
         # guardrailsConfig as required with exactly one entry; the Stubber
         # refuses the empty answer this test needs. Runtime is unaffected.
         pytest.skip("this botocore model rejects an empty guardrailsConfig in stubbed answers")
-    bedrock_stub = Stubber(bedrock)
+    bedrock_stub = RecordingStubber(bedrock)
     bedrock_stub.add_response("list_guardrails", {"guardrails": guardrails})
     bedrock_stub.add_response("list_enforced_guardrails_configuration",
                               {"guardrailsConfig": enforced_configs})
     org = _client("organizations")
-    org_stub = Stubber(org)
+    org_stub = RecordingStubber(org)
     if org_error:
         org_stub.add_client_error("describe_effective_policy", service_error_code=org_error,
                                   http_status_code=400, expected_params=EFFECTIVE_POLICY_PARAMS)
     elif org_response is not None:
         org_stub.add_response("describe_effective_policy", org_response, EFFECTIVE_POLICY_PARAMS)
     sts = _client("sts")
-    sts_stub = Stubber(sts)
+    sts_stub = RecordingStubber(sts)
     sts_stub.add_response("get_caller_identity", {"Account": ACCOUNT_ID, "UserId": "AIDA",
                                                   "Arn": "arn:aws:iam::x:user/x"})
-    clients = {"bedrock": bedrock, "organizations": org, "sts": sts}
+    # Bedrock is used in the region (invocation metrics): the check reports
+    cloudwatch = _client("cloudwatch")
+    cloudwatch_stub = RecordingStubber(cloudwatch)
+    cloudwatch_stub.add_response("list_metrics", {"Metrics": [
+        {"Namespace": "AWS/Bedrock", "MetricName": "Invocations", "Dimensions": []}]}, {"Namespace": "AWS/Bedrock"})
+    clients = {"bedrock": bedrock, "organizations": org, "sts": sts, "cloudwatch": cloudwatch}
     session = MagicMock()
-    session.client.side_effect = lambda service, *a, **kw: clients[service]
+    session.client.side_effect = strict_clients(clients)
 
-    with bedrock_stub, org_stub, sts_stub:
+    with bedrock_stub, org_stub, sts_stub, cloudwatch_stub:
         findings = check_no_guardrails(session=session, region=REGION)
     bedrock_stub.assert_no_pending_responses()
     org_stub.assert_no_pending_responses()

@@ -72,14 +72,18 @@ CASES = {
     # RestorableByUserIds=['all']: AWS returns only the public snapshots
     "aws-ebs-005": ("ebs.check_public_snapshots", "check_public_snapshots",
         [("ec2", "describe_snapshots", {"Snapshots": [{"SnapshotId": "snap-1"}]},
-          {"OwnerIds": [ACCOUNT_ID], "RestorableByUserIds": ["all"]})],
+          {"OwnerIds": [ACCOUNT_ID], "RestorableByUserIds": ["all"]}),
+         # no snapshot Block Public Access in the region: the public snapshot stays public
+         ("ec2", "get_snapshot_block_public_access_state", {"State": "unblocked"}, None)],
         [("ec2", "describe_snapshots", {"Snapshots": []},
           {"OwnerIds": [ACCOUNT_ID], "RestorableByUserIds": ["all"]})], "snap-1"),
     "aws-ecs-001": ("ecs.check_privileged_tasks", "check_privileged_tasks",
         [("ecs", "list_task_definition_families", {"families": ["web"]}, {"status": "ACTIVE"}),
+         ("ecs", "list_clusters", {"clusterArns": []}, None),   # no service runs an older revision
          ("ecs", "describe_task_definition", {"taskDefinition": {"family": "web", "containerDefinitions": [
              {"name": "c", "privileged": True}]}}, {"taskDefinition": "web"})],
         [("ecs", "list_task_definition_families", {"families": ["web"]}, {"status": "ACTIVE"}),
+         ("ecs", "list_clusters", {"clusterArns": []}, None),   # no service runs an older revision
          ("ecs", "describe_task_definition", {"taskDefinition": {"family": "web", "containerDefinitions": [
              {"name": "c", "privileged": False}]}}, {"taskDefinition": "web"})], None),
     "aws-iam-002": ("iam.check_root_access_keys", "check_root_access_keys",
@@ -258,7 +262,8 @@ def _training_bucket(policy, public=False):
                                          "creationTime": NOW, "trainingDataConfig": {"s3Uri": "s3://train-data/x"}},
          {"modelIdentifier": "m"}),
         ("s3", "get_bucket_policy", {"Policy": json.dumps(policy)}, {"Bucket": "train-data"}),
-    ])
+    ] + ([("s3", "get_public_access_block", "NoSuchPublicAccessBlockConfiguration",   # no bucket BPA either
+           {"Bucket": "train-data"})] if public else []))
 
 
 def test_bedrock_010_training_bucket_open_to_everyone():

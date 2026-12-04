@@ -164,6 +164,8 @@ def test_s3_buckets_read_every_page():
     s3.add_response("list_buckets", {"Buckets": [], "ContinuationToken": "b2"}, {})
     s3.add_response("list_buckets", {"Buckets": [{"Name": "late", "CreationDate": NOW}]},
                     {"ContinuationToken": "b2"})
+    s3.add_client_error("get_public_access_block", "NoSuchPublicAccessBlockConfiguration",   # no bucket BPA
+                        expected_params={"Bucket": "late"})
     s3.add_response("get_bucket_acl", {"Owner": {"ID": "o"}, "Grants": [
         {"Grantee": {"Type": "Group", "URI": "http://acs.amazonaws.com/groups/global/AllUsers"},
          "Permission": "READ"}]}, {"Bucket": "late"})

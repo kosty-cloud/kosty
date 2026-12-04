@@ -596,6 +596,8 @@ or option change.
   (no 12-digit account) no longer covers an AssumeRole grant on `99*`, nor `90*` one on `9?*`;
   `?am` on the own account is its IAM; a Deny on account-less ARNs (`arn:aws:*:*::*`) blocks
   PassRole+EC2 (every image) but not the IAM paths; role paths may hold `[`.
+- **waf-001:** an unexpected error listing a CloudFront-scope ACL's Amplify apps makes the
+  association unknown (not reported on a guess), as for the regional resource types.
 - **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
   `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
   Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"
