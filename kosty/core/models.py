@@ -143,6 +143,13 @@ def savings_entries(item: Any):
         for volume_id, cost in volumes.items():
             yield (account, region, 'ebs', volume_id), cost or 0
         return
+    # a Multi-AZ DB cluster finding prices its member instances (rds-001 and
+    # rds-002 on one cluster, or an instance named like a cluster, counted once)
+    instances = details.get('priced_instances') if isinstance(details, dict) else None
+    if isinstance(instances, dict) and instances:
+        for instance_id, cost in instances.items():
+            yield (account, region, 'rds', instance_id), cost or 0
+        return
     yield (account, region, str(service or '').lower(), resource or id(item)), savings or 0
 
 

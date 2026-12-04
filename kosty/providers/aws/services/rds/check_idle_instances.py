@@ -6,7 +6,7 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services.rds._engines import rds_only
+from kosty.providers.aws.services.rds._engines import cluster_arn, cluster_members, multi_az_cluster_member, rds_only
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from kosty.providers.aws.services._pricing import rds_monthly, engine_price_note
@@ -27,7 +27,10 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
     try:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days)
-        dbs = [db for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances'))
+        listed = list(rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')))
+        members = cluster_members(listed)   # Multi-AZ DB clusters: judged as a whole
+        idle_members = {}
+        dbs = [db for db in listed
                if not excluded_by_tags(db, kwargs) and db['DBInstanceStatus'] == 'available'
                and db.get('DBInstanceClass') != 'db.serverless'
                and db.get('ReplicaMode') != 'mounted'   # Oracle mounted replica: no connection by design
@@ -53,6 +56,13 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                     continue  # unknown, or connections seen: not idle
                 avg = sum(values) / len(values)
                 monthly = rds_monthly(db['DBInstanceClass']) * (2 if db.get('MultiAZ') else 1)
+                if multi_az_cluster_member(db):
+                    # its instances cannot be deleted alone: the cluster is
+                    # reported once every member is idle (each member is one
+                    # instance: no Multi-AZ doubling)
+                    idle_members.setdefault(db['DBClusterIdentifier'], []).append(
+                        (db, avg, rds_monthly(db['DBInstanceClass'])))
+                    continue
                 findings.append(Finding(
                     check_id="aws-rds-001", service="RDS",
                     resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
@@ -68,6 +78,25 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
             except Exception as _exc:
                 handle_check_error(_exc)
                 continue
+        for cluster, idle in idle_members.items():
+            if len(idle) != len(members.get(cluster, ())):
+                continue   # a member serves connections, or could not be judged
+            db = idle[0][0]
+            monthly = sum(m for _db, _avg, m in idle)
+            findings.append(Finding(
+                check_id="aws-rds-001", service="RDS",
+                resource_id=cluster, region=region, account_id=account_id,
+                issue=(f"Idle Multi-AZ DB cluster ({len(idle)} instances, {round(max(a for _db, a, _m in idle), 1)}%"
+                       f" CPU at most, no connection in {days} days, {db['DBInstanceClass']})"),
+                severity=Severity.HIGH, finding_type=FindingType.COST,
+                risk=("Idle database cluster: its whole cost is the saving (delete the DB cluster: its"
+                      " instances cannot be deleted alone)"
+                      + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
+                      + ("" if monthly else f" (price unknown for {db['DBInstanceClass']})")),
+                arn=cluster_arn(db),
+                monthly_savings=round(monthly, 2),
+                details={'priced_instances': {m['DBInstanceIdentifier']: round(cost, 2) for m, _a, cost in idle}},
+            ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings

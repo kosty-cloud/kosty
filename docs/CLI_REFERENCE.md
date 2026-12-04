@@ -461,9 +461,9 @@ kosty kms check-no-rotation  # Find keys without automatic rotation
 **Audit commands**
 
 ```bash
-kosty lambda audit           # Run Lambda complete audit
-kosty lambda cost-audit      # Run Lambda cost optimization audit
-kosty lambda security-audit  # Run Lambda security audit
+kosty lambda audit [--deep]           # Run Lambda complete audit
+kosty lambda cost-audit               # Run Lambda cost optimization audit
+kosty lambda security-audit [--deep]  # Run Lambda security audit
 ```
 
 **Individual checks**
@@ -472,7 +472,7 @@ kosty lambda security-audit  # Run Lambda security audit
 kosty lambda check-long-timeout      # Find functions with timeout >5 minutes
 kosty lambda check-outdated-runtime  # Find functions using outdated runtimes
 kosty lambda check-over-provisioned  # Find over-provisioned Lambda memory
-kosty lambda check-public            # Find publicly accessible functions
+kosty lambda check-public [--deep]   # Find publicly accessible functions
 kosty lambda check-unused            # Find functions with 0 invocations
 ```
 
