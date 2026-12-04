@@ -479,7 +479,10 @@ class ConfigManager:
         directory first (useful for per-project configs), then the home
         directory (useful for a global personal config).
         """
-        if self.config_file:
+        if self.config_file is not None:
+            if not str(self.config_file).strip():
+                # config_file="" (an unset variable) read ./kosty.yaml instead
+                raise ConfigValidationError("config_file is empty: a path to kosty.yaml (or None)")
             if os.path.exists(self.config_file):
                 return self.config_file
             raise ConfigNotFoundError(f"Config file not found: {self.config_file}")
@@ -804,6 +807,10 @@ class ConfigManager:
             value = self.config.get(key)
             if value is not None and not isinstance(value, str):
                 errors.append(f"'{key}' must be a string (quote it in kosty.yaml)")
+            elif isinstance(value, str) and not value.strip():
+                # taken as unset: `role_arn: ""` in a profile scanned the ambient
+                # account instead of the role (YAML null still unsets a key)
+                errors.append(f"'{key}' is empty: set a value, or null / remove the key")
         if self.config.get('org_admin_account_id') is not None:
             try:
                 self.config['org_admin_account_id'] = _account_id(self.config['org_admin_account_id'],
