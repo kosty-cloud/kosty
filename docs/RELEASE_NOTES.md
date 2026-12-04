@@ -551,6 +551,14 @@ or option change.
   its instances can only be rebooted, every change is made on the cluster (they were reported
   one by one, with actions AWS refuses); rds-006 judges an Aurora cluster the same whatever
   order its members are listed in.
+- **IAM:** an administrator split as "every resource but IAM" (`Allow * NotResource
+  arn:aws:iam::*:*`) plus `iam:*` is an administrator again (3.13.0 said so; iam-008 missed such
+  a user without MFA), and so is one whose IAM half is written per resource type (`role/*`,
+  `user/*`, ...); `iam-018 --deep` passes the path's `iam:PassedToService` to
+  SimulatePrincipalPolicy and keeps a path denied only for want of a request value (MFA,
+  source IP): it dropped real paths. A statement allowing nothing (`NotAction "*"`,
+  `NotResource "*"`) is no longer read as half of an administrator. A new harness (54,000
+  cases) misses no escalation path.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

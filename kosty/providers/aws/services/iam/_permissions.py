@@ -55,6 +55,8 @@ class _Permissions:
         # patterns, and the excluded sets of their NotAction form (_full_grant)
         self.iam_all_actions = set()
         self.iam_all_not_actions = []
+        # ... and on every resource of some IAM types (role/*, user/*): {type: patterns}
+        self.iam_type_actions = {}
         self.denies = []
         # Action patterns denied on one's own user only (Deny ... Resource
         # user/${aws:username}): they remove the own-user grants, not others.
@@ -879,12 +881,17 @@ def _extract(doc, perms):
             # Only a PassRole on every role counts (a named role is not broad).
             _note_passed_to_service(stmt, perms)
         frozen = frozenset(services)
-        if effect == 'Allow' and 'NotResource' not in stmt and _names_every_iam_resource(
-                _as_list(stmt.get('Resource', [])), perms.account):
+        scope = _iam_resource_scope(_as_list(stmt.get('Resource', [])), perms.account, perms.partition) \
+            if effect == 'Allow' and 'NotResource' not in stmt else None
+        if scope == 'all':
             if 'NotAction' in stmt:
                 perms.iam_all_not_actions.append(frozenset(str(a).lower() for a in _as_list(stmt['NotAction'])))
             else:
                 perms.iam_all_actions.update(str(a).lower() for a in _as_list(stmt.get('Action', [])))
+        elif scope and 'NotAction' not in stmt:
+            for kind in scope:
+                perms.iam_type_actions.setdefault(kind, set()).update(
+                    str(a).lower() for a in _as_list(stmt.get('Action', [])))
         if 'NotAction' in stmt:
             target = perms.not_action_grants if effect == 'Allow' else perms.not_action_denies
             target.append(({str(a).lower() for a in _as_list(stmt['NotAction'])}, frozen))
@@ -968,46 +975,68 @@ def _covers_iam(services) -> bool:
     return bool(minus) and len(minus) == len(services) and not (minus & {'iam', 'iam!', '*', 'arn*'})
 
 
-def _names_every_iam_resource(resources, account) -> bool:
-    """One of *resources* is every IAM resource of every / the own account
-    (arn:aws:iam::*:*, arn:aws:iam::<account>:*): not *-admin or ?ole/*,
-    which can match some IAM resources only."""
+def _iam_resource_scope(resources, account, partition=None):
+    """'all' when one of *resources* is every IAM resource of every / the own
+    account (arn:aws:iam::*:*), the IAM types every resource of which they
+    cover (role/*, user/*: {'role', 'user'}), or None. *-admin or ?ole/*
+    match some IAM resources only: none."""
+    kinds = set()
     for resource in resources:
         parts = resource.split(':', 5) if isinstance(resource, str) else []
-        if (len(parts) == 6 and parts[0] == 'arn' and parts[2] == 'iam' and not parts[3].strip('*')
-                and ((parts[4] and not parts[4].strip('*')) or (account is not None and parts[4] == account))
-                and _covered_iam_kinds(parts[5]) is None):
-            return True
-    return False
+        if not (len(parts) == 6 and parts[0] == 'arn' and parts[2] == 'iam' and not parts[3].strip('*')
+                and fnmatch.fnmatchcase(partition or 'aws', parts[1])   # arn:aws-cn:... is not ours
+                and ((parts[4] and not parts[4].strip('*')) or (account is not None and parts[4] == account))):
+            continue
+        covered = _covered_iam_kinds(parts[5])
+        if covered is None:
+            return 'all'
+        kinds.update(covered)
+    return kinds or None
 
 
 def _full_grant(perms) -> bool:
-    """Allow on every action and resource: Action '*', or NotAction (on every
-    resource) whose excluded IAM writes are allowed anyway: they leave the
-    IAM writes (organizations:*, account:*: a guardrail), or other statements
-    allow them on every resource or every IAM resource (PowerUserAccess +
-    IAMFullAccess, NotAction iam:* plus iam:* on arn:aws:iam::*:*). Read on
-    the IAM writes that make an administrator (_ADMIN_PROBES)."""
+    """Allow on every action and resource, read on the IAM writes that make an
+    administrator (_ADMIN_PROBES): Action '*' on every resource; or a base
+    statement allowing every action but some (NotAction on every resource) or
+    every resource but some (Allow * NotResource arn:aws:iam::*:*), the IAM
+    writes it leaves out being allowed by other statements on every resource,
+    every IAM resource or every resource of the type they act on
+    (PowerUserAccess + IAMFullAccess, NotAction iam:* plus iam:* on role/*,
+    user/*, ...). Exclusions that leave the IAM writes (organizations:*,
+    account:*) are a guardrail."""
     broad = [pattern for pattern, services in perms.grants if _covers_iam(services)]
     if '*' in broad:
         return True
+    def everything_but(services):   # NotResource form: every resource but some
+        # (not NotResource "*" / arn:*:*:*:*:*: they leave no resource)
+        return (bool(services) and all(str(s).startswith('-') for s in services)
+                and not {'-*', '-arn*'} & set(services))
+    def leaves_actions(excluded):   # NotAction "*" / "*:*" excludes every action: no base
+        return not any(all(fnmatch.fnmatchcase(sample, x) for sample in ('a:b', 'zq:xy')) for x in excluded)
+    based = (any((_covers_iam(services) or everything_but(services)) and leaves_actions(excluded)
+                 for excluded, services in perms.not_action_grants)
+             or any(pattern == '*' and everything_but(services) for pattern, services in perms.grants))
+    if not based:
+        return False
     iam_all = getattr(perms, 'iam_all_actions', set())
-    granted = broad + [pattern for pattern, services in perms.grants
-                       if not _covers_iam(services) and services & {'iam', 'iam!'} and pattern in iam_all]
     iam_all_not = getattr(perms, 'iam_all_not_actions', [])
+    by_type = getattr(perms, 'iam_type_actions', {})
     not_action_sets = ([excluded for excluded, services in perms.not_action_grants if _covers_iam(services)]
                        + [excluded for excluded, services in perms.not_action_grants
                           if not _covers_iam(services) and services & {'iam', 'iam!'}
                           and frozenset(excluded) in iam_all_not])
 
     def allowed(probe):
-        return (any(fnmatch.fnmatchcase(probe, pattern) for pattern in granted)
-                or any(not any(fnmatch.fnmatchcase(probe, x) for x in excluded) for excluded in not_action_sets))
+        kind = iam_resource_type(probe)
+        for pattern, services in perms.grants:
+            if not fnmatch.fnmatchcase(probe, pattern):
+                continue
+            if (_covers_iam(services) or (services & {'iam', 'iam!'} and pattern in iam_all)
+                    or (kind and services & {f'iam/{kind}', f'iam!/{kind}'} and pattern in by_type.get(kind, ()))):
+                return True
+        return any(not any(fnmatch.fnmatchcase(probe, x) for x in excluded) for excluded in not_action_sets)
 
-    return any(_covers_iam(services)
-               and all(allowed(probe) for probe in _ADMIN_PROBES
-                       if any(fnmatch.fnmatchcase(probe, x) for x in excluded))
-               for excluded, services in perms.not_action_grants)
+    return all(allowed(probe) for probe in _ADMIN_PROBES)
 
 
 def grants_everything(perms) -> bool:
