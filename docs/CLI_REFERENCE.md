@@ -826,9 +826,12 @@ and `errors` the checks or accounts that could not complete. The dashboard reads
   `Account, Service, Command, Resource Count, Monthly Cost (USD), Annual Cost (USD), Details`.
 - Per-service commands (`kosty ec2 audit --output csv`): one row per finding, with a column
   per finding field (`ARN, AccountId, Issue, Region, ResourceId, ResourceName, Risk, Service,
-  check, monthly_savings, severity, type`, plus the check's details).
+  check, monthly_savings, severity, type`, the lower-case aliases `region`, `resource_id`,
+  `resource_name` and `service`, plus the check's details).
 
-Every report gets a `.sha256` sidecar holding the file name only: run `sha256sum -c` from the
+Every report written to a file (current directory, local `--save-to` path or network share)
+gets a `.sha256` sidecar holding the file name only (S3 uploads get none: S3 keeps its own
+checksums): run `sha256sum -c` from the
 report's directory (`cd reports && sha256sum -c kosty_full_*.json.sha256`).
 
 ---

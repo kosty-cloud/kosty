@@ -81,15 +81,13 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             exit_with_status(ctx, all_errors + list(result.errors), plugin_errors=plugin_errors)
             return
         accounts_scanned = getattr(result, 'accounts_scanned', accounts_scanned)
-        print(f"\n🤖 {service_name} Audit: {len(result.findings)} issues")
-        all_findings.extend(result.findings)
+        # exclude.arns before the per-service count (the total was filtered,
+        # the per-service lines were not: "SageMaker 4" + "Bedrock 3" = "Total 4")
+        kept = [f for f in result.findings
+                if not (config_manager and f.arn and config_manager.should_exclude_arn(f.arn))]
+        print(f"\n🤖 {service_name} Audit: {len(kept)} issues")
+        all_findings.extend(kept)
         all_errors.extend(result.errors)
-
-    if config_manager:
-        all_findings = [
-            f for f in all_findings
-            if not (f.arn and config_manager.should_exclude_arn(f.arn))
-        ]
 
     # Accounts not scanned are named once (console and report), not once per service.
     all_errors = list(dict.fromkeys(all_errors))
