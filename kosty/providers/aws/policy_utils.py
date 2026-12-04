@@ -250,11 +250,14 @@ def _as_list(value: Any) -> List[Any]:
     return value if isinstance(value, list) else [value]
 
 
-def _covered(granted: List[Any], denied: List[Any]) -> bool:
-    """True when every granted pattern falls under one of the denied patterns."""
-    denied = [str(d).lower() for d in denied]
+def _covered(granted: List[Any], denied: List[Any], fold_case: bool = True) -> bool:
+    """True when every granted pattern falls under one of the denied patterns.
+
+    Actions compare case-insensitively; resource ARNs do not (S3 object keys,
+    SNS / SQS names are case-sensitive: a Deny on b/public/* leaves b/Public/*)."""
+    fold = (lambda v: str(v).lower()) if fold_case else str
     return bool(granted) and all(
-        any(fnmatch.fnmatchcase(str(g).lower(), str(d).replace('[', '[[]')) for d in denied) for g in granted)
+        any(fnmatch.fnmatchcase(fold(g), fold(d).replace('[', '[[]')) for d in denied) for g in granted)
 
 
 def _denied_by(allow: Dict[str, Any], deny: Dict[str, Any]) -> bool:
@@ -269,7 +272,7 @@ def _denied_by(allow: Dict[str, Any], deny: Dict[str, Any]) -> bool:
     if 'NotResource' in allow:
         resources_ok = '*' in deny_resources
     else:
-        resources_ok = _covered(_as_list(allow.get('Resource')), deny_resources)
+        resources_ok = _covered(_as_list(allow.get('Resource')), deny_resources, fold_case=False)
     return actions_ok and resources_ok
 
 

@@ -603,6 +603,12 @@ or option change.
   (`arn:aws:iam::1111*:user/${aws:username}`) is your user (PutUserPolicy); IAM types written
   with `?` (`r?le/b*`) are read; a Deny on an IAM ARN with a region matches nothing; a role is
   service-linked by its `/aws-service-role/` path, not by an `AWSServiceRole` name.
+- **Denies are case-sensitive on resources:** a "Deny unless from my VPC endpoint" on
+  `arn:aws:s3:::b/public/*` no longer hides a public Allow on `b/Public/*` (S3 object keys and
+  SNS / SQS names are case-sensitive; actions are not), for s3-009, lambda-002, bedrock-010,
+  apigateway-006 / 010 and `public-exposure`.
+- **public-exposure:** internet-facing Classic Load Balancers are listed (HTTPS ✓ only with an
+  HTTPS / SSL listener and no HTTP one); they were missing from the attack-surface map.
 - **waf-001:** an unexpected error listing a CloudFront-scope ACL's Amplify apps makes the
   association unknown (not reported on a guess), as for the regional resource types.
 - **rds-013:** SQL Server Developer Edition (`sqlserver-dev-ee`) and RDS Custom engines
