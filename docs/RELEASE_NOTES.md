@@ -571,6 +571,13 @@ or option change.
   settings cannot be read (they were dropped) and says "Auth unknown" instead of "Auth ✓" when
   the methods cannot be listed. Known limit: lb-002 / lb-004 / lb-005 read Application and
   Network Load Balancers, not Classic Load Balancers.
+- **Core:** a check file listed in `plugins.sha256` but deleted is a loader error (exit 1; the
+  scan said "No issues found"), and a command for a check that is not registered exits 1; a
+  check calling `sys.exit()` fails alone instead of ending the scan; `profiles:` written as a
+  list or a scalar is a configuration error, not a traceback; after Ctrl-C / SIGTERM the exit
+  code is always 1 / 143 (under `python -m kosty` it could become 130); an organization whose
+  listing fails no longer adds "No account to scan"; NaN / infinite thresholds and timeouts
+  are refused.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

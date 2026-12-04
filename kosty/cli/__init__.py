@@ -450,8 +450,10 @@ def main(prog_name: str = 'kosty', restore_signals: bool = False):
         # joins concurrent.futures workers at exit, up to the AWS read timeout)
         # (not for an embedding program: its own threads are alive too, and
         # it gets SystemExit back to decide)
-        if interrupted and not restore_signals and any(t.is_alive() for t in threading.enumerate()
-                                                       if t is not threading.main_thread()):
+        # (always after an interrupt: under `python -m`, CPython re-raises a
+        # KeyboardInterrupt it saw unhandled in code compiled from a string and
+        # dies by SIGINT, 130, whatever code kosty chose)
+        if interrupted and not restore_signals:
             for stream in (sys.stdout, sys.stderr):
                 try:
                     stream.flush()
