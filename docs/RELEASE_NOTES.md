@@ -21,9 +21,6 @@ or option change.
     `bedrock-agentcore:GatewayListResourcesForWebACL`;
   - for s3-009, on a bucket whose policy delegates to its access points:
     `s3:ListAccessPoints`, `s3:GetAccessPointPolicyStatus` and `s3:GetAccessPoint`.
-- **Findings that change (later in the cycle):** s3-009 reports a bucket that delegates to an
-  Internet-origin access point with a public policy; a `StringLike` ARN condition with a wildcard
-  before the account field counts as public; bedrock-004 counts more model-invocation actions.
 - **Findings that change:** lb-001 says "No registered targets" ($16.43) for a
   load balancer whose targets are absent, stopped or draining, and a LOW "All targets unhealthy
   (… fails open …)" with no saving when they are only unhealthy (it was always HIGH; a Gateway
@@ -40,16 +37,18 @@ or option change.
   (PowerUserAccess + IAMFullAccess, `NotAction iam:*` plus `iam:*`) as administrator; rds-015
   requires, for every DB instance, subscriptions covering maintenance, configuration change and
   failure events (RDS.20) that can deliver, and ignores DocumentDB / Neptune; cloudtrail-001
-  accepts read and write from different selectors; ec2-002 also needs network I/O of 5 MB a
-  day or less (a low-CPU NAT, proxy or VPN instance is no longer idle); lb-003 skips an NLB
-  with a flow open (`ActiveFlowCount` daily Maximum) on at least half of the days; cloudwatch-003 skips SageMaker's
-  `/aws/sagemaker/...` metrics; sagemaker-003 skips training jobs on a training plan. These
-  use no new IAM action (`cloudwatch:GetMetricData`, `sagemaker:DescribeTrainingJob`).
+  accepts read and write from different selectors.
 - **Config:** a tag exclusion with a field other than `key` / `value` (e.g. `Value:`) is a
   configuration error (exit 1): it excluded every value of the key. An empty `save_to` is
   refused: `--save-to ""` exits 2 and `save_to: ""` in kosty.yaml exits 1 (3.13.0 wrote the
   report to the current directory). A tag rule's `key` and `value` must each be one text
   (a list or an empty key, which never matched, is an error).
+  - `role_arn: ""`, `aws_profile: ""`, `cross_account_role: ""`, `external_id: ""` and
+    `mfa_serial: ""` are a configuration error, exit 1 (a profile's empty `role_arn` scanned
+    the ambient account); `null` still unsets a key.
+  - `regions: "us-east-1,eu-west-1"` is read as `--regions` reads it (it was refused as an
+    invalid region); `regions: ""` is the "regions is empty" error of `regions: []`.
+  - NaN / infinite thresholds and timeouts are refused (exit 1).
 - **Exit codes:**
   - 3: an AWS profile whose role cannot be assumed, a profile whose AWS config is unusable
     (also with `--profiles`), an empty or wrong MFA code, an expired SSO login.
@@ -70,6 +69,13 @@ or option change.
   - Interrupted: Ctrl-C exits 1 ("Aborted!"), SIGTERM (`docker stop`, systemd) exits 143;
     both stop at once, even while checks or organization calls wait on AWS (organization
     scans waited for the call in flight, and SIGTERM did not stop them).
+  - 5: a per-service command (`kosty ec2 audit`, `kosty iam check-...`), `kosty ai audit` or
+    `kosty audit` when AWS answered no call of the scan (every endpoint failing with a
+    5xx or throttling; a refused connection already gave 5): it exited 0, "no issue found". Judged per account with
+    `--organization`, per profile with `--profiles`; a partial outage keeps 0 and the warnings.
+  - 2: an empty `--profile`, `--config-file` or `--cross-account-role` (an unset shell
+    variable): it audited the default profile, or read `./kosty.yaml`.
+  - 1: a check file listed in `plugins.sha256` but deleted (the scan said "No issues found").
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -102,6 +108,19 @@ or option change.
     instances of a Multi-AZ database (rds-002 too).
   - ec2-013 skips GPU instances; Capacity Reservations get a note (ec2-002 keeps the
     amount, ec2-003 saves $0); sagemaker-001 ignores variants running 0 instances.
+  - lb-003: an ALB also needs low `ProcessedBytes` and `ActiveConnectionCount` to be
+    underutilized: fewer ALBs (a WebSocket or gRPC-streaming ALB is no longer reported).
+  - rds-001 / rds-002 skip the readers of an Aurora global database's secondary cluster and
+    of an Aurora replica cluster (disaster recovery); a Multi-AZ DB cluster (not Aurora) is
+    one finding with the cluster's ARN (it was one per instance), priced as one "Multi-AZ
+    (readable standbys)" deployment; storage-optimized families (`db.m5d`, `db.r6gd` ...)
+    are priced (they said "price unknown"); rds-002 starts `db.c6gd` at medium.
+  - ec2-001 leaves out of the saving a Multi-Attach volume also attached to another
+    instance.
+  - ec2-002 also needs network I/O of 5 MB a day or less (a low-CPU NAT, proxy or VPN
+    instance is no longer idle); lb-003 skips an NLB with a flow open (`ActiveFlowCount` daily
+    Maximum) on at least half of the days; cloudwatch-003 skips SageMaker's `/aws/sagemaker/...`
+    metrics; sagemaker-003 skips training jobs on a training plan. No new IAM action.
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -112,9 +131,46 @@ or option change.
   - bedrock-004 applies Deny statements of the boundary; bedrock-010 honours Block Public
     Access; the iam-014/015 fallback reads inline policies; public exposure shows
     "IMDS disabled" instead of "IMDSv2 ✗".
+  - s3-009 reports a bucket that delegates to an Internet-origin access point whose policy S3
+    calls public; `StringLike aws:PrincipalArn` with a wildcard before the account field counts
+    as public; bedrock-004 counts flows, batch inference, async / streaming SageMaker endpoints
+    and AgentCore runtimes; iam-018 matches a China-partition `iam:PassedToService`.
+  - lb-002 also reports an HTTP listener that redirects to HTTPS but whose rule forwards in
+    clear (Security Hub ELB.1); lb-002 / lb-004 / lb-005 also read Classic Load Balancers
+    (HTTP listener, SSLv3 / TLS 1.0 / 1.1 policy, access logs off).
+  - public exposure lists internet-facing Classic Load Balancers, keeps an API Gateway or a
+    bucket whose settings cannot be read, and says "Auth unknown" when the methods cannot be
+    listed.
+  - iam-018 `--deep` keeps a path the simulation denies only implicitly or only for want of a
+    request value (MFA, source IP), and passes `iam:PassedToService`: more paths; an explicit
+    Deny still drops one.
+  - IAM policies read as IAM does: iam-008 now also reports a user with `Allow *
+    NotResource arn:aws:iam::*:*` plus `iam:*` and no MFA (iam-018 already called it an
+    administrator); an IAM half written per resource type (`role/*`, `user/*` ...) makes an
+    administrator, while a statement allowing nothing (`NotAction "*"`, `NotResource "*"`,
+    `"??*:*"`) is no half of one; a Deny with `NotResource` on roles, or on `*role*`, is
+    honoured (fewer administrators and paths); `[` is a literal character, `NotResource
+    "**"` allows nothing; a Deny on a service pattern (`arn:aws:s3*`) or a wildcard region /
+    account only covers those resources (more paths); a role is service-linked by its
+    `/aws-service-role/` path.
+  - Denies are case-sensitive on resources and `?` needs one character (s3-009, lambda-002,
+    bedrock-010, apigateway-006 / 010, public exposure): a "Deny unless" on `b/public/*` no
+    longer hides an Allow on `b/Public/*`.
+  - bedrock-004 counts `bedrock:InvokeAgent`, `InvokeInlineAgent` and `RetrieveAndGenerate`
+    as AI use.
+  - lambda-002 also reads the published versions' policies (the 10 most recent and those
+    aliases route to; every version with `--deep`) and reports a function S3 may invoke
+    without `aws:SourceAccount`; acm-001 reports an expired certificate still in use;
+    rds-013 knows SQL Server (Developer Edition too) and RDS Custom engines; bedrock-010
+    reports a training bucket open to `Principal "*"` pinned to another account, and ANDs
+    condition keys.
+  - s3-010 no longer reports every bucket (it read the wrong MFA delete key).
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan, no more `unknown`) and their JSON has `summary` and
   `errors` (dashboard banner).
+  - `--profiles` summary: a resource seen by several profiles counts once in `total_issues`
+    / `total_savings` (`totals_note` says the per-profile lines may add up to more), and
+    `total_savings` is rounded to cents.
 - **CLI:** `AWS_PROFILE` naming a missing profile exits 3 (it crashed, exit 1); `audit
   --profiles --region <invalid>` exits 2; `--verbose` with a file-only output says it only
   changes the console.
@@ -609,6 +665,14 @@ or option change.
   `secretsmanager:Describe*`, `acm:Describe*` and `organizations:DescribeOrganization` (never
   called); S3 exposure protections, `.sha256` sidecars (none on S3) and the CSV columns are
   described as they are.
+- **s3-010** reads boto3's `MFADelete` key: it read `MfaDelete` and reported every bucket, MFA
+  delete enabled or not. **Tests:** 106 behaviour tests for code a mutation audit showed
+  untested (report locations, group options, exclusions, 12 checks with no dedicated test, IAM
+  trust Denies, throttling, WAF, shadow AI, SourceIp and port boundaries, assumed sessions).
+- **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
+  `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
+  Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"
+  deployment (about 2.8x one instance), for rds-001 and rds-002.
 - **IAM wildcards as IAM reads them:** `[` is a literal character (fnmatch read `[a-z]` as a
   class); `NotResource "**"`, `"?*"`, `"arn*"` cover every resource, so `Allow *` with them allows
   nothing (it was ADMIN); a `NotAction` made of wildcards only that excludes every real action
@@ -708,8 +772,8 @@ or option change.
   checkout (an sdist), the packaging test no longer copies its build folder into itself when
   `pytest --basetemp` is inside the tree (it filled the disk).
 - **Exit code 5 when AWS answered nothing:** a per-service command (`kosty ec2 audit`,
-  `kosty iam audit`, `kosty ai audit`, `kosty ec2 check-ssh-open` ...) with every endpoint refused,
-  failing (500 InternalFailure) or throttling exited 0: each check contained its listing error
+  `kosty iam audit`, `kosty ai audit`, `kosty ec2 check-ssh-open` ...) with every endpoint failing
+  (500 InternalFailure) or throttling exited 0 (a refused connection already gave 5): each check contained its listing error
   ("check continued"), so nothing was scanned and the scan passed as "no issue found". When no
   call of a scan got an answer from AWS (each check found nothing, recorded such an error and
   got no other HTTP answer, STS aside), those checks failed: exit 5, as documented. A partial
@@ -783,14 +847,6 @@ or option change.
   rule), so `kosty audit` and `kosty public-exposure` exited 5 on a partial outage; its sections'
   errors are now contained like any other check's: one region down exits 0 with warnings,
   nothing answered still exits 5.
-- **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
-  `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
-  Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"
-  deployment (about 2.8x one instance), for rds-001 and rds-002.
-- **s3-010** reads boto3's `MFADelete` key: it read `MfaDelete` and reported every bucket, MFA
-  delete enabled or not. **Tests:** 106 behaviour tests for code a mutation audit showed
-  untested (report locations, group options, exclusions, 12 checks with no dedicated test, IAM
-  trust Denies, throttling, WAF, shadow AI, SourceIp and port boundaries, assumed sessions).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

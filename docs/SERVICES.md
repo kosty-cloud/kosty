@@ -185,7 +185,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-lb-001` | `kosty lb check-no-targets` | cost | regional | Find load balancers with no healthy targets |
-| `aws-lb-002` | `kosty lb check-no-https` | security | regional | Find HTTP listeners without HTTPS redirect (ALB, Classic) |
+| `aws-lb-002` | `kosty lb check-no-https` | security | regional | Find HTTP listeners that serve content without HTTPS: no redirect, or a rule forwarding in clear (ALB, Classic) |
 | `aws-lb-003` | `kosty lb check-underutilized` | cost | regional | Find underutilized load balancers |
 | `aws-lb-004` | `kosty lb check-deprecated-tls` | security | regional | Find load balancers using deprecated TLS versions (ALB, NLB, Classic) |
 | `aws-lb-005` | `kosty lb check-no-access-logs` | security | regional | Find load balancers without access logs enabled (ALB, NLB, Classic) |
