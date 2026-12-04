@@ -15,9 +15,20 @@ if TYPE_CHECKING:  # annotations only
     import boto3
 
 
-@register_check(check_id="aws-ec2-002", service="EC2", provider="aws", finding_type=FindingType.COST, description="Find idle instances (<5% CPU)")
+# Low CPU is not idle on its own: a NAT, proxy, VPN or bastion instance moves
+# gigabytes a day at 1-2% CPU. Trusted Advisor's "Low utilization Amazon EC2
+# instances" also requires network I/O of 5 MB or less a day.
+NETWORK_IDLE_BYTES_PER_DAY = 5_000_000
+
+
+@register_check(check_id="aws-ec2-002", service="EC2", provider="aws", finding_type=FindingType.COST, description="Find idle instances (<5% CPU, <=5 MB network a day)")
 def check_idle_instances(session: 'boto3.Session', region: str, days=7, cpu_threshold=5, **kwargs) -> List[Finding]:
-    """Flag running instances barely using any CPU."""
+    """Flag running instances barely using any CPU and moving almost no data.
+
+    Average CPU below ``cpu_threshold`` and NetworkIn + NetworkOut of at most
+    NETWORK_IDLE_BYTES_PER_DAY a day over the window. A network metric
+    CloudWatch could not answer leaves the instance unreported.
+    """
     ec2 = session.client('ec2', region_name=region)
     cw = session.client('cloudwatch', region_name=region)
     account_id = get_account_id(session)
@@ -34,12 +45,23 @@ def check_idle_instances(session: 'boto3.Session', region: str, days=7, cpu_thre
         cpu = metric_values(cw, [(i['InstanceId'], 'AWS/EC2', 'CPUUtilization',
                                   [{'Name': 'InstanceId', 'Value': i['InstanceId']}]) for i in instances],
                             start, end, 3600, 'Average')
+        # Network I/O only for the low-CPU instances (one batched call).
+        low_cpu = [i['InstanceId'] for i in instances
+                   if cpu.get(i['InstanceId']) and _mean(cpu[i['InstanceId']]) < cpu_threshold]
+        network = metric_values(cw, [((instance_id, name), 'AWS/EC2', name,
+                                      [{'Name': 'InstanceId', 'Value': instance_id}])
+                                     for instance_id in low_cpu for name in _NETWORK_METRICS],
+                                start, end, 86400, 'Sum') if low_cpu else {}
         for inst in instances:
             try:
                 values = cpu.get(inst['InstanceId'], [])
                 if values:
-                    avg = sum(values) / len(values)
-                    if avg < cpu_threshold:
+                    avg = _mean(values)
+                    keys = [(inst['InstanceId'], name) for name in _NETWORK_METRICS]
+                    if avg < cpu_threshold and any(key not in network for key in keys):
+                        continue  # network unknown (error recorded): not shown idle
+                    network_bytes = sum(sum(network.get(key, [])) for key in keys)
+                    if avg < cpu_threshold and network_bytes <= NETWORK_IDLE_BYTES_PER_DAY * days:
                         instance_type = inst['InstanceType']
                         # Idle instances are candidates for termination — full cost is the saving
                         note = billing_note(inst)
@@ -69,7 +91,8 @@ def check_idle_instances(session: 'boto3.Session', region: str, days=7, cpu_thre
                             finding_type=FindingType.COST,
                             risk=risk,
                             monthly_savings=monthly,
-                            details={'instance_type': instance_type, 'avg_cpu': round(avg, 1)},
+                            details={'instance_type': instance_type, 'avg_cpu': round(avg, 1),
+                                     'network_bytes_per_day': round(network_bytes / days)},
                         ))
             except Exception as _exc:
                 handle_check_error(_exc)
@@ -77,3 +100,10 @@ def check_idle_instances(session: 'boto3.Session', region: str, days=7, cpu_thre
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+_NETWORK_METRICS = ('NetworkIn', 'NetworkOut')
+
+
+def _mean(values) -> float:
+    return sum(values) / len(values)

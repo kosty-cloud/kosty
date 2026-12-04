@@ -14,7 +14,7 @@ import pytest
 from botocore.credentials import Credentials
 from botocore.exceptions import ClientError
 
-from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_metric_data
+from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_ec2_network, stub_metric_data
 
 
 def _with_credentials(aws: StubbedAWS, key: str = "AKIATESTLOT12") -> StubbedAWS:
@@ -100,7 +100,8 @@ def test_metric_values_throttled_batch_is_retried_per_query():
 
 def test_ec2_idle_reads_every_instance_in_one_metric_call():
     """Bug: ec2-002 made one CloudWatch call per running instance.
-    Expected: one GetMetricData for the region; only the idle instance is flagged."""
+    Expected: one GetMetricData for the region; only the idle instance is flagged.
+    Lot 135: plus one GetMetricData for the network I/O of the low-CPU instances only."""
     from kosty.providers.aws.services.ec2.check_idle_instances import check_idle_instances
     aws = StubbedAWS()
     aws.stub("ec2").add_response("describe_instances", {"Reservations": [{"Instances": [
@@ -109,6 +110,7 @@ def test_ec2_idle_reads_every_instance_in_one_metric_call():
     stub_metric_data(aws.stub("cloudwatch"),
                      [("AWS/EC2", "CPUUtilization", [{"Name": "InstanceId", "Value": f"i-{n}"}]) for n in (1, 2, 3)],
                      [[1.0, 2.0], [60.0], []], 3600, "Average")
+    stub_ec2_network(aws.stub("cloudwatch"), ["i-1"])
     with aws:
         findings = check_idle_instances(session=aws.session, region=aws.region)
     assert [f.resource_id for f in findings] == ["i-1"]
