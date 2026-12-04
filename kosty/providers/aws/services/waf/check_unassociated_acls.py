@@ -72,6 +72,8 @@ def _is_associated(session, waf, scope, acl, cf_state):
         except Exception as exc:
             if is_permission_error(exc):
                 raise
+            if error_code(exc) not in UNSUPPORTED_TYPE_ERRORS:
+                return None   # unknown (as for the regional types): not reported on a guess
         return None if ids is None else False
 
     unknown = False

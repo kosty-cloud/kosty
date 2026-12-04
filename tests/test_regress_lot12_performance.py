@@ -248,6 +248,8 @@ def test_public_exposure_lists_public_ebs_snapshots_directly():
     aws.stub("ec2").add_response("describe_snapshots", {"Snapshots": [
         {"SnapshotId": "snap-pub", "VolumeSize": 8}]},
         {"OwnerIds": [ACCOUNT_ID], "RestorableByUserIds": ["all"]})
+    # no snapshot Block Public Access in the region: the snapshot stays public
+    aws.stub("ec2").add_response("get_snapshot_block_public_access_state", {"State": "unblocked"})
     with aws:
         ebs = PublicExposureService()._check_ebs_snapshots_public(aws.session, aws.region)
     assert [r['ResourceId'] for r in ebs] == ["snap-pub"]

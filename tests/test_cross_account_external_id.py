@@ -9,10 +9,10 @@ from datetime import datetime, timezone
 
 import boto3
 import pytest
-from botocore.stub import Stubber
 from unittest.mock import MagicMock
 
 from kosty.providers.aws import session_utils
+from tests.aws_stubs import strict_clients, RecordingStubber
 
 REGION = "us-east-1"
 ACCOUNT_ID = "123456789012"
@@ -45,15 +45,15 @@ def _flagged(roles):
     )
 
     iam = boto3.client("iam", region_name=REGION, aws_access_key_id="x", aws_secret_access_key="y")
-    iam_stub = Stubber(iam)
+    iam_stub = RecordingStubber(iam)
     iam_stub.add_response("list_roles", {"Roles": roles, "IsTruncated": False})
     sts = boto3.client("sts", region_name=REGION, aws_access_key_id="x", aws_secret_access_key="y")
-    sts_stub = Stubber(sts)
+    sts_stub = RecordingStubber(sts)
     sts_stub.add_response("get_caller_identity", {"Account": ACCOUNT_ID, "UserId": "AIDA",
                                                   "Arn": "arn:aws:iam::x:user/x"})
     clients = {"iam": iam, "sts": sts}
     session = MagicMock()
-    session.client.side_effect = lambda service, *a, **kw: clients[service]
+    session.client.side_effect = strict_clients(clients)
 
     with iam_stub, sts_stub:
         findings = check_cross_account_no_external_id(session=session, region=REGION)

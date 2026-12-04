@@ -92,6 +92,10 @@ def test_multi_region_trail_must_be_logging(multi_logging, expected):
                     {"includeShadowTrails": True})
     ct.add_response("get_trail_status", {"IsLogging": multi_logging}, {"Name": ANY})
     ct.add_response("get_trail_status", {"IsLogging": True}, {"Name": ANY})
+    # the first logging trail records read and write management events (default selector)
+    first = _trail("org" if multi_logging else "local", multi_logging)["TrailARN"]
+    ct.add_response("get_event_selectors", {"TrailARN": first, "EventSelectors": [
+        {"ReadWriteType": "All", "IncludeManagementEvents": True}]}, {"TrailName": first})
     with aws:
         assert [f.issue for f in check_not_enabled(session=aws.session, region=aws.region)] == expected
 
@@ -113,6 +117,9 @@ def test_public_policy_on_an_alias_is_reported():
     lam = aws.stub("lambda")
     lam.add_response("list_functions", {"Functions": [_FN]})
     lam.add_response("list_aliases", {"Aliases": [{"Name": "prod", "AliasArn": _FN["FunctionArn"] + ":prod"}]},
+                     {"FunctionName": "fn"})
+    # no published version: $LATEST only (read through the unqualified policy)
+    lam.add_response("list_versions_by_function", {"Versions": [{"FunctionName": "fn", "Version": "$LATEST"}]},
                      {"FunctionName": "fn"})
     lam.add_client_error("get_policy", "ResourceNotFoundException", "none", 404,
                          expected_params={"FunctionName": "fn"})
@@ -195,6 +202,8 @@ def test_training_bucket_cross_account(principal, expected):
     aws.bedrock_in_use()
     if principal == "*":
         aws.no_account_public_access_block()   # read only for a public policy
+        aws.stub("s3").add_client_error("get_public_access_block", "NoSuchPublicAccessBlockConfiguration",
+                                        expected_params={"Bucket": "train"})   # no bucket BPA either
     with aws:
         assert len(check_cross_account_model_access(session=aws.session, region=aws.region)) == expected
 

@@ -13,7 +13,7 @@ import pytest
 from click.testing import CliRunner
 
 from kosty.providers.aws.error_utils import collect_contained_errors
-from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_metric_data
+from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_metric_data, strict_clients
 
 NOW = datetime.now(timezone.utc)
 OLD = datetime(2024, 1, 1, tzinfo=timezone.utc)
@@ -596,7 +596,7 @@ def _cloudfront_session(*pages):
     cloudfront.get_paginator.return_value.paginate.return_value = [
         {"DistributionList": {"Items": items}} for items in pages]
     session = MagicMock()
-    session.client.side_effect = lambda service, *a, **k: {"cloudfront": cloudfront}[service]
+    session.client.side_effect = strict_clients({"cloudfront": cloudfront})
     return session, cloudfront
 
 
