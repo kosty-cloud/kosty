@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.services._pricing import downsize, engine_price_note, rds_monthly
+from kosty.providers.aws.services._pricing import downsize, engine_price_note, rds_cluster_monthly, rds_monthly
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
@@ -111,7 +111,15 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
             if len(low) != len(members.get(cluster, ())):
                 continue   # a member is busy, or could not be judged
             db, _avg, _saving, target = low[0]
-            savings = round(sum(s for _db, _a, s, _t in low), 2)
+            # the cluster's own prices (readable standbys) when listed, else the
+            # sum of its instances' savings
+            cluster_saving, cluster_target = downsize(db['DBInstanceClass'], rds_cluster_monthly)
+            if cluster_saving:
+                savings, target = cluster_saving, cluster_target
+            else:
+                savings = round(sum(s for _db, _a, s, _t in low), 2)
+            share = round(savings / len(low), 2)
+            last = round(savings - share * (len(low) - 1), 2)   # the shares add up to the total
             findings.append(Finding(
                 check_id="aws-rds-002", service="RDS",
                 resource_id=cluster, region=region, account_id=account_id,
@@ -125,7 +133,8 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                 arn=cluster_arn(db),
                 monthly_savings=savings,
                 details={'instance_class': db['DBInstanceClass'], 'instances': len(low),
-                         'priced_instances': {m['DBInstanceIdentifier']: round(s, 2) for m, _a, s, _t in low}},
+                         'priced_instances': {m['DBInstanceIdentifier']: (last if i == len(low) - 1 else share)
+                                              for i, (m, _a, _s, _t) in enumerate(low)}},
             ))
     except Exception as _exc:
         handle_check_error(_exc)
@@ -138,4 +147,6 @@ def _smallest_rds_size(instance_class: str) -> bool:
     Burstable classes (db.t3, db.t4g) start at micro, the others at large.
     """
     family, _, size = str(instance_class).rpartition('.')
-    return size == ('micro' if family.startswith('db.t') else 'large')
+    # memory families without a large size (RDS: db.x2iedn and db.x1e start at xlarge)
+    return size == {'db.x2iedn': 'xlarge', 'db.x1e': 'xlarge', 'db.x1': '16xlarge'}.get(
+        family, 'micro' if family.startswith('db.t') else 'large')

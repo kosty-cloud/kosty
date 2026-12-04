@@ -4,7 +4,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services.rds._engines import rds_only
+from kosty.providers.aws.services.rds._engines import multi_az_cluster_member, rds_only
 from kosty.providers.aws.services._pricing import engine_price_note, rds_monthly
 from kosty.providers.aws.services._naming import looks_non_production
 from typing import List, TYPE_CHECKING
@@ -23,8 +23,8 @@ def check_multi_az_non_prod(session: 'boto3.Session', region: str, **kwargs) -> 
         for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')):
             if excluded_by_tags(db, kwargs):
                 continue
-            if not db.get('MultiAZ'):
-                continue
+            if not db.get('MultiAZ') or multi_az_cluster_member(db):
+                continue   # (a Multi-AZ DB cluster's instances: judged as a whole by rds-001 / rds-002)
             name = db['DBInstanceIdentifier'].lower()
             if looks_non_production(name):
                 findings.append(Finding(
