@@ -239,7 +239,7 @@ def _wildcard_finding(doc):
             else:
                 continue
         verbs = [a.split(':', 1)[-1].lower() for a in actions]
-        if any(fnmatch.fnmatchcase(sensitive, a.lower()) for a in actions for sensitive in _SENSITIVE_READS):
+        if any(fnmatch.fnmatchcase(sensitive, str(a.lower().replace('[', '[[]'))) for a in actions for sensitive in _SENSITIVE_READS):
             return 'high', f'allows sensitive reads on {on_every}'
         if all(v.startswith(_READ_ONLY_PREFIXES) for v in verbs):
             if level is None:

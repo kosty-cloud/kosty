@@ -254,7 +254,7 @@ def _covered(granted: List[Any], denied: List[Any]) -> bool:
     """True when every granted pattern falls under one of the denied patterns."""
     denied = [str(d).lower() for d in denied]
     return bool(granted) and all(
-        any(fnmatch.fnmatchcase(str(g).lower(), d) for d in denied) for g in granted)
+        any(fnmatch.fnmatchcase(str(g).lower(), str(d).replace('[', '[[]')) for d in denied) for g in granted)
 
 
 def _denied_by(allow: Dict[str, Any], deny: Dict[str, Any]) -> bool:
