@@ -89,7 +89,7 @@ def _ai_grant(perms) -> bool:
     """
     # Any resource: a least-privilege role (InvokeModel on one model) uses AI too.
     return any(perms.names(probe)
-               and any(str(p).split(':', 1)[0] in ('bedrock', 'sagemaker') and fnmatch.fnmatchcase(probe, p)
+               and any(str(p).split(':', 1)[0] in ('bedrock', 'sagemaker') and fnmatch.fnmatchcase(probe, str(p).replace('[', '[[]'))
                        for p in perms.named)
                for probe in _AI_PROBES)
 
