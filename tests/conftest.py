@@ -22,6 +22,13 @@ import pytest
 from kosty.core.registry import registry
 from kosty.core.loader import PluginLoader
 
+# Modules that bind EngineScanner at import (multi_profile_runner): imported
+# here, before any test patches kosty.core.engine_scanner.EngineScanner,
+# otherwise the first test to import them leaves its MagicMock bound for every
+# later test (lot 23 / 33 / 41 tests failed after test_privilege_escalation_deep).
+import kosty.core.multi_profile_runner  # noqa: E402,F401
+import kosty.providers.aws.services.public_exposure.service  # noqa: E402,F401  (binds get_account_id)
+
 
 # Module-namespace prefix the native check files import under. Evicting these
 # from sys.modules lets a subsequent load_directory re-execute them, which

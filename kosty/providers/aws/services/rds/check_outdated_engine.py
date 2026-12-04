@@ -24,6 +24,11 @@ MIN_SUPPORTED_VERSION = {
     'oracle-ee': (19,), 'oracle-se2': (19,), 'oracle-ee-cdb': (19,), 'oracle-se2-cdb': (19,),
     # SQL Server 2016 (13.00) left support on 2026-07-14: 2017 (14.00) is the oldest
     'sqlserver-ee': (14,), 'sqlserver-se': (14,), 'sqlserver-ex': (14,), 'sqlserver-web': (14,),
+    'sqlserver-dev-ee': (14,),   # Developer Edition (2025)
+    # RDS Custom: same engines, same support calendar
+    'custom-sqlserver-ee': (14,), 'custom-sqlserver-se': (14,), 'custom-sqlserver-web': (14,),
+    'custom-sqlserver-dev': (14,), 'custom-oracle-ee': (19,), 'custom-oracle-ee-cdb': (19,),
+    'custom-oracle-se2': (19,), 'custom-oracle-se2-cdb': (19,),
 }
 
 
