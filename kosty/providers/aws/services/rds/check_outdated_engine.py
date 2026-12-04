@@ -22,6 +22,8 @@ MIN_SUPPORTED_VERSION = {
     'aurora-mysql': (8, 0),  # EngineVersion is '<mysql compat>.mysql_aurora.<x>'; 5.7 = Aurora v2 (EOL)
     'aurora-postgresql': (14,),
     'oracle-ee': (19,), 'oracle-se2': (19,), 'oracle-ee-cdb': (19,), 'oracle-se2-cdb': (19,),
+    # SQL Server 2016 (13.00) left support on 2026-07-14: 2017 (14.00) is the oldest
+    'sqlserver-ee': (14,), 'sqlserver-se': (14,), 'sqlserver-ex': (14,), 'sqlserver-web': (14,),
 }
 
 

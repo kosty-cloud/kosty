@@ -115,7 +115,7 @@ def test_acm_001_expiry_severity(days_left, severity):
     aws.stub("acm").add_response("list_certificates", {"CertificateSummaryList": [{
         "CertificateArn": "arn:aws:acm:us-east-1:1:certificate/c", "DomainName": "example.com",
         "NotAfter": NOW + timedelta(days=days_left, hours=12)}]},
-        {"CertificateStatuses": ["ISSUED"], "Includes": {"keyTypes": pytest.importorskip(
+        {"CertificateStatuses": ["ISSUED", "EXPIRED"], "Includes": {"keyTypes": pytest.importorskip(
             "kosty.providers.aws.services.acm.check_expiring_certificates").ALL_KEY_TYPES}})
     with aws:
         findings = check_expiring_certificates(session=aws.session, region=aws.region)

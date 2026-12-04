@@ -32,9 +32,13 @@ def check_expiring_certificates(session: 'boto3.Session', region: str, days=30, 
 
         # Without Includes.keyTypes, ListCertificates returns RSA_1024/RSA_2048
         # certificates only, so ECDSA and RSA-3072/4096 expiries were missed.
-        for page in paginator.paginate(CertificateStatuses=['ISSUED'],
+        # EXPIRED certificates still attached to a load balancer / distribution
+        # break HTTPS now: listed too (only when in use)
+        for page in paginator.paginate(CertificateStatuses=['ISSUED', 'EXPIRED'],
                                        Includes={'keyTypes': ALL_KEY_TYPES}):
             for cert in page['CertificateSummaryList']:
+                if cert.get('Status') == 'EXPIRED' and not cert.get('InUse'):
+                    continue   # expired and unused: nothing breaks
                 not_after = cert.get('NotAfter')
                 if not not_after:
                     continue
@@ -46,7 +50,9 @@ def check_expiring_certificates(session: 'boto3.Session', region: str, days=30, 
                     findings.append(Finding(
                         check_id="aws-acm-001", service="ACM",
                         resource_id=cert['DomainName'], region=region, account_id=account_id,
-                        issue=f"Certificate expires in {days_left} days",
+                        issue=(f"Certificate expired {-days_left} day(s) ago"
+                               + (" and is still in use" if cert.get('InUse') else "") if days_left < 0
+                               else f"Certificate expires in {days_left} days"),
                         severity=sev, finding_type=FindingType.SECURITY,
                         risk="Service outage when certificate expires",
                         arn=cert['CertificateArn'],

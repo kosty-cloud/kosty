@@ -563,6 +563,14 @@ or option change.
   the user / group / policy actions everywhere, and a name such as `*role*` covers every role:
   they were ignored, so administrators and escalation paths were over-reported (251 harness
   cases were wrongly ADMIN). No escalation path the AWS evaluation allows is lost.
+- **Security checks:** lambda-002 reports a function S3 may invoke without
+  `aws:SourceAccount` (a bucket ARN names no account: Security Hub Lambda.1); acm-001 reports
+  an expired certificate still in use; rds-013 knows SQL Server (2016 left support on
+  2026-07-14); bedrock-010 reports a training bucket shared through `Principal "*"` pinned by
+  a condition to another account; public exposure keeps an API Gateway or a bucket whose
+  settings cannot be read (they were dropped) and says "Auth unknown" instead of "Auth ✓" when
+  the methods cannot be listed. Known limit: lb-002 / lb-004 / lb-005 read Application and
+  Network Load Balancers, not Classic Load Balancers.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
