@@ -420,6 +420,11 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
     if check_id:
         from ..core.registry import registry
         entry = registry.get_check(check_id)
+        if entry is None:
+            # its plugin is missing or was refused: not a clean "No issues found"
+            print(f"❌ {check_id} is not available (its plugin is missing or was refused; see the messages above)",
+                  file=sys.stderr)
+            ctx.exit(1)
         if entry and entry['metadata'].requires_deep and not kwargs.get('deep'):
             # Otherwise the engine filters the only check out and prints a
             # clean "No issues found".

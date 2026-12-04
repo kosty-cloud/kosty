@@ -273,8 +273,10 @@ class EngineScanner:
             ]
         if not accounts:
             # No account, or every account excluded: an error (exit 1), as on
-            # the per-service path.
-            print(f"❌ {self.label}No account to scan in the organization (none found, or all excluded)", file=sys.stderr)
+            # the per-service path (after a listing failure, already printed)
+            if not getattr(self, '_org_failure', None):
+                print(f"❌ {self.label}No account to scan in the organization (none found, or all excluded)",
+                      file=sys.stderr)
             self.errors.append(f"organization: no account to scan{self._org_failure_suffix()}")
             return
 
