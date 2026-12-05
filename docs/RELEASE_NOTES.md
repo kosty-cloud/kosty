@@ -81,7 +81,9 @@ or option change.
   - 1: a check file listed in `plugins.sha256` but deleted (the scan said "No issues found").
   - 5: every AWS call answered with an HTML page and HTTP 200 without AWS request id (the
     block page of a TLS-inspecting proxy: Zscaler, Netskope ...): it exited 0, often "No issues
-    found", with nothing scanned.
+    found", with nothing scanned; with STS behind the proxy too it exited 1 (`KeyError:
+    'GetCallerIdentityResult'`, an organization's "Failed to list accounts: 'Accounts'") or 3
+    (assuming a role).
   - 2: a mistyped S3 URL in `--save-to` (`S3://bkt/`, `s3:/bkt/`): the report was written to a
     local `./S3:/bkt/` directory.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
@@ -862,8 +864,10 @@ or option change.
   `application/xhtml+xml`) answered with a 2xx and without AWS request id (no
   `x-amzn-RequestId` / `x-amz-request-id` header, no `<RequestId>` element: every AWS answer
   has one, and no AWS API kosty calls answers HTML) is now refused as an unparsable body
-  (`ResponseParserError`): AWS could not answer, exit 5 when AWS answered nothing else. STS,
-  which kosty asks for the account id, is left out as for "AWS answered".
+  (`ResponseParserError`): AWS could not answer, exit 5 when AWS answered nothing else. STS
+  (the account id, assuming a role) and Organizations (listing the accounts) refuse the page
+  too: they failed with `KeyError: 'GetCallerIdentityResult'` / `'AssumeRoleResult'` /
+  `'Accounts'` (exit 1, or 3 for a role); STS still does not count as "AWS answered".
 - **Mistyped S3 URL in `save_to`:** `--save-to S3://bkt/` or `s3:/bkt/` (or `save_to:` in
   kosty.yaml) wrote the report to a local `./S3:/bkt/` directory and said "saved", nothing
   reached S3. A value starting with `s3:` (any case) but not exactly `s3://` is refused:
