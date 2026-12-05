@@ -527,12 +527,12 @@ def _summary(accounts):
 def test_top_cost_savings_name_the_account_of_an_organization():
     """Bug: two accounts both showed "EC2 audit: $X/mo", no way to tell them apart."""
     lines = _summary([("111111111111", 100.0), ("222222222222", 50.0)])
-    assert lines == ["  1. 111111111111 EC2 audit: $100.00/mo (1 issues)",
-                     "  2. 222222222222 EC2 audit: $50.00/mo (1 issues)"]
+    assert lines == ["  1. 111111111111 EC2 audit: $100.00/mo (1 cost issues)",
+                     "  2. 222222222222 EC2 audit: $50.00/mo (1 cost issues)"]
 
 
 def test_top_cost_savings_of_one_account_unchanged():
-    assert _summary([("111111111111", 100.0)]) == ["  1. EC2 audit: $100.00/mo (1 issues)"]
+    assert _summary([("111111111111", 100.0)]) == ["  1. EC2 audit: $100.00/mo (1 cost issues)"]
 
 
 @pytest.mark.parametrize("logs", [_Logs("Failed"), _Logs("Running")])
