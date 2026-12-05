@@ -56,7 +56,7 @@ def test_fixed_responses_with_an_empty_target_group_are_served():
 
 def test_oracle_mounted_replicas_are_not_idle():
     from datetime import datetime, timezone
-    from tests.test_regress_lot90_cost import _db, _run
+    from tests.test_regress_lot90_cost import _db
     import importlib
     replica = _db("dr", "oracle-ee", ReplicaMode="mounted", ReadReplicaSourceDBInstanceIdentifier="prod",
                   InstanceCreateTime=datetime(2025, 1, 1, tzinfo=timezone.utc), DBInstanceStatus="available")
@@ -210,9 +210,30 @@ class _Text:
                 out += [t for v in n.value.values if isinstance(v, ast.Tuple) and len(v.elts) > index
                         for t in self.templates(v.elts[index], seen)]
         return out
+# Checks whose text is assembled from parts: the generic template of iam-009's
+# issue=f"{label} {predicate}" is ^.+?\ .+? and accepted any text with a space (lot 149).
+# Their real forms, from check_wildcard_policies (flag()'s labels, _wildcard_finding's
+# predicates, _LEVELS' risks); test_regress_lot149_security checks the check's texts match.
+_IAM009_ON = r"(?:Resource:\*|every resource \(NotResource\)|every resource \([^()]+\))"
+_IAM009_WHAT = r"(?:uses Action:\*|uses a service-wide action \([^()]+\))"
+_COMPOSED = {
+    ("aws-iam-009", "issue"): [
+        r"^(?:Policy|Managed policy) '[^']+' (?:"
+        + "|".join((r"uses NotAction \(every action except those listed\)",
+                    _IAM009_WHAT + "( on specific resources)?",
+                    r"allows sensitive reads on " + _IAM009_ON,
+                    r"grants read-only actions on " + _IAM009_ON,
+                    r"writes telemetry only \(logs, traces, metrics\) on " + _IAM009_ON,
+                    r"allows write actions on " + _IAM009_ON)) + r")$"],
+    ("aws-iam-009", "risk"): ["^" + re.escape(text) + "$" for text in (
+        "Broad read-only or telemetry-only access", "Every action of a service on specific resources",
+        "Privilege escalation risk")],
+}
 
 
 def _templates(check_id, field):
+    if (check_id, field) in _COMPOSED:
+        return _COMPOSED[(check_id, field)]
     out = []
     for path in (REPO / "kosty" / "providers" / "aws" / "services").rglob("*.py"):
         text = path.read_text(encoding="utf-8")

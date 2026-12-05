@@ -236,6 +236,10 @@ CHANGES = [
      'cloudwatch-003 prices an unused custom metric from the region\'s custom metric count'),
     ('cloudwatch-003 findings capped by the free tier', 'add up to more than deleting them all saves with the 10 free',
      'Costs', 'near the 10 free metrics the findings add up\n    to what deleting them all saves'),
+    # lot 149
+    ('iam-012 HIGH for another account\'s unique role / user id',
+     'iam-012 tells another account\'s unique ids', 'Security',
+     'pinned by `aws:userid` to another account\'s unique\n    role or user id'),
 ]
 
 

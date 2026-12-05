@@ -240,7 +240,7 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         resource_name="demo-admin-policy", finding_type="security", severity="high",
         region="global",
         arn="arn:aws:iam::123456789012:policy/demo-admin-policy",
-        issue="Customer-managed policy grants Action:* on Resource:*",
+        issue="Managed policy 'demo-admin-policy' uses Action:*",
         risk="Privilege escalation risk",
     ))
     f.append(finding(

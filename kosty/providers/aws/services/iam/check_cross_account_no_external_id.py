@@ -13,14 +13,15 @@ if TYPE_CHECKING:  # annotations only
     import boto3
 
 
-def _condition_accounts(condition) -> list:
+def _condition_accounts(condition, own=None) -> list:
     """Account ids a trust condition pins the caller to (aws:PrincipalAccount,
     the account field of aws:PrincipalArn, aws:userid of an account's root user -- its
     account id -- or of a federated user, <account>:<name>), positive operators only.
 
-    A unique id (AIDA... / AROA...:session) names one principal whose account it does not
-    tell: it pins (restricts_caller), with no account here (not judged a cross-account
-    deputy: such an id is read from the principal's own account, GetRole / GetUser)."""
+    A unique id (AROA...:session of a role, AIDA... of a user) does not tell its account:
+    one that is no role / user of this account (*own*, _OwnPrincipals) is another
+    account's (or a deleted principal's), listed as _ANOTHER_ACCOUNT; an own one, or one
+    *own* cannot tell, adds no account (it still pins: restricts_caller)."""
     accounts = []
     for operator, pairs in (condition or {}).items():
         op = str(operator).lower()
@@ -37,7 +38,42 @@ def _condition_accounts(condition) -> list:
                         accounts.append(parts[4])
                 elif str(key).lower() == 'aws:userid' and re.fullmatch(r'\d{12}(:.*)?', value):
                     accounts.append(value[:12])
+                elif str(key).lower() == 'aws:userid' and own is not None and own.foreign(value.split(':', 1)[0]):
+                    accounts.append(_ANOTHER_ACCOUNT)
     return accounts
+
+
+# An account id no real account has: "a principal of another account, which one unknown".
+_ANOTHER_ACCOUNT = 'another account'
+
+
+class _OwnPrincipals:
+    """The unique ids of this account's roles (from the ListRoles pages iam-012 reads
+    anyway) and users (ListUsers, called once, only when a trust policy names a user id:
+    no extra call for the usual account). A list that could not be read whole tells
+    nothing: its ids stay unknown (no false "another account")."""
+
+    def __init__(self, iam, role_ids, roles_complete: bool):
+        self._iam = iam
+        self._ids = {'AROA': set(role_ids) if roles_complete else None}
+
+    def _user_ids(self):
+        if 'AIDA' not in self._ids:
+            self._ids['AIDA'] = None
+            try:
+                self._ids['AIDA'] = {user['UserId'] for page in self._iam.get_paginator('list_users').paginate()
+                                     for user in page['Users']}
+            except Exception as _exc:
+                handle_check_error(_exc)
+        return self._ids['AIDA']
+
+    def foreign(self, unique_id: str) -> bool:
+        """True when *unique_id* (a role's AROA... / a user's AIDA..., literal) is known to
+        be no principal of this account."""
+        if not re.fullmatch(r'(?:AROA|AIDA)[A-Z0-9]+', unique_id):
+            return False
+        known = self._ids['AROA'] if unique_id.startswith('AROA') else self._user_ids()
+        return known is not None and unique_id not in known
 
 
 @register_check(check_id="aws-iam-012", service="IAM", provider="aws", finding_type=FindingType.SECURITY, description="Find cross-account roles without ExternalId and web identity roles any token can assume", region_scope="global")
@@ -47,102 +83,110 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
     account_id = get_account_id(session)
     findings = []
     try:
-        paginator = iam.get_paginator('list_roles')
-        for page in paginator.paginate():
-            for role in page['Roles']:
-                try:
-                    doc = role['AssumeRolePolicyDocument']
-                    if isinstance(doc, str):
-                        doc = json.loads(doc)
-                    statements = doc.get('Statement', [])
-                    if isinstance(statements, dict):
-                        statements = [statements]
-                    denies = [s for s in statements if isinstance(s, dict) and s.get('Effect') == 'Deny']
-                    for stmt in statements:
-                        if not isinstance(stmt, dict) or stmt.get('Effect') != 'Allow':
-                            continue
-                        principal = stmt.get('Principal', {})
-                        condition = stmt.get('Condition', {}) or {}
-                        if is_wildcard_principal(principal):
-                            # Anyone in any AWS account can assume this role
-                            # unless a condition, or a "Deny unless", pins the caller down.
-                            severity = _wildcard_trust_severity(
-                                _variants(condition, _deny_alternatives(denies, is_wildcard_principal)),
-                                account_id)
-                            if severity == Severity.CRITICAL:
-                                findings.append(Finding(
-                                    check_id="aws-iam-012", service="IAM",
-                                    resource_id=role['RoleName'], region=region, account_id=account_id,
-                                    issue="Role trust policy allows any AWS principal (Principal: *)",
-                                    severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                                    risk="Any AWS account can assume this role", arn=role['Arn'],
-                                ))
-                                break
-                            if severity == Severity.HIGH:
-                                # Principal "*" pinned to ANOTHER account: the same
-                                # confused deputy as Principal arn:aws:iam::<other>:root.
-                                findings.append(Finding(
-                                    check_id="aws-iam-012", service="IAM",
-                                    resource_id=role['RoleName'], region=region, account_id=account_id,
-                                    issue="Cross-account role without ExternalId",
-                                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                                    risk="Confused deputy attack vector", arn=role['Arn'],
-                                ))
-                                break
-                            continue
-                        web_identity = _open_web_identity(principal, condition, denies) \
-                            if _allows_web_identity(stmt) else None
-                        if web_identity:
-                            # An OIDC / web identity provider: a token of ANY of its users,
-                            # repositories or identity pools is accepted unless a condition
-                            # names whose token it must be.
-                            provider, claims, shared = web_identity
+        # Every role first: a trust policy naming a role by its unique id (aws:userid
+        # AROA...) is judged knowing all the account's roles, those of later pages too.
+        roles, complete = [], True
+        try:
+            for page in iam.get_paginator('list_roles').paginate():
+                roles.extend(page['Roles'])
+        except Exception as _exc:
+            handle_check_error(_exc)       # the roles read so far are still judged
+            complete = False
+        own = _OwnPrincipals(iam, [r.get('RoleId') for r in roles], complete)
+        for role in roles:
+            try:
+                doc = role['AssumeRolePolicyDocument']
+                if isinstance(doc, str):
+                    doc = json.loads(doc)
+                statements = doc.get('Statement', [])
+                if isinstance(statements, dict):
+                    statements = [statements]
+                denies = [s for s in statements if isinstance(s, dict) and s.get('Effect') == 'Deny']
+                for stmt in statements:
+                    if not isinstance(stmt, dict) or stmt.get('Effect') != 'Allow':
+                        continue
+                    principal = stmt.get('Principal', {})
+                    condition = stmt.get('Condition', {}) or {}
+                    if is_wildcard_principal(principal):
+                        # Anyone in any AWS account can assume this role
+                        # unless a condition, or a "Deny unless", pins the caller down.
+                        severity = _wildcard_trust_severity(
+                            _variants(condition, _deny_alternatives(denies, is_wildcard_principal)),
+                            account_id, own)
+                        if severity == Severity.CRITICAL:
                             findings.append(Finding(
                                 check_id="aws-iam-012", service="IAM",
                                 resource_id=role['RoleName'], region=region, account_id=account_id,
-                                issue=f"Web identity role open to every identity of {provider} "
-                                      f"(no condition pins {' / '.join(claims)})",
-                                severity=Severity.CRITICAL if shared else Severity.HIGH,
-                                finding_type=FindingType.SECURITY,
-                                risk=("Anyone with an account on this shared provider (any repository, "
-                                      "project or app) can assume this role" if shared else
-                                      "Every identity of this provider's tenant (any service account of "
-                                      "the cluster, any project of the CircleCI organization, any "
-                                      "identity pool of the account) can assume this role"),
-                                arn=role['Arn'],
+                                issue="Role trust policy allows any AWS principal (Principal: *)",
+                                severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                                risk="Any AWS account can assume this role", arn=role['Arn'],
                             ))
                             break
-                        if not isinstance(principal, dict) or 'AWS' not in principal:
-                            continue
-                        aws_p = principal['AWS']
-                        if not isinstance(aws_p, list):
-                            aws_p = [aws_p]
-                        flagged = False
-                        for p in aws_p:
-                            trusted_account = _principal_account_id(p)
-                            if not trusted_account or trusted_account == account_id:
-                                continue
-                            # ExternalId, or a pinned organization, on the Allow or in a
-                            # "Deny unless" covering this principal. Other caller
-                            # conditions do not stop a confused deputy:
-                            # aws:PrincipalAccount = the trusted account is a no-op.
-                            variants = _variants(condition, _deny_alternatives(
-                                denies, lambda named, trusted=p: _principal_covers(named, trusted)))
-                            if any(not _guarded(conditions) for conditions in variants):
-                                findings.append(Finding(
-                                    check_id="aws-iam-012", service="IAM",
-                                    resource_id=role['RoleName'], region=region, account_id=account_id,
-                                    issue="Cross-account role without ExternalId",
-                                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                                    risk="Confused deputy attack vector", arn=role['Arn'],
-                                ))
-                                flagged = True
-                                break
-                        if flagged:
+                        if severity == Severity.HIGH:
+                            # Principal "*" pinned to ANOTHER account: the same
+                            # confused deputy as Principal arn:aws:iam::<other>:root.
+                            findings.append(Finding(
+                                check_id="aws-iam-012", service="IAM",
+                                resource_id=role['RoleName'], region=region, account_id=account_id,
+                                issue="Cross-account role without ExternalId",
+                                severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                                risk="Confused deputy attack vector", arn=role['Arn'],
+                            ))
                             break
-                except Exception as _exc:
-                    handle_check_error(_exc)
-                    continue
+                        continue
+                    web_identity = _open_web_identity(principal, condition, denies) \
+                        if _allows_web_identity(stmt) else None
+                    if web_identity:
+                        # An OIDC / web identity provider: a token of ANY of its users,
+                        # repositories or identity pools is accepted unless a condition
+                        # names whose token it must be.
+                        provider, claims, shared = web_identity
+                        findings.append(Finding(
+                            check_id="aws-iam-012", service="IAM",
+                            resource_id=role['RoleName'], region=region, account_id=account_id,
+                            issue=f"Web identity role open to every identity of {provider} "
+                                  f"(no condition pins {' / '.join(claims)})",
+                            severity=Severity.CRITICAL if shared else Severity.HIGH,
+                            finding_type=FindingType.SECURITY,
+                            risk=("Anyone with an account on this shared provider (any repository, "
+                                  "project or app) can assume this role" if shared else
+                                  "Every identity of this provider's tenant (any service account of "
+                                  "the cluster, any project of the CircleCI organization, any "
+                                  "identity pool of the account) can assume this role"),
+                            arn=role['Arn'],
+                        ))
+                        break
+                    if not isinstance(principal, dict) or 'AWS' not in principal:
+                        continue
+                    aws_p = principal['AWS']
+                    if not isinstance(aws_p, list):
+                        aws_p = [aws_p]
+                    flagged = False
+                    for p in aws_p:
+                        trusted_account = _principal_account_id(p)
+                        if not trusted_account or trusted_account == account_id:
+                            continue
+                        # ExternalId, or a pinned organization, on the Allow or in a
+                        # "Deny unless" covering this principal. Other caller
+                        # conditions do not stop a confused deputy:
+                        # aws:PrincipalAccount = the trusted account is a no-op.
+                        variants = _variants(condition, _deny_alternatives(
+                            denies, lambda named, trusted=p: _principal_covers(named, trusted)))
+                        if any(not _guarded(conditions) for conditions in variants):
+                            findings.append(Finding(
+                                check_id="aws-iam-012", service="IAM",
+                                resource_id=role['RoleName'], region=region, account_id=account_id,
+                                issue="Cross-account role without ExternalId",
+                                severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                                risk="Confused deputy attack vector", arn=role['Arn'],
+                            ))
+                            flagged = True
+                            break
+                    if flagged:
+                        break
+            except Exception as _exc:
+                handle_check_error(_exc)
+                continue
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
@@ -236,14 +280,15 @@ def _guarded(conditions) -> bool:
     return any(_has_external_id(c) or _org_pinned(c) for c in conditions)
 
 
-def _wildcard_trust_severity(variants, account_id: str):
+def _wildcard_trust_severity(variants, account_id: str, own=None):
     """CRITICAL when one way in pins no caller, HIGH when one pins the caller to another
     account without ExternalId nor organization (lot 138), else None."""
     severities = set()
     for conditions in variants:
         if not any(restricts_caller(c) for c in conditions):
             severities.add(Severity.CRITICAL)
-        elif any(a != account_id for c in conditions for a in _condition_accounts(c)) and not _guarded(conditions):
+        elif any(a != account_id for c in conditions for a in _condition_accounts(c, own)) \
+                and not _guarded(conditions):
             severities.add(Severity.HIGH)
     for severity in (Severity.CRITICAL, Severity.HIGH):
         if severity in severities:
