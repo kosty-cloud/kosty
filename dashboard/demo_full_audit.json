@@ -248,7 +248,7 @@
         "ResourceName": "demo-admin-policy",
         "resource_name": "demo-admin-policy",
         "ARN": "arn:aws:iam::123456789012:policy/demo-admin-policy",
-        "Issue": "Customer-managed policy grants Action:* on Resource:*",
+        "Issue": "Managed policy 'demo-admin-policy' uses Action:*",
         "type": "security",
         "severity": "high",
         "Risk": "Privilege escalation risk",

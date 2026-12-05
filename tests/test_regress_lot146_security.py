@@ -284,9 +284,10 @@ def test_iam_012_userid_of_an_account_root_is_that_account():
     assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': OTHER}}), _deny(NOT_EXTERNAL_ID)) == []
     assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': ACCOUNT_ID}})) == []
     assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': f'{ACCOUNT_ID}:ops'}})) == []
-    # a unique id (AIDA... / AROA...:session) names one principal; its account is unknown:
-    # a pin with no account, as restricts_caller has it (unchanged)
-    assert _iam012(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': 'AROAEXAMPLEID1234567:*'}})) == []
+    # a unique id (AROA...:session) of the account's own role: a pin with no other account;
+    # a role id that is none of the account's is another account's (lot 149)
+    assert _iam012(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': 'AROAXXXXXXXXXXXXXXXX:*'}})) == []
+    assert _iam012(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': 'AROAEXAMPLEID1234567:*'}})) == ['high']
     assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': f'{OTHER}1234'}})) == []   # 16 digits: an id
     # a wildcard pins nothing (unchanged)
     assert _iam012(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': f'{OTHER}:*'}})) == ['critical']
