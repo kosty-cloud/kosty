@@ -144,6 +144,15 @@ CHANGES = [
      'Mistyped S3 URL in `save_to`', 'Config', '`save_to: "S3://bkt/"`'),
     ('--save-to s3:// behind a proxy page exits 1 (was "saved", 0)',
      'the S3 client saving the report', 'Exit codes', 'when a proxy answers the S3 upload with an HTML page'),
+    # lot 144 (audit 35)
+    ('public exposure / bedrock-010 public access points behind a delegating bucket',
+     'Public exposure and bedrock-010 read access points', 'Security',
+     'public exposure and bedrock-010 report a bucket that delegates'),
+    ('the internet through several rules or groups is open',
+     'The internet through several rules or groups', 'Security',
+     'The internet opened by several rules or groups together'),
+    ('iam-012 honours a "Deny unless" on the subject',
+     'iam-012 reads a "Deny unless" on the subject', 'Security', 'pinned by a "Deny unless" on the subject'),
 ]
 
 
