@@ -422,7 +422,7 @@ kosty iam security-audit [--deep]  # Run IAM security audit
 ```bash
 kosty iam check-admin-no-mfa                   # Find admin users without MFA
 kosty iam check-assumerole-wildcard            # Find sts:AssumeRole with wildcard
-kosty iam check-cross-account-no-external-id   # Find cross-account roles without ExternalId
+kosty iam check-cross-account-no-external-id   # Find cross-account roles without ExternalId and web identity roles any token can assume
 kosty iam check-inactive-users                 # Find inactive users with active keys
 kosty iam check-inline-policies                # Find inline policies
 kosty iam check-multiple-access-keys           # Find users with multiple active access keys

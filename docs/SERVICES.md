@@ -156,7 +156,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-iam-009` | `kosty iam check-wildcard-policies` | security | global | Find policies with Action:* or Resource:* |
 | `aws-iam-010` | `kosty iam check-weak-password-policy` | security | global | Find weak password policy |
 | `aws-iam-011` | `kosty iam check-no-password-rotation` | security | global | Find missing password rotation policy |
-| `aws-iam-012` | `kosty iam check-cross-account-no-external-id` | security | global | Find cross-account roles without ExternalId |
+| `aws-iam-012` | `kosty iam check-cross-account-no-external-id` | security | global | Find cross-account roles without ExternalId and web identity roles any token can assume |
 | `aws-iam-013` | `kosty iam check-inline-policies` | security | global | Find inline policies on users, roles, and groups |
 | `aws-iam-014` | `kosty iam check-passrole-wildcard` | security | global | Find policies granting iam:PassRole with wildcard resource |
 | `aws-iam-015` | `kosty iam check-assumerole-wildcard` | security | global | Find policies granting sts:AssumeRole with wildcard |

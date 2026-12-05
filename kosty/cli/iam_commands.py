@@ -111,7 +111,7 @@ def iam_check_no_password_rotation(ctx, profile, organization, region, max_worke
 @common_options
 @click.pass_context
 def iam_check_cross_account_no_external_id(ctx, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
-    """Find cross-account roles without ExternalId"""
+    """Find cross-account roles without ExternalId and web identity roles any token can assume"""
     execute_engine_command(ctx, 'IAM', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-iam-012')
 
 @iam.command('check-inline-policies')
