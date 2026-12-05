@@ -222,16 +222,18 @@ def group_args(ctx):
     return obj.get('group_args', {})
 
 
-def _resolve_scan_params(ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id):
-    """Resolve session, region list, worker count and org settings.
+def _resolve_scan_params(ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id,
+                         output=None, save_to=None):
+    """Resolve session, region list, worker count, org settings and the report output.
 
     Precedence is defined once, in config.resolve_run_settings: command option >
     `kosty` group option > profile block > default block > built-in default.
     A config or credentials problem stops the command (exit 1 / 3).
 
     Returns:
-        (session, regions, max_workers, config_manager, org) where org is a
-        dict with organization, cross_account_role and org_admin_account_id.
+        (session, regions, max_workers, config_manager, org, output, save_to) where org
+        is a dict with organization, cross_account_role and org_admin_account_id, and
+        output / save_to are resolve_output's (option, else kosty.yaml).
     """
     obj = ctx.find_root().obj or {}
     profile_name = profile or obj.get('profile') or 'default'
@@ -246,13 +248,17 @@ def _resolve_scan_params(ctx, profile, organization, region, max_workers, region
     # Every region excluded is a config error (exit 1): said before any
     # credentials lookup (an MFA prompt, STS), as `kosty audit` does.
     scanned = scanned_regions_or_exit(ctx, config_manager, settings['regions'])
+    # The output / save_to config errors (a profile's save_to: " s3://bkt/", an invalid
+    # output) exit 1 before the credentials too, as in `kosty audit`: they exited 3 (or
+    # asked an MFA code first) in per-service and `kosty ai` commands.
+    output, save_to = resolve_output(ctx, config_manager, output, save_to)
     session = session_or_exit(ctx, config_manager, region=scanned[0])
     org = {
         'organization': settings['organization'],
         'cross_account_role': settings['cross_account_role'],
         'org_admin_account_id': settings['org_admin_account_id'],
     }
-    return session, settings['regions'], settings['max_workers'], config_manager, org
+    return session, settings['regions'], settings['max_workers'], config_manager, org, output, save_to
 
 
 def nonempty_save_to(ctx, param, value):
@@ -409,15 +415,14 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
         allow_outside_cwd = True
     from ..core.models import FindingType
 
-    session, reg_list, workers, config_manager, org = _resolve_scan_params(
+    cli_save_to = save_to
+    session, reg_list, workers, config_manager, org, output, save_to = _resolve_scan_params(
         ctx, profile, organization, region, max_workers, regions,
-        cross_account_role, org_admin_account_id
+        cross_account_role, org_admin_account_id, output=output, save_to=save_to
     )
     # Unset threshold flags arrive as None: drop them so each check falls back
     # to kosty.yaml `thresholds:` and then to its own default.
     kwargs = {k: v for k, v in kwargs.items() if v is not None and v != {}}
-    cli_save_to = save_to
-    output, save_to = resolve_output(ctx, config_manager, output, save_to)
     verbose_notice(verbose, output)
     save_to_notice(cli_save_to, output)
 

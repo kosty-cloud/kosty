@@ -58,9 +58,9 @@ def _run(guardrails, enforced_configs, org_response=None, org_error=None):
 
     bedrock = _client("bedrock")
     if not enforced_configs and _model_requires_one_config(bedrock):
-        # Older botocore models (e.g. 1.41.x, the declared minimum) mark
-        # guardrailsConfig as required with exactly one entry; the Stubber
-        # refuses the empty answer this test needs. Runtime is unaffected.
+        # Older botocore models (e.g. 1.41.x) marked guardrailsConfig as required with
+        # exactly one entry; the Stubber refused the empty answer this test needs. The
+        # declared minimum (1.43.1, lot 148) has min 0: kept for older local installs.
         pytest.skip("this botocore model rejects an empty guardrailsConfig in stubbed answers")
     bedrock_stub = RecordingStubber(bedrock)
     bedrock_stub.add_response("list_guardrails", {"guardrails": guardrails})

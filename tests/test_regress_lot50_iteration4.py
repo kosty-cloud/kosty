@@ -2,7 +2,6 @@
 
 from datetime import datetime, timedelta, timezone
 
-import botocore.session
 import pytest
 
 from kosty.providers.aws.error_utils import collect_contained_errors
@@ -99,9 +98,6 @@ def test_regional_nat_gateways_are_not_in_the_same_az():
 def test_instance_pool_types_are_read():
     """Bug: a variant with InstancePools has no InstanceType: sagemaker-001 said
     "unknown" for an idle GPU endpoint and sagemaker-008 missed it."""
-    if "InstancePools" not in botocore.session.get_session().get_service_model("sagemaker") \
-            .shape_for("ProductionVariant").members:
-        pytest.skip("botocore too old for InstancePools")
     from kosty.providers.aws.services.sagemaker._endpoints import endpoint_instance_types
     aws = StubbedAWS()
     aws.stub("sagemaker").add_response("describe_endpoint_config", {

@@ -57,13 +57,55 @@ def is_valid_region_name(region: Any) -> bool:
     return isinstance(region, str) and bool(REGION_PATTERN.match(region))
 
 
+# Unicode Default_Ignorable_Code_Point (DerivedCoreProperties.txt): characters rendered as
+# nothing, some outside the format category (U+034F combining grapheme joiner, variation
+# selectors, Hangul fillers, Khmer inherent vowels ...). unicodedata does not expose it.
+_DEFAULT_IGNORABLE = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+    (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+    (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+)
+
+
+def _invisible(char: str) -> bool:
+    """A character one cannot see around a value: whitespace, the Unicode format / space /
+    control characters (zero-width space and joiners, word joiner, BOM, soft hyphen, NBSP ...)
+    and every default-ignorable code point (variation selectors, Hangul fillers ...)."""
+    import unicodedata
+    if unicodedata.category(char) in ('Cf', 'Zs', 'Zl', 'Zp', 'Cc'):   # every whitespace is one of these
+        return True
+    code = ord(char)
+    return any(low <= code <= high for low, high in _DEFAULT_IGNORABLE)
+
+
+# Part of the glyph before them at the end of a value (an emoji's variation selector, a flag's
+# tag characters): s3://bkt/❤️ is a valid key prefix, not an invisible character.
+_GLYPH_PARTS = ((0xFE00, 0xFE0F), (0xE0100, 0xE01EF), (0xE0020, 0xE007F))
+
+
+def _strip_invisible(value: str) -> str:
+    """*value* without the invisible characters around it (before `s3:`: any of them)."""
+    start, end = 0, len(value)
+    while start < end and _invisible(value[start]):
+        start += 1
+    while end > start and _invisible(value[end - 1]):
+        glyph_end = end
+        while glyph_end > start and any(low <= ord(value[glyph_end - 1]) <= high for low, high in _GLYPH_PARTS):
+            glyph_end -= 1
+        if glyph_end < end and glyph_end > start and not _invisible(value[glyph_end - 1]):
+            break   # an emoji's selector / tags after a visible character: part of the key
+        end -= 1
+    return value[start:end]
+
+
 def mistyped_s3_url(value: Any) -> str:
     """Why *value* (--save-to, kosty.yaml save_to) is a mistyped S3 URL ('S3://bkt/',
     's3:/bkt/', 's3:bkt', ' s3://bkt/' with a stray space), '' when it is not one: kosty
     wrote the report to a local directory (./S3:/bkt/) and said "saved", nothing reached S3."""
     if not isinstance(value, str):
         return ''
-    stripped = value.strip().strip('\u200b\ufeff').strip()   # zero-width space / BOM: invisible too
+    stripped = _strip_invisible(value)
     if stripped[:3].lower() == 's3:' and (stripped != value or not value.startswith('s3://')):
         return f"{value!r} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes, no spaces around)"
     return ''
