@@ -7,7 +7,7 @@ from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_instances, iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
-from kosty.providers.aws.services._pricing import is_accelerated, is_smallest_size
+from kosty.providers.aws.services._pricing import fits_burst_baseline, is_accelerated, is_smallest_size, next_smaller_size
 from kosty.core.config import resolve_threshold
 from typing import List, TYPE_CHECKING
 
@@ -165,7 +165,9 @@ def check_imdsv1_oversized(session: 'boto3.Session', region: str, days=14, **kwa
                 values = cpu.get(inst['InstanceId'], [])
                 if values:
                     avg = sum(values) / len(values)
-                    if avg < cpu_threshold:
+                    itype = inst.get('InstanceType', '')
+                    # a burstable above the smaller size's CPU baseline is not oversized (ec2-003)
+                    if avg < cpu_threshold and fits_burst_baseline(itype, next_smaller_size(itype), avg):
                         findings.append(Finding(
                             check_id="aws-ec2-013", service="EC2",
                             resource_id=inst['InstanceId'], region=region, account_id=account_id,
