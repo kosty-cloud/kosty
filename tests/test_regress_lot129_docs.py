@@ -2,6 +2,7 @@
 aws-waf-001 on a denied resource type, blind spots of
 scripts/check_iam_policy.py and the documented kosty.yaml keys."""
 
+import functools
 import glob
 import importlib.util
 import os
@@ -23,6 +24,18 @@ def policy_check():
     spec = importlib.util.spec_from_file_location("check_iam_policy_lot129", _SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    # The checks of the repository do not change during the run: scan them once (each
+    # required_actions() / missing_actions() rescanned every check file). Only the
+    # default tree is cached: a temporary tree is scanned on every call, and the policy
+    # document (missing_actions(doc_path=...)) is never cached.
+    scan, defaults = module.find_calls, (module.SERVICES_DIR, module.HELPERS_DIR, module.CORE_DIRS)
+    repository_calls = functools.lru_cache(maxsize=None)(lambda: tuple(scan(*defaults)))
+
+    def find_calls(services_dir=module.SERVICES_DIR, helpers_dir=module.HELPERS_DIR, core_dirs=module.CORE_DIRS):
+        if (services_dir, helpers_dir, core_dirs) == defaults:
+            return list(repository_calls())
+        return scan(services_dir, helpers_dir, core_dirs)
+    module.find_calls = find_calls
     return module
 
 

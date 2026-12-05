@@ -337,7 +337,7 @@ class _Page(http.server.BaseHTTPRequestHandler):
 @pytest.fixture
 def page_server():
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), _Page)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
     yield server
     server.shutdown()
     server.server_close()
@@ -802,7 +802,7 @@ def _fake_aws(rule):
 
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}"
 
 

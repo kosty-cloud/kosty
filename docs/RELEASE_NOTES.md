@@ -61,7 +61,7 @@ or option change.
     scanned us-east-1).
   - 5: `kosty public-exposure` when AWS cannot be reached, times out or throttles (it
     reported "no issues", exit 0); with one region down and the others answering, 0 and
-    warnings (`kosty audit` too: it exited 5).
+    warnings.
   - 5: a scan every endpoint answered with a 5xx, whatever its error code
     (`InternalServerException`, `ServiceException` ...), a 429, a proxy's 403 / 404 / 407 page (one
     botocore cannot parse too) or a TLS failure (an inspecting proxy, a certificate mismatch) (it exited 0); STS failing the
@@ -71,7 +71,8 @@ or option change.
     scans waited for the call in flight, and SIGTERM did not stop them).
   - 5: a per-service command (`kosty ec2 audit`, `kosty iam check-...`), `kosty ai audit` or
     `kosty audit` when AWS answered no call of the scan (every endpoint failing with a
-    5xx or throttling; a refused connection already gave 5): it exited 0, "no issue found". Judged per account with
+    5xx, throttling or refusing the connection while STS answers): it exited 0, "no issue
+    found" (only a run that could not reach STS either, no network at all, exited 5). Judged per account with
     `--organization`, per profile with `--profiles`; a partial outage keeps 0 and the warnings.
   - 2: an empty `--profile`, `--config-file` or `--cross-account-role` (an unset shell
     variable): it audited the default profile, or read `./kosty.yaml`.
@@ -764,7 +765,7 @@ or option change.
   `total_issues` and `total_savings` alike (it was keyed by the address of a temporary object:
   two such findings could share a key and their savings be counted once, while two profiles of
   one account counted one issue and both savings).
-- **Docs:** the upgrade notes above name the 10 IAM actions the 3.13.0 policy did not grant
+- **Docs:** the upgrade notes above name the 13 IAM actions the 3.13.0 policy did not grant
   (the 8 waf-001 actions were missing), and DOCUMENTATION.md no longer says a role built from
   an older policy keeps working; acm-001's description (`kosty acm check-expiring --help`,
   SERVICES.md) says it also reports expired certificates still in use; the `--profiles`
