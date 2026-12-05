@@ -264,7 +264,7 @@ class CostOptimizationReporter:
             cost_items.sort(key=lambda x: x['savings'], reverse=True)
             for i, item in enumerate(cost_items[:10], 1):
                 report.append(f"  {i}. {item['account']}{item['service'].upper()} {item['command']}:"
-                              f" ${item['savings']:,.2f}/mo ({item['count']} cost issues)")
+                              f" ${item['savings']:,.2f}/mo ({item['count']} issues)")
             report.append("")
 
         # Deduplicate security findings by (service, issue text) so a finding

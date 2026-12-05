@@ -71,7 +71,7 @@
         "Issue": "SSH (port 22) open to 0.0.0.0/0",
         "type": "security",
         "severity": "critical",
-        "Risk": "Any host on the internet can attempt to log in",
+        "Risk": "Brute force attacks (38k/day avg)",
         "check": "aws-ec2-005",
         "monthly_savings": 0.0
       },
@@ -89,7 +89,7 @@
         "Issue": "Database port (3306) open to 0.0.0.0/0",
         "type": "security",
         "severity": "critical",
-        "Risk": "Database reachable from the entire internet",
+        "Risk": "Unauthorized database access from internet",
         "check": "aws-ec2-007",
         "monthly_savings": 0.0
       },
@@ -125,7 +125,7 @@
         "Issue": "Low I/O volume (0.5 IOPS average over 7 days)",
         "type": "cost",
         "severity": "medium",
-        "Risk": "Oversized \u2014 consider smaller volume or downgrade type",
+        "Risk": "Little I/O: check its data is still needed. An EBS volume cannot shrink (a snapshot restores at its size or larger): to make it smaller, copy the data to a new, smaller volume. Volume of a stopped instance: see ec2-001",
         "check": "aws-ebs-007",
         "monthly_savings": 0.0
       },
@@ -251,7 +251,7 @@
         "Issue": "Customer-managed policy grants Action:* on Resource:*",
         "type": "security",
         "severity": "high",
-        "Risk": "God-mode permissions \u2014 violates least privilege",
+        "Risk": "Privilege escalation risk",
         "check": "aws-iam-009",
         "monthly_savings": 0.0
       },
@@ -360,7 +360,7 @@
         "Issue": "Custom metric published but not used by any alarm",
         "type": "cost",
         "severity": "low",
-        "Risk": "$0.30/mo per custom metric \u2014 check dashboards before you stop publishing it",
+        "Risk": "At most $0.30/mo \u2014 check dashboards before you stop publishing it. CloudWatch bills $0.30/mo per metric for the first 10,000 custom and detailed monitoring metrics of a region, $0.10 for the next 240,000, $0.05 for the next 750,000 and $0.02 beyond; the Free Tier's 10 metrics are per account (all regions together); this region lists 14 custom metrics: detailed monitoring metrics and, with consolidated billing, the other accounts of an AWS Organization count in the region's tiers too, the saving may be lower",
         "check": "aws-cloudwatch-003",
         "monthly_savings": 0.3
       },

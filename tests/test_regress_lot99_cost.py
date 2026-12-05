@@ -1,5 +1,6 @@
 """Regression tests for lot 99 (3.13.1, 26th audit): cost findings and demo texts."""
 
+import ast
 import json
 import re
 from pathlib import Path
@@ -121,18 +122,107 @@ def test_cloud_map_zone_text():
 # 5. Every demo text follows its check's own template
 # --------------------------------------------------------------------------
 
+class _Text:
+    """Regexes for the leading text a str expression of a check module can take
+    (lot 147: a risk computed in a variable, a helper, a dict or a parameter yielded
+    no template, so its demo text was never compared): a literal or f-string (a
+    placeholder matches any text), the left of a +, both branches of an if-else, the
+    returns of a module function, the values assigned to a name in the enclosing
+    function or the module (a tuple unpacked from a module dict too), a parameter's
+    arguments at the function's call sites."""
+
+    def __init__(self, tree):
+        self.parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        self.module = tree
+        self.functions = {}
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self.functions.setdefault(node.name, []).append(node)
+
+    def scope(self, node):
+        while node in self.parent:
+            node = self.parent[node]
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return node
+        return self.module
+
+    def own_nodes(self, scope):
+        """Nodes of a function or module, not of the functions defined in it."""
+        todo = list(ast.iter_child_nodes(scope))
+        while todo:
+            node = todo.pop()
+            yield node
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                todo.extend(ast.iter_child_nodes(node))
+
+    def templates(self, node, seen=None):
+        seen = set() if seen is None else seen
+        if id(node) in seen:
+            return []
+        seen.add(id(node))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return ["^" + re.escape(node.value)]
+        if isinstance(node, ast.JoinedStr):
+            return ["^" + "".join(re.escape(v.value) if isinstance(v, ast.Constant) else ".+?" for v in node.values)]
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return self.templates(node.left, seen)
+        if isinstance(node, ast.IfExp):
+            return self.templates(node.body, seen) + self.templates(node.orelse, seen)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            return [t for func in self.functions.get(node.func.id, ()) for n in self.own_nodes(func)
+                    if isinstance(n, ast.Return) and n.value is not None for t in self.templates(n.value, seen)]
+        if isinstance(node, ast.Name):
+            return self.name(node.id, self.scope(node), seen)
+        return []
+
+    def name(self, name, scope, seen):
+        out = []
+        for n in self.own_nodes(scope):
+            if not isinstance(n, ast.Assign):
+                continue
+            for target in n.targets:
+                if isinstance(target, ast.Name) and target.id == name:
+                    out += self.templates(n.value, seen)
+                elif isinstance(target, ast.Tuple):
+                    out += self.unpacked(target, name, n.value, seen)
+        if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            params = [a.arg for a in scope.args.args]
+            if name in params:
+                index = params.index(name)
+                for call in ast.walk(self.module):
+                    if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == scope.name:
+                        args = [k.value for k in call.keywords if k.arg == name] + call.args[index:index + 1]
+                        out += [t for a in args for t in self.templates(a, seen)]
+            elif not out:
+                out = self.name(name, self.scope(scope), seen)   # a closure or module name
+        return out
+
+    def unpacked(self, target, name, value, seen):
+        """`severity, risk = _LEVELS[level]`: the element of every value of the module dict."""
+        names = [e.id if isinstance(e, ast.Name) else None for e in target.elts]
+        if name not in names or not (isinstance(value, ast.Subscript) and isinstance(value.value, ast.Name)):
+            return []
+        index = names.index(name)
+        out = []
+        for n in self.own_nodes(self.module):
+            if (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == value.value.id for t in n.targets)
+                    and isinstance(n.value, ast.Dict)):
+                out += [t for v in n.value.values if isinstance(v, ast.Tuple) and len(v.elts) > index
+                        for t in self.templates(v.elts[index], seen)]
+        return out
+
+
 def _templates(check_id, field):
     out = []
     for path in (REPO / "kosty" / "providers" / "aws" / "services").rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         if f'"{check_id}"' not in text:
             continue
-        for m in re.finditer(r'\b%s=(f?)("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\')' % field, text):
-            body = m.group(2)[1:-1]
-            if m.group(1):
-                out.append("^" + ".+?".join(re.escape(x) for x in re.split(r"\{[^{}]*\}", body)))
-            else:
-                out.append("^" + re.escape(body))
+        tree = ast.parse(text)
+        resolver = _Text(tree)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.keyword) and node.arg == field:
+                out += resolver.templates(node.value)
     return out
 
 
@@ -156,7 +246,12 @@ def test_demo_texts_follow_the_checks():
         walk(data)
         for item in items:
             for field, key in (("issue", "Issue"), ("risk", "Risk")):
+                if key not in item:
+                    continue
                 templates = _templates(item["check"], field)
-                if templates and not any(re.match(t, item.get(key, "")) for t in templates):
+                if not templates:
+                    # lot 147: no template was a silent pass (a computed risk)
+                    wrong.append((name, item["check"], key, "no template found in the check"))
+                elif not any(re.match(t, item[key]) for t in templates):
                     wrong.append((name, item["check"], key))
     assert wrong == []

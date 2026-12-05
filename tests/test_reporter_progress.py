@@ -36,7 +36,7 @@ def test_summary_totals_and_sections():
     assert "Potential Annual Savings: $1,800.00" in text
     assert "Account: 111111111111" in text and "Account: 222222222222" in text
     # two accounts: the line names the account (lot 143)
-    assert "1. 111111111111 EC2 audit: $150.00/mo (2 cost issues)" in text
+    assert "1. 111111111111 EC2 audit: $150.00/mo (2 issues)" in text
 
 
 def test_security_findings_are_grouped_and_critical_first():
