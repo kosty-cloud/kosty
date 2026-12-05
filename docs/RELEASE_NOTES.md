@@ -40,7 +40,19 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   failure events (RDS.20) that can deliver, and ignores DocumentDB / Neptune; cloudtrail-001
   accepts read and write from different selectors; every RDS check skips Neptune and
   DocumentDB instances (the RDS API returns them); eip-001 skips service-managed addresses
-  (a load balancer's, a NAT gateway's ...: not the user's to release).
+  (an ALB's, an NLB's, a regional NAT gateway's or RDS's: not the user's to release).
+  - rds-004 no longer reports each DB instance of a Multi-AZ DB cluster (not Aurora): the
+    cluster is judged as a whole by rds-001 / rds-002. rds-006 reports an Aurora cluster once,
+    under its cluster ARN (it was once per DB instance). rds-003 skips Oracle mounted replicas
+    (not idle). snapshots-001 prices an archived snapshot as a full snapshot (savings change).
+    bedrock-011 knows the premium Claude families whatever the version (Claude 5 was missed:
+    more findings).
+  - bedrock-005 skips regions without Bedrock; bedrock-002 ignores budgets that exclude
+    Bedrock (more findings); bedrock-007 counts only the models that support prompt caching,
+    where Bedrock is used (fewer findings); a regional check reporting a global resource keeps
+    one finding per check, resource and issue (bedrock-010 reports a bucket once, with its ARN,
+    not once per region); sagemaker-001 counts shadow variants; sagemaker-003 does not suggest
+    Spot for warm-pool jobs; cloudwatch-003 keeps metrics read by Metrics Insights alarms.
 - **Config:** a tag exclusion with a field other than `key` / `value` (e.g. `Value:`) is a
   configuration error (exit 1): it excluded every value of the key. An empty `save_to` is
   refused: `--save-to ""` exits 2 and `save_to: ""` in kosty.yaml exits 1 (3.13.0 wrote the
@@ -144,8 +156,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     instance.
   - ec2-002 also needs network I/O of 5 MB a day or less (a low-CPU NAT, proxy or VPN
     instance is no longer idle); lb-003 skips an NLB with a flow open (`ActiveFlowCount` daily
-    Maximum) on at least half of the days; cloudwatch-003 skips SageMaker's `/aws/sagemaker/...`
-    metrics; sagemaker-003 skips training jobs on a training plan. No new IAM action.
+    Maximum) on at least half of the days; cloudwatch-003 skips every `/aws/...` namespace
+    (SageMaker's `/aws/sagemaker/...` metrics, published by AWS services); sagemaker-003 skips
+    training jobs on a training plan. No new IAM action.
   - ec2-003 / ec2-013 / rds-002 no longer downsize a burstable instance (T2, T3, T3a, T4g,
     `db.t3` ...) whose CPU would run above the smaller size's baseline: fewer findings.
 - **Security:**
@@ -192,7 +205,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     reports a training bucket open to `Principal "*"` pinned to another account, and ANDs
     condition keys.
   - s3-010 no longer reports every bucket (it read the wrong MFA delete key).
-  - bedrock-003 reports a guardrail enforced for some models only (new MEDIUM finding);
+  - bedrock-003 reports a guardrail enforced for some models only as MEDIUM (3.13.0 said INFO,
+    "enforced at account level");
     iam-012 reports a role trusting `Principal "*"` pinned to another account
     (`aws:PrincipalAccount`, `aws:PrincipalArn`) without ExternalId (HIGH, as a role trusting
     that account directly).
@@ -863,7 +877,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   unknown)": it is told `a1.2xlarge` (A1 prices are still unknown).
 - **cloudwatch-003:** SageMaker's endpoint and job instance metrics (`/aws/sagemaker/Endpoints`,
   `/aws/sagemaker/TrainingJobs` ...) are published by SageMaker, not by the account: they are
-  no longer reported as custom metrics to stop publishing. `CWAgent`, `ContainerInsights`,
+  no longer reported as custom metrics to stop publishing (nor any other `/aws/...` namespace,
+  as `AWS/...` already was). `CWAgent`, `ContainerInsights`,
   `CloudWatchSynthetics` (billed per metric) still are.
 - **sagemaker-003:** a training job on a SageMaker training plan (`ResourceConfig.TrainingPlanArn`:
   Reserved Capacity paid upfront, which cannot be cancelled) is no longer told to use Spot.
@@ -965,6 +980,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   directory (`"s3://bkt/ "` uploaded it under a `" /"` key prefix; a zero-width space or a
   BOM before `s3:` acted as the leading space). A value that is an `s3:` URL once trimmed must have no spaces around it:
   `--save-to` exits 2, `save_to:` in kosty.yaml is a configuration error (exit 1).
+- **rds-004 on a Multi-AZ DB cluster:** each DB instance of a Multi-AZ DB cluster (not Aurora;
+  its members report `MultiAZ`) with a non-production name was reported "Multi-AZ on
+  non-production", with the saving of one instance each. They are skipped: rds-001 / rds-002
+  judge the cluster as a whole (lot 120; it was in no note).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
