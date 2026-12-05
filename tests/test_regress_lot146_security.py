@@ -257,6 +257,57 @@ def test_iam_012_cross_account_deny_per_trusted_principal():
     assert _iam012(dict(ALLOW_OTHER, Principal={'AWS': [f'arn:aws:iam::{ACCOUNT_ID}:root', OTHER_ROOT]})) == ['high']
 
 
+@pytest.mark.parametrize('external_id', ['${aws:PrincipalAccount}', 'x-${aws:username}', '${aws:userid}'])
+def test_iam_012_policy_variable_is_no_literal_external_id(external_id):
+    """Review (lot 146): a policy variable is replaced by the caller's own value (its account,
+    its name): anyone of the trusted account can send it. No ExternalId, on the Allow as in
+    a Deny."""
+    assert _iam012(ALLOW_OTHER, _deny({'StringNotEquals': {'sts:ExternalId': external_id}})) == ['high']
+    assert _iam012(dict(ALLOW_OTHER, Condition={'StringEquals': {'sts:ExternalId': external_id}})) == ['high']
+    assert _iam012(dict(ALLOW_OTHER, Condition={'StringLike': {'sts:ExternalId': external_id}})) == ['high']
+    allow_other = dict(ALLOW_ANY, Condition={'StringEquals': {'aws:PrincipalAccount': OTHER}})
+    assert _iam012(allow_other, _deny({'StringNotEquals': {'sts:ExternalId': external_id}})) == ['high']
+    # a literal next to the variable: the variable still lets the account in
+    assert _iam012(ALLOW_OTHER, _deny({'StringNotEquals': {'sts:ExternalId': ['Unique-3f9a1c', external_id]}})) \
+        == ['high']
+
+
+def test_iam_012_userid_of_an_account_root_is_that_account():
+    """Review (lot 146): aws:userid of an account's root user is its account id: Principal "*"
+    pinned to another account's root (or one of its federated users) is that account without
+    ExternalId."""
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': OTHER}})) == ['high']   # observed: []
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': f'{OTHER}:partner'}})) == ['high']
+    assert _iam012(dict(ALLOW_ANY, Condition={'StringEquals': {'aws:userid': OTHER}})) == ['high']
+    assert _iam012(dict(ALLOW_ANY, Condition={'StringLike': {'aws:userid': f'{OTHER}:partner'}})) == ['high']
+    # with an ExternalId, or the role's own account: no finding
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': OTHER}}), _deny(NOT_EXTERNAL_ID)) == []
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': ACCOUNT_ID}})) == []
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': f'{ACCOUNT_ID}:ops'}})) == []
+    # a unique id (AIDA... / AROA...:session) names one principal; its account is unknown:
+    # a pin with no account, as restricts_caller has it (unchanged)
+    assert _iam012(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': 'AROAEXAMPLEID1234567:*'}})) == []
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': f'{OTHER}1234'}})) == []   # 16 digits: an id
+    # a wildcard pins nothing (unchanged)
+    assert _iam012(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': f'{OTHER}:*'}})) == ['critical']
+
+
+@pytest.mark.parametrize('trusted', [f'arn:aws:iam::{OTHER}:role/deputy', f'arn:aws:iam::{OTHER}:user/ci',
+                                     f'arn:aws:sts::{OTHER}:assumed-role/deputy/session'])
+def test_iam_012_deny_on_an_account_covers_its_principals(trusted):
+    """Review (lot 146): a Deny on an account principal (its id or root ARN) applies to every
+    principal of that account: the trusted role of it needs the ExternalId."""
+    allow = dict(ALLOW_OTHER, Principal={'AWS': trusted})
+    assert _iam012(allow) == ['high']
+    assert _iam012(allow, _deny(NOT_EXTERNAL_ID, principal={'AWS': OTHER})) == []         # observed: ['high']
+    assert _iam012(allow, _deny(NOT_EXTERNAL_ID, principal={'AWS': OTHER_ROOT})) == []
+    assert _iam012(allow, _deny(NOT_EXTERNAL_ID, principal={'AWS': [THIRD, OTHER_ROOT]})) == []
+    # another account's Deny, or another principal of the same account: not covered
+    assert _iam012(allow, _deny(NOT_EXTERNAL_ID, principal={'AWS': THIRD})) == ['high']
+    assert _iam012(allow, _deny(NOT_EXTERNAL_ID, principal={'AWS': f'arn:aws:iam::{THIRD}:root'})) == ['high']
+    assert _iam012(allow, _deny(NOT_EXTERNAL_ID, principal={'AWS': f'arn:aws:iam::{OTHER}:role/other'})) == ['high']
+
+
 def test_deny_unless_alternatives():
     from kosty.providers.aws.policy_utils import deny_unless_alternatives
     assert deny_unless_alternatives(_deny({'StringNotEquals': {'a': '1', 'b': '2'},
@@ -319,17 +370,32 @@ FLAGGED = ['Public IP (203.0.113.10) on non-web instance']
 
 @pytest.mark.parametrize('web_rule', [
     _rule(443, '10.0.0.0/8'),                                                     # audit 36's case
-    _rule(443, '203.0.113.0/24'),
-    _rule(80, '0.0.0.0/1'),                                                       # half the internet
+    _rule(443, '172.16.0.0/12', '192.168.1.0/24'),                                # RFC 1918
+    _rule(443, '100.64.0.0/10'),                                                  # carrier-grade NAT
+    _rule(443, '169.254.169.254/32'),                                             # link-local
+    _rule(443, '127.0.0.1/32'),
+    _rule(443, '0.0.0.0/8'),                                                      # "this network"
+    _rule(443, '192.0.0.0/24', '192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24'),   # IETF, TEST-NETs
+    _rule(443, '198.18.0.0/15'),                                                  # benchmarking
+    _rule(443, '224.0.0.0/3'),                                                    # multicast + reserved
+    _rule(443, 'not-a-cidr', ''),
+    {'IpProtocol': 'tcp', 'FromPort': 443, 'ToPort': 443, 'IpRanges': [{'CidrIp': '::/0'}, {}]},   # malformed
     _rule(443, '::/0'),                                                           # IPv4-only interface
     _rule(443, UserIdGroupPairs=[{'GroupId': 'sg-alb', 'UserId': ACCOUNT_ID}]),   # another group
     _rule(443, '0.0.0.0/0', protocol='udp'),                                      # QUIC only: not TCP
     _rule(81, '0.0.0.0/0'),                                                       # no web port
 ])
-def test_ec2_008_web_port_not_open_to_the_internet_is_no_web_server(web_rule):
+def test_ec2_008_web_port_open_to_no_public_source_is_no_web_server(web_rule):
     """Bug (audit 36): any rule covering 80 / 443 / 8080 / 8443 made the instance "web",
-    whatever its source: SSH open to the internet plus 443 from the VPC only was quiet."""
+    whatever its source: SSH open to the internet plus 443 from the VPC only was quiet.
+    A web port open to private or other non-global ranges (IANA special-purpose registry,
+    "globally reachable: false") only serves no web traffic on the public IPv4."""
     assert _ec2_008(_group('sg-a', SSH, web_rule)) == FLAGGED                   # observed: []
+
+
+CLOUDFLARE = ['173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18',
+              '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17',
+              '162.158.0.0/15', '104.16.0.0/13', '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22']
 
 
 @pytest.mark.parametrize('rules', [
@@ -340,23 +406,33 @@ def test_ec2_008_web_port_not_open_to_the_internet_is_no_web_server(web_rule):
     (_rule(80, '0.0.0.0/0', to_port=8443),),                                      # a range of web ports
     (_rule(443, '10.0.0.0/8', '0.0.0.0/0'),),
     (_rule(443, '0.0.0.0/0', '::/0'),),
-    (_rule(443, '0.0.0.0/1'), _rule(443, '128.0.0.0/1')),                         # two rules together
-    (_rule(443, '0.0.0.0/1'), _rule(400, '128.0.0.0/1', to_port=500)),
     (_rule(443, '0.0.0.0/0', protocol='6'),),
+    # Review (lot 146): a CDN's or a partner's public ranges serve the web on the public IPv4
+    (_rule(443, *CLOUDFLARE),),                                                   # a Cloudflare origin
+    (_rule(443, '104.16.0.0/13'),),
+    (_rule(443, '13.32.0.0/15'),),                                                # CloudFront, as CIDRs
+    (_rule(80, '8.8.8.8/32'),),                                                   # one partner address
+    (_rule(443, '0.0.0.0/1'),),                                                   # half the internet
+    (_rule(443, '10.0.0.0/7'),),                                                  # 11.0.0.0/8 is public
+    (_rule(443, '100.0.0.0/8'),),                                                 # around 100.64.0.0/10
+    (_rule(443, '172.0.0.0/8'),),                                                 # around 172.16.0.0/12
+    (_rule(443, '192.0.0.0/22'),),                                                # 192.0.1.0/24 is public
+    (_rule(443, '104.16.1.2/13'),),                                               # host bits set
 ])
-def test_ec2_008_web_port_open_to_the_internet_stays_quiet(rules):
+def test_ec2_008_web_port_open_to_a_public_source_stays_quiet(rules):
+    """No false positive: an origin open to its CDN's or partner's public ranges is a web
+    server (observed with the lot 146 first fix: HIGH for a Cloudflare origin)."""
     assert _ec2_008(_group('sg-a', SSH, *rules)) == []
+    assert _ec2_008(_group('sg-a', *rules)) == []
 
 
-def test_ec2_008_web_port_open_by_two_groups_of_the_public_interface():
-    halves = _group('sg-a', SSH, _rule(443, '0.0.0.0/1')), _group('sg-b', _rule(443, '128.0.0.0/1'))
-    assert _ec2_008(*halves) == []
-    # one half per public interface: neither address is reachable from the whole internet
-    inst = _instance((('sg-a',), True, False), (('sg-b',), True, False))
-    assert _ec2_008(*halves, inst=inst) == FLAGGED
-    # the other half on a private interface: idem
+def test_ec2_008_web_groups_of_the_public_interface():
+    # the web rule in a second group of the public interface
+    assert _ec2_008(_group('sg-a', SSH), _group('sg-b', _rule(443, *CLOUDFLARE))) == []
+    # a web group on a private interface only: not the public IPv4's
+    web = _group('sg-b', _rule(443, '0.0.0.0/0'))
     inst = _instance((('sg-a',), True, False), (('sg-b',), False, False))
-    assert _ec2_008(*halves, inst=inst) == FLAGGED
+    assert _ec2_008(_group('sg-a', SSH), web, inst=inst) == FLAGGED
     # a web group on an IPv6-only interface: no web for the public IPv4
     web = _group('sg-b', _rule(443, '0.0.0.0/0'))
     inst = _instance((('sg-a',), True, False), (('sg-b',), False, True))
@@ -387,12 +463,12 @@ def test_ec2_008_instance_with_an_unknown_group_is_skipped_alone():
 
 
 def test_ec2_008_all_ports_rule_is_still_no_web_evidence():
-    """An all-ports rule is the exposure, not a web server: it does not complete a half
-    opened by a web rule either."""
+    """An all-ports rule is the exposure, not a web server, whatever its source."""
     assert _ec2_008(_group('sg-a', _rule(0, '0.0.0.0/0', protocol='-1'))) == FLAGGED
     assert _ec2_008(_group('sg-a', _rule(0, '0.0.0.0/0', to_port=65535))) == FLAGGED
     assert _ec2_008(_group('sg-a', _rule(1, '0.0.0.0/0', to_port=65535))) == FLAGGED
-    assert _ec2_008(_group('sg-a', _rule(443, '0.0.0.0/1'), _rule(0, '128.0.0.0/1', protocol='-1'))) == FLAGGED
+    assert _ec2_008(_group('sg-a', _rule(0, *CLOUDFLARE, protocol='-1'))) == FLAGGED
+    assert _ec2_008(_group('sg-a', _rule(443, '10.0.0.0/8'), _rule(0, '0.0.0.0/0', protocol='-1'))) == FLAGGED
     # a web rule next to an all-ports rule still counts
     assert _ec2_008(_group('sg-a', _rule(0, '0.0.0.0/0', protocol='-1'), _rule(443, '0.0.0.0/0'))) == []
     assert _ec2_008(_group('sg-a', _rule(2, '0.0.0.0/0', to_port=65535))) == []      # 2-65535 is a range
