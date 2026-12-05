@@ -87,7 +87,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - 1: `regions: []` in kosty.yaml when no profile or `--regions` gives the regions (it
     scanned us-east-1).
   - 1: a profile's mistyped or empty `save_to` in a per-service or `kosty ai` command, before
-    the credentials (it exited 3, after the STS lookup or an MFA prompt).
+    the credentials (it was checked after them: an MFA code was asked first, and it exited 3
+    when the credentials failed).
   - 5: `kosty public-exposure` when AWS cannot be reached, times out or throttles (it
     reported "no issues", exit 0); with one region down and the others answering, 0 and
     warnings.
@@ -1091,14 +1092,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   1.43.1 (pyproject, requirements.txt, the CI minimum-versions job), the first botocore with
   the field; the tests no longer skip.
 - **Invisible characters around an S3 URL:** only spaces, a zero-width space and a BOM were
-  trimmed: a word joiner (U+2060), a zero-width joiner / non-joiner, a soft hyphen or a
-  Mongolian vowel separator before `s3:` (or after the URL) still wrote the report to a
-  local directory, exit 0. Every Unicode format, space or control character around the value
-  counts now.
+  trimmed: a word joiner (U+2060), a zero-width joiner / non-joiner, a soft hyphen, a
+  variation selector or a Hangul filler before `s3:` (or after the URL) still wrote the report
+  to a local directory, exit 0. Every Unicode format, space or control character and every
+  default-ignorable code point around the value counts now.
 - **Per-service and `kosty ai` commands check the report settings first:** a profile's
-  mistyped or empty `save_to` exited 3 in `kosty sqs audit --profile p` (credentials looked up
-  first, an MFA code asked first) and 1 in `kosty audit --profile p`. The output / save_to
-  config errors now exit 1 before the credentials in every command.
+  mistyped or empty `save_to` was checked after the credentials in `kosty sqs audit --profile p`
+  (STS looked up, an MFA code asked first; exit 3 when the credentials failed), before them in
+  `kosty audit --profile p` (exit 1). The output / save_to config errors now exit 1 before the
+  credentials in every command.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

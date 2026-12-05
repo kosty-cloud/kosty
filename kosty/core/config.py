@@ -57,12 +57,26 @@ def is_valid_region_name(region: Any) -> bool:
     return isinstance(region, str) and bool(REGION_PATTERN.match(region))
 
 
+# Unicode Default_Ignorable_Code_Point (DerivedCoreProperties.txt): characters rendered as
+# nothing, some outside the format category (U+034F combining grapheme joiner, variation
+# selectors, Hangul fillers, Khmer inherent vowels ...). unicodedata does not expose it.
+_DEFAULT_IGNORABLE = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+    (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+    (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+)
+
+
 def _invisible(char: str) -> bool:
-    """A character one cannot see around a value: whitespace, and the Unicode format / space /
-    control characters (zero-width space and joiners, word joiner, BOM, soft hyphen,
-    Mongolian vowel separator, NBSP ...), not only a fixed list."""
+    """A character one cannot see around a value: whitespace, the Unicode format / space /
+    control characters (zero-width space and joiners, word joiner, BOM, soft hyphen, NBSP ...)
+    and every default-ignorable code point (variation selectors, Hangul fillers ...)."""
     import unicodedata
-    return unicodedata.category(char) in ('Cf', 'Zs', 'Zl', 'Zp', 'Cc')   # every whitespace is one of these
+    if unicodedata.category(char) in ('Cf', 'Zs', 'Zl', 'Zp', 'Cc'):   # every whitespace is one of these
+        return True
+    code = ord(char)
+    return any(low <= code <= high for low, high in _DEFAULT_IGNORABLE)
 
 
 def _strip_invisible(value: str) -> str:

@@ -217,7 +217,7 @@ CHANGES = [
      'boto3 / botocore 1.43.1 at least (was 1.41.2)'),
     ('--save-to with invisible characters around s3: exits 2', 'Invisible characters around an S3 URL',
      'Exit codes', 'with spaces or\n    invisible characters around it'),
-    ('per-service / ai: save_to config errors exit 1 before the credentials (was 3)',
+    ('per-service / ai: save_to config errors exit 1 before the credentials (were checked after them)',
      'check the report settings first', 'Exit codes', 'a profile\'s mistyped or empty `save_to` in a per-service'),
 ]
 

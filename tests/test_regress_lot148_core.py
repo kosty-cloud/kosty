@@ -31,7 +31,7 @@ def test_minimum_boto3_is_the_same_everywhere():
     assert f"'boto3=={MINIMUM}' 'botocore=={MINIMUM}'" in ci   # the minimum-versions job tests it
 
 
-def test_installed_botocore_models_every_field_kosty_reads():
+def test_installed_botocore_models_instance_pools():
     """The suite runs on the minimum versions too (CI minimum job): InstancePools must be in
     the model there, or sagemaker-001 / -008 silently miss instance pools."""
     assert _version(botocore.__version__) >= _version(MINIMUM)
@@ -54,7 +54,10 @@ import pytest  # noqa: E402
 from tests.test_regress_lot140_core import cli  # noqa: E402,F401 (fixture)
 
 INVISIBLE = ['\u2060', '\u200c', '\u200d', '\u180e', '\xad', '\u200b', '\ufeff', '\xa0', '\u3000', '\u2028', '\x0b',
-             '\x7f', '\x1f', ' ', '\t', '\n', '\u2009']
+             '\x7f', '\x1f', ' ', '\t', '\n', '\u2009', '\u2029',
+             # default-ignorable outside Cf / Z* / Cc (review of lot 148)
+             '\u034f', '\ufe0f', '\U000e0100', '\u115f', '\u1160', '\u3164', '\uffa0', '\u17b4', '\u180b',
+             '\u180f', '\U0001d173', '\U0001bca0', '\ufff9']   # U+FFF9: format (Cf), not default-ignorable
 
 
 @pytest.mark.parametrize('char', INVISIBLE, ids=[f'U+{ord(c):04X}' for c in INVISIBLE])
@@ -92,8 +95,9 @@ PROFILE_EMPTY_SAVE_TO = 'default:\n  regions: [us-east-1]\n  output: json\nprofi
                          ids=lambda a: ' '.join(a[:2]))
 @pytest.mark.parametrize('config', [PROFILE_BAD_SAVE_TO, PROFILE_EMPTY_SAVE_TO], ids=['mistyped', 'empty'])
 def test_output_config_errors_exit_1_before_the_credentials(cli, monkeypatch, args, config):
-    """Bug: `kosty audit --profile p` exited 1 on the profile's bad save_to, `sqs audit` and
-    `ai audit` asked for the credentials first (STS, an MFA code) and exited 3."""
+    """Bug: `sqs audit` and `ai audit` checked a profile's bad save_to only after the
+    credentials (STS, an MFA code asked first), and exited 3 when they failed; `kosty audit`
+    checked it first (exit 1)."""
     import kosty.cli.utils as utils
 
     def no_credentials(*a, **k):
@@ -104,3 +108,20 @@ def test_output_config_errors_exit_1_before_the_credentials(cli, monkeypatch, ar
     result = cli(args, config)
     assert result.exit_code == 1, result.output
     assert "'save_to'" in result.output and ('is not an S3 URL' in result.output or "'save_to' is empty" in result.output)
+
+
+def test_ai_audit_profile_save_to_with_console_output_says_nothing_about_save_to(cli, monkeypatch):
+    """The "--save-to is ignored" notice is about the OPTION: a profile's save_to with console
+    output prints none (kosty ai passes the option, not the resolved value)."""
+    import kosty.cli.utils as utils
+    import kosty.cli.ai_commands as ai
+    seen = []
+    monkeypatch.setattr(utils, 'session_or_exit', lambda *a, **k: object())   # the credentials resolve
+
+    def notice(save_to, output):
+        seen.append((save_to, output))
+        raise SystemExit(0)   # stop here: only the notice is under test
+    monkeypatch.setattr(ai, 'save_to_notice', notice)
+    result = cli(['ai', 'audit', '--profile', 'p'],
+                 'default:\n  regions: [us-east-1]\nprofiles:\n  p:\n    output: console\n    save_to: reports/\n')
+    assert seen == [(None, 'console')], (seen, result.output)
