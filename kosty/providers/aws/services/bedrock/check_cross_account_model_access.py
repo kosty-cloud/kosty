@@ -59,9 +59,15 @@ def check_cross_account_model_access(session: 'boto3.Session', region: str, **kw
                         if account_block is None:
                             account_block = account_pab(session, account_id, region)
                         if not policies_restricted(account_block, bucket_pab(s3, bucket)):
-                            location = bucket_location(session, s3, bucket)
-                            points = public_access_points(session, account_id, bucket,
-                                                          location['LocationConstraint'] or 'us-east-1')
+                            try:
+                                location = bucket_location(session, s3, bucket)
+                                points = public_access_points(session, account_id, bucket,
+                                                              location['LocationConstraint'] or 'us-east-1')
+                            except Exception as _exc:
+                                # recorded; the statements below (another account named
+                                # beside the delegation) are still read
+                                handle_check_error(_exc)
+                                points = []
                             if points:
                                 findings.append(Finding(
                                     check_id="aws-bedrock-010", service="Bedrock",

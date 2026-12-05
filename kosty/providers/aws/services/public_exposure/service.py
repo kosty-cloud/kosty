@@ -289,6 +289,7 @@ class PublicExposureService:
             # interfaces may have different groups.
             groups = security_groups_contained(ec2, [g for i in instances for parts in public_interfaces(i)
                                                      for g in parts[0]])
+            opened = {}   # (group ids, families) -> port ranges open to the internet
             for inst in instances:
                 public_ip = _public_address(inst)
 
@@ -296,20 +297,23 @@ class PublicExposureService:
                 open_ranges = []
                 unreadable = []
                 for group_ids, families in public_interfaces(inst):
-                    rules = []
                     for group_id in group_ids:
-                        if group_id not in groups:
-                            if group_id not in unreadable:
-                                unreadable.append(group_id)   # lookup failed: not "restricted"
-                            continue
-                        rules.extend(groups[group_id].get('IpPermissions', []) or [])
-                    try:
+                        if group_id not in groups and group_id not in unreadable:
+                            unreadable.append(group_id)   # lookup failed: not "restricted"
+                    key = (tuple(group_ids), frozenset(families))
+                    if key not in opened:
                         # IPv4 + IPv6 (the families this interface has), port ranges and
                         # all-traffic rules, the rules of all the interface's groups
-                        # together (0.0.0.0/1 in one + 128.0.0.0/1 in another is open).
-                        open_ranges.extend(world_open_ranges(rules, families))
-                    except Exception as _exc:
-                        handle_check_error(_exc)
+                        # together (0.0.0.0/1 in one + 128.0.0.0/1 in another is open);
+                        # computed once per set of groups (instances share them).
+                        opened[key] = []
+                        try:
+                            opened[key] = world_open_ranges(
+                                [rule for g in group_ids if g in groups
+                                 for rule in groups[g].get('IpPermissions', []) or []], families)
+                        except Exception as _exc:
+                            handle_check_error(_exc)
+                    open_ranges.extend(opened[key])
 
                 if open_ranges and ranges_within(open_ranges, {80, 443, 8080, 8443}):
                     protections.append('SG web-only ✓')
@@ -481,15 +485,15 @@ class PublicExposureService:
     @staticmethod
     def _s3_access_points(session, account_id, bucket_name, region) -> List[str]:
         """Protection entries of a bucket delegating to its access points: the public
-        ones (as s3-009 names them) and those that could not be read. An access point
-        list or status that cannot be read is unknown, recorded, not "not public"."""
+        ones (as s3-009 names them), then those that could not be read; [] when none is
+        public. An access point list or status that cannot be read is no evidence of
+        exposure (as an unreadable bucket policy, and as in s3-009 / bedrock-010): the
+        error is recorded (the scan is incomplete), the bucket is not reported for it."""
         unknown = []
-        try:
-            points = public_access_points(session, account_id, bucket_name, region, unknown)
-        except Exception as exc:
-            handle_check_error(exc)
-            return ['Access points unknown (not listed)']
-        entries = [f"Access point(s) with a public policy: {', '.join(points)} ✗"] if points else []
+        points = public_access_points(session, account_id, bucket_name, region, unknown)
+        if not points:
+            return []
+        entries = [f"Access point(s) with a public policy: {', '.join(points)} ✗"]
         if unknown:
             entries.append(f"Access point(s) {', '.join(unknown)} unknown")
         return entries
