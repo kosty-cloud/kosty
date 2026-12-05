@@ -143,6 +143,11 @@ OPEN = [
      'critical'),
     ('sentinel issuer-prefixed key is no session name',
      _oidc(SENTINEL, {"StringEquals": {f"{SENTINEL}:sts:RoleSessionName": SENTINEL_SESSION}}), 'critical'),
+    ('sentinel workspace id cut short', _oidc(SENTINEL, {"StringLike": {
+        "sts:RoleSessionName": "MicrosoftSentinel_0d1e2f3a-aaaa-bbbb-cccc-*"}}), 'critical'),
+    ('sentinel id without the MicrosoftSentinel_ form', _oidc(SENTINEL, {"StringLike": {
+        "sts:RoleSessionName": "0d1e2f3a-aaaa-bbbb-cccc-1234567890ab*"}}), 'critical'),
+    ('github no action element', {k: v for k, v in _oidc(GITHUB).items() if k != 'Action'}, 'critical'),
     ('turbonomic no sub', _oidc(TURBONOMIC), 'critical'),
     ('turbonomic sub wildcard', _oidc(TURBONOMIC, {"StringLike": {f"{TURBONOMIC}:sub": "system:serviceaccount:*"}}),
      'critical'),
@@ -197,6 +202,9 @@ PINNED = [
         _oidc(GITHUB), NotAction="sts:AssumeRoleWithWebIdentity").items() if k != 'Action'}),
     ('NotAction sts:* list', {k: v for k, v in dict(
         _oidc(GITHUB), NotAction=["iam:*", "STS:*"]).items() if k != 'Action'}),
+    ('bracket in the action is literal (IAM has no [] class)',
+     dict(_oidc(GITHUB), Action="sts:AssumeRoleWith[W]ebIdentity")),
+    ('unknown deeper GitHub issuer path', _oidc(f'{GITHUB}/my-enterprise/extra')),
     ('NotAction wildcard', {k: v for k, v in dict(_oidc(GITHUB), NotAction="sts:AssumeRoleWith*").items()
                             if k != 'Action'}),
     # roles made before IAM's control: a subject naming the organization / team
