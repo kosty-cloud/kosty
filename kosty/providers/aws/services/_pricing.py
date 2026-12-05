@@ -405,6 +405,34 @@ def downsize(instance_type: str, monthly):
     return (round(current - smaller, 2) if smaller else 0.0), target
 
 
+# Burstable sizes: size -> (vCPUs, baseline CPU % per vCPU). EC2 User Guide, "Key
+# concepts for burstable performance instances" (credit table); RDS db.t2 / db.t3 /
+# db.t4g classes have the same vCPUs and run in Unlimited mode.
+_T3_BURST = {'nano': (2, 5), 'micro': (2, 10), 'small': (2, 20), 'medium': (2, 20),
+             'large': (2, 30), 'xlarge': (4, 40), '2xlarge': (8, 40)}
+_T2_BURST = {'nano': (1, 5), 'micro': (1, 10), 'small': (1, 20), 'medium': (2, 20),
+             'large': (2, 30), 'xlarge': (4, 22.5), '2xlarge': (8, 17)}
+_T8_BURST = {size: _T3_BURST[size] for size in ('nano', 'micro', 'small', 'medium')}   # no large and up
+_BURSTABLE = {'t2': _T2_BURST, 't3': _T3_BURST, 't3a': _T3_BURST, 't4g': _T3_BURST,
+              't8i': _T8_BURST, 't9g': _T8_BURST}
+
+
+def fits_burst_baseline(instance_type: str, target, avg_cpu: float) -> bool:
+    """False when a burstable instance averaging *avg_cpu* % (CloudWatch, the
+    instance's vCPUs together) would run above the CPU baseline of the smaller
+    *target*: avg_cpu x vCPUs / vCPUs of target > baseline of target. Unlimited
+    mode bills the surplus credits (EC2 $0.05 / vCPU-hour for T2 / T3, RDS
+    $0.075), standard mode throttles to the baseline. True for every other family."""
+    family, _, size = str(instance_type).rpartition('.')
+    table = _BURSTABLE.get(family.split('.')[-1])
+    target_size = str(target or '').rpartition('.')[2]
+    if not table or size not in table or target_size not in table:
+        return True
+    vcpus = table[size][0]
+    target_vcpus, baseline = table[target_size]
+    return avg_cpu * vcpus <= baseline * target_vcpus
+
+
 # Families the letter rule gets wrong: AMD 7th/8th-gen and a1 start at medium,
 # Graviton storage families at large.
 _SMALLEST_EXCEPTIONS = {'m7a': 'medium', 'c7a': 'medium', 'r7a': 'medium', 'm8a': 'medium', 'a1': 'medium',

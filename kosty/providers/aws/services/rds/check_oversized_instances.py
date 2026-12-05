@@ -2,7 +2,8 @@ from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.services._pricing import downsize, engine_price_note, rds_cluster_monthly, rds_monthly
+from kosty.providers.aws.services._pricing import (downsize, engine_price_note, fits_burst_baseline, rds_cluster_monthly,
+                                                    rds_monthly)
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
@@ -90,6 +91,8 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                         # The difference with the next smaller class (25-50%), both
                         # instances of a Multi-AZ deployment.
                         saving, target = downsize(instance_class, rds_monthly)
+                        if not fits_burst_baseline(instance_class, target, avg):
+                            continue  # above the smaller class's CPU baseline: surplus credits billed
                         savings = round(saving * (2 if db.get('MultiAZ') else 1), 2)
                         if multi_az_cluster_member(db):
                             # its instances cannot be modified alone: the cluster is
