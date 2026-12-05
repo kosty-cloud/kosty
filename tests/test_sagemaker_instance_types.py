@@ -110,6 +110,10 @@ def test_gpu_endpoint_without_inference_components_is_flagged():
     sm, stub = _sagemaker("ml.g5.xlarge")
     stub.add_response("list_inference_components", {"InferenceComponents": []},
                       {"EndpointNameEquals": "ep-one"})
+    # a single-model model (no MultiModel container mode): flagged (lot 143)
+    stub.add_response("describe_model", {"ModelName": "m", "ModelArn": f"arn:aws:sagemaker:{REGION}:{ACCOUNT_ID}:model/m",
+                                         "CreationTime": NOW, "PrimaryContainer": {"Image": "img"}},
+                      {"ModelName": "m"})
     session, sts_stub = _session({"sagemaker": sm})
 
     with stub, sts_stub:

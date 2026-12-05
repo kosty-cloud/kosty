@@ -9,7 +9,7 @@ from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, cluster_arn, cluster_members,
-                                                        multi_az_cluster_member, rds_only)
+                                                        excluded_cluster_member, multi_az_cluster_member, rds_only)
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from typing import List, TYPE_CHECKING
@@ -37,7 +37,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
         members = cluster_members(listed)   # Multi-AZ DB clusters: resized as a whole
         low_members = {}
         for db in listed:
-            if excluded_by_tags(db, kwargs):
+            if excluded_by_tags(db, kwargs) or excluded_cluster_member(db, kwargs):
                 continue
             if db['DBInstanceStatus'] != 'available':
                 continue
