@@ -7,7 +7,7 @@ from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, cluster_arn, cluster_members,
-                                                        multi_az_cluster_member, rds_only)
+                                                        excluded_cluster_member, multi_az_cluster_member, rds_only)
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from kosty.providers.aws.services._pricing import rds_cluster_monthly, rds_monthly, engine_price_note
@@ -32,7 +32,8 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
         members = cluster_members(listed)   # Multi-AZ DB clusters: judged as a whole
         idle_members = {}
         dbs = [db for db in listed
-               if not excluded_by_tags(db, kwargs) and db['DBInstanceStatus'] == 'available'
+               if not excluded_by_tags(db, kwargs) and not excluded_cluster_member(db, kwargs)
+               and db['DBInstanceStatus'] == 'available'
                and db.get('DBInstanceClass') != 'db.serverless'
                and db.get('ReplicaMode') != 'mounted'   # Oracle mounted replica: no connection by design
                # a cross-region replica (source given as an ARN) is kept for

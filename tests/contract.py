@@ -150,6 +150,10 @@ def _respond(model, params, context=None, **kwargs):
         return (http, {"MetricDataResults": [{"Id": q['Id'], "Label": q['Id'], "Values": list(values),
                                               "StatusCode": fake.metric_status} for q in queries]})
     output = generate(model.output_shape, model.name, fake.mode, n=fake.n) if model.output_shape else {}
+    if service == 'logs' and model.name == 'GetQueryResults':
+        # The status enum's first value is "Scheduled": a query that never
+        # completes, which the Bedrock checks record as an error (lot 143).
+        output['status'] = 'Complete'
     return (http, output or {})
 
 

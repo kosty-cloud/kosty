@@ -102,6 +102,8 @@ or option change.
   banner of `kosty audit` no longer says "✅ completed" when checks failed;
   organization failures are printed on stderr; `--save-to` with console output
   says nothing is written; with `--profiles` a failed role is one "✗ Failed" line per profile.
+  - bedrock-011 / bedrock-012 (`--deep`) warn when their CloudWatch Logs Insights query does
+    not complete (the exit code is unchanged).
 - **`audit --profiles` with MFA:** each profile asks its code (kosty.yaml `mfa_serial` or a
   `~/.aws/config` role) in the main thread when it starts, one prompt at a time.
 - **Severity and scope:**
@@ -131,8 +133,10 @@ or option change.
   - rds-001 / rds-002 skip the readers of an Aurora global database's secondary cluster and
     of an Aurora replica cluster (disaster recovery); a Multi-AZ DB cluster (not Aurora) is
     one finding with the cluster's ARN (it was one per instance), priced as one "Multi-AZ
-    (readable standbys)" deployment; storage-optimized families (`db.m5d`, `db.r6gd` ...)
-    are priced (they said "price unknown"); rds-002 starts `db.c6gd` at medium.
+    (readable standbys)" deployment, and an `exclude.arns` pattern matching one of its DB
+    instances (`arn:aws:rds:us-east-1:*:db:*`) drops it, as a tag rule on one of them does;
+    storage-optimized families (`db.m5d`, `db.r6gd` ...) are priced (they said "price
+    unknown"); rds-002 starts `db.c6gd` at medium.
   - ec2-001 leaves out of the saving a Multi-Attach volume also attached to another
     instance.
   - ec2-002 also needs network I/O of 5 MB a day or less (a low-CPU NAT, proxy or VPN
@@ -141,6 +145,12 @@ or option change.
     metrics; sagemaker-003 skips training jobs on a training plan. No new IAM action.
   - ec2-003 / ec2-013 / rds-002 no longer downsize a burstable instance (T2, T3, T3a, T4g,
     `db.t3` ...) whose CPU would run above the smaller size's baseline: fewer findings.
+  - route53-001 prices an empty hosted zone $0.10/mo when the account has more than 25
+    hosted zones (it was always $0.50): "at least" $0.10 (deleting several can take some below
+    the tier), "at most" $0.50 up to 25 zones (with consolidated billing the tier counts the
+    zones of every account of the organization). rds-006 no longer reports a cluster whose
+    DB instances all match `exclude.arns` (`...:db:*`). sagemaker-008 skips multi-model endpoints (models already sharing the GPU
+    instances); its risk text no longer says "Up to 80% savings".
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -197,6 +207,8 @@ or option change.
   - `--profiles` summary: a resource seen by several profiles counts once in `total_issues`
     / `total_savings` (`totals_note` says the per-profile lines may add up to more), and
     `total_savings` is rounded to cents.
+  - Organization scans: each "TOP COST SAVINGS" line of the console summary names its
+    account when the report has several.
 - **CLI:** `AWS_PROFILE` naming a missing profile exits 3 (it crashed, exit 1); `audit
   --profiles --region <invalid>` exits 2; `--verbose` with a file-only output says it only
   changes the console.
@@ -954,6 +966,41 @@ or option change.
   directory (`"s3://bkt/ "` uploaded it under a `" /"` key prefix; a zero-width space or a
   BOM before `s3:` acted as the leading space). A value that is an `s3:` URL once trimmed must have no spaces around it:
   `--save-to` exits 2, `save_to:` in kosty.yaml is a configuration error (exit 1).
+- **`exclude.arns` on the DB instances of a Multi-AZ DB cluster:** since a Multi-AZ DB cluster
+  (not Aurora) became one rds-001 / rds-002 finding with the cluster's ARN, the documented
+  patterns of its DB instances (`arn:aws:rds:us-east-1:*:db:*`, "All RDS databases in
+  us-east-1"; `arn:aws:rds:*:*:db:prod-*`) no longer matched it: the cluster and its saving
+  were reported although each instance was excluded (3.13.0 reported, and excluded, each
+  instance). A member whose ARN matches `exclude.arns` is now skipped as a member excluded by
+  tags is, so its cluster, which is deleted or resized only as a whole, is not reported; a
+  pattern of the cluster ARN (`...:cluster:orders`) still drops it. rds-006, which has long
+  reported an Aurora or Multi-AZ DB cluster under its cluster ARN, skips a member matching
+  `exclude.arns` as it skips one excluded by tags: a cluster whose members all match
+  (`...:db:*`) is not reported.
+- **route53-001 hosted zone price tiers:** every empty hosted zone was $0.50/mo. Route 53
+  bills $0.50 per hosted zone a month for the first 25 hosted zones and $0.10 for the others:
+  30 empty zones of an account with 100 were $15.00/mo for at most $3.00. Each empty zone is
+  now priced at what deleting it alone saves: $0.10 when the account has more than 25 hosted
+  zones ("at least": deleting several can take the account below 25, those zones save $0.50),
+  else $0.50 ("at most": consolidated billing, AWS Organizations, counts the tier over every
+  account's zones, so the saving may be $0.10), whatever the listing order. The risk text also
+  gives the tiers and the account's zone count.
+- **bedrock-011 / bedrock-012 queries that do not complete:** a CloudWatch Logs Insights query
+  that ended Failed, Cancelled or Timeout, or was still running after 30 s, gave no finding
+  and no message, like a clean result. It is now recorded as an error of the check
+  ("results may be incomplete" warning, exit code unchanged); a completed query without rows
+  (nothing logged) stays a clean result.
+- **sagemaker-008 multi-model endpoints:** a GPU multi-model endpoint (a model whose container
+  `Mode` is `MultiModel`), whose models already share the GPU instances, was told to use
+  Inference Components. Each GPU variant's model is now read (`DescribeModel`, covered by
+  `sagemaker:Describe*`; only for an endpoint without Inference Components, once per model)
+  and an endpoint whose GPU variants are all multi-model is skipped; a model that cannot be
+  read is recorded and the endpoint flagged as before. The risk text "Up to 80% savings" had
+  no source: it now cites AWS (inference components reduce deployment costs by 50% on
+  average, AWS News Blog, 2023-11-29).
+- **Organization "TOP COST SAVINGS":** the lines did not name the account: two accounts both
+  showed "EC2 audit: $X/mo". With several accounts in the report, each line starts with its
+  account id.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

@@ -151,6 +151,22 @@ CHANGES = [
      'S3 URL with spaces around it', 'Exit codes', '`" s3://bkt/"` with spaces'),
     ('save_to: " s3://bkt/" is a configuration error',
      'S3 URL with spaces around it', 'Config', 'So is an S3 URL with spaces around it'),
+    # lot 143 (audit 35)
+    ('exclude.arns of a Multi-AZ DB cluster member drops the cluster',
+     '`exclude.arns` on the DB instances of a Multi-AZ DB cluster', 'Costs',
+     'an `exclude.arns` pattern matching one of its DB instances'),
+    ('route53-001 prices zones beyond 25 at $0.10, "at least"',
+     'route53-001 hosted zone price tiers', 'Costs', 'route53-001 prices an empty hosted zone $0.10/mo'),
+    ('rds-006 skips a cluster whose DB instances all match exclude.arns',
+     'rds-006, which has long reported an Aurora or Multi-AZ DB cluster', 'Costs',
+     'rds-006 no longer reports a cluster whose DB instances all match `exclude.arns`'),
+    ('sagemaker-008 skips multi-model endpoints',
+     'sagemaker-008 multi-model endpoints', 'Costs', 'sagemaker-008 skips multi-model endpoints'),
+    ('bedrock-011 / bedrock-012 warn when the Logs Insights query does not complete',
+     'bedrock-011 / bedrock-012 queries that do not complete', 'Messages',
+     'warn when their CloudWatch Logs Insights query does not complete'),
+    ('organization TOP COST SAVINGS lines name the account',
+     'Organization "TOP COST SAVINGS"', 'Reports', 'each "TOP COST SAVINGS" line of the console summary names its account'),
 ]
 
 
