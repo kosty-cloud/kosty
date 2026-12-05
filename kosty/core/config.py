@@ -28,6 +28,7 @@ from typing import Dict, Any, Optional, List, TYPE_CHECKING
 if TYPE_CHECKING:  # annotations only
     from botocore.config import Config
 from .exceptions import ConfigValidationError, ConfigNotFoundError, AuthenticationError, AWSUnavailableError
+from kosty.providers.aws.error_utils import session_refuses_html_pages
 
 
 def _summarize_auth_error(exc: Exception) -> str:
@@ -1053,6 +1054,7 @@ class ConfigManager:
                 # Inside the try: a missing aws_profile (ProfileNotFound) is a
                 # credentials error (exit 3), not a traceback.
                 base = boto3.Session(profile_name=aws_profile) if aws_profile else boto3.Session()
+                session_refuses_html_pages(base)   # a proxy's page is no AWS answer (exit 5)
                 session = assumed_session(
                     base, role_arn, role_session_name(self.profile), region, duration,
                     external_id=self.get('external_id'), serial_number=mfa_serial, token_code=mfa_token)
@@ -1085,6 +1087,7 @@ class ConfigManager:
             try:
                 session = boto3.Session(profile_name=aws_profile, region_name=region) if region \
                     else boto3.Session(profile_name=aws_profile)
+                session_refuses_html_pages(session)   # its ~/.aws/config role / SSO clients too
                 config_file = self._find_config_file() or 'no config file'
                 print(f"🔑 Auth: AWS profile '{aws_profile}'", file=sys.stderr)
                 print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
@@ -1107,7 +1110,7 @@ class ConfigManager:
             print(f"🔑 Auth: default credential chain", file=sys.stderr)
             print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
             try:
-                return boto3.Session(region_name=region) if region else boto3.Session()
+                return session_refuses_html_pages(boto3.Session(region_name=region) if region else boto3.Session())
             except Exception as e:
                 # e.g. AWS_PROFILE names a profile missing from ~/.aws/config:
                 # a credentials error (exit 3), not a traceback.
