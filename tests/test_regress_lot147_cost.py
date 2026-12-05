@@ -1,0 +1,259 @@
+"""Regression tests for lot 147 (3.13.1, 36th audit, cost): the issue count of the
+console "TOP COST SAVINGS" lines, and cloudwatch-003's custom metric price tiers.
+Offline: botocore Stubber (StubbedAWS), MagicMock paginators, reporters filled by
+hand."""
+
+import importlib
+from unittest.mock import MagicMock, patch
+
+import pytest
+from botocore.exceptions import ClientError
+
+from kosty.core.models import Finding, FindingType, Severity
+from kosty.core.reporter import CostOptimizationReporter
+from kosty.providers.aws.error_utils import collect_contained_errors
+from tests.aws_stubs import StubbedAWS
+
+CW003 = "kosty.providers.aws.services.cloudwatch.check_unused_custom_metrics"
+
+
+# --------------------------------------------------------------------------
+# 1. TOP COST SAVINGS counts the cost findings of the line, not its security ones
+# --------------------------------------------------------------------------
+
+def _finding(i, ftype, savings=0.0, account="111111111111"):
+    return Finding(check_id="aws-ec2-002" if ftype == FindingType.COST else "aws-ec2-005", service="EC2",
+                   resource_id=f"i-{i:04d}", region="us-east-1", account_id=account, issue="x",
+                   severity=Severity.HIGH, finding_type=ftype, monthly_savings=savings).to_dict()
+
+
+def _ec2(cost, security, savings, account="111111111111"):
+    """One account's EC2 findings, as EngineScanner._feed_reporter groups them ('audit')."""
+    return ([_finding(i, FindingType.COST, savings / cost, account) for i in range(cost)]
+            + [_finding(cost + i, FindingType.SECURITY, 0.0, account) for i in range(security)])
+
+
+def _top(reporter):
+    text = reporter.generate_summary_report()
+    return text, text.split("TOP COST SAVINGS", 1)[1].split("\n\n", 1)[0].splitlines()[2:]
+
+
+def test_top_cost_savings_count_only_the_cost_findings():
+    """Bug (audit 36): 1 EC2 cost finding of $60.74 and 24 EC2 security findings printed
+    "1. EC2 audit: $60.74/mo (25 issues)": the savings ranking counted the security
+    findings of the service too."""
+    reporter = CostOptimizationReporter()
+    reporter.add_results("ec2", "audit", _ec2(1, 24, 60.74), "111111111111")
+    text, lines = _top(reporter)
+    assert lines == ["  1. EC2 audit: $60.74/mo (1 cost issues)"]
+    # the rest of the summary still counts every finding
+    assert "Total Issues: 25 (🔐 24 security, 💰 1 cost)" in text
+    assert "  EC2 audit: 25 issues ($60.74/mo)" in text
+    assert reporter.results["111111111111"]["ec2"]["audit"]["count"] == 25   # JSON / CSV rows
+
+
+def test_top_cost_savings_count_per_account_of_an_organization():
+    reporter = CostOptimizationReporter()
+    reporter.add_results("ec2", "audit", _ec2(2, 5, 100.0, "111111111111"), "111111111111")
+    reporter.add_results("ec2", "audit", _ec2(3, 1, 50.0, "222222222222"), "222222222222")
+    _, lines = _top(reporter)
+    assert lines == ["  1. 111111111111 EC2 audit: $100.00/mo (2 cost issues)",
+                     "  2. 222222222222 EC2 audit: $50.00/mo (3 cost issues)"]
+
+
+def test_top_cost_savings_count_legacy_type_key_and_unpriced_cost_findings():
+    """A legacy dict's 'Type': 'Cost' is a cost finding (as in the 'Total Issues' line);
+    a cost finding without a price is one of the line's cost findings too."""
+    reporter = CostOptimizationReporter()
+    reporter.add_results("rds", "audit", [
+        {"Type": "Cost", "ResourceId": "db-1", "Region": "us-east-1", "monthly_savings": 30.0},
+        {"type": "cost", "ResourceId": "db-2", "Region": "us-east-1", "monthly_savings": 0},
+        {"type": "security", "ResourceId": "db-3", "Region": "us-east-1", "severity": "high"},
+        {"ResourceId": "db-4", "Region": "us-east-1"}], "111111111111")
+    text, lines = _top(reporter)
+    assert lines == ["  1. RDS audit: $30.00/mo (2 cost issues)"]
+    assert "Total Issues: 4 (🔐 2 security, 💰 2 cost)" in text
+
+
+# --------------------------------------------------------------------------
+# 2. cloudwatch-003: 10 metrics free, then $0.30 / $0.10 / $0.05 / $0.02 per metric
+#    (https://aws.amazon.com/cloudwatch/pricing/): each unused metric is priced at what
+#    deleting it alone saves, from the custom metric count of the region
+# --------------------------------------------------------------------------
+
+def _metrics(n, namespace="App", name=None):
+    return [{"Namespace": namespace, "MetricName": name or f"m{i}",
+             "Dimensions": [{"Name": "Host", "Value": f"h{i}"}] if name else []} for i in range(n)]
+
+
+def _cw003(pages, alarms=(), error_page=None, truncated=False, **kwargs):
+    """cloudwatch-003 on ListMetrics *pages* (StubbedAWS: a page not queued fails the test).
+    *truncated*: the last page has a NextToken, the next page is not queued (not to be read);
+    *error_page*: the page after the last one fails."""
+    mod = importlib.import_module(CW003)
+    aws = StubbedAWS()
+    cw = aws.stub("cloudwatch")
+    cw.add_response("describe_alarms", {"MetricAlarms": list(alarms)})
+    for i, page in enumerate(pages):
+        last = i == len(pages) - 1 and error_page is None and not truncated
+        cw.add_response("list_metrics", dict({"Metrics": page}, **({} if last else {"NextToken": f"t{i}"})),
+                        {"NextToken": f"t{i - 1}"} if i else {})
+    if error_page is not None:
+        cw.add_client_error("list_metrics", "InternalFailure", http_status_code=500)
+    with aws:
+        with collect_contained_errors("aws-cloudwatch-003", aws.region) as errors:
+            findings = mod.check_unused_custom_metrics(session=aws.session, region=aws.region, **kwargs)
+    return findings, errors.messages
+
+
+def _cw003_big(metrics, alarms=(), **kwargs):
+    """cloudwatch-003 on a large listing (MagicMock paginator: no Stubber validation of 10,000 metrics)."""
+    mod = importlib.import_module(CW003)
+    cw = MagicMock()
+    pages = {"describe_alarms": [{"MetricAlarms": list(alarms)}],
+             "list_metrics": [{"Metrics": metrics[i:i + 500]} for i in range(0, len(metrics), 500)]}
+    cw.get_paginator.side_effect = lambda name: MagicMock(paginate=MagicMock(return_value=pages[name]))
+    session = MagicMock()
+    session.client.return_value = cw
+    with patch.object(mod, "get_account_id", return_value="123456789012"):
+        with collect_contained_errors("aws-cloudwatch-003", "us-east-1") as errors:
+            findings = mod.check_unused_custom_metrics(session=session, region="us-east-1", **kwargs)
+    assert errors.messages == []
+    return findings
+
+
+# a Metrics Insights alarm reading every App/Lat metric (they are used, still billed)
+_INSIGHTS_ALARM = {"AlarmName": "lat", "Metrics": [{"Id": "q", "Expression": "SELECT AVG(Lat) FROM App"}]}
+
+
+def test_cw003_within_the_free_tier_says_the_saving_may_be_zero():
+    """Bug (audit 36): every unused custom metric was "$0.30/mo per custom metric"; the
+    first 10 metrics of an account are free, so 3 unused metrics in a region with 3
+    custom metrics may save nothing."""
+    findings, errors = _cw003([_metrics(3)])
+    assert errors == []
+    assert [f.monthly_savings for f in findings] == [0.30] * 3
+    for f in findings:
+        assert f.risk.startswith("At most $0.30/mo — check dashboards before you stop publishing it.")
+        assert "this region lists 3 custom metrics" in f.risk
+        assert "the first 10 metrics are free" in f.risk
+        assert "the saving may be $0 (free tier: 10 metrics or fewer in the account)" in f.risk
+        assert "the saving may be lower" in f.risk
+        assert ("detailed monitoring metrics and, with consolidated billing, the other accounts of an AWS"
+                " Organization count too (the account's other regions may as well)") in f.risk
+
+
+@pytest.mark.parametrize("custom,free", [(10, True), (11, False)])
+def test_cw003_free_tier_note_up_to_ten_custom_metrics(custom, free):
+    """Eleven custom metrics: deleting one alone always leaves the account above the 10
+    free metrics, it saves its $0.30 (no "$0" note); every finding has the same price
+    whatever its place in the listing."""
+    findings, _ = _cw003([_metrics(custom)])
+    assert [f.monthly_savings for f in findings] == [0.30] * custom
+    assert {("the saving may be $0 (free tier: 10 metrics or fewer in the account)" in f.risk) for f in findings} == {free}
+    assert all(f"this region lists {custom} custom metrics" in f.risk for f in findings)
+
+
+def test_cw003_counts_used_metrics_but_not_aws_vended_ones():
+    """Metrics an alarm uses are billed and count; AWS/... and /aws/... metrics do not."""
+    alarmed = _metrics(10, name="Lat")
+    vended = _metrics(5, namespace="AWS/EC2") + _metrics(5, namespace="/aws/sagemaker/Endpoints")
+    findings, _ = _cw003([vended + alarmed + [{"Namespace": "App", "MetricName": "Debug", "Dimensions": []}]],
+                         alarms=[_INSIGHTS_ALARM])
+    [finding] = findings
+    assert finding.resource_id == "App/Debug"
+    assert "this region lists 11 custom metrics" in finding.risk
+    assert "may be $0" not in finding.risk
+
+
+@pytest.mark.parametrize("used,price", [(9_999, 0.30), (10_000, 0.10)])
+def test_cw003_beyond_ten_thousand_metrics_one_saves_ten_cents(used, price):
+    """Bug (audit 36): beyond 10,000 metrics CloudWatch bills $0.10 per metric, not $0.30."""
+    findings = _cw003_big(_metrics(used, name="Lat") + [{"Namespace": "App", "MetricName": "Debug",
+                                                          "Dimensions": []}], alarms=[_INSIGHTS_ALARM])
+    [finding] = findings
+    assert finding.monthly_savings == price
+    assert finding.risk.startswith(f"At most ${price:.2f}/mo")
+    assert f"this region lists {used + 1:,} custom metrics" in finding.risk
+    assert "the saving may be lower" in finding.risk
+
+
+@pytest.mark.parametrize("count,price", [(1, 0.30), (10, 0.30), (10_000, 0.30), (10_001, 0.10), (250_000, 0.10),
+                                         (250_001, 0.05), (1_000_000, 0.05), (1_000_001, 0.02),
+                                         (50_000_000, 0.02)])
+def test_cw003_metric_price_tiers(count, price):
+    """$0.30 the first 10,000 metrics, $0.10 the next 240,000, $0.05 the next 750,000,
+    $0.02 beyond 1,000,000 (CloudWatch pricing, "Metric for the first 10000" ...)."""
+    assert importlib.import_module(CW003)._metric_price(count) == price
+
+
+def test_cw003_tier_text():
+    [finding], _ = _cw003([_metrics(1)])
+    assert ("CloudWatch bills $0.30/mo per metric for the first 10,000 custom and detailed monitoring metrics,"
+            " $0.10 for the next 240,000, $0.05 for the next 750,000 and $0.02 beyond") in finding.risk
+
+
+def test_cw003_lowest_tier_is_a_lower_bound():
+    """At the lowest price, deleting one alone saves exactly it; deleting several can take
+    some back to a higher tier: "At least", and no "may be lower" note."""
+    mod = importlib.import_module(CW003)
+    with patch.object(mod, "METRIC_TIERS", ((2, 0.30), (3, 0.10), (4, 0.05), (None, 0.02))):
+        findings, _ = _cw003([_metrics(5)])
+    assert [f.monthly_savings for f in findings] == [0.02] * 5
+    assert all(f.risk.startswith("At least $0.02/mo") for f in findings)
+    assert not any("may be lower" in f.risk or "may be $0" in f.risk for f in findings)
+
+
+def test_cw003_count_stopped_by_max_metrics_is_a_lower_bound():
+    """The listing stops at max_metrics findings (the next page is not read): the region's
+    count, every custom metric of the pages read, is then "at least" (the price, an upper
+    bound, stays one: more metrics only lower it)."""
+    findings, errors = _cw003([_metrics(3)], truncated=True, max_metrics=2)
+    assert errors == [] and len(findings) == 2
+    assert all("this region lists at least 3 custom metrics (the listing was not read to the end)" in f.risk
+               and f.risk.startswith("At most $0.30/mo") for f in findings)
+
+
+def test_cw003_listing_read_to_the_end_at_max_metrics_is_complete():
+    """max_metrics reached on the last page: the count is complete (the rest of the page is
+    counted, no other page is read)."""
+    findings, _ = _cw003([_metrics(1, namespace="A"),
+                          _metrics(1, namespace="AWS/EC2") + _metrics(2, namespace="B")], max_metrics=2)
+    assert [f.resource_id for f in findings] == ["A/m0", "B/m0"]
+    assert all("this region lists 3 custom metrics" in f.risk and "at least" not in f.risk for f in findings)
+
+
+def test_cw003_max_metrics_reached_mid_page_counts_the_rest_of_the_page():
+    findings, _ = _cw003([_metrics(5)], max_metrics=1)
+    assert [f.resource_id for f in findings] == ["App/m0"]
+    assert "this region lists 5 custom metrics" in findings[0].risk
+
+
+def test_cw003_listing_error_keeps_the_first_page_as_a_lower_bound():
+    """A ListMetrics page that fails: the metrics already listed are reported as before,
+    the error is recorded, and the count is "at least"."""
+    findings, errors = _cw003([_metrics(12)], error_page=1)
+    assert len(errors) == 1 and "InternalFailure" in errors[0]
+    assert len(findings) == 12
+    assert all("this region lists at least 12 custom metrics" in f.risk for f in findings)
+
+
+def test_cw003_describe_alarms_error_reports_nothing():
+    mod = importlib.import_module(CW003)
+    aws = StubbedAWS()
+    aws.stub("cloudwatch").add_client_error("describe_alarms", "InternalFailure", http_status_code=500)
+    with aws:
+        with collect_contained_errors("aws-cloudwatch-003", aws.region) as errors:
+            assert mod.check_unused_custom_metrics(session=aws.session, region=aws.region) == []
+    assert len(errors.messages) == 1
+
+
+def test_cw003_access_denied_outside_the_engine_still_raises():
+    mod = importlib.import_module(CW003)
+    aws = StubbedAWS()
+    cw = aws.stub("cloudwatch")
+    cw.add_response("describe_alarms", {"MetricAlarms": []})
+    cw.add_client_error("list_metrics", "AccessDenied", http_status_code=403)
+    with aws:
+        with pytest.raises(ClientError):
+            mod.check_unused_custom_metrics(session=aws.session, region=aws.region)

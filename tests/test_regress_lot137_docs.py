@@ -212,6 +212,11 @@ CHANGES = [
      'nat-002\n    skips regional NAT gateways'),
     ('sagemaker-001 / -008 read InstancePools variants', 'SageMaker variants with `InstancePools` have their',
      'Severity and scope', 'read the\n    instance types of variants with `InstancePools`'),
+    # lot 147 (audit 36)
+    ('TOP COST SAVINGS lines count their cost findings', '"TOP COST SAVINGS" counted security findings',
+     'Reports', 'Each "TOP COST SAVINGS" line counts its cost findings'),
+    ('cloudwatch-003 prices metrics from the price tiers', 'cloudwatch-003 custom metric price tiers', 'Costs',
+     'cloudwatch-003 prices an unused custom metric from the region\'s custom metric count'),
 ]
 
 

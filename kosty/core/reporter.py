@@ -60,6 +60,11 @@ def sanitize_csv_field(value: Any) -> str:
     return text
 
 
+def _is_cost(item: Dict[str, Any]) -> bool:
+    """A cost finding: to_dict()'s 'type', or a legacy dict's 'Type'."""
+    return (item.get('type') or item.get('Type') or '').lower() == 'cost'
+
+
 def _write_with_hash(content: str, filename: str) -> None:
     """Write content to filename and a SHA-256 sidecar alongside it.
 
@@ -197,7 +202,7 @@ class CostOptimizationReporter:
             for svc in acc.values():
                 for cmd_data in svc.values():
                     for item in cmd_data.get('items', []):
-                        if (item.get('type') or item.get('Type') or '').lower() == 'cost':
+                        if _is_cost(item):
                             total_cost += 1
                         else:
                             total_security += 1
@@ -249,14 +254,17 @@ class CostOptimizationReporter:
                                 'account': f"{account_id} " if several else '',
                                 'service': service,
                                 'command': command,
-                                'count': command_data['count'],
+                                # a savings ranking: the line's cost findings, not
+                                # the security findings grouped with them under
+                                # 'audit' (25 issues for 1 priced instance)
+                                'count': sum(1 for item in command_data.get('items', []) if _is_cost(item)),
                                 'savings': savings,
                             })
 
             cost_items.sort(key=lambda x: x['savings'], reverse=True)
             for i, item in enumerate(cost_items[:10], 1):
                 report.append(f"  {i}. {item['account']}{item['service'].upper()} {item['command']}:"
-                              f" ${item['savings']:,.2f}/mo ({item['count']} issues)")
+                              f" ${item['savings']:,.2f}/mo ({item['count']} cost issues)")
             report.append("")
 
         # Deduplicate security findings by (service, issue text) so a finding
