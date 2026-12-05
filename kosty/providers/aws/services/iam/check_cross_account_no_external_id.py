@@ -208,12 +208,33 @@ _SUBJECT = r'[^/:]+:[^/:]+[/:]'      # <kind>:<owner>/ or <kind>:<owner>: (repo:
 # The owner ends at / or : (or @ in the immutable form repo:<owner>@<id>/<repo>@<id>).
 _GITHUB_KINDS = r'(?:repo|repository|repository_owner|repository_owner_id|repository_id|job_workflow_ref)'
 _GITHUB_SUBJECT = _GITHUB_KINDS + r':[^/:@]+[/:@]'
-# A whole value (no wildcard) must name the owner or repository too: any organization can
-# make its subject environment:production with a customized template. The claims follow
-# include_claim_keys' order (environment:prod:repository_owner:octo-org) and a ':' inside
-# a claim value is sent as %3A, so the owner's claim may come at any ':' boundary (and
-# the value may end at the owner).
-_WHOLE_VALUE_RULES = {_GITHUB_SUBJECT: r'(?:.*:)?' + _GITHUB_KINDS + r':[^/:@]+(?:[/:@]|$)'}
+_GITHUB_OWNER_KEYS = ('repo', 'repository', 'repository_owner', 'repository_owner_id', 'repository_id',
+                      'job_workflow_ref')
+
+
+def _github_subject_names_owner(value: str, ignore_case: bool = False) -> bool:
+    """True when a whole GitHub subject has an owner / repository claim in a KEY position.
+
+    Any organization can make its subject environment:production with a customized
+    template: a whole value must name the owner too. The subject is <key>:<value> pairs in
+    include_claim_keys' order (environment:prod:repository_owner:octo-org), the context
+    pull_request standing alone; a ':' inside a value is sent as %3A, so the pairs are read
+    reliably, and an environment NAMED repo (environment:repo:ref:...) is no owner claim."""
+    tokens = value.split(':')
+    i = 0
+    while i < len(tokens):
+        key = tokens[i].lower() if ignore_case else tokens[i]
+        if key == 'pull_request':
+            i += 1
+            continue
+        if key in _GITHUB_OWNER_KEYS and i + 1 < len(tokens) and re.split(r'[/@]', tokens[i + 1])[0]:
+            return True
+        i += 2
+    return False
+
+
+# A whole value (no wildcard) of a GitHub subject must name the owner or repository too.
+_WHOLE_VALUE_RULES = {_GITHUB_SUBJECT: _github_subject_names_owner}
 _OWNER_PATH = r'[^/:]+/'             # <owner>/... (GitHub repository, job_workflow_ref)
 _GITHUB_CLAIMS = {'sub': _GITHUB_SUBJECT, 'job_workflow_ref': _OWNER_PATH, 'repository': _OWNER_PATH,
                   'repository_id': _ID, 'repository_owner_id': _ID, 'enterprise_id': _ID}
@@ -344,7 +365,7 @@ def _value_pins(value: str, wildcards: bool, head, ignore_case: bool = False) ->
     if literal == value:
         whole = _WHOLE_VALUE_RULES.get(head)
         # no wildcard: one value (StringEqualsIgnoreCase: Repo:octo-org/... too)
-        return whole is None or re.match(whole, value, re.IGNORECASE if ignore_case else 0) is not None
+        return whole is None or whole(value, ignore_case)
     return head is not None and re.match(head, literal) is not None
 
 
