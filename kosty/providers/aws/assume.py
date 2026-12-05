@@ -38,7 +38,7 @@ def assumed_session(base_session: Any, role_arn: str, session_name: str, region:
     STS is called in *region* (GovCloud / China roles cannot be assumed on the
     global endpoint). Errors of the first AssumeRole propagate to the caller.
     """
-    from kosty.providers.aws.error_utils import refuse_html_pages
+    from kosty.providers.aws.error_utils import refuse_html_pages, session_refuses_html_pages
     sts = base_session.client('sts', region_name=region) if region else base_session.client('sts')
     refuse_html_pages(sts)   # a proxy's 200 page: AssumeRoleResult KeyError (exit 3)
     params = {'RoleArn': role_arn, 'RoleSessionName': session_name, 'DurationSeconds': duration_seconds}
@@ -57,7 +57,7 @@ def assumed_session(base_session: Any, role_arn: str, session_name: str, region:
         params['TokenCode'] = token_code
         creds = sts.assume_role(**params)['Credentials']
         core.set_credentials(creds['AccessKeyId'], creds['SecretAccessKey'], creds['SessionToken'])
-        return boto3.Session(botocore_session=core)
+        return session_refuses_html_pages(boto3.Session(botocore_session=core))
     fetch = _fetcher(sts, params)
     credentials = RefreshableCredentials.create_from_metadata(
         metadata=fetch(), refresh_using=fetch, method='sts-assume-role')
@@ -67,4 +67,4 @@ def assumed_session(base_session: Any, role_arn: str, session_name: str, region:
     credentials._advisory_refresh_timeout = min(15 * 60, duration_seconds // 3)
     credentials._mandatory_refresh_timeout = min(10 * 60, duration_seconds // 6)
     core._credentials = credentials
-    return boto3.Session(botocore_session=core)
+    return session_refuses_html_pages(boto3.Session(botocore_session=core))

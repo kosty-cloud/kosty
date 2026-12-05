@@ -114,6 +114,9 @@ class StorageManager:
         """
         if self.s3_client is None:
             self.s3_client = (self.session or boto3).client('s3')
+            # a proxy's 200 page to the upload is no "saved" (a DLP proxy blocking uploads)
+            from kosty.providers.aws.error_utils import refuse_html_pages
+            refuse_html_pages(self.s3_client)
         return self.s3_client
 
     async def validate_save_location(self, save_to: str, allow_outside_cwd: bool = False) -> bool:

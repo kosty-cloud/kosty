@@ -588,3 +588,207 @@ def test_disabled_region_docstring():
         message = (f"aws-ec2-001 [ap-east-1]: ClientError: An error occurred ({code}) when calling the "
                    f"DescribeInstances operation: AWS was not able to validate the provided access credentials")
         assert exit_code_for_errors([message]) == 4
+
+
+# --------------------------------------------------------------------------
+# Review of lot 140, round 2: botocore's own credential clients, the
+# organization's account list and the S3 save behind the proxy
+# --------------------------------------------------------------------------
+
+ROLE_PROFILE = ("[default]\nregion = us-east-1\n[profile src]\nregion = us-east-1\n"
+                "[profile r]\nrole_arn = arn:aws:iam::222222222222:role/R\nsource_profile = src\nregion = us-east-1\n")
+SRC_KEYS = "[src]\naws_access_key_id = AKIAFAKEFAKEFAKE\naws_secret_access_key = fake\n"
+SSO_START = 'https://example.awsapps.com/start'
+
+
+def _sso_profile(home):
+    import datetime
+    import hashlib
+    import json
+    cache = home / '.aws' / 'sso' / 'cache'
+    cache.mkdir(parents=True)
+    expires = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    (cache / (hashlib.sha1(SSO_START.encode()).hexdigest() + '.json')).write_text(json.dumps(
+        {'startUrl': SSO_START, 'region': 'us-east-1', 'accessToken': 'x', 'expiresAt': expires}), encoding='utf-8')
+    return (f"[default]\nregion = us-east-1\nsso_start_url = {SSO_START}\nsso_region = us-east-1\n"
+            "sso_account_id = 111111111111\nsso_role_name = R\n")
+
+
+@pytest.mark.parametrize('case', ['aws config role', 'aws config role, --profiles', 'sso profile',
+                                  'kosty role on an aws config role'])
+def test_cli_botocore_credential_clients_refuse_pages(kosty, fake_aws, tmp_path, case):
+    """Review of lot 140 round 2: a role of ~/.aws/config (source_profile) or an SSO
+    profile is resolved by botocore's own STS / SSO client: the page failed with
+    KeyError 'AssumeRoleResult' / 'roleCredentials', "credentials could not be
+    loaded", exit 3. The scan session's clients, botocore's too, refuse it: exit 5."""
+    if case == 'sso profile':
+        (tmp_path / 'awsconfig').write_text(_sso_profile(tmp_path), encoding='utf-8')
+        (tmp_path / 'awscreds').write_text('', encoding='utf-8')
+        args = ['dynamodb', 'audit']
+    else:
+        (tmp_path / 'awsconfig').write_text(ROLE_PROFILE, encoding='utf-8')
+        (tmp_path / 'awscreds').write_text(SRC_KEYS, encoding='utf-8')
+        (tmp_path / 'k.yaml').write_text("default:\n  aws_profile: r\nprofiles:\n  b:\n    aws_profile: r\n",
+                                         encoding='utf-8')
+        args = (['--config-file', 'k.yaml', 'audit', '--profiles'] if case.endswith('--profiles')
+                else ['--config-file', 'k.yaml', 'dynamodb', 'audit'])
+        if case == 'kosty role on an aws config role':   # botocore resolves the base's role first
+            (tmp_path / 'k.yaml').write_text("default:\n  aws_profile: r\n  role_arn: arn:aws:iam::333333333333:role/A\n",
+                                             encoding='utf-8')
+    result = kosty(args, fake_aws['html-all'])
+    output = result.stdout + result.stderr
+    assert result.returncode == 5, output[-3000:]
+    assert 'KeyError' not in output
+
+
+def _serve(answer):
+    """A fake AWS on 127.0.0.1 whose replies are answer(handler, service, body) ->
+    (body, content_type, headers)."""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
+        def log_message(self, *args):
+            pass
+
+        def _any(self):
+            body = self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode('utf-8', 'replace')
+            service = (re.search(r'Credential=[^/]+/[^/]+/[^/]+/([^/]+)/', self.headers.get('Authorization', ''))
+                       or re.search('(.*)', ''))[1]
+            reply, content_type, headers = answer(self, service, body)
+            self.send_response(200)
+            self.send_header('Content-Type', content_type)
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.send_header('Content-Length', str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+        do_GET = do_POST = do_PUT = do_HEAD = do_DELETE = _any
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+JSON_OK = (b'{}', 'application/x-amz-json-1.0', {'x-amzn-RequestId': 'REQ1'})
+
+
+def test_cli_organization_account_list_page_exits_5(kosty):
+    """The account list (after a validation AWS answered) behind the page: "Failed to
+    list accounts: 'Accounts'", exit 1; now the page is refused there too, exit 5."""
+    calls = {'organizations': 0}
+
+    def answer(handler, service, body):
+        if 'Action=GetCallerIdentity' in body:
+            return STS_OK, 'text/xml', {}
+        if service == 'organizations':
+            calls['organizations'] += 1
+            if calls['organizations'] == 1:   # the validation: AWS answers
+                return b'{"Accounts":[]}', 'application/x-amz-json-1.1', {'x-amzn-RequestId': 'REQ1'}
+            return PAGE, 'text/html', {}
+        return JSON_OK
+    server = _serve(answer)
+    try:
+        result = kosty(['dynamodb', 'audit', '--organization'], f"http://127.0.0.1:{server.server_address[1]}")
+    finally:
+        server.shutdown()
+        server.server_close()
+    output = result.stdout + result.stderr
+    assert calls['organizations'] >= 2
+    assert result.returncode == 5, output[-3000:]
+    assert 'Failed to list accounts: an HTML page (HTTP 200)' in output and "'Accounts'" not in output
+
+
+def test_cli_s3_save_behind_the_page_is_not_saved(kosty, tmp_path):
+    """Bug: STS and DynamoDB answered by AWS, the S3 upload by a proxy's 200 page (a DLP
+    proxy blocking uploads): "JSON report saved: s3://...", exit 0, nothing in S3."""
+    def answer(handler, service, body):
+        if 'Action=GetCallerIdentity' in body:
+            return STS_OK, 'text/xml', {}
+        if service == 's3':
+            return PAGE, 'text/html', {}
+        return JSON_OK
+    server = _serve(answer)
+    (tmp_path / 'awsconfig').write_text("[default]\nregion = us-east-1\ns3 =\n  addressing_style = path\n",
+                                        encoding='utf-8')
+    try:
+        result = kosty(['dynamodb', 'audit', '--output', 'json', '--save-to', 's3://bkt/reports/'],
+                       f"http://127.0.0.1:{server.server_address[1]}")
+    finally:
+        server.shutdown()
+        server.server_close()
+    output = result.stdout + result.stderr
+    # refused at the save location check, before the scan, as any S3 failure there (exit 1)
+    assert result.returncode == 1, output[-3000:]
+    assert 'saved: s3://' not in output
+    assert 'S3 access validation failed' in output and 'an HTML page (HTTP 200)' in output
+
+
+def test_session_refuses_html_pages_leaves_other_objects_alone():
+    import boto3
+    from botocore.parsers import ResponseParserError
+    from kosty.providers.aws.error_utils import session_refuses_html_pages
+    other = object()
+    assert session_refuses_html_pages(other) is other
+    session = boto3.Session(aws_access_key_id='AKIAFAKEFAKEFAKE', aws_secret_access_key='fake', region_name='us-east-1')
+    assert session_refuses_html_pages(session_refuses_html_pages(session)) is session
+    page = dict(response_dict=_response(), operation_model=None, customized_response_dict={})
+    with pytest.raises(ResponseParserError):   # a client created afterwards inherits it
+        session.client('sqs', endpoint_url=REFUSED).meta.events.emit('before-parse.sqs.ListQueues', **page)
+
+
+def test_storage_s3_client_refuses_pages_without_a_kosty_session(monkeypatch):
+    """The save client of a StorageManager built without the scan session (boto3's default)."""
+    from botocore.parsers import ResponseParserError
+    from kosty.core.storage import StorageManager
+    monkeypatch.setenv('AWS_ACCESS_KEY_ID', 'AKIAFAKEFAKEFAKE')
+    monkeypatch.setenv('AWS_SECRET_ACCESS_KEY', 'fake')
+    monkeypatch.setenv('AWS_DEFAULT_REGION', 'us-east-1')
+    client = StorageManager()._get_s3_client()
+    page = dict(response_dict=_response(), operation_model=client.meta.service_model.operation_model('PutObject'),
+                customized_response_dict={})
+    with pytest.raises(ResponseParserError):
+        client.meta.events.emit('before-parse.s3.PutObject', **page)
+
+
+def test_org_account_list_client_refuses_pages_on_a_raw_session(page_server):
+    """_list_org_accounts on a session kosty did not build (no session-level refusal)."""
+    import asyncio
+    import boto3
+    from kosty.core.engine_scanner import EngineScanner
+    page_server.response = (200, PAGE, 'text/html', {})
+    session = boto3.Session(aws_access_key_id='AKIAFAKEFAKEFAKE', aws_secret_access_key='fake', region_name='us-east-1')
+    real_client = session.client
+
+    def client(*args, **kwargs):
+        return real_client(*args, **dict(kwargs, endpoint_url=f"http://127.0.0.1:{page_server.server_address[1]}"))
+    session.client = client
+    scanner = EngineScanner(organization=True, regions=['us-east-1'], max_workers=1, session=session,
+                            load_plugins=False)
+    assert asyncio.run(scanner._list_org_accounts(session)) == []
+    assert 'an HTML page (HTTP 200)' in scanner._org_failure, scanner._org_failure
+
+
+ASSUME_OK = (b'<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleResult>'
+             b'<Credentials><AccessKeyId>ASIAFAKEFAKEFAKE</AccessKeyId><SecretAccessKey>fake</SecretAccessKey>'
+             b'<SessionToken>token</SessionToken><Expiration>2099-01-01T00:00:00Z</Expiration></Credentials>'
+             b'<AssumedRoleUser><AssumedRoleId>AROAFAKE:s</AssumedRoleId>'
+             b'<Arn>arn:aws:sts::222222222222:assumed-role/R/s</Arn></AssumedRoleUser></AssumeRoleResult>'
+             b'<ResponseMetadata><RequestId>REQ1</RequestId></ResponseMetadata></AssumeRoleResponse>')
+
+
+@pytest.mark.parametrize('mfa', [False, True], ids=['refreshing', 'mfa'])
+def test_assumed_session_clients_refuse_pages(page_server, mfa):
+    """The role's session refuses the page in every client it creates (not only those
+    kosty's wrapper builds)."""
+    import boto3
+    from botocore.parsers import ResponseParserError
+    from kosty.providers.aws.assume import assumed_session
+    page_server.response = (200, ASSUME_OK, 'text/xml', {})
+    base = boto3.Session(aws_access_key_id='AKIAFAKEFAKEFAKE', aws_secret_access_key='fake', region_name='us-east-1')
+    real_client = base.client
+    base.client = lambda *a, **k: real_client(*a, **dict(k, endpoint_url=f"http://127.0.0.1:{page_server.server_address[1]}"))
+    extra = dict(serial_number='arn:aws:iam::111111111111:mfa/u', token_code='123456') if mfa else {}
+    session = assumed_session(base, 'arn:aws:iam::222222222222:role/R', 'kosty-test', 'us-east-1', **extra)
+    page = dict(response_dict=_response(), operation_model=None, customized_response_dict={})
+    with pytest.raises(ResponseParserError):
+        session.client('sqs', endpoint_url=REFUSED).meta.events.emit('before-parse.sqs.ListQueues', **page)

@@ -412,6 +412,17 @@ def refuse_html_pages(client: Any) -> Any:
     return client
 
 
+def session_refuses_html_pages(session: Any) -> Any:
+    """Register refuse_html_page on a boto3 *session* (any other object is left as is)
+    and return it: every client it creates afterwards inherits it, botocore's own too
+    (the STS / SSO clients resolving a ~/.aws/config role or an SSO profile, whose
+    200 page failed with KeyError 'AssumeRoleResult' / 'roleCredentials', exit 3)."""
+    from boto3.session import Session   # the class itself: boto3.Session may be a test double
+    if isinstance(session, Session):
+        session.events.register('before-parse', refuse_html_page, unique_id='kosty-html-page')
+    return session
+
+
 def observe_aws_answers(client: Any) -> None:
     """Have *client* report its calls and AWS's answers to the running check
     (record_aws_call, record_aws_answer), and refuse a proxy's HTML page as an

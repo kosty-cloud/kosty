@@ -83,7 +83,7 @@ or option change.
     block page of a TLS-inspecting proxy: Zscaler, Netskope ...): it exited 0, often "No issues
     found", with nothing scanned; with STS behind the proxy too it exited 1 (`KeyError:
     'GetCallerIdentityResult'`, an organization's "Failed to list accounts: 'Accounts'") or 3
-    (assuming a role).
+    (assuming a role of kosty.yaml or `~/.aws/config`, an SSO profile).
   - 2: a mistyped S3 URL in `--save-to` (`S3://bkt/`, `s3:/bkt/`): the report was written to a
     local `./S3:/bkt/` directory.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
@@ -864,10 +864,14 @@ or option change.
   `application/xhtml+xml`) answered with a 2xx and without AWS request id (no
   `x-amzn-RequestId` / `x-amz-request-id` header, no `<RequestId>` element: every AWS answer
   has one, and no AWS API kosty calls answers HTML) is now refused as an unparsable body
-  (`ResponseParserError`): AWS could not answer, exit 5 when AWS answered nothing else. STS
-  (the account id, assuming a role) and Organizations (listing the accounts) refuse the page
-  too: they failed with `KeyError: 'GetCallerIdentityResult'` / `'AssumeRoleResult'` /
-  `'Accounts'` (exit 1, or 3 for a role); STS still does not count as "AWS answered".
+  (`ResponseParserError`): AWS could not answer, exit 5 when AWS answered nothing else. The
+  refusal is registered on every session kosty builds, so every client inherits it: STS (the
+  account id, a role of kosty.yaml or `~/.aws/config`), the SSO client of an SSO profile,
+  Organizations (listing the accounts) and the S3 client saving the report. They failed with
+  `KeyError: 'GetCallerIdentityResult'` / `'AssumeRoleResult'` / `'roleCredentials'` /
+  `'Accounts'` (exit 1, or 3 for a role or SSO profile), and an upload a proxy answered was
+  "saved" (it is now refused when the save location is checked, before the scan, exit 1); STS
+  still does not count as "AWS answered".
 - **Mistyped S3 URL in `save_to`:** `--save-to S3://bkt/` or `s3:/bkt/` (or `save_to:` in
   kosty.yaml) wrote the report to a local `./S3:/bkt/` directory and said "saved", nothing
   reached S3. A value starting with `s3:` (any case) but not exactly `s3://` is refused:
