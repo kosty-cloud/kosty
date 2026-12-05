@@ -86,6 +86,9 @@ CHANGES = [
     ('rds-002 db.c6gd starts at medium', '`db.c6gd` (Multi-AZ DB clusters) starts at medium', 'Costs', '`db.c6gd`'),
     ('ec2-001 leaves a shared Multi-Attach volume out of the saving',
      'Multi-Attach volume', 'Costs', 'Multi-Attach volume'),
+    ('ec2-003 / ec2-013 / rds-002 keep burstable instances above the smaller baseline',
+     'ec2-003 / rds-002 / ec2-013 on burstable instances', 'Costs',
+     "whose CPU would run above the smaller size's baseline"),
     # security findings
     ('lb-002 reports a redirecting listener whose rule forwards in clear',
      'redirects to HTTPS but whose rule forwards', 'Security', 'lb-002 also reports an HTTP listener that redirects'),

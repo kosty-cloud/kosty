@@ -10,7 +10,7 @@ from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
-from kosty.providers.aws.services._pricing import is_accelerated, is_smallest_size
+from kosty.providers.aws.services._pricing import fits_burst_baseline, is_accelerated, is_smallest_size
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -52,6 +52,8 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                         # alone adds the smaller instance on top.
                         note = billing_note(inst) or capacity_reservation_note(inst)
                         saving, target = downsize(instance_type, ec2_monthly)
+                        if not fits_burst_baseline(instance_type, target, avg):
+                            continue  # above the smaller size's CPU baseline: surplus credits or throttling
                         savings = 0 if note else saving
                         risk = f"Low CPU — downsize to {target or 'a smaller type'}" + note \
                             + managed_by_note(inst, 'oversized')
