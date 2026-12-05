@@ -15,7 +15,6 @@ from .utils import (
     _persist_report,
     _empty_findings_csv,
     exit_with_status,
-    resolve_output,
     validate_save_or_exit,
     scanned_regions_or_exit,
     _save_errors,
@@ -52,12 +51,12 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
     """Run Bedrock + SageMaker through the engine, merge results, output once."""
     from ..core.models import FindingType
 
-    session, reg_list, workers, config_manager, org = _resolve_scan_params(
-        ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id
+    cli_save_to = save_to
+    session, reg_list, workers, config_manager, org, output, save_to = _resolve_scan_params(
+        ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id,
+        output=output, save_to=save_to
     )
     kwargs = {k: v for k, v in kwargs.items() if v is not None and v != {}}
-    cli_save_to = save_to
-    output, save_to = resolve_output(ctx, config_manager, output, save_to)
 
     debug = ctx.obj.get('debug', False) if ctx.obj else False
     verbose = ctx.obj.get('verbose', False) if ctx.obj else False

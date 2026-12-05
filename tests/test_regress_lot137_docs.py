@@ -212,6 +212,13 @@ CHANGES = [
      'nat-002\n    skips regional NAT gateways'),
     ('sagemaker-001 / -008 read InstancePools variants', 'SageMaker variants with `InstancePools` have their',
      'Severity and scope', 'read the\n    instance types of variants with `InstancePools`'),
+    # lot 148 (audit 36)
+    ('minimum boto3 / botocore 1.43.1', 'Minimum boto3 / botocore 1.43.1', 'Dependencies',
+     'boto3 / botocore 1.43.1 at least (was 1.41.2)'),
+    ('--save-to with invisible characters around s3: exits 2', 'Invisible characters around an S3 URL',
+     'Exit codes', 'with spaces or\n    invisible characters around it'),
+    ('per-service / ai: save_to config errors exit 1 before the credentials (was 3)',
+     'check the report settings first', 'Exit codes', 'a profile\'s mistyped or empty `save_to` in a per-service'),
 ]
 
 

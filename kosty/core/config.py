@@ -57,13 +57,30 @@ def is_valid_region_name(region: Any) -> bool:
     return isinstance(region, str) and bool(REGION_PATTERN.match(region))
 
 
+def _invisible(char: str) -> bool:
+    """A character one cannot see around a value: whitespace, and the Unicode format / space /
+    control characters (zero-width space and joiners, word joiner, BOM, soft hyphen,
+    Mongolian vowel separator, NBSP ...), not only a fixed list."""
+    import unicodedata
+    return unicodedata.category(char) in ('Cf', 'Zs', 'Zl', 'Zp', 'Cc')   # every whitespace is one of these
+
+
+def _strip_invisible(value: str) -> str:
+    start, end = 0, len(value)
+    while start < end and _invisible(value[start]):
+        start += 1
+    while end > start and _invisible(value[end - 1]):
+        end -= 1
+    return value[start:end]
+
+
 def mistyped_s3_url(value: Any) -> str:
     """Why *value* (--save-to, kosty.yaml save_to) is a mistyped S3 URL ('S3://bkt/',
     's3:/bkt/', 's3:bkt', ' s3://bkt/' with a stray space), '' when it is not one: kosty
     wrote the report to a local directory (./S3:/bkt/) and said "saved", nothing reached S3."""
     if not isinstance(value, str):
         return ''
-    stripped = value.strip().strip('\u200b\ufeff').strip()   # zero-width space / BOM: invisible too
+    stripped = _strip_invisible(value)
     if stripped[:3].lower() == 's3:' and (stripped != value or not value.startswith('s3://')):
         return f"{value!r} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes, no spaces around)"
     return ''

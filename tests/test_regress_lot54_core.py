@@ -135,10 +135,6 @@ def test_a_check_failing_on_a_proxy_error_counts_as_unavailable():
 
 def test_sagemaker_001_names_instance_pool_types():
     """The sagemaker-001 half of the InstancePools fix was untested."""
-    import botocore.session
-    if "InstancePools" not in botocore.session.get_session().get_service_model("sagemaker") \
-            .shape_for("ProductionVariant").members:
-        pytest.skip("botocore too old for InstancePools")
     from kosty.providers.aws.services.sagemaker.check_idle_endpoints import check_idle_endpoints
     from tests.aws_stubs import ACCOUNT_ID, stub_metric_data
     arn = f"arn:aws:sagemaker:us-east-1:{ACCOUNT_ID}:endpoint/ep"
