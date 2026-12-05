@@ -237,6 +237,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     exposure over every group of the public interface.
   - iam-012 no longer reports a web identity role pinned by a "Deny unless" on the subject
     (`Deny` ... `StringNotLike sub repo:octo-org/*`).
+  - iam-012 no longer reports a role trusting `{"AWS": "*"}` or another account when a
+    "Deny unless" pins the organization or requires a literal ExternalId (`Deny` ...
+    `StringNotEquals aws:PrincipalOrgID o-...` / `sts:ExternalId ...`).
+  - ec2-008 reports an instance whose web ports are not open to the internet (443 from the
+    VPC, another security group or `::/0` only): more findings.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
@@ -1078,6 +1083,41 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   reported with `MultiAZ` and a non-production name was reported "Multi-AZ on
   non-production", with the saving of one instance. It is skipped: rds-001 / rds-002 judge the
   cluster as a whole (lot 120; it was in no note).
+- **iam-012 reads a "Deny unless" for AWS principals:** a role allowed to `{"AWS": "*"}`
+  with a Deny of every principal refusing `sts:AssumeRole` unless `aws:PrincipalOrgID` is the
+  organization lets only that organization in (an explicit Deny overrides the Allow), but was
+  reported CRITICAL; a role trusting another account with a Deny of that account (or of every
+  principal) unless `sts:ExternalId` is a literal requires the ExternalId, but was reported
+  HIGH "Cross-account role without ExternalId". Only the Allow's own condition was read for AWS
+  principals: the 3.11.0 notes said `public_statements()` honoured "Deny unless" statements
+  for iam-012, iam-012 never called it. A Deny covering `sts:AssumeRole` (an `Action` pattern,
+  in any case, or a `NotAction` leaving it out), whose principal covers the trusted one (`"*"`,
+  `{"AWS": "*"}`, the same account as its id or root ARN, the same ARN) and whose whole
+  condition is negated operators (`StringNotEquals`, `StringNotEqualsIgnoreCase`,
+  `StringNotLike`, `ArnNotEquals`, `ArnNotLike`, `NotIpAddress`, `...IfExists` too) now counts
+  as the same pins on the Allow, with the Allow-side rules (an organization, an ExternalId, a
+  wildcard pinning nothing). The keys of a Deny are ANDed, so a caller gets past it by meeting
+  any one of them: each is judged as an Allow condition and the worst way in is reported (the
+  organization or another account without ExternalId: HIGH; a principal tag: CRITICAL). A Deny
+  with a `Bool`, `Null`, positive or `ForAnyValue:` / `ForAllValues:` operator, without
+  `Action` / `NotAction`, naming one role of the trusted account only, or Denies combining into
+  more than 64 ways in, are not read (the role stays reported).
+- **ec2-008 counts only web ports open to the internet:** an instance was "web", and not
+  reported, when any rule of its public interface's groups covered 80 / 443 / 8080 / 8443,
+  whatever the source: SSH open to the internet plus 443 from `10.0.0.0/8`, from another
+  security group or from `::/0` on an IPv4-only interface was quiet, though its public IPv4
+  serves no web traffic. A web port now counts when it is open to the whole IPv4 internet
+  (`0.0.0.0/0`, or rules and groups of one public interface covering it together) or to a
+  prefix list (its entries are not read: the CloudFront origin-facing list on 443 is how an
+  origin serves CloudFront). An all-ports rule is still no web evidence, alone or completing
+  a web rule's half of the internet; a web port open on IPv6 only does not need the public
+  IPv4 (reported). More findings.
+- **Many overlapping rules are fast:** the coverage of the internet by several rules
+  together (lot 144; sg-002, public exposure) re-collapsed every covering CIDR for each port interval: a
+  thousand rules of overlapping port ranges (an interface's maximum) took about 6 s per
+  interface. A sweep over the port bounds now updates the coverage as rules start and end
+  (well under a second); the results are those of the previous computation (compared on
+  random rules).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
