@@ -189,8 +189,8 @@ or option change.
     exposure, ec2-005 to 008 and eip-003 read a public IP on a secondary interface or private
     IP, with that interface's security groups.
   - public exposure and bedrock-010 report a bucket that delegates to an Internet-origin
-    access point whose policy S3 calls public, as s3-009 does (public exposure keeps the bucket,
-    "unknown", when its access points cannot be read).
+    access point whose policy S3 calls public, as s3-009 does (access points that cannot be read
+    are a recorded error, not a finding).
   - The internet opened by several rules or groups together (`0.0.0.0/1` + `128.0.0.0/1` on
     one port) is open: sg-001 / 002 / 004 per group, ec2-005 / 006 / 007, eip-003 and public
     exposure over every group of the public interface.
@@ -954,11 +954,13 @@ or option change.
   public. Both now read the access points with s3-009's helpers and rules (Block Public Access
   of the account, the bucket and the access point; `NetworkOrigin` VPC skipped): public exposure
   lists the bucket with "Access point(s) with a public policy: <names> ✗", bedrock-010 reports
-  "Training data bucket: access point(s) with a public policy: <names>". In public exposure an
-  access point list or policy status that cannot be read is recorded and the bucket kept with
-  "Access points unknown (not listed)" / "Access point(s) <name> unknown", not called private.
-  The IAM actions are s3-009's (`s3:ListAccessPoints`, `s3:GetAccessPointPolicyStatus`,
-  `s3:GetAccessPoint`).
+  "Training data bucket: access point(s) with a public policy: <names>" (its one finding for the
+  bucket). An access point list or policy status that cannot be read is no evidence of exposure:
+  the error is recorded (the scan says it is incomplete) and the bucket is not reported for it,
+  as for an unreadable bucket policy; a bucket reported for a public access point also lists the
+  unreadable ones ("Access point(s) <name> unknown"). bedrock-010 still reports a delegating
+  bucket's grant to another account when its access points cannot be read. The IAM actions are
+  s3-009's (`s3:ListAccessPoints`, `s3:GetAccessPointPolicyStatus`, `s3:GetAccessPoint`).
 - **The internet through several rules or groups:** `0.0.0.0/1` + `128.0.0.0/1` (`::/1` +
   `8000::/1`) was read as the internet only inside one rule: port 22 opened to `0.0.0.0/1` by
   one rule and to `128.0.0.0/1` by another rule, or by another security group of the same
@@ -967,7 +969,8 @@ or option change.
   rules: coverage is now computed per port and protocol over every rule of a group (sg-001 /
   002 / 004, which then say "(several rules together)"; public exposure's per-group ratings) and
   over every group of the public interface (ec2-005 / 006 / 007, eip-003, public exposure EC2;
-  public exposure still rates the groups of a database or cluster one by one).
+  public exposure still rates the groups of a database or cluster one by one), once per set of
+  groups in a scan (instances sharing groups are not recomputed).
   Halves on different ports, on different interfaces, of different protocols (TCP / UDP) or of
   different address families open nothing; a rule's port range counts only where it overlaps.
 - **iam-012 reads a "Deny unless" on the subject:** a GitHub Actions role allowed on `aud`

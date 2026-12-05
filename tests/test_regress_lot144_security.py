@@ -158,15 +158,24 @@ def test_public_exposure_reads_access_points_of_a_delegating_bucket_only(conditi
     assert results == [] and errors == []
 
 
-def test_public_exposure_access_point_listing_denied_is_unknown_not_private():
-    """An access point list that cannot be read is unknown: recorded, the bucket kept."""
-    (result,), errors, _ = _exposure_s3(list_error='AccessDenied', reported=True)
-    assert any('AccessDenied' in e for e in errors)
-    assert 'Access points unknown (not listed)' in result['Protections']
-    assert not any('✓' in p for p in result['Protections'] if 'Access point' in p)
+@pytest.mark.parametrize('error', ['AccessDenied', 'SlowDown'])
+def test_public_exposure_access_point_listing_unreadable_is_recorded_not_reported(error):
+    """Review (lot 144): an access point list that cannot be read is no evidence of exposure:
+    the error is recorded (the scan says it is incomplete), the bucket is not reported, as
+    for an unreadable bucket policy and as s3-009 / bedrock-010 do."""
+    results, errors, _ = _exposure_s3(list_error=error)
+    assert results == [] and any(error in e for e in errors)
 
 
-def test_public_exposure_access_point_status_denied_is_unknown():
+def test_public_exposure_access_point_status_unreadable_alone_is_not_reported():
+    results, errors, _ = _exposure_s3((('hidden', 'Internet'),), status_errors={'hidden': 'AccessDenied'})
+    assert results == [] and any('AccessDenied' in e for e in errors)
+    results, errors, _ = _exposure_s3((('closed', 'Internet'), ('hidden', 'Internet')), statuses={'closed': False},
+                                      status_errors={'hidden': 'AccessDenied'})
+    assert results == [] and any('AccessDenied' in e for e in errors)
+
+
+def test_public_exposure_bucket_reported_for_a_public_access_point_notes_the_unknown_ones():
     (result,), errors, _ = _exposure_s3((('pub-a', 'Internet'), ('hidden', 'Internet')),
                                         status_errors={'hidden': 'AccessDenied'}, reported=True)
     assert any('AccessDenied' in e for e in errors)
@@ -205,7 +214,13 @@ def test_public_exposure_public_bucket_policy_needs_no_access_point():
     assert errors == [] and result['Protections'] == ['Account PublicAccessBlock ✗']
 
 
-def _bedrock010(points, location=None, bucket_pab=None, **ap):
+SHARED = {'Version': '2012-10-17', 'Statement': [DELEGATING['Statement'][0], {
+    'Effect': 'Allow', 'Principal': {'AWS': 'arn:aws:iam::999999999999:root'}, 'Action': 's3:GetObject',
+    'Resource': 'arn:aws:s3:::data/*'}]}     # delegating, and shared with another account
+
+
+def _bedrock010(points, location=None, bucket_pab=None, policy=DELEGATING, location_error=None, with_errors=False,
+                **ap):
     from kosty.providers.aws.services.bedrock import _usage
     from kosty.providers.aws.services.bedrock.check_cross_account_model_access import check_cross_account_model_access
     aws = StubbedAWS()
@@ -221,11 +236,15 @@ def _bedrock010(points, location=None, bucket_pab=None, **ap):
                                          'outputDataConfig': {'s3Uri': 's3://out/'},
                                          'creationTime': '2025-01-01T00:00:00Z'}, {'modelIdentifier': 'm'})
     s3 = aws.stub('s3')
-    s3.add_response('get_bucket_policy', {'Policy': json.dumps(DELEGATING)}, {'Bucket': 'data'})
+    s3.add_response('get_bucket_policy', {'Policy': json.dumps(policy)}, {'Bucket': 'data'})
     ctl = aws.stub('s3control')
     ctl.add_client_error('get_public_access_block', 'NoSuchPublicAccessBlockConfiguration',
                          expected_params={'AccountId': ACCOUNT_ID})
-    if bucket_pab:
+    if location_error:
+        s3.add_client_error('get_public_access_block', 'NoSuchPublicAccessBlockConfiguration',
+                            expected_params={'Bucket': 'data'})
+        s3.add_client_error('get_bucket_location', location_error, expected_params={'Bucket': 'data'})
+    elif bucket_pab:
         s3.add_response('get_public_access_block', {'PublicAccessBlockConfiguration': bucket_pab}, {'Bucket': 'data'})
     else:
         s3.add_client_error('get_public_access_block', 'NoSuchPublicAccessBlockConfiguration',
@@ -234,7 +253,8 @@ def _bedrock010(points, location=None, bucket_pab=None, **ap):
                         {'Bucket': 'data'})   # none: us-east-1
         _access_points(aws.stub_regional('s3control', location) if location else ctl, points, **ap)
     with aws, patch.object(_usage, 'bedrock_used', return_value=True):
-        return _quietly(lambda: check_cross_account_model_access(session=aws.session, region=aws.region))
+        run = (lambda: check_cross_account_model_access(session=aws.session, region=aws.region))
+        return _with_errors(run) if with_errors else _quietly(run)
 
 
 def test_bedrock_010_training_bucket_behind_a_public_access_point():
@@ -248,6 +268,32 @@ def test_bedrock_010_training_bucket_behind_a_public_access_point():
     assert len(_bedrock010([('open-ap', 'Internet')], location='eu-west-1')) == 1
     # the bucket's Block Public Access covers its access points (none is listed)
     assert _bedrock010([], bucket_pab=dict(OPEN_PAB, RestrictPublicBuckets=True)) == []
+
+
+SHARED_ISSUE = 'Training data bucket shared with account(s) 999999999999'
+
+
+def test_bedrock_010_shared_and_delegating_bucket_keeps_the_external_account_finding():
+    """Review (lot 144): no public access point: the grant to another account is still reported."""
+    assert [f.issue for f in _bedrock010([('vpc-ap', 'VPC')], policy=SHARED)] == [SHARED_ISSUE]
+
+
+@pytest.mark.parametrize('kw, code', [({'list_error': 'AccessDenied'}, 'AccessDenied'),
+                                      ({'list_error': 'SlowDown'}, 'SlowDown'),
+                                      ({'location_error': 'AccessDenied'}, 'AccessDenied')])
+def test_bedrock_010_access_points_unreadable_keeps_the_external_account_finding(kw, code):
+    """Review (lot 144): ListAccessPoints / GetBucketLocation failing skipped the statements:
+    the external-account finding of 1cbab96 was lost. The error is recorded, the statements read."""
+    findings, errors = _bedrock010([], policy=SHARED, with_errors=True, **kw)
+    assert [f.issue for f in findings] == [SHARED_ISSUE]          # observed (lot 144 v1): []
+    assert any(code in e for e in errors)
+
+
+def test_bedrock_010_public_access_point_is_the_one_finding_of_the_bucket():
+    """One finding per bucket (as for a wildcard statement): the public access point, the
+    most open grant, not also the external account."""
+    findings = _bedrock010([('open-ap', 'Internet')], policy=SHARED)
+    assert [f.issue for f in findings] == ['Training data bucket: access point(s) with a public policy: open-ap']
 
 
 def test_s3_009_public_exposure_and_bedrock_010_agree():
@@ -324,6 +370,8 @@ def test_world_open_runs_and_ports():
     assert world_open_port_sources([_rule(22, LOW6), _rule(22, HIGH6)], (22,)) == {22: [WORLD_IPV6]}
     assert world_open_port_sources([_rule(22, LOW, LOW6), _rule(22, HIGH, HIGH6)], (22,)) == \
         {22: [WORLD_IPV4, WORLD_IPV6]}
+    # protocol number 6 is TCP: it completes a "tcp" half
+    assert world_open_port_sources([_rule(22, LOW, protocol='6'), _rule(22, HIGH)], (22,)) == {22: [WORLD_IPV4]}
     # one family's halves never complete the other's
     assert world_open_port_sources([_rule(22, LOW), _rule(22, HIGH6)], (22,)) == {}
     # a range rule whose halves meet on part of it only
@@ -507,6 +555,39 @@ def test_public_exposure_ec2_halves_in_two_groups():
     web = (_group('sg-a', _rule(443, LOW)), _group('sg-b', _rule(443, HIGH)))
     result, = _exposure_ec2(_instance((('sg-a', 'sg-b'), True, False)), *web)
     assert 'SG web-only ✓' in result['Protections']
+
+
+def test_public_exposure_ec2_open_ports_computed_once_per_interface_groups():
+    """Review (lot 144): 500 instances sharing a 1000-rule group took ~110 s: the open
+    ports of one set of groups (and address families) are computed once per scan."""
+    from kosty.providers.aws.services.public_exposure import service as mod
+    instances = [dict(_instance((('sg-a', 'sg-b'), True, False)), InstanceId=f'i-{n:017x}') for n in range(40)]
+    instances.append(dict(_instance((('sg-a',), True, False)), InstanceId='i-other'))           # other groups
+    instances.append(dict(_instance((('sg-a', 'sg-b'), False, True)), InstanceId='i-ipv6'))     # other family
+    aws = StubbedAWS()
+    ec2 = aws.stub('ec2')
+    ec2.add_response('describe_instances', {'Reservations': [{'Instances': instances}]})
+    ec2.add_response('describe_security_groups', {'SecurityGroups': [HALF_A, HALF_B]}, {'GroupIds': ['sg-a', 'sg-b']})
+    with aws, patch.object(mod, 'world_open_ranges', wraps=mod.world_open_ranges) as computed:
+        results = _quietly(lambda: mod.PublicExposureService()._check_ec2_public_ips(aws.session, aws.region))
+    assert computed.call_count == 3
+    rated = {r['ResourceId']: r['Protections'] for r in results}
+    assert all('SG open ports: 22 ✗' in rated[f'i-{n:017x}'] for n in range(40))
+    assert not any(p.startswith('SG open ports') for p in rated['i-other'] + rated['i-ipv6'])
+
+
+def test_ec2_005_open_ports_computed_once_per_interface_groups():
+    from kosty.providers.aws.services.ec2 import check_open_ports as mod
+    instances = [dict(_instance((('sg-a', 'sg-b'), True, False)), InstanceId=f'i-{n:017x}') for n in range(40)]
+    instances.append(dict(_instance((('sg-a',), True, False)), InstanceId='i-other'))
+    aws = StubbedAWS()
+    ec2 = aws.stub('ec2')
+    ec2.add_response('describe_security_groups', {'SecurityGroups': [HALF_A, HALF_B]})
+    ec2.add_response('describe_instances', {'Reservations': [{'Instances': instances}]})
+    with aws, patch.object(mod, 'world_open_port_sources', wraps=mod.world_open_port_sources) as computed:
+        findings = _quietly(lambda: mod.check_ssh_open(session=aws.session, region=aws.region))
+    assert computed.call_count == 3        # the region-wide pre-check + two sets of groups
+    assert len(findings) == 40 and 'i-other' not in [f.resource_id for f in findings]
 
 
 def test_public_exposure_rds_group_with_two_halves():

@@ -32,6 +32,7 @@ def _instances_behind(ec2, group_rules, ports, kwargs):
     """Yield (instance, sources) for instances whose public interface opens one of *ports*."""
     if not group_rules:
         return
+    opened = {}   # group ids -> internet sources opening one of *ports*
     for inst in iter_instances(ec2):
         if excluded_by_tags(inst, kwargs) or not _reachable(inst):
             continue
@@ -42,9 +43,11 @@ def _instances_behind(ec2, group_rules, ports, kwargs):
         # the internet: an interface allows the union of its groups' rules).
         found = set()
         for group_ids, reachable_from in public_interfaces(inst):
-            rules = [rule for group_id in group_ids for rule in group_rules.get(group_id, [])]
-            for sources in world_open_port_sources(rules, ports).values():
-                found.update(s for s in sources if s in reachable_from)
+            key = tuple(group_ids)
+            if key not in opened:   # once per set of groups: instances share them
+                rules = [rule for group_id in group_ids for rule in group_rules.get(group_id, [])]
+                opened[key] = {s for sources in world_open_port_sources(rules, ports).values() for s in sources}
+            found.update(s for s in opened[key] if s in reachable_from)
         sources = [s for s in (WORLD_IPV4, WORLD_IPV6) if s in found]
         if sources:
             yield inst, ' and '.join(sources)
