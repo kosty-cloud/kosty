@@ -212,6 +212,16 @@ CHANGES = [
      'nat-002\n    skips regional NAT gateways'),
     ('sagemaker-001 / -008 read InstancePools variants', 'SageMaker variants with `InstancePools` have their',
      'Severity and scope', 'read the\n    instance types of variants with `InstancePools`'),
+    # lot 146 (audit 36)
+    ('iam-012 honours a "Deny unless" for AWS principals',
+     'iam-012 reads a "Deny unless" for AWS principals', 'Security',
+     'pins the organization or requires a literal ExternalId'),
+    ('ec2-008 counts only web ports open to a public source',
+     'ec2-008 counts only web ports open to a public source', 'Security',
+     'ec2-008 reports an instance whose web ports are open to no public IPv4 source'),
+    ('iam-012 policy-variable ExternalId and aws:userid of another account',
+     'a policy\n  variable (`sts:ExternalId` = `${aws:PrincipalAccount}`', 'Security',
+     'iam-012 reports (HIGH) a role whose ExternalId is a policy variable'),
 ]
 
 

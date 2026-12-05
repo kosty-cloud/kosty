@@ -4,7 +4,7 @@ import fnmatch
 import itertools
 import json
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 def is_wildcard_principal(principal: Any) -> bool:
@@ -251,6 +251,34 @@ def _is_deny_unless(statement: Any) -> bool:
             if key not in CALLER_RESTRICTING_KEYS or not _restricting_values(positive, values, key):
                 return False
     return True
+
+
+def deny_unless_alternatives(statement: Any) -> Optional[List[Dict[str, Any]]]:
+    """The ways past a "Deny unless" statement: one positive single-key condition per key
+    of its negated conditions (``StringNotEquals k1 v1, k2 v2`` -> ``StringEquals k1 v1``,
+    ``StringEquals k2 v2``), operator names lower-cased.
+
+    A Deny applies only when ALL its conditions match: a caller meeting ANY of the positive
+    forms gets past it. ``...IfExists`` counts as in _is_deny_unless (on a Deny it also
+    refuses callers without the key). None when *statement* is no Deny, has no condition, or
+    a part of its condition is not a negated operator (``Bool``, ``Null``, a positive operator,
+    ``ForAnyValue:`` / ``ForAllValues:``): such a Deny is not read (conservative). Whether an
+    alternative pins anything is the caller's rule to apply (restricts_caller ...)."""
+    if not isinstance(statement, dict) or statement.get('Effect') != 'Deny':
+        return None
+    condition = statement.get('Condition')
+    if not isinstance(condition, dict) or not condition:
+        return None
+    alternatives = []
+    for operator, block in condition.items():
+        operator = str(operator).lower()
+        if operator.endswith('ifexists'):
+            operator = operator[:-len('ifexists')]
+        positive = _NEGATED_OPERATORS.get(operator)
+        if positive is None or not isinstance(block, dict) or not block:
+            return None
+        alternatives.extend({positive: {key: values}} for key, values in block.items())
+    return alternatives
 
 
 def _as_list(value: Any) -> List[Any]:
