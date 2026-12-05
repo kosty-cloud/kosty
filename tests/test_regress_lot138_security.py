@@ -164,6 +164,21 @@ OPEN = [
         f"{GITHUB}:sub": "environment:production:ref:refs/heads/main"}}), 'critical'),
     ('github sub literal owner kind empty', _oidc(GITHUB, {"StringEquals": {
         f"{GITHUB}:sub": "environment:prod:repository_owner:"}}), 'critical'),
+    # round 4 review: an environment / property value that is itself a kind word
+    ('github sub literal environment named repo', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "environment:repo:ref:refs/heads/main"}}), 'critical'),
+    ('github sub literal environment named job_workflow_ref', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "environment:job_workflow_ref:ref:refs/heads/main"}}), 'critical'),
+    ('github sub literal property value repo', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "repo_property_kind:repo:ref:refs/heads/main"}}), 'critical'),
+    ('github sub literal escaped colon in a value', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "environment:x%253Arepo%253Aocto:ref:refs/heads/main"}}), 'critical'),
+    ('github sub literal repo with no owner', _oidc(GITHUB, {"StringEquals": {f"{GITHUB}:sub": "repo:/app"}}),
+     'critical'),
+    ('github sub literal immutable form with no owner name', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "repo:@123/app@456"}}), 'critical'),
+    ('github sub literal ending on an owner key', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "environment:prod:repository_owner"}}), 'critical'),
     ('github sub upper-case kind StringEquals (case-sensitive)', _oidc(GITHUB, {"StringEquals": {
         f"{GITHUB}:sub": "Repo:octo-org/octo-repo"}}), 'critical'),
     ('github sub literal one bad value of two', _oidc(GITHUB, {"StringEquals": {
@@ -246,11 +261,15 @@ PINNED = [
     # round 3 review: the owner's claim after another one (include_claim_keys order; a ':'
     # inside a value is sent as %3A), GitHub's own example
     ('github sub literal owner after environment', _oidc(GITHUB, {"StringEquals": {
-        f"{GITHUB}:sub": "environment:production%3Aeastus:repository_owner:octo-org"}})),
+        f"{GITHUB}:sub": "environment:production%253Aeastus:repository_owner:octo-org"}})),   # IAM returns %3A URL-encoded
     ('github sub literal repo after context', _oidc(GITHUB, {"StringEquals": {
         f"{GITHUB}:sub": "ref:refs/heads/main:repo:octo-org/octo-repo"}})),
     ('github sub literal repo after actor', _oidc(GITHUB, {"StringEquals": {
         f"{GITHUB}:sub": "actor:octocat:repo:octo-org/octo-repo"}})),
+    ('github sub literal pull_request then owner', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "pull_request:repository_owner:octo-org"}})),
+    ('github sub literal default pull_request', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "repo:octo-org/octo-repo:pull_request"}})),
     ('github sub IgnoreCase upper-case kind', _oidc(GITHUB, {"StringEqualsIgnoreCase": {
         f"{GITHUB}:sub": "Repo:octo-org/octo-repo:ref:refs/heads/main"}})),
     ('github immutable subject owner@', _oidc(GITHUB, {"StringLike": {f"{GITHUB}:sub": "repo:octo-org@*"}})),
