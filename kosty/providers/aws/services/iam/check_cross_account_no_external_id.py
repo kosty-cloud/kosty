@@ -15,7 +15,12 @@ if TYPE_CHECKING:  # annotations only
 
 def _condition_accounts(condition) -> list:
     """Account ids a trust condition pins the caller to (aws:PrincipalAccount,
-    the account field of aws:PrincipalArn), positive operators only."""
+    the account field of aws:PrincipalArn, aws:userid of an account's root user -- its
+    account id -- or of a federated user, <account>:<name>), positive operators only.
+
+    A unique id (AIDA... / AROA...:session) names one principal whose account it does not
+    tell: it pins (restricts_caller), with no account here (not judged a cross-account
+    deputy: such an id is read from the principal's own account, GetRole / GetUser)."""
     accounts = []
     for operator, pairs in (condition or {}).items():
         op = str(operator).lower()
@@ -30,6 +35,8 @@ def _condition_accounts(condition) -> list:
                     parts = value.split(':')
                     if len(parts) > 4 and parts[4].isdigit() and len(parts[4]) == 12:
                         accounts.append(parts[4])
+                elif str(key).lower() == 'aws:userid' and re.fullmatch(r'\d{12}(:.*)?', value):
+                    accounts.append(value[:12])
     return accounts
 
 
@@ -166,7 +173,8 @@ def _has_external_id(condition) -> bool:
 
     Only a positive operator with a value that is not a wildcard protects the
     role: ``StringLike sts:ExternalId "*"``, ``Null`` or ``StringNotEquals``
-    accept any caller of the trusted account.
+    accept any caller of the trusted account. Nor does a policy variable
+    (``${aws:PrincipalAccount}``): it is replaced by the caller's own value.
     """
     if not isinstance(condition, dict):
         return False
@@ -178,7 +186,7 @@ def _has_external_id(condition) -> bool:
             if str(key).lower() != 'sts:externalid':
                 continue
             items = [str(v) for v in (values if isinstance(values, list) else [values])]
-            if items and all(v and '*' not in v and '?' not in v for v in items):
+            if items and all(v and '*' not in v and '?' not in v and '${' not in v for v in items):
                 return True
     return False
 
@@ -254,14 +262,16 @@ def _account_principal(value) -> str:
 
 def _principal_covers(principal, trusted) -> bool:
     """True when a Deny's *principal* names every caller the Allow's AWS principal *trusted*
-    does: every principal, or the same one (an account written as its id or its root ARN).
-    An account's Deny is not read for one role of it (conservative)."""
+    does: every principal, the account *trusted* belongs to (its id or root ARN: an account
+    principal stands for every principal of the account, IAM User Guide, "AWS account
+    principals"), or the same principal. A Deny on one role does not cover its account.
+    *trusted* always has an account (the caller skips those without)."""
     if is_wildcard_principal(principal):
         return True
     named = principal.get('AWS') if isinstance(principal, dict) else None
-    account = _account_principal(trusted)
+    account = _principal_account_id(trusted)
     for value in named if isinstance(named, list) else [named]:
-        if (account and _account_principal(value) == account) or str(value).strip() == str(trusted).strip():
+        if _account_principal(value) == account or str(value).strip() == str(trusted).strip():
             return True
     return False
 
