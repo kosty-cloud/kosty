@@ -55,7 +55,7 @@ def test_fixed_responses_with_an_empty_target_group_are_served():
 
 def test_oracle_mounted_replicas_are_not_idle():
     from datetime import datetime, timezone
-    from tests.test_regress_lot90_cost import _db, _run
+    from tests.test_regress_lot90_cost import _db
     import importlib
     replica = _db("dr", "oracle-ee", ReplicaMode="mounted", ReadReplicaSourceDBInstanceIdentifier="prod",
                   InstanceCreateTime=datetime(2025, 1, 1, tzinfo=timezone.utc), DBInstanceStatus="available")

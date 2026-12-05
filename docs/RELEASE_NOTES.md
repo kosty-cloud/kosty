@@ -1153,7 +1153,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   with a space): the demo said "Customer-managed policy grants Action:* on Resource:*" and
   "God-mode permissions — violates least privilege", which iam-009 never writes. The test now
   reads iam-009's real forms (its labels, predicates and risks) and the demo says
-  "Managed policy 'demo-admin-policy' uses Action:*", "Privilege escalation risk".
+  "Managed policy 'demo-admin-policy' uses Action:*", "Privilege escalation risk"
+  (`scripts/generate_demo_dashboard.py` too: a test now checks that the generator reproduces
+  both committed demo files exactly).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
