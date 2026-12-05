@@ -3,6 +3,8 @@
 import time
 from typing import Any, List, Optional
 
+from kosty.providers.aws.error_utils import record_check_error
+
 TERMINAL_FAILURES = ('Failed', 'Cancelled', 'Timeout')
 
 
@@ -13,6 +15,11 @@ def run_query(logs: Any, timeout: int = 30, sleep=None, **params) -> Optional[Li
     after 30 s, treated Failed/Cancelled like Complete, and never stopped the
     query, which kept running (and billing). Here only a Complete query yields
     rows; on timeout the query is stopped.
+
+    A query that does not complete is recorded on the running check (its
+    results are incomplete: "check continued; results may be incomplete"), so
+    the scan does not read it as "nothing found"; a Complete query without rows
+    (no invocation logged) is a clean result.
     """
     sleep = sleep or time.sleep  # looked up at call time (tests can patch time.sleep)
     query_id = logs.start_query(**params)['queryId']
@@ -23,9 +30,12 @@ def run_query(logs: Any, timeout: int = 30, sleep=None, **params) -> Optional[Li
         if status == 'Complete':
             return result.get('results', [])
         if status in TERMINAL_FAILURES:
+            record_check_error(RuntimeError(f"CloudWatch Logs Insights query ended {status}: no result read"))
             return None
     try:
         logs.stop_query(queryId=query_id)
     except Exception:
         pass  # best effort: the query may have finished meanwhile
+    record_check_error(RuntimeError(f"CloudWatch Logs Insights query did not complete in {timeout} s"
+                                    " (stopped): no result read"))
     return None
