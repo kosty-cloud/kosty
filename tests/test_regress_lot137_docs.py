@@ -222,6 +222,10 @@ CHANGES = [
     ('iam-012 policy-variable ExternalId and aws:userid of another account',
      'a policy\n  variable (`sts:ExternalId` = `${aws:PrincipalAccount}`', 'Security',
      'iam-012 reports (HIGH) a role whose ExternalId is a policy variable'),
+    # lot 149
+    ('iam-012 HIGH for another account\'s unique role / user id',
+     'iam-012 tells another account\'s unique ids', 'Security',
+     'pinned by `aws:userid` to another account\'s unique\n    role or user id'),
 ]
 
 

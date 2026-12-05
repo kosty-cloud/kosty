@@ -243,6 +243,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - iam-012 reports (HIGH) a role whose ExternalId is a policy variable
     (`${aws:PrincipalAccount}`), and `Principal "*"` pinned by `aws:userid` to another
     account's root or federated user, on the Allow as in a Deny.
+  - iam-012 reports (HIGH) `Principal "*"` pinned by `aws:userid` to another account's unique
+    role or user id (`AROA...:*`, `AIDA...`: no role / user of this account) without
+    ExternalId; it may call `iam:ListUsers` (already in the documented policy).
   - ec2-008 reports an instance whose web ports are open to no public IPv4 source (443 from
     private or other non-global ranges, another security group or `::/0` only): more findings.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
@@ -1132,6 +1135,25 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   interface. A sweep over the port bounds now updates the coverage as rules start and end
   (well under a second); the results are those of the previous computation (compared on
   random rules).
+- **iam-012 tells another account's unique ids:** `{"AWS": "*"}` pinned, on the Allow or
+  through a "Deny unless", to `aws:userid` = `AROA<id>:*` (a role's sessions) or `AIDA<id>`
+  (a user) gave no finding: a unique id does not say its account. Yet when it is a role of
+  another account, that role assumes without ExternalId, the deputy `Principal
+  arn:aws:iam::<other>:role/R` is reported HIGH for. iam-012 now lists every role before
+  judging any (their `RoleId`s, from the ListRoles pages it already reads) and, only when a
+  trust policy names a user id, the account's users once (`iam:ListUsers`, already in the
+  documented policy for iam-001 / iam-008 ...). An id that is none of them is another
+  account's (or a deleted principal's): HIGH without ExternalId or organization pin, as for a
+  named role of another account. An own id still gives no finding. When ListRoles or
+  ListUsers cannot be read whole, the error is recorded and those ids stay unknown (no
+  finding for them, as before); the roles read are still judged. Other unique ids (an
+  instance profile's `AIPA...`) are not read.
+- **Demo texts follow iam-009:** the test comparing the dashboard demo texts with the checks'
+  accepted any iam-009 issue (the template of its `f"{label} {predicate}"` matched any text
+  with a space): the demo said "Customer-managed policy grants Action:* on Resource:*" and
+  "God-mode permissions — violates least privilege", which iam-009 never writes. The test now
+  reads iam-009's real forms (its labels, predicates and risks) and the demo says
+  "Managed policy 'demo-admin-policy' uses Action:*", "Privilege escalation risk".
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
