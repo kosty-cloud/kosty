@@ -83,7 +83,10 @@ or option change.
     block page of a TLS-inspecting proxy: Zscaler, Netskope ...): it exited 0, often "No issues
     found", with nothing scanned; with STS behind the proxy too it exited 1 (`KeyError:
     'GetCallerIdentityResult'`, an organization's "Failed to list accounts: 'Accounts'") or 3
-    (assuming a role of kosty.yaml or `~/.aws/config`, an SSO profile).
+    (assuming a role of kosty.yaml or `~/.aws/config`, a web identity role, an SSO profile).
+  - 1: `--save-to s3://...` when a proxy answers the S3 upload with an HTML page and HTTP 200
+    (a DLP proxy blocking uploads): it said "saved", exit 0, and nothing reached S3; the save
+    location check now fails before the scan.
   - 2: a mistyped S3 URL in `--save-to` (`S3://bkt/`, `s3:/bkt/`): the report was written to a
     local `./S3:/bkt/` directory.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
@@ -867,7 +870,8 @@ or option change.
   (`ResponseParserError`): AWS could not answer, exit 5 when AWS answered nothing else. The
   refusal is registered on every session kosty builds, so every client inherits it: STS (the
   account id, a role of kosty.yaml or `~/.aws/config`), the SSO client of an SSO profile,
-  Organizations (listing the accounts) and the S3 client saving the report. They failed with
+  Organizations (listing the accounts) and the S3 client saving the report (and a web identity
+  role's STS client). They failed with
   `KeyError: 'GetCallerIdentityResult'` / `'AssumeRoleResult'` / `'roleCredentials'` /
   `'Accounts'` (exit 1, or 3 for a role or SSO profile), and an upload a proxy answered was
   "saved" (it is now refused when the save location is checked, before the scan, exit 1); STS
