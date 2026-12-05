@@ -320,7 +320,10 @@ for those. Patterns support `fnmatch` wildcards (`*`, `?`).
 A Multi-AZ DB cluster (not Aurora) is one rds-001 / rds-002 finding with the cluster's
 ARN (`arn:aws:rds:<region>:<account>:cluster:<name>`): a pattern of the cluster ARN drops
 it, and so does a pattern matching one of its DB instances (`...:db:*`), as a tag rule on
-one of them does (the cluster is deleted or resized only as a whole).
+one of them does (the cluster is deleted or resized only as a whole). rds-006 reports an
+Aurora or Multi-AZ DB cluster under its cluster ARN too: a pattern of the cluster ARN drops
+it, and a member matching a `...:db:...` pattern is skipped as one excluded by tags, so the
+cluster is not reported when all its members match.
 
 #### 5. Tag Exclusions
 

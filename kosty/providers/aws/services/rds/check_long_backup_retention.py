@@ -4,7 +4,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services.rds._engines import rds_only
+from kosty.providers.aws.services.rds._engines import excluded_cluster_member, rds_only
 from kosty.providers.aws.services._naming import looks_non_production
 from typing import List, TYPE_CHECKING
 
@@ -21,7 +21,9 @@ def check_long_backup_retention(session: 'boto3.Session', region: str, **kwargs)
     clusters = set()   # retention is a cluster setting on Aurora: one finding per cluster
     try:
         for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')):
-            if excluded_by_tags(db, kwargs):
+            # a member excluded by ARN, as one excluded by tags: a cluster whose
+            # members are all excluded (`...:db:*`) is not reported
+            if excluded_by_tags(db, kwargs) or excluded_cluster_member(db, kwargs, engines='any'):
                 continue
             retention = db.get('BackupRetentionPeriod', 0)
             if retention <= 7:

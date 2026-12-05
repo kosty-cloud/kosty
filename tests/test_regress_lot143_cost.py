@@ -152,27 +152,66 @@ def test_engine_passes_the_exclusions_to_rds_checks(tmp_path):
     assert found == []
 
 
+def _rds006(dbs, cm=None):
+    from tests.test_regress_lot90_cost import _run
+    findings = _run("check_long_backup_retention", "check_long_backup_retention", dbs,
+                    **({"config_manager": cm} if cm is not None else {}))
+    return sorted(f.resource_id for f in findings), findings
+
+
+def _staging(engine, cluster="staging", n=2):
+    from tests.test_regress_lot90_cost import _db
+    return [_db(f"{cluster}-{i}", engine, DBClusterIdentifier=cluster, BackupRetentionPeriod=30) for i in range(n)]
+
+
+@pytest.mark.parametrize("engine", ["aurora-mysql", "postgres"])   # Aurora, Multi-AZ DB cluster
+def test_rds006_db_pattern_excludes_the_cluster_of_its_instances(tmp_path, engine):
+    """Review of lot 143: rds-006 reports a cluster under its cluster ARN, so the
+    documented `...:db:*` pattern did not drop it."""
+    cm = _config(tmp_path, arns=["arn:aws:rds:us-east-1:*:db:*"])
+    ids, findings = _rds006(_staging(engine), cm)
+    assert ids == [] and _scanned(findings, cm) == []
+    assert _rds006(_staging(engine))[0] == ["staging"]   # reported without the rule
+
+
+def test_rds006_member_rule_follows_its_tag_rule(tmp_path):
+    """As a member excluded by tags: the cluster is still reported through the
+    other member (rds-006's existing per-instance rule)."""
+    by_arn = _rds006(_staging("aurora-mysql"), _config(tmp_path, arns=["arn:aws:rds:*:*:db:staging-0"]))[0]
+    tagged = [dict(db, TagList=[{"Key": "keep", "Value": "yes"}] if db["DBInstanceIdentifier"] == "staging-0" else [])
+              for db in _staging("aurora-mysql")]
+    by_tag = _rds006(tagged, _config(tmp_path, tags=[("keep", "yes")]))[0]
+    assert by_arn == by_tag == ["staging"]
+
+
+def test_rds006_cluster_pattern_and_standalone_instances(tmp_path):
+    from tests.test_regress_lot90_cost import _db
+    cm = _config(tmp_path, arns=["arn:aws:rds:us-east-1:*:cluster:staging", "arn:aws:rds:*:*:db:dev-db"])
+    ids, findings = _rds006(_staging("aurora-mysql") + [_db("dev-db", "mysql", BackupRetentionPeriod=30)], cm)
+    # the check reports both; the scan drops them by their own ARN, as before
+    assert ids == ["dev-db", "staging"] and _scanned(findings, cm) == []
+
+
 # --------------------------------------------------------------------------
-# 2. route53-001: $0.50 for the first 25 zones of an account, $0.10 beyond
+# 2. route53-001: $0.50 for the first 25 hosted zones, $0.10 beyond (Route 53
+#    pricing, https://aws.amazon.com/route53/pricing/); consolidated billing
+#    counts the tiers over every account of an organization ("Volume discounts",
+#    AWS Billing user guide): this account's count gives an upper bound
 # --------------------------------------------------------------------------
 
-def _bill(zones):
-    """Route 53 pricing (https://aws.amazon.com/route53/pricing/): $0.50 per hosted
-    zone / month for the first 25 hosted zones, $0.10 for additional hosted zones."""
-    return 0.5 * min(zones, 25) + 0.1 * max(zones - 25, 0)
-
-
-def _route53(total, empty, linked=()):
+def _route53(total, empty, linked=(), reverse=False):
+    """route53-001 on *total* zones, the first *empty* of them holding only NS / SOA."""
     from kosty.providers.aws.services.route53.check_unused_hosted_zones import check_unused_hosted_zones
     aws = StubbedAWS()
     r53 = aws.stub("route53")
     zones = [dict({"Id": f"/hostedzone/Z{i:03d}", "Name": f"z{i}.example.com.", "CallerReference": str(i)},
                   **({"LinkedService": {"ServicePrincipal": "servicediscovery.amazonaws.com"}} if i in linked else {}))
              for i in range(total)]
+    zones = zones[::-1] if reverse else zones
     r53.add_response("list_hosted_zones", {"HostedZones": zones, "IsTruncated": False, "Marker": "", "MaxItems": "100"})
-    for i, zone in enumerate(zones):
+    for zone in zones:
         records = [{"Name": zone["Name"], "Type": "NS"}, {"Name": zone["Name"], "Type": "SOA"}]
-        if i >= empty:   # the first *empty* zones hold only NS / SOA
+        if int(zone["CallerReference"]) >= empty:
             records.append({"Name": "www." + zone["Name"], "Type": "A"})
         r53.add_response("list_resource_record_sets", {"ResourceRecordSets": records, "IsTruncated": False,
                                                        "MaxItems": "10"}, {"HostedZoneId": zone["Id"], "MaxItems": "10"})
@@ -183,33 +222,41 @@ def _route53(total, empty, linked=()):
     return findings
 
 
-@pytest.mark.parametrize("total,empty", [(100, 30), (30, 10), (26, 1), (25, 3), (3, 3), (60, 40)])
-def test_route53_saving_is_the_bill_drop(total, empty):
-    """Bug: every empty zone was $0.50/mo; 30 empty zones of 100 were $15.00/mo
-    while deleting them cuts the bill by $3.00 (the zones beyond 25 cost $0.10)."""
+@pytest.mark.parametrize("total,empty,price", [(100, 30, 0.1), (26, 2, 0.1), (26, 1, 0.1), (20, 5, 0.5),
+                                               (25, 3, 0.5), (3, 3, 0.5)])
+def test_route53_each_zone_priced_as_deleted_alone(total, empty, price):
+    """Bug: every empty zone was $0.50/mo; in an account with more than 25 hosted zones
+    deleting one saves $0.10 (30 empty zones of 100 were $15.00/mo for at most $3.00)."""
     findings = _route53(total, empty)
-    assert len(findings) == empty
-    assert round(sum(f.monthly_savings for f in findings), 2) == round(_bill(total) - _bill(total - empty), 2)
-    cheap = min(empty, max(total - 25, 0))
-    assert sorted(f.monthly_savings for f in findings) == [0.1] * cheap + [0.5] * (empty - cheap)
-    drop = _bill(total) - _bill(total - empty)
-    assert all(f"{total} hosted zones" in f.risk and f"saves ${drop:.2f}/mo" in f.risk for f in findings)
+    assert [f.monthly_savings for f in findings] == [price] * empty
+    assert all(f.risk.startswith(f"At most ${price:.2f}/mo") and f"{total} hosted zones" in f.risk
+               for f in findings)
 
 
-def test_route53_risk_names_the_tiers_and_the_total():
-    findings = _route53(30, 10)
-    for f in findings:
-        assert f"${f.monthly_savings:.2f}/mo" in f.risk
-        assert "first 25" in f.risk and "$0.10" in f.risk and "30 hosted zones" in f.risk
-        assert "10 empty" in f.risk and "$3.00/mo" in f.risk
+def test_route53_price_does_not_depend_on_the_listing_order():
+    """Review of lot 143: with 26 zones and 2 empty, Z000 was $0.10 and Z001 $0.50 (listing
+    order); dropping one finding (an exclusion) left the other at the wrong price."""
+    forward = {f.resource_id: f.monthly_savings for f in _route53(26, 2)}
+    backward = {f.resource_id: f.monthly_savings for f in _route53(26, 2, reverse=True)}
+    assert forward == backward == {"Z000": 0.1, "Z001": 0.1}
+
+
+def test_route53_risk_names_the_tiers_and_the_organization_caveat():
+    [low, _other] = _route53(20, 2)
+    assert "first 25" in low.risk and "$0.10 for the others" in low.risk and "20 hosted zones" in low.risk
+    assert "consolidated billing" in low.risk and "AWS Organizations" in low.risk
+    assert "the saving may be $0.10" in low.risk
+    high = _route53(30, 1)[0]
+    assert "first 25" in high.risk and "30 hosted zones" in high.risk
+    assert "consolidated billing" not in high.risk   # already the lowest price
 
 
 def test_route53_below_the_tier_and_cloud_map_text():
     [finding] = _route53(2, 1, linked=(0,))
     assert finding.monthly_savings == 0.5
-    assert finding.risk.startswith("$0.50/mo")
+    assert finding.risk.startswith("At most $0.50/mo")
     assert "servicediscovery.amazonaws.com" in finding.risk and "Cloud Map" in finding.risk
-    assert "2 hosted zones" in finding.risk and "saves $0.50/mo" in finding.risk
+    assert "2 hosted zones" in finding.risk and "the saving may be $0.10" in finding.risk
 
 
 def test_route53_no_empty_zone():
@@ -443,6 +490,13 @@ def test_describe_model_only_when_needed():
     ])
     assert errors == []
     assert [f.resource_id for f in findings] == ["c"]
+
+
+def test_endpoint_with_inference_components_reads_no_model():
+    """Review of lot 143: an endpoint already using Inference Components is not flagged
+    and its model is not read (no DescribeModel, nothing recorded)."""
+    findings, errors = _sagemaker008([("with-ic", [("llm", "ml.g5.xlarge")], {"ics": ["ic-1"]})])
+    assert (findings, errors) == ([], [])
 
 
 def test_unreadable_model_is_recorded_and_flagged_as_before():
