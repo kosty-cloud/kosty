@@ -147,6 +147,12 @@ OPEN = [
         "sts:RoleSessionName": "MicrosoftSentinel_0d1e2f3a-aaaa-bbbb-cccc-*"}}), 'critical'),
     ('sentinel id without the MicrosoftSentinel_ form', _oidc(SENTINEL, {"StringLike": {
         "sts:RoleSessionName": "0d1e2f3a-aaaa-bbbb-cccc-1234567890ab*"}}), 'critical'),
+    ('gitlab sub owner without separator', _oidc('gitlab.com', {"StringLike": {"gitlab.com:sub": "project_path:grp*"}}),
+     'critical'),
+    ('github repository owner prefix without /', _oidc(GITHUB, {"StringLike": {f"{GITHUB}:repository": "my-org*"}}),
+     'critical'),
+    ('irsa aws-cn aud only', _oidc('oidc.eks.cn-north-1.amazonaws.com.cn/id/ABC', {"StringEquals": {
+        "oidc.eks.cn-north-1.amazonaws.com.cn/id/abc:aud": "sts.amazonaws.com"}}, partition='aws-cn'), 'high'),
     ('github no action element', {k: v for k, v in _oidc(GITHUB).items() if k != 'Action'}, 'critical'),
     ('turbonomic no sub', _oidc(TURBONOMIC), 'critical'),
     ('turbonomic sub wildcard', _oidc(TURBONOMIC, {"StringLike": {f"{TURBONOMIC}:sub": "system:serviceaccount:*"}}),
@@ -204,6 +210,7 @@ PINNED = [
         _oidc(GITHUB), NotAction=["iam:*", "STS:*"]).items() if k != 'Action'}),
     ('bracket in the action is literal (IAM has no [] class)',
      dict(_oidc(GITHUB), Action="sts:AssumeRoleWith[W]ebIdentity")),
+    ('StringEqualsIgnoreCase takes no wildcard', _oidc(GITHUB, {"StringEqualsIgnoreCase": {f"{GITHUB}:sub": "repo:*"}})),
     ('unknown deeper GitHub issuer path', _oidc(f'{GITHUB}/my-enterprise/extra')),
     ('NotAction wildcard', {k: v for k, v in dict(_oidc(GITHUB), NotAction="sts:AssumeRoleWith*").items()
                             if k != 'Action'}),
@@ -609,3 +616,48 @@ def test_iam_012_description_names_web_identity():
     import os
     with open(os.path.join(os.path.dirname(__file__), '..', 'docs', 'SERVICES.md'), encoding='utf-8') as fh:
         assert f'| global | {description} |' in fh.read()
+
+
+# --------------------------------------------------------------------------
+# Review of lot 138: mutants of the interface reading
+# --------------------------------------------------------------------------
+SSH_V6_ONLY = {'GroupId': 'sg-ssh6', 'GroupName': 'ssh6', 'IpPermissions': [
+    {'IpProtocol': 'tcp', 'FromPort': 22, 'ToPort': 22, 'Ipv6Ranges': [{'CidrIpv6': '::/0'}]}]}
+SSH_DUAL = {'GroupId': 'sg-ssh2', 'GroupName': 'ssh2', 'IpPermissions': [
+    {'IpProtocol': 'tcp', 'FromPort': 22, 'ToPort': 22, 'IpRanges': [{'CidrIp': '0.0.0.0/0'}],
+     'Ipv6Ranges': [{'CidrIpv6': '::/0'}]}]}
+V6 = {'Ipv6Addresses': [{'Ipv6Address': '2600:1f18::1'}]}
+
+
+def test_interface_listed_with_no_groups_is_not_read_with_the_instance_groups():
+    from kosty.providers.aws.sg_utils import public_interfaces
+    inst = {'SecurityGroups': _groups('sg-ssh'),
+            'NetworkInterfaces': [{'Association': {'PublicIp': '203.0.113.10'}, 'Groups': []}]}
+    assert public_interfaces(inst) == [([], {'0.0.0.0/0'})]
+    del inst['NetworkInterfaces'][0]['Groups']        # listed without its groups: the instance's
+    assert public_interfaces(inst) == [(['sg-ssh'], {'0.0.0.0/0'})]
+
+
+def test_ec2_005_rule_for_a_family_the_public_interface_lacks():
+    """::/0 on an interface with a public IPv4 only exposes nothing."""
+    inst = _instance({}, dict(EIP, Groups=_groups('sg-ssh6')), instance_groups=('sg-ssh6',))
+    assert _ssh_check(inst, SSH_V6_ONLY) == []
+    finding, = _ssh_check(_instance({}, dict(EIP, **V6, Groups=_groups('sg-ssh2')), instance_groups=('sg-ssh2',)),
+                          SSH_DUAL)
+    assert finding.issue == 'SSH port 22 open to 0.0.0.0/0 and ::/0'
+
+
+def test_ec2_008_reads_only_the_groups_of_public_ipv4_interfaces():
+    # eth0 IPv6-only with the web group, eth1 Elastic IP with SSH only: non-web on IPv4
+    inst = _instance(dict(V6, Groups=_groups('sg-web')), dict(EIP, Groups=_groups('sg-ssh')),
+                     instance_groups=('sg-web', 'sg-ssh'))
+    assert [f.resource_id for f in _ec2_008(inst, SSH_OPEN)] == ['i-0123456789abcdef0']
+
+
+def test_public_exposure_reads_the_families_and_every_group_of_the_interface():
+    inst = _instance({}, dict(EIP, Groups=_groups('sg-ssh6')), instance_groups=('sg-ssh6',))
+    result, = _exposure(inst, SSH_V6_ONLY)
+    assert not [p for p in result['Protections'] if p.startswith('SG ')], result['Protections']
+    inst = _instance({}, dict(EIP, Groups=_groups('sg-web', 'sg-ssh')), instance_groups=('sg-web', 'sg-ssh'))
+    result, = _exposure(inst, SSH_OPEN, WEB_ONLY)   # described sorted
+    assert [p for p in result['Protections'] if p.startswith('SG ')] == ['SG open ports: 22, 443 ✗']
