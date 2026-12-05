@@ -149,7 +149,9 @@ single executor and a single file-write path (`StorageManager`) across the CLI.
   When AWS answered no call of the scan (every check that returned found nothing, recorded
   an "AWS could not answer" error: unreachable endpoint or TLS failure, 5xx whatever its
   error code, 429, throttling, a proxy's error page without AWS request id and AWS error
-  code, or one botocore cannot parse (`ResponseParserError`), and got no other HTTP answer: `record_aws_answer`, a botocore `after-call` handler
+  code, or one botocore cannot parse (`ResponseParserError`; `refuse_html_page`, a
+  `before-parse` handler on the same clients, raises it for an HTML page answered with HTTP
+  200 without AWS request id: the block page of a TLS-inspecting proxy), and got no other HTTP answer: `record_aws_answer`, a botocore `after-call` handler
   the engine's session puts on each non-STS client, credits the check running the call;
   a check that called no observable client, per `record_aws_call` on `before-call`, answered
   nothing either), those

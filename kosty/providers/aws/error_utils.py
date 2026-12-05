@@ -57,6 +57,7 @@ repeated error is recorded once per check, region and error code.
 """
 
 import contextvars
+import re
 from contextlib import contextmanager
 from typing import Any, Iterator, Optional
 
@@ -361,9 +362,50 @@ def record_aws_call(**kwargs) -> None:
         collector.messages.aws_called = True
 
 
+_HTML_TYPES = ('text/html', 'application/xhtml')
+_BODY_REQUEST_ID = re.compile(rb'<requestid\s*>', re.IGNORECASE)
+
+
+def refuse_html_page(response_dict=None, **kwargs) -> None:
+    """botocore ``before-parse`` handler: a 2xx HTML page is no AWS answer.
+
+    The block or "caution" page of a TLS-inspecting proxy (Zscaler, Netskope ...)
+    answered with HTTP 200 was parsed as an empty answer by the JSON parsers, and by
+    the XML parsers when well-formed: "no issues found", exit 0, nothing scanned. It
+    now fails as an unparsable body (ResponseParserError: AWS could not answer, exit 5
+    when AWS answered nothing else).
+
+    Only a page without AWS request id is refused: no AWS API kosty calls answers
+    text/html, and every AWS answer carries its request id where botocore reads it
+    (the x-amzn-RequestId header of the JSON, REST and CBOR protocols, S3's
+    x-amz-request-id, the <RequestId> / <requestId> element of the query and EC2
+    protocols); a streaming body is not read.
+    """
+    if not isinstance(response_dict, dict):
+        return
+    status = response_dict.get('status_code')
+    if not isinstance(status, int) or status >= 300:
+        return
+    try:
+        headers = {str(name).lower(): value for name, value in (response_dict.get('headers') or {}).items()}
+    except Exception:
+        return
+    if not str(headers.get('content-type') or '').strip().lower().startswith(_HTML_TYPES):
+        return
+    if headers.get('x-amzn-requestid') or headers.get('x-amz-request-id'):
+        return
+    body = response_dict.get('body')
+    if isinstance(body, (bytes, bytearray)) and _BODY_REQUEST_ID.search(body):
+        return
+    from botocore.parsers import ResponseParserError
+    raise ResponseParserError(f"an HTML page (HTTP {status}) instead of an AWS answer: "
+                              "a proxy answered in place of AWS")
+
+
 def observe_aws_answers(client: Any) -> None:
     """Have *client* report its calls and AWS's answers to the running check
-    (record_aws_call, record_aws_answer).
+    (record_aws_call, record_aws_answer), and refuse a proxy's HTML page as an
+    answer (refuse_html_page).
 
     STS is left out: the engine itself asks it for the account id, and it
     answers while every other endpoint is down. A client whose answers cannot
@@ -380,6 +422,7 @@ def observe_aws_answers(client: Any) -> None:
         return
     client.meta.events.register('before-call', record_aws_call, unique_id='kosty-aws-call')
     client.meta.events.register('after-call', record_aws_answer, unique_id='kosty-aws-answer')
+    client.meta.events.register('before-parse', refuse_html_page, unique_id='kosty-html-page')
 
 
 def record_check_error(exc: BaseException) -> bool:

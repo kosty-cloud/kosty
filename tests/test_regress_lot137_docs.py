@@ -122,6 +122,13 @@ CHANGES = [
      'pinned by a condition to another account', 'Security', 'bedrock-010 reports a training bucket'),
     ('s3-010 no longer reports every bucket',
      "reads boto3's `MFADelete` key", 'Security', 's3-010 no longer reports every bucket'),
+    # lot 140 (audit 34)
+    ("exit 5 for a proxy's HTTP 200 HTML page (was 0)",
+     "A proxy's HTTP 200 page", 'Exit codes', 'every AWS call answered with an HTML page and HTTP 200'),
+    ('--save-to S3://bkt/ / s3:/bkt/ exits 2 (was written locally)',
+     'Mistyped S3 URL in `save_to`', 'Exit codes', 'a mistyped S3 URL in `--save-to`'),
+    ('save_to: "S3://bkt/" in kosty.yaml is a configuration error',
+     'Mistyped S3 URL in `save_to`', 'Config', '`save_to: "S3://bkt/"`'),
 ]
 
 
