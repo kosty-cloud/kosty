@@ -7,8 +7,7 @@ import re
 from kosty.providers.aws.arn_utils import partition_of
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import (
-    handle_check_error, handled_errors, is_absent_resource_error, is_permission_error, is_unavailable_error,
-    record_check_error,
+    handle_check_error, is_absent_resource_error, is_permission_error, record_check_error,
 )
 from kosty.providers.aws.policy_utils import public_statements
 from kosty.core.tag_utils import excluded_by_tags
@@ -68,28 +67,20 @@ class PublicExposureService:
         ]
         # Each section is independent: a permission error in one (e.g. no
         # es:ListDomainNames) is recorded as a check error without discarding
-        # what the other sections found.
+        # what the other sections found. A section AWS could not answer (an
+        # unreachable region) is a contained error too, as in every other check:
+        # the engine fails the scan (exit 5) only when AWS answered none of its
+        # checks, so one region down is a partial outage (exit 0 + warnings).
         results = []
         unrecorded = []
-        unreachable = []   # sections that failed because AWS could not answer
-        # CloudFront and ECR Public (global) only run on the primary region.
-        skipped = 2 if region != (primary_region or 'us-east-1') else 0
         for section in sections:
-            before = len(handled_errors())
             try:
                 results.extend(section())
             except Exception as exc:
                 if not record_check_error(exc):
                     unrecorded.append(exc)
-            failed = [e for e in handled_errors()[before:] if e is not None and is_unavailable_error(e)]
-            if failed:
-                unreachable.append(failed[0])
         if unrecorded and is_permission_error(unrecorded[0]):
             raise unrecorded[0]  # called outside the engine: keep surfacing it
-        if not results and unreachable and len(unreachable) == len(sections) - skipped:
-            # Nothing could be read (no network, endpoint down): a failed check
-            # (exit 5), not "no exposure found" (exit 0).
-            raise unreachable[0]
         return results
 
     def _get_account_id(self, session: boto3.Session) -> str:

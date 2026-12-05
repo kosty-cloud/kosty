@@ -41,6 +41,7 @@ from typing import List
 
 import boto3
 
+from kosty.providers.aws.error_utils import describe_error
 from .engine import ScanEngine
 from .registry import registry
 from .reporter import CostOptimizationReporter
@@ -325,7 +326,7 @@ class EngineScanner:
                     # e.g. AssumeRole denied: the account was not scanned at all,
                     # which must count as an error, not as "0 issues".
                     print(f"  ✗ {self.label}{account_id}: {e}", file=sys.stderr)
-                    self.errors.append(f"{account_id}: account not scanned: {type(e).__name__}: {e}")
+                    self.errors.append(f"{account_id}: account not scanned: {describe_error(e)}")
                     return []
 
         # once, not once per account; named as such (not a failed check)
@@ -435,7 +436,7 @@ class EngineScanner:
                     return account_id, account_result
                 except Exception as e:
                     failed = ScanResult()
-                    failed.errors.append(f"account not scanned: {type(e).__name__}: {e}")
+                    failed.errors.append(f"account not scanned: {describe_error(e)}")
                     return account_id, failed
 
         result.errors.extend(f"plugin loader: {e}" for e in self._engine.loader_errors)   # not a failed check
@@ -495,7 +496,7 @@ class EngineScanner:
             error_msg = str(e)
             # The type too: str(EndpointConnectionError) carries no code, and the
             # exit code (5 when AWS could not answer) is read from this text.
-            self._org_failure = f"{type(e).__name__}: {e}"
+            self._org_failure = describe_error(e)
             print(f"\n❌ {self.label}Organization access validation failed:", file=sys.stderr)
             if getattr(e, 'operation_name', '') == 'AssumeRole':
                 # the role into --org-admin-account-id, not the Organizations API
@@ -524,7 +525,7 @@ class EngineScanner:
                         accounts.append(acc['Id'])
             return accounts
         except Exception as e:
-            self._org_failure = f"{type(e).__name__}: {e}"
+            self._org_failure = describe_error(e)
             print(f"❌ {self.label}Failed to list accounts: {e}", file=sys.stderr)
             return []
 

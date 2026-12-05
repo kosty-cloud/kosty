@@ -832,7 +832,11 @@ def test_other_numeric_codes_are_not_unreachable(code):
     from kosty.core.exit_codes import is_unreachable_error
     from kosty.providers.aws.error_utils import is_unavailable_error
     assert not is_unreachable_error(f"aws-test-001 [us-east-1]: ClientError: An error occurred ({code}) when calling X")
-    assert not is_unavailable_error(_client_error(code))
+    # with an AWS request id: an answer from AWS (without one, a numeric code is a
+    # proxy's page, not an AWS answer: lot 136)
+    error = _client_error(code)
+    error.response['ResponseMetadata']['RequestId'] = 'req-1'
+    assert not is_unavailable_error(error)
 
 
 def test_a_5xx_like_text_elsewhere_is_not_unreachable():

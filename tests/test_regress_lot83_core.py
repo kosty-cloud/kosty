@@ -8,7 +8,7 @@ from tests.test_regress_lot78_core import _cli
 
 
 # --------------------------------------------------------------------------
-# 1. Public exposure: timeouts and throttling fail the check too
+# 1. Public exposure: timeouts and throttling are "AWS could not answer" too
 # --------------------------------------------------------------------------
 
 @pytest.mark.parametrize("make", [
@@ -17,29 +17,51 @@ from tests.test_regress_lot78_core import _cli
         {"Error": {"Code": "ThrottlingException", "Message": "slow down"}}, "List"),
 ])
 def test_public_exposure_timeouts_fail_the_check(make):
-    """Bug: only endpoint errors counted: every endpoint hanging exited 0."""
-    from kosty.providers.aws.error_utils import collect_contained_errors, handle_check_error
+    """Bug: only endpoint errors counted: every endpoint hanging exited 0.
+
+    Lot 136 (maintainer's decision): the check no longer raises when its
+    sections time out or throttle (one region down made the whole run exit 5);
+    they are contained errors, as in every other check. Still holds: they are
+    "AWS could not answer" errors, so a scan where every endpoint hangs or
+    throttles exits 5 (the engine's rule, lot 132), not 0."""
+    from kosty.core.engine import ScanEngine
+    from kosty.core.exit_codes import exit_code_for_errors, is_unreachable_error
+    from kosty.core.models import CheckMetadata, FindingType
+    from kosty.providers.aws.error_utils import handle_check_error
     from kosty.providers.aws.services.public_exposure.service import PublicExposureService
     error = make()
 
     def failing(self, *a, **k):
         handle_check_error(error)
         return []
+
+    def check(session, region, **kwargs):
+        return PublicExposureService().audit(MagicMock(), region, primary_region="us-east-1")
+    entry = {"func": check, "metadata": CheckMetadata(check_id="aws-exposure-001", service="PublicExposure",
+                                                      provider="aws", finding_type=FindingType.SECURITY)}
     names = [n for n in dir(PublicExposureService) if n.startswith("_check_")]
     with patch.multiple(PublicExposureService, **{n: failing for n in names}):
-        with collect_contained_errors("aws-exposure-001", "us-east-1"):
-            with pytest.raises(type(error)):
-                PublicExposureService().audit(MagicMock(), "us-east-1", primary_region="us-east-1")
+        _findings, errors = ScanEngine(max_workers=1)._run_tasks([(entry, "us-east-1")], object())
+    assert errors and all(is_unreachable_error(e) for e in errors)
+    assert exit_code_for_errors(errors) == 5
 
 
 def test_handled_errors_keep_no_permission_error():
-    """Bug (lot 81): every handled exception (traceback, response) was kept."""
-    from botocore.exceptions import ClientError
-    from kosty.providers.aws.error_utils import collect_contained_errors, handle_check_error, handled_errors
-    with collect_contained_errors("t", "us-east-1"):
+    """Bug (lot 81): every handled exception (traceback, response) was kept.
+
+    Lot 136: handled_errors() (public exposure's per-region rule, its only user)
+    is gone; the collector keeps no exception at all, only messages and keys."""
+    from botocore.exceptions import ClientError, EndpointConnectionError
+    from kosty.providers.aws import error_utils
+    from kosty.providers.aws.error_utils import collect_contained_errors, handle_check_error
+    assert not hasattr(error_utils, "handled_errors")
+    with collect_contained_errors("t", "us-east-1") as collector:
         for _ in range(3):
             handle_check_error(ClientError({"Error": {"Code": "AccessDenied", "Message": "x"}}, "Get"))
-        assert handled_errors() == [None, None, None]
+            handle_check_error(EndpointConnectionError(endpoint_url="https://x"))
+    kept = [v for v in vars(collector).values() if isinstance(v, BaseException)
+            or isinstance(v, (list, set)) and any(isinstance(i, BaseException) for i in v)]
+    assert kept == [] and len(collector.messages) == 2
 
 
 # --------------------------------------------------------------------------

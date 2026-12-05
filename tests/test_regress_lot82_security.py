@@ -110,23 +110,47 @@ def test_listeners(lb_type, listeners, rules, expected):
 
 
 # --------------------------------------------------------------------------
-# 6. An unreachable non-primary region fails the check too
+# 6. An unreachable non-primary region is reported (not passed silently)
 # --------------------------------------------------------------------------
 
 def test_unreachable_non_primary_region_fails():
     """Bug (lot 81): CloudFront / ECR Public, skipped outside the primary region,
-    counted as answering sections: an unreachable eu-west-1 passed silently."""
+    counted as answering sections: an unreachable eu-west-1 passed silently.
+
+    Lot 136 (maintainer's decision): the check no longer raises for one
+    unreachable region (a partial outage exits 0 with warnings, as for every other
+    check). Still holds: eu-west-1 does not pass silently: its sections are
+    recorded as "AWS could not answer" warnings, and when the primary region did
+    not answer either, the scan exits 5 (the engine's rule, lot 132)."""
     from botocore.exceptions import EndpointConnectionError
-    from kosty.providers.aws.error_utils import collect_contained_errors, handle_check_error
+    from kosty.core.engine import ScanEngine
+    from kosty.core.exit_codes import exit_code_for_errors, is_unreachable_error
+    from kosty.core.models import CheckMetadata, FindingType
+    from kosty.providers.aws.error_utils import CONTAINED_SUFFIX, handle_check_error
     from kosty.providers.aws.services.public_exposure.service import PublicExposureService
     unreachable = EndpointConnectionError(endpoint_url="https://x")
+    down = set()
 
-    def failing(self, *a, **k):
-        handle_check_error(unreachable)
-        return []
-    names = [n for n in dir(PublicExposureService) if n.startswith("_check_")
-             and n not in ("_check_cloudfront", "_check_ecr_public")]
-    with patch.multiple(PublicExposureService, **{n: failing for n in names}):
-        with collect_contained_errors("aws-exposure-001", "eu-west-1"):
-            with pytest.raises(EndpointConnectionError):
-                PublicExposureService().audit(MagicMock(), "eu-west-1", primary_region="us-east-1")
+    def section(name):
+        def run(self, session, region, *a, **k):
+            # CloudFront / ECR Public (global) only run on the primary region
+            if region in down and (name not in ("_check_cloudfront", "_check_ecr_public") or region == "us-east-1"):
+                handle_check_error(unreachable)
+            return []
+        return run
+    names = [n for n in dir(PublicExposureService) if n.startswith("_check_")]
+
+    def check(session, region, **kwargs):
+        return PublicExposureService().audit(MagicMock(), region, primary_region="us-east-1")
+    entry = {"func": check, "metadata": CheckMetadata(check_id="aws-exposure-001", service="PublicExposure",
+                                                      provider="aws", finding_type=FindingType.SECURITY)}
+    tasks = [(entry, "us-east-1"), (entry, "eu-west-1")]
+    with patch.multiple(PublicExposureService, **{n: section(n) for n in names}):
+        down.add("eu-west-1")
+        _findings, errors = ScanEngine(max_workers=1)._run_tasks(tasks, object())
+        assert errors and all("[eu-west-1]" in e and e.endswith(CONTAINED_SUFFIX) and is_unreachable_error(e)
+                              for e in errors)
+        assert exit_code_for_errors(errors) == 0   # a partial outage
+        down.add("us-east-1")
+        _findings, errors = ScanEngine(max_workers=1)._run_tasks(tasks, object())
+        assert exit_code_for_errors(errors) == 5   # AWS answered nothing
