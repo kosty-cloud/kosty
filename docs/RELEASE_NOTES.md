@@ -142,8 +142,9 @@ or option change.
   - ec2-003 / ec2-013 / rds-002 no longer downsize a burstable instance (T2, T3, T3a, T4g,
     `db.t3` ...) whose CPU would run above the smaller size's baseline: fewer findings.
   - route53-001 prices an empty hosted zone $0.10/mo when the account has more than 25
-    hosted zones (it was always $0.50), "at most": with consolidated billing the tier counts
-    the zones of every account of the organization. rds-006 no longer reports a cluster whose
+    hosted zones (it was always $0.50): "at least" $0.10 (deleting several can take some below
+    the tier), "at most" $0.50 up to 25 zones (with consolidated billing the tier counts the
+    zones of every account of the organization). rds-006 no longer reports a cluster whose
     DB instances all match `exclude.arns` (`...:db:*`). sagemaker-008 skips multi-model endpoints (models already sharing the GPU
     instances); its risk text no longer says "Up to 80% savings".
 - **Security:**
@@ -963,10 +964,11 @@ or option change.
 - **route53-001 hosted zone price tiers:** every empty hosted zone was $0.50/mo. Route 53
   bills $0.50 per hosted zone a month for the first 25 hosted zones and $0.10 for the others:
   30 empty zones of an account with 100 were $15.00/mo for at most $3.00. Each empty zone is
-  now priced at what deleting it alone saves at most: $0.10 when the account has more than 25
-  hosted zones, else $0.50 (whatever the listing order). The risk text says "at most", the
-  tiers and the account's zone count, and, at $0.50, that consolidated billing (AWS
-  Organizations) counts the tier over every account's zones, so the saving may be $0.10.
+  now priced at what deleting it alone saves: $0.10 when the account has more than 25 hosted
+  zones ("at least": deleting several can take the account below 25, those zones save $0.50),
+  else $0.50 ("at most": consolidated billing, AWS Organizations, counts the tier over every
+  account's zones, so the saving may be $0.10), whatever the listing order. The risk text also
+  gives the tiers and the account's zone count.
 - **bedrock-011 / bedrock-012 queries that do not complete:** a CloudWatch Logs Insights query
   that ended Failed, Cancelled or Timeout, or was still running after 30 s, gave no finding
   and no message, like a clean result. It is now recorded as an error of the check

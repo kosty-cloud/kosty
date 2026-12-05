@@ -229,8 +229,10 @@ def test_route53_each_zone_priced_as_deleted_alone(total, empty, price):
     deleting one saves $0.10 (30 empty zones of 100 were $15.00/mo for at most $3.00)."""
     findings = _route53(total, empty)
     assert [f.monthly_savings for f in findings] == [price] * empty
-    assert all(f.risk.startswith(f"At most ${price:.2f}/mo") and f"{total} hosted zones" in f.risk
+    bound = "At least" if price == 0.1 else "At most"   # review of lot 143: $0.10 is a lower bound
+    assert all(f.risk.startswith(f"{bound} ${price:.2f}/mo") and f"{total} hosted zones" in f.risk
                for f in findings)
+    assert not any(f.risk.startswith("At most $0.10") for f in findings)
 
 
 def test_route53_price_does_not_depend_on_the_listing_order():
@@ -255,6 +257,8 @@ def test_route53_below_the_tier_and_cloud_map_text():
     [finding] = _route53(2, 1, linked=(0,))
     assert finding.monthly_savings == 0.5
     assert finding.risk.startswith("At most $0.50/mo")
+    [beyond] = _route53(30, 1, linked=(0,))
+    assert beyond.risk.startswith("At least $0.10/mo; created by")
     assert "servicediscovery.amazonaws.com" in finding.risk and "Cloud Map" in finding.risk
     assert "2 hosted zones" in finding.risk and "the saving may be $0.10" in finding.risk
 
