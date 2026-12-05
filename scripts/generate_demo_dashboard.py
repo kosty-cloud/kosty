@@ -161,13 +161,13 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         check_id="aws-ec2-005", service="EC2", resource_id="i-0demoaaaa4444aaaa",
         resource_name="demo-bastion-01", finding_type="security", severity="critical",
         issue="SSH (port 22) open to 0.0.0.0/0",
-        risk="Any host on the internet can attempt to log in",
+        risk="Brute force attacks (38k/day avg)",
     ))
     f.append(finding(
         check_id="aws-ec2-007", service="EC2", resource_id="i-0demoaaaa5555aaaa",
         resource_name="demo-db-host-01", finding_type="security", severity="critical",
         issue="Database port (3306) open to 0.0.0.0/0",
-        risk="Database reachable from the entire internet",
+        risk="Unauthorized database access from internet",
     ))
 
     # --- EBS ---
@@ -183,7 +183,9 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         resource_name="demo-lowio-vol-b", finding_type="cost", severity="medium",
         monthly_savings=0.0,
         issue="Low I/O volume (0.5 IOPS average over 7 days)",
-        risk="Oversized — consider smaller volume or downgrade type",
+        risk=("Little I/O: check its data is still needed. An EBS volume cannot shrink (a snapshot restores"
+              " at its size or larger): to make it smaller, copy the data to a new, smaller volume. Volume"
+              " of a stopped instance: see ec2-001"),
     ))
     f.append(finding(
         check_id="aws-ebs-003", service="EBS", resource_id="vol-0demobbbb3333bbbb",
@@ -239,7 +241,7 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         region="global",
         arn="arn:aws:iam::123456789012:policy/demo-admin-policy",
         issue="Customer-managed policy grants Action:* on Resource:*",
-        risk="God-mode permissions — violates least privilege",
+        risk="Privilege escalation risk",
     ))
     f.append(finding(
         check_id="aws-iam-006", service="IAM", resource_id="demo-old-user",
@@ -288,7 +290,13 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         resource_id="Demo/App/OrdersProcessed", resource_name="Demo/App/OrdersProcessed",
         finding_type="cost", severity="low", monthly_savings=0.30,
         issue="Custom metric published but not used by any alarm",
-        risk="$0.30/mo per custom metric — check dashboards before you stop publishing it",
+        # a region with 14 custom metrics, 13 of them used by an alarm
+        risk=("At most $0.30/mo — check dashboards before you stop publishing it. CloudWatch bills $0.30/mo"
+              " per metric for the first 10,000 custom and detailed monitoring metrics of a region, $0.10 for"
+              " the next 240,000, $0.05 for the next 750,000 and $0.02 beyond; the Free Tier's 10 metrics are"
+              " per account (all regions together); this region lists 14 custom metrics: detailed monitoring"
+              " metrics and, with consolidated billing, the other accounts of an AWS Organization count in the"
+              " region's tiers too, the saving may be lower"),
     ))
 
     # --- Bedrock ---

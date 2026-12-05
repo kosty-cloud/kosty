@@ -229,6 +229,13 @@ CHANGES = [
      'Exit codes', 'with spaces or\n    invisible characters around it'),
     ('per-service / ai: save_to config errors exit 1 before the credentials (were checked after them)',
      'check the report settings first', 'Exit codes', 'a profile\'s mistyped or empty `save_to` in a per-service'),
+    # lot 147 (audit 36)
+    ('TOP COST SAVINGS lines count their cost findings', '"TOP COST SAVINGS" counted security findings',
+     'Reports', 'Each "TOP COST SAVINGS" line counts its cost findings'),
+    ('cloudwatch-003 prices metrics from the price tiers', 'cloudwatch-003 custom metric price tiers', 'Costs',
+     'cloudwatch-003 prices an unused custom metric from the region\'s custom metric count'),
+    ('cloudwatch-003 findings capped by the free tier', 'add up to more than deleting them all saves with the 10 free',
+     'Costs', 'near the 10 free metrics the findings add up\n    to what deleting them all saves'),
 ]
 
 
