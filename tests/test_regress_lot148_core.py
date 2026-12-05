@@ -84,6 +84,13 @@ def test_legitimate_values_are_not_refused(value):
     assert mistyped_s3_url(value) == ''
 
 
+@pytest.mark.parametrize('value', ['s3://bkt/ \ufe0f', 's3://bkt/\u200b\ufe0f', 's3://bkt/\u200b\U000e0067\U000e007f'])
+def test_glyph_parts_after_an_invisible_character_are_invisible(value):
+    """Review of lot 148: a selector / tags count as part of the key only after a visible character."""
+    from kosty.core.config import mistyped_s3_url
+    assert 'is not an S3 URL' in mistyped_s3_url(value)
+
+
 def test_word_joiner_s3_url_writes_nothing_locally(cli, tmp_path):
     """Bug: --save-to '<U+2060>s3://bkt/r/' wrote ./<U+2060>s3:/bkt/r/kosty_...json, exit 0."""
     result = cli(['sqs', 'audit', '--save-to', '\u2060s3://bkt/r/'])
