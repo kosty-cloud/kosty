@@ -122,7 +122,8 @@ def test_save_errors_include_the_page_refusal():
 # 2. A save_to with spaces around an S3 URL
 # --------------------------------------------------------------------------
 
-@pytest.mark.parametrize('value', [' s3://bkt/', 's3://bkt/ ', '\ts3://bkt/reports/', ' S3://bkt/', ' s3:/bkt/'])
+@pytest.mark.parametrize('value', [' s3://bkt/', 's3://bkt/ ', '\ts3://bkt/reports/', ' S3://bkt/', ' s3:/bkt/',
+                                   '\u200bs3://bkt/', '\ufeffs3://bkt/', '\u00a0s3://bkt/'])
 def test_s3_url_with_spaces_is_mistyped(value):
     from kosty.core.config import mistyped_s3_url
     assert 'is not an S3 URL' in mistyped_s3_url(value)
@@ -134,14 +135,14 @@ def test_other_values_with_spaces_are_not_s3_urls(value):
     assert mistyped_s3_url(value) == ''
 
 
-@pytest.mark.parametrize('args,config', [
-    (['sqs', 'audit', '--save-to', ' s3://bkt/'], 'default:\n  regions: [us-east-1]\n  output: json\n'),
-    (['sqs', 'audit'], 'default:\n  regions: [us-east-1]\n  output: json\n  save_to: " s3://bkt/"\n'),
+@pytest.mark.parametrize('args,config,code', [
+    (['sqs', 'audit', '--save-to', ' s3://bkt/'], 'default:\n  regions: [us-east-1]\n  output: json\n', 2),
+    (['sqs', 'audit'], 'default:\n  regions: [us-east-1]\n  output: json\n  save_to: " s3://bkt/"\n', 1),
 ], ids=['option', 'kosty.yaml'])
-def test_s3_url_with_a_space_writes_nothing_locally(cli, tmp_path, args, config):
+def test_s3_url_with_a_space_writes_nothing_locally(cli, tmp_path, args, config, code):
     """Bug: the report landed in './ s3:/bkt/' and kosty said "saved", exit 0."""
     result = cli(args, config)
-    assert result.exit_code in (1, 2), result.output
+    assert result.exit_code == code, result.output
     assert 'is not an S3 URL' in result.output
     assert not [p for p in tmp_path.rglob('*') if p.suffix in ('.json', '.csv')]
 

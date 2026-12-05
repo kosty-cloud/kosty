@@ -92,7 +92,8 @@ or option change.
     check got through is "not saved" (exit 1, or 3 / 4 / 5 when the scan says so; the CSV is
     still tried).
   - 2: a mistyped S3 URL in `--save-to` (`S3://bkt/`, `s3:/bkt/`, `" s3://bkt/"` with spaces):
-    the report was written to a local `./S3:/bkt/` directory.
+    the report was written to a local `./S3:/bkt/` directory (with a trailing space, uploaded
+    under a `" /"` key prefix).
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -942,14 +943,16 @@ or option change.
   exit 1; a region not enabled answers `AuthFailure` / `InvalidClientTokenId`, a permission
   error (4).
 - **Report upload answered by a proxy's page:** when the save location check got through (a
-  4-byte test object) but a proxy answered the report upload itself with its HTML page (a DLP
-  proxy blocking by size or content), kosty stopped with a Python traceback, exit 1: the
-  page's `ResponseParserError` was not among the errors a report write expects. The JSON / CSV
+  4-byte test object) but a proxy answered the report upload itself with a well-formed HTML
+  page (a DLP proxy blocking by size or content; an ill-formed page was already a 500 error,
+  "not saved"), kosty stopped with a Python traceback, exit 1: the page's
+  `ResponseParserError` was not among the errors a report write expects. The JSON / CSV
   is now "not saved" with the reason, the CSV is still tried, and the exit code is the scan's
   (3 / 4 / 5) or 1 for the failed save.
 - **S3 URL with spaces around it:** `--save-to " s3://bkt/"` (a stray space, or a quoted YAML
   value) passed the mistyped-URL check and wrote the report to a local `./ s3:/bkt/`
-  directory. A value that is an `s3:` URL once trimmed must have no spaces around it:
+  directory (`"s3://bkt/ "` uploaded it under a `" /"` key prefix; a zero-width space or a
+  BOM before `s3:` acted as the leading space). A value that is an `s3:` URL once trimmed must have no spaces around it:
   `--save-to` exits 2, `save_to:` in kosty.yaml is a configuration error (exit 1).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
