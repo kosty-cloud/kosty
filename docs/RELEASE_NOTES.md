@@ -61,7 +61,12 @@ or option change.
   - 1: `regions: []` in kosty.yaml when no profile or `--regions` gives the regions (it
     scanned us-east-1).
   - 5: `kosty public-exposure` when AWS cannot be reached, times out or throttles (it
-    reported "no issues", exit 0).
+    reported "no issues", exit 0); with one region down and the others answering, 0 and
+    warnings (`kosty audit` too: it exited 5).
+  - 5: a scan every endpoint answered with a 5xx, whatever its error code
+    (`InternalServerException`, `ServiceException` ...), a 429, a proxy's 403 / 404 / 407 page (one
+    botocore cannot parse too) or a TLS failure (an inspecting proxy, a certificate mismatch) (it exited 0); STS failing the
+    TLS handshake exits 5 (it was 1).
   - Interrupted: Ctrl-C exits 1 ("Aborted!"), SIGTERM (`docker stop`, systemd) exits 143;
     both stop at once, even while checks or organization calls wait on AWS (organization
     scans waited for the call in flight, and SIGTERM did not stop them).
@@ -761,6 +766,23 @@ or option change.
   `CloudWatchSynthetics` (billed per metric) still are.
 - **sagemaker-003:** a training job on a SageMaker training plan (`ResourceConfig.TrainingPlanArn`:
   Reserved Capacity paid upfront, which cannot be cancelled) is no longer told to use Spot.
+- **What "AWS answered" means:** a 5xx whose error code is the service's own
+  (`InternalServerException` for Bedrock and SageMaker, `ServiceException` for Lambda,
+  `InternalServerError` for DynamoDB, `ServiceFailure` for IAM ...) counted as an answer, so a
+  scan every endpoint answered that way exited 0 with nothing scanned; failing a check outright,
+  it gave 1. Any 5xx and any 429 are now "AWS could not answer" (the recorded message ends
+  with `(HTTP 500)` when its code does not say it), and so is a TLS failure (`SSLError`: a
+  TLS-inspecting proxy, a certificate mismatch; STS failing the handshake exited 1), every
+  throttling code botocore retries (`EC2ThrottledException`,
+  `ProvisionedThroughputExceededException`, `ThrottledException` ...) and a proxy's error page
+  instead of AWS (an HTML 403 / 404 / 407 without AWS request id or error code, `(HTTP 403, not
+  an AWS answer)`, or a page botocore cannot parse, `ResponseParserError`: a Squid error page, an
+  empty 407, on EC2, IAM, STS and the other query-protocol services): a scan that got nothing else exits 5. A check that called no AWS API (bedrock-007
+  outside the first region) no longer counts as answered either. **Public exposure:** one
+  region down failed the whole `aws-exposure-001` check (its own "every section unreachable"
+  rule), so `kosty audit` and `kosty public-exposure` exited 5 on a partial outage; its sections'
+  errors are now contained like any other check's: one region down exits 0 with warnings,
+  nothing answered still exits 5.
 - **RDS prices:** the storage-optimized families (`db.m5d`, `db.m6gd`, `db.m6id`, `db.r5d`,
   `db.r6gd`, `db.r6id`, `db.x2iedn` ...) are priced (they said "price unknown"), and a
   Multi-AZ DB cluster is priced as AWS bills it, one "Multi-AZ (readable standbys)"
