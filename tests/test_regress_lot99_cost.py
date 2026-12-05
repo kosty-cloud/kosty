@@ -121,7 +121,30 @@ def test_cloud_map_zone_text():
 # 5. Every demo text follows its check's own template
 # --------------------------------------------------------------------------
 
+# Checks whose text is assembled from parts: the generic template of iam-009's
+# issue=f"{label} {predicate}" is ^.+?\ .+? and accepted any text with a space (lot 149).
+# Their real forms, from check_wildcard_policies (flag()'s labels, _wildcard_finding's
+# predicates, _LEVELS' risks); test_regress_lot149_security checks the check's texts match.
+_IAM009_ON = r"(?:Resource:\*|every resource \(NotResource\)|every resource \([^()]+\))"
+_IAM009_WHAT = r"(?:uses Action:\*|uses a service-wide action \([^()]+\))"
+_COMPOSED = {
+    ("aws-iam-009", "issue"): [
+        r"^(?:Policy|Managed policy) '[^']+' (?:"
+        + "|".join((r"uses NotAction \(every action except those listed\)",
+                    _IAM009_WHAT + "( on specific resources)?",
+                    r"allows sensitive reads on " + _IAM009_ON,
+                    r"grants read-only actions on " + _IAM009_ON,
+                    r"writes telemetry only \(logs, traces, metrics\) on " + _IAM009_ON,
+                    r"allows write actions on " + _IAM009_ON)) + r")$"],
+    ("aws-iam-009", "risk"): ["^" + re.escape(text) + "$" for text in (
+        "Broad read-only or telemetry-only access", "Every action of a service on specific resources",
+        "Privilege escalation risk")],
+}
+
+
 def _templates(check_id, field):
+    if (check_id, field) in _COMPOSED:
+        return _COMPOSED[(check_id, field)]
     out = []
     for path in (REPO / "kosty" / "providers" / "aws" / "services").rglob("*.py"):
         text = path.read_text(encoding="utf-8")
