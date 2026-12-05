@@ -489,13 +489,14 @@ def test_cli_sts_and_organizations_pages_exit_5(kosty, fake_aws, tmp_path, args)
 # --------------------------------------------------------------------------
 
 MISTYPED = ['S3://bkt/reports/', 's3:/bkt/reports/', 's3:bkt', 'S3:/bkt/', 's3:\\\\bkt\\', 'S3://bkt/x.json']
-NOT_S3 = ['s3x/dir/', './S3:/bkt/', 'reports/s3:/x/', 's3', 's3_reports/', ' s3://bkt/']
+NOT_S3 = ['s3x/dir/', './S3:/bkt/', 'reports/s3:/x/', 's3', 's3_reports/']   # ' s3://bkt/' is mistyped since lot 142
 
 
 @pytest.mark.parametrize('value', MISTYPED)
 def test_mistyped_s3_url(value):
     from kosty.core.config import mistyped_s3_url
-    assert mistyped_s3_url(value) == f"{value!r} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes)"
+    assert mistyped_s3_url(value) == (f"{value!r} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes, "
+                                      "no spaces around)")
 
 
 @pytest.mark.parametrize('value', NOT_S3 + ['s3://bkt/reports/', 's3://bkt', None, 3, ''])
