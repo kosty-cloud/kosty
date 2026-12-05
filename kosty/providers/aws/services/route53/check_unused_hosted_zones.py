@@ -47,12 +47,13 @@ def check_unused_hosted_zones(session: 'boto3.Session', region: str, **kwargs) -
         # Route 53 bills $0.50 per hosted zone a month for the first 25 hosted
         # zones and $0.10 for each additional one
         # (https://aws.amazon.com/route53/pricing/). Each zone is priced at what
-        # deleting it alone saves: $0.10 beyond 25 zones. Consolidated billing
-        # counts the tiers over every account of an AWS Organization
-        # ("Volume discounts", https://docs.aws.amazon.com/awsaccountbilling/latest/
-        # aboutv2/useconsolidatedbilling-effective.html): this account's count
-        # only gives an upper bound.
+        # deleting it alone saves: $0.10 beyond 25 zones (a lower bound: deleting
+        # several takes some below the tier, $0.50 each), $0.50 up to 25 (an upper
+        # bound: consolidated billing counts the tiers over every account of an AWS
+        # Organization, "Volume discounts", https://docs.aws.amazon.com/
+        # awsaccountbilling/latest/aboutv2/useconsolidatedbilling-effective.html).
         price = EXTRA_ZONE_PRICE if len(zones) > FULL_PRICE_ZONES else ZONE_PRICE
+        bound = "At least" if price == EXTRA_ZONE_PRICE else "At most"
         tiers = (f"Route 53 bills ${ZONE_PRICE:.2f}/mo per hosted zone for the first {FULL_PRICE_ZONES} hosted"
                  f" zones and ${EXTRA_ZONE_PRICE:.2f} for the others; this account has {len(zones)} hosted zones")
         if price == ZONE_PRICE:
@@ -69,8 +70,8 @@ def check_unused_hosted_zones(session: 'boto3.Session', region: str, **kwargs) -
                 region='global', account_id=account_id,
                 issue=f"Hosted zone with no custom records",
                 severity=Severity.LOW, finding_type=FindingType.COST,
-                risk=(f"At most ${price:.2f}/mo: {tiers}" if not linked else
-                      f"At most ${price:.2f}/mo; created by {linked.get('ServicePrincipal', 'another service')}"
+                risk=(f"{bound} ${price:.2f}/mo: {tiers}" if not linked else
+                      f"{bound} ${price:.2f}/mo; created by {linked.get('ServicePrincipal', 'another service')}"
                       f": it goes away with that service's resource (a Cloud Map namespace). {tiers}"),
                 monthly_savings=price,
             ))

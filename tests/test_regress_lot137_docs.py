@@ -148,7 +148,7 @@ CHANGES = [
     ('exclude.arns of a Multi-AZ DB cluster member drops the cluster',
      '`exclude.arns` on the DB instances of a Multi-AZ DB cluster', 'Costs',
      'an `exclude.arns` pattern matching one of its DB instances'),
-    ('route53-001 prices zones beyond 25 at $0.10, "at most"',
+    ('route53-001 prices zones beyond 25 at $0.10, "at least"',
      'route53-001 hosted zone price tiers', 'Costs', 'route53-001 prices an empty hosted zone $0.10/mo'),
     ('rds-006 skips a cluster whose DB instances all match exclude.arns',
      'rds-006, which has long reported an Aurora or Multi-AZ DB cluster', 'Costs',
