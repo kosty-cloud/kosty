@@ -151,6 +151,20 @@ CHANGES = [
      'S3 URL with spaces around it', 'Exit codes', '`" s3://bkt/"` with spaces'),
     ('save_to: " s3://bkt/" is a configuration error',
      'S3 URL with spaces around it', 'Config', 'So is an S3 URL with spaces around it'),
+    # lot 145 (audit 35): changes of earlier lots the upgrade notes did not name
+    ('save_to: ~/reports is the home directory (refused outside the cwd, exit 1)',
+     '`save_to: ~/reports` expands', 'Config', '`save_to: "~/reports"` is the `reports` directory of your home'),
+    ('every RDS check skips Neptune and DocumentDB instances',
+     'Neptune and DocumentDB instances (returned by the RDS API) are skipped', 'Findings that change',
+     'every RDS check skips Neptune and DocumentDB instances'),
+    ('eip-001 skips service-managed addresses',
+     'eip-001 skips service-managed addresses', 'Findings that change', 'eip-001 skips service-managed addresses'),
+    ('bedrock-003 new MEDIUM finding: guardrail enforced for some models only',
+     'bedrock-003 reports a guardrail enforced for some models only', 'Security',
+     'bedrock-003 reports a guardrail enforced for some models only (new MEDIUM finding)'),
+    ('iam-012 reports Principal * pinned to another account without ExternalId',
+     'iam-012 flags `Principal "*"` pinned to another account', 'Security',
+     'iam-012 reports a role trusting `Principal "*"` pinned to another account'),
 ]
 
 

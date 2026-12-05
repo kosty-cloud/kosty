@@ -3,7 +3,8 @@
 ## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
 
 One version for every fix of the stabilisation loop (audit, fix, audit again). No check ID
-or option change.
+change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `check-public`
+(lambda-002 reads every published version, as `kosty audit --deep` does).
 
 ### Upgrade notes (behaviour changes)
 - **New IAM permissions:** 13 actions the 3.13.0 policy did not grant (added to the
@@ -37,7 +38,9 @@ or option change.
   (PowerUserAccess + IAMFullAccess, `NotAction iam:*` plus `iam:*`) as administrator; rds-015
   requires, for every DB instance, subscriptions covering maintenance, configuration change and
   failure events (RDS.20) that can deliver, and ignores DocumentDB / Neptune; cloudtrail-001
-  accepts read and write from different selectors.
+  accepts read and write from different selectors; every RDS check skips Neptune and
+  DocumentDB instances (the RDS API returns them); eip-001 skips service-managed addresses
+  (a load balancer's, a NAT gateway's ...: not the user's to release).
 - **Config:** a tag exclusion with a field other than `key` / `value` (e.g. `Value:`) is a
   configuration error (exit 1): it excluded every value of the key. An empty `save_to` is
   refused: `--save-to ""` exits 2 and `save_to: ""` in kosty.yaml exits 1 (3.13.0 wrote the
@@ -49,6 +52,10 @@ or option change.
   - `regions: "us-east-1,eu-west-1"` is read as `--regions` reads it (it was refused as an
     invalid region); `regions: ""` is the "regions is empty" error of `regions: []`.
   - NaN / infinite thresholds and timeouts are refused (exit 1).
+  - `save_to: "~/reports"` is the `reports` directory of your home (3.13.0 wrote to a
+    `./~/reports/` directory and the scan went on): outside the current directory, the save
+    location is refused before the scan, exit 1, unless `--allow-outside-cwd` or
+    `save_to_allow_outside: true`.
   - `save_to: "S3://bkt/"` or `"s3:/bkt/"` (starting with `s3:`, in any case, but not exactly
     `s3://`) is a configuration error, exit 1: the report was written to a local `./S3:/bkt/`
     directory and said "saved". So is an S3 URL with spaces around it (`" s3://bkt/"`): it
@@ -185,6 +192,10 @@ or option change.
     reports a training bucket open to `Principal "*"` pinned to another account, and ANDs
     condition keys.
   - s3-010 no longer reports every bucket (it read the wrong MFA delete key).
+  - bedrock-003 reports a guardrail enforced for some models only (new MEDIUM finding);
+    iam-012 reports a role trusting `Principal "*"` pinned to another account
+    (`aws:PrincipalAccount`, `aws:PrincipalArn`) without ExternalId (HIGH, as a role trusting
+    that account directly).
   - iam-012 reports a role trusting a web identity (OIDC) provider when no condition pins whose
     token it is (`sub` `repo:*`, `aud` only, Cognito without the pool's `aud`): CRITICAL for a
     shared issuer (GitHub, GitLab.com, Google ...), HIGH for an EKS, CircleCI or Cognito one; public
@@ -192,8 +203,8 @@ or option change.
     exposure, ec2-005 to 008 and eip-003 read a public IP on a secondary interface or private
     IP, with that interface's security groups.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
-  (`org` for an organization scan, no more `unknown`) and their JSON has `summary` and
-  `errors` (dashboard banner).
+  (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
+  and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
   - `--profiles` summary: a resource seen by several profiles counts once in `total_issues`
     / `total_savings` (`totals_note` says the per-profile lines may add up to more), and
     `total_savings` is rounded to cents.
