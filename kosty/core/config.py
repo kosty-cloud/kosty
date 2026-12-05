@@ -56,6 +56,15 @@ def is_valid_region_name(region: Any) -> bool:
     return isinstance(region, str) and bool(REGION_PATTERN.match(region))
 
 
+def mistyped_s3_url(value: Any) -> str:
+    """Why *value* (--save-to, kosty.yaml save_to) is a mistyped S3 URL ('S3://bkt/',
+    's3:/bkt/', 's3:bkt'), '' when it is not one: kosty wrote the report to a local
+    directory (./S3:/bkt/) and said "saved", nothing reached S3."""
+    if isinstance(value, str) and value[:3].lower() == 's3:' and not value.startswith('s3://'):
+        return f"{value!r} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes)"
+    return ''
+
+
 def normalize_service_name(name: Any) -> str:
     """Canonical form used to compare service names from config and registry.
 
@@ -801,6 +810,8 @@ class ConfigManager:
                 and 'save_to' not in (getattr(self, 'profile_block', {}) or {}):
             # (a profile's save_to is ignored by --profiles: it fails only where it is used)
             errors.append("'save_to' is empty: a path or s3:// URL (or remove the key)")
+        elif mistyped_s3_url(save_to) and 'save_to' not in (getattr(self, 'profile_block', {}) or {}):
+            errors.append(f"'save_to' {mistyped_s3_url(save_to)}")
         output = self.config.get('output')
         if output is not None and output not in _OUTPUT_FORMATS:
             errors.append(f"'output' must be one of {', '.join(_OUTPUT_FORMATS)} (got {output!r})")

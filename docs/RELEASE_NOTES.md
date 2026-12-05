@@ -49,6 +49,9 @@ or option change.
   - `regions: "us-east-1,eu-west-1"` is read as `--regions` reads it (it was refused as an
     invalid region); `regions: ""` is the "regions is empty" error of `regions: []`.
   - NaN / infinite thresholds and timeouts are refused (exit 1).
+  - `save_to: "S3://bkt/"` or `"s3:/bkt/"` (starting with `s3:`, in any case, but not exactly
+    `s3://`) is a configuration error, exit 1: the report was written to a local `./S3:/bkt/`
+    directory and said "saved".
 - **Exit codes:**
   - 3: an AWS profile whose role cannot be assumed, a profile whose AWS config is unusable
     (also with `--profiles`), an empty or wrong MFA code, an expired SSO login.
@@ -76,6 +79,11 @@ or option change.
   - 2: an empty `--profile`, `--config-file` or `--cross-account-role` (an unset shell
     variable): it audited the default profile, or read `./kosty.yaml`.
   - 1: a check file listed in `plugins.sha256` but deleted (the scan said "No issues found").
+  - 5: every AWS call answered with an HTML page and HTTP 200 without AWS request id (the
+    block page of a TLS-inspecting proxy: Zscaler, Netskope ...): it exited 0, often "No issues
+    found", with nothing scanned.
+  - 2: a mistyped S3 URL in `--save-to` (`S3://bkt/`, `s3:/bkt/`): the report was written to a
+    local `./S3:/bkt/` directory.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -847,6 +855,22 @@ or option change.
   rule), so `kosty audit` and `kosty public-exposure` exited 5 on a partial outage; its sections'
   errors are now contained like any other check's: one region down exits 0 with warnings,
   nothing answered still exits 5.
+- **A proxy's HTTP 200 page:** a TLS-inspecting proxy (Zscaler, Netskope ...) answering every
+  AWS call with its block or "caution" page and HTTP 200 made botocore read an empty answer
+  (JSON services, and XML ones when the page is well-formed): the scan exited 0, often
+  "✅ No issues found", with nothing scanned. An HTML page (`text/html`,
+  `application/xhtml+xml`) answered with a 2xx and without AWS request id (no
+  `x-amzn-RequestId` / `x-amz-request-id` header, no `<RequestId>` element: every AWS answer
+  has one, and no AWS API kosty calls answers HTML) is now refused as an unparsable body
+  (`ResponseParserError`): AWS could not answer, exit 5 when AWS answered nothing else. STS,
+  which kosty asks for the account id, is left out as for "AWS answered".
+- **Mistyped S3 URL in `save_to`:** `--save-to S3://bkt/` or `s3:/bkt/` (or `save_to:` in
+  kosty.yaml) wrote the report to a local `./S3:/bkt/` directory and said "saved", nothing
+  reached S3. A value starting with `s3:` (any case) but not exactly `s3://` is refused:
+  `--save-to` exits 2, `save_to:` in kosty.yaml is a configuration error (exit 1).
+- **Exit codes (docstring):** `exit_code_for_errors` gave "a disabled region" as an example of
+  exit 1; a region not enabled answers `AuthFailure` / `InvalidClientTokenId`, a permission
+  error (4).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
