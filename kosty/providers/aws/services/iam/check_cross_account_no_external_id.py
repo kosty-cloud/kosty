@@ -1,11 +1,12 @@
 import fnmatch
+import itertools
 import json
 import re
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.policy_utils import is_wildcard_principal, restricts_caller
+from kosty.providers.aws.policy_utils import deny_unless_alternatives, is_wildcard_principal, restricts_caller
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -14,7 +15,12 @@ if TYPE_CHECKING:  # annotations only
 
 def _condition_accounts(condition) -> list:
     """Account ids a trust condition pins the caller to (aws:PrincipalAccount,
-    the account field of aws:PrincipalArn), positive operators only."""
+    the account field of aws:PrincipalArn, aws:userid of an account's root user -- its
+    account id -- or of a federated user, <account>:<name>), positive operators only.
+
+    A unique id (AIDA... / AROA...:session) names one principal whose account it does not
+    tell: it pins (restricts_caller), with no account here (not judged a cross-account
+    deputy: such an id is read from the principal's own account, GetRole / GetUser)."""
     accounts = []
     for operator, pairs in (condition or {}).items():
         op = str(operator).lower()
@@ -29,6 +35,8 @@ def _condition_accounts(condition) -> list:
                     parts = value.split(':')
                     if len(parts) > 4 and parts[4].isdigit() and len(parts[4]) == 12:
                         accounts.append(parts[4])
+                elif str(key).lower() == 'aws:userid' and re.fullmatch(r'\d{12}(:.*)?', value):
+                    accounts.append(value[:12])
     return accounts
 
 
@@ -57,10 +65,20 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                         condition = stmt.get('Condition', {}) or {}
                         if is_wildcard_principal(principal):
                             # Anyone in any AWS account can assume this role
-                            # unless a condition pins the caller down.
-                            others = [a for a in _condition_accounts(condition) if a != account_id]
-                            if restricts_caller(condition) and others and not _has_external_id(condition) \
-                                    and not _org_pinned(condition):
+                            # unless a condition, or a "Deny unless", pins the caller down.
+                            severity = _wildcard_trust_severity(
+                                _variants(condition, _deny_alternatives(denies, is_wildcard_principal)),
+                                account_id)
+                            if severity == Severity.CRITICAL:
+                                findings.append(Finding(
+                                    check_id="aws-iam-012", service="IAM",
+                                    resource_id=role['RoleName'], region=region, account_id=account_id,
+                                    issue="Role trust policy allows any AWS principal (Principal: *)",
+                                    severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                                    risk="Any AWS account can assume this role", arn=role['Arn'],
+                                ))
+                                break
+                            if severity == Severity.HIGH:
                                 # Principal "*" pinned to ANOTHER account: the same
                                 # confused deputy as Principal arn:aws:iam::<other>:root.
                                 findings.append(Finding(
@@ -69,15 +87,6 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                                     issue="Cross-account role without ExternalId",
                                     severity=Severity.HIGH, finding_type=FindingType.SECURITY,
                                     risk="Confused deputy attack vector", arn=role['Arn'],
-                                ))
-                                break
-                            if not restricts_caller(condition):
-                                findings.append(Finding(
-                                    check_id="aws-iam-012", service="IAM",
-                                    resource_id=role['RoleName'], region=region, account_id=account_id,
-                                    issue="Role trust policy allows any AWS principal (Principal: *)",
-                                    severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                                    risk="Any AWS account can assume this role", arn=role['Arn'],
                                 ))
                                 break
                             continue
@@ -111,19 +120,23 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                         flagged = False
                         for p in aws_p:
                             trusted_account = _principal_account_id(p)
-                            if trusted_account and trusted_account != account_id:
-                                # ExternalId, or a pinned organization. Other caller
-                                # conditions do not stop a confused deputy:
-                                # aws:PrincipalAccount = the trusted account is a no-op.
-                                if not _has_external_id(condition) and not _org_pinned(condition):
-                                    findings.append(Finding(
-                                        check_id="aws-iam-012", service="IAM",
-                                        resource_id=role['RoleName'], region=region, account_id=account_id,
-                                        issue="Cross-account role without ExternalId",
-                                        severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                                        risk="Confused deputy attack vector", arn=role['Arn'],
-                                    ))
-                                    flagged = True
+                            if not trusted_account or trusted_account == account_id:
+                                continue
+                            # ExternalId, or a pinned organization, on the Allow or in a
+                            # "Deny unless" covering this principal. Other caller
+                            # conditions do not stop a confused deputy:
+                            # aws:PrincipalAccount = the trusted account is a no-op.
+                            variants = _variants(condition, _deny_alternatives(
+                                denies, lambda named, trusted=p: _principal_covers(named, trusted)))
+                            if any(not _guarded(conditions) for conditions in variants):
+                                findings.append(Finding(
+                                    check_id="aws-iam-012", service="IAM",
+                                    resource_id=role['RoleName'], region=region, account_id=account_id,
+                                    issue="Cross-account role without ExternalId",
+                                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                                    risk="Confused deputy attack vector", arn=role['Arn'],
+                                ))
+                                flagged = True
                                 break
                         if flagged:
                             break
@@ -160,7 +173,8 @@ def _has_external_id(condition) -> bool:
 
     Only a positive operator with a value that is not a wildcard protects the
     role: ``StringLike sts:ExternalId "*"``, ``Null`` or ``StringNotEquals``
-    accept any caller of the trusted account.
+    accept any caller of the trusted account. Nor does a policy variable
+    (``${aws:PrincipalAccount}``): it is replaced by the caller's own value.
     """
     if not isinstance(condition, dict):
         return False
@@ -172,8 +186,93 @@ def _has_external_id(condition) -> bool:
             if str(key).lower() != 'sts:externalid':
                 continue
             items = [str(v) for v in (values if isinstance(values, list) else [values])]
-            if items and all(v and '*' not in v and '?' not in v for v in items):
+            if items and all(v and '*' not in v and '?' not in v and '${' not in v for v in items):
                 return True
+    return False
+
+
+# --- "Deny unless" statements for AWS principals --------------------------------------------
+# An explicit Deny overrides the Allow (IAM User Guide, "Policy evaluation logic"): Allow
+# {"AWS": "*"} plus Deny unless aws:PrincipalOrgID = o-... lets only that organization in, as
+# the same condition on the Allow would. A Deny of several negated keys applies only when they
+# ALL match, so a caller meeting ANY of their positive forms gets past it: the Allow is then
+# judged once per way past every Deny (its condition ANDed with one alternative of each), the
+# worst one reported. Past _MAX_VARIANTS combinations the Denies are not read (conservative).
+_MAX_VARIANTS = 64
+
+
+def _denies_assume_role(stmt) -> bool:
+    """True when a Deny covers sts:AssumeRole. A Deny without Action / NotAction is not read."""
+    return ('Action' in stmt or 'NotAction' in stmt) and _covers_action(stmt, 'sts:assumerole')
+
+
+def _deny_alternatives(denies, covers) -> list:
+    """For each "Deny unless" of *denies* refusing sts:AssumeRole to every principal the
+    Allow trusts (*covers* its Principal): the conditions that get a caller past it
+    (policy_utils.deny_unless_alternatives)."""
+    found = []
+    for stmt in denies:
+        if not covers(stmt.get('Principal')) or not _denies_assume_role(stmt):
+            continue
+        alternatives = deny_unless_alternatives(stmt)
+        if alternatives is not None:
+            found.append(alternatives)
+    return found
+
+
+def _variants(condition, deny_alternatives) -> list:
+    """The ways in: the Allow's *condition* with one alternative of each Deny, ANDed (a list
+    of conditions that must all hold). Too many: the Allow's condition alone."""
+    count = 1
+    for alternatives in deny_alternatives:
+        count *= len(alternatives)
+    if count > _MAX_VARIANTS:
+        return [[condition]]
+    return [[condition, *chosen] for chosen in itertools.product(*deny_alternatives)]
+
+
+def _guarded(conditions) -> bool:
+    """True when ANDed *conditions* require a literal ExternalId or pin an organization."""
+    return any(_has_external_id(c) or _org_pinned(c) for c in conditions)
+
+
+def _wildcard_trust_severity(variants, account_id: str):
+    """CRITICAL when one way in pins no caller, HIGH when one pins the caller to another
+    account without ExternalId nor organization (lot 138), else None."""
+    severities = set()
+    for conditions in variants:
+        if not any(restricts_caller(c) for c in conditions):
+            severities.add(Severity.CRITICAL)
+        elif any(a != account_id for c in conditions for a in _condition_accounts(c)) and not _guarded(conditions):
+            severities.add(Severity.HIGH)
+    for severity in (Severity.CRITICAL, Severity.HIGH):
+        if severity in severities:
+            return severity
+    return None
+
+
+def _account_principal(value) -> str:
+    """The account id of an account principal (``111122223333`` or its root ARN), else ''."""
+    value = str(value).strip()
+    if _BARE_ACCOUNT_RE.match(value):
+        return value
+    match = re.match(r'^arn:[^:]+:iam::(\d{12}):root$', value)
+    return match.group(1) if match else ''
+
+
+def _principal_covers(principal, trusted) -> bool:
+    """True when a Deny's *principal* names every caller the Allow's AWS principal *trusted*
+    does: every principal, the account *trusted* belongs to (its id or root ARN: an account
+    principal stands for every principal of the account, IAM User Guide, "AWS account
+    principals"), or the same principal. A Deny on one role does not cover its account.
+    *trusted* always has an account (the caller skips those without)."""
+    if is_wildcard_principal(principal):
+        return True
+    named = principal.get('AWS') if isinstance(principal, dict) else None
+    account = _principal_account_id(trusted)
+    for value in named if isinstance(named, list) else [named]:
+        if _account_principal(value) == account or str(value).strip() == str(trusted).strip():
+            return True
     return False
 
 
@@ -413,10 +512,15 @@ def _value_pins(value: str, wildcards: bool, head, ignore_case: bool = False) ->
 def _allows_web_identity(stmt) -> bool:
     """True when the statement's actions include sts:AssumeRoleWithWebIdentity (a
     statement allowing only sts:TagSession lets no token in; NotAction excluding it neither)."""
+    return _covers_action(stmt, 'sts:assumerolewithwebidentity')
+
+
+def _covers_action(stmt, action: str) -> bool:
+    """True when the statement's actions include *action* (lower case): Action patterns
+    ('*' and '?' wildcards, case-insensitive, '[' literal), or not excluded by NotAction."""
     def matches(field):
         actions = stmt[field] if isinstance(stmt[field], list) else [stmt[field]]
-        return any(fnmatch.fnmatchcase('sts:assumerolewithwebidentity', str(a).lower().replace('[', '[[]'))
-                   for a in actions)
+        return any(fnmatch.fnmatchcase(action, str(a).lower().replace('[', '[[]')) for a in actions)
     if 'Action' in stmt:
         return matches('Action')
     if 'NotAction' in stmt:

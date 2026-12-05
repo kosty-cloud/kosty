@@ -237,6 +237,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     exposure over every group of the public interface.
   - iam-012 no longer reports a web identity role pinned by a "Deny unless" on the subject
     (`Deny` ... `StringNotLike sub repo:octo-org/*`).
+  - iam-012 no longer reports a role trusting `{"AWS": "*"}` or another account when a
+    "Deny unless" pins the organization or requires a literal ExternalId (`Deny` ...
+    `StringNotEquals aws:PrincipalOrgID o-...` / `sts:ExternalId ...`).
+  - iam-012 reports (HIGH) a role whose ExternalId is a policy variable
+    (`${aws:PrincipalAccount}`), and `Principal "*"` pinned by `aws:userid` to another
+    account's root or federated user, on the Allow as in a Deny.
+  - ec2-008 reports an instance whose web ports are open to no public IPv4 source (443 from
+    private or other non-global ranges, another security group or `::/0` only): more findings.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
@@ -1078,6 +1086,52 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   reported with `MultiAZ` and a non-production name was reported "Multi-AZ on
   non-production", with the saving of one instance. It is skipped: rds-001 / rds-002 judge the
   cluster as a whole (lot 120; it was in no note).
+- **iam-012 reads a "Deny unless" for AWS principals:** a role allowed to `{"AWS": "*"}`
+  with a Deny of every principal refusing `sts:AssumeRole` unless `aws:PrincipalOrgID` is the
+  organization lets only that organization in (an explicit Deny overrides the Allow), but was
+  reported CRITICAL; a role trusting another account with a Deny of that account (or of every
+  principal) unless `sts:ExternalId` is a literal requires the ExternalId, but was reported
+  HIGH "Cross-account role without ExternalId". Only the Allow's own condition was read for AWS
+  principals: the 3.11.0 notes said `public_statements()` honoured "Deny unless" statements
+  for iam-012, iam-012 never called it. A Deny covering `sts:AssumeRole` (an `Action` pattern,
+  in any case, or a `NotAction` leaving it out), whose principal covers the trusted one (`"*"`,
+  `{"AWS": "*"}`, the same account as its id or root ARN, the same ARN) and whose whole
+  condition is negated operators (`StringNotEquals`, `StringNotEqualsIgnoreCase`,
+  `StringNotLike`, `ArnNotEquals`, `ArnNotLike`, `NotIpAddress`, `...IfExists` too) now counts
+  as the same pins on the Allow, with the Allow-side rules (an organization, an ExternalId, a
+  wildcard pinning nothing; an `aws:SourceIp` range narrower than /8 pins, S3's "not public"
+  rule, kept deliberately). The keys of a Deny are ANDed, so a caller gets past it by meeting
+  any one of them: each is judged as an Allow condition and the worst way in is reported:
+  another account without an ExternalId or organization pin is HIGH, an organization pin gives
+  no finding, a way in that pins no caller (a principal tag) is CRITICAL. A Deny on an account
+  (its id or root ARN) covers every principal of it, so a trusted role of that account needs
+  the ExternalId; a Deny on one role does not cover its account. A Deny with a `Bool`, `Null`,
+  positive or `ForAnyValue:` / `ForAllValues:` operator, without `Action` / `NotAction`, or
+  Denies combining into more than 64 ways in, are not read (the role stays reported).
+  Two Allow-side rules, now read through Denies too, missed a reachable account: a policy
+  variable (`sts:ExternalId` = `${aws:PrincipalAccount}`, replaced by the caller's own value)
+  counted as a literal ExternalId, and `aws:userid` naming another account's root user (its
+  account id) or federated user (`<account>:<name>`) was not that account: both are now HIGH.
+  A unique id (`AIDA...`, `AROA...:*`) still pins one principal of an unknown account (no
+  finding, unchanged).
+- **ec2-008 counts only web ports open to a public source:** an instance was "web", and not
+  reported, when any rule of its public interface's groups covered 80 / 443 / 8080 / 8443,
+  whatever the source: SSH open to the internet plus 443 from `10.0.0.0/8`, from another
+  security group or from `::/0` on an IPv4-only interface was quiet, though its public IPv4
+  serves no web traffic. A TCP web port now counts when a rule of a public interface's groups
+  opens it to a public IPv4 source: the internet, a CDN's ranges (a Cloudflare origin,
+  CloudFront written as CIDRs) or a partner's address; or to a prefix list (its entries are
+  not read: the CloudFront origin-facing list on 443 is how an origin serves CloudFront). Not
+  public: the IANA special-purpose ranges no internet client comes from (RFC 1918,
+  carrier-grade NAT `100.64.0.0/10`, loopback, link-local, the TEST-NETs, benchmarking,
+  multicast and reserved), listed explicitly. An all-ports rule is still no web evidence; a
+  web port open on IPv6 only does not need the public IPv4 (reported). More findings.
+- **Many overlapping rules are fast:** the coverage of the internet by several rules
+  together (lot 144; sg-002, public exposure) re-collapsed every covering CIDR for each port interval: a
+  thousand rules of overlapping port ranges (an interface's maximum) took about 6 s per
+  interface. A sweep over the port bounds now updates the coverage as rules start and end
+  (well under a second); the results are those of the previous computation (compared on
+  random rules).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

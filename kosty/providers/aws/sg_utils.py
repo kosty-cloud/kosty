@@ -207,6 +207,49 @@ def _port_entries(rules: Iterable[Dict[str, Any]], protocol: str, world: str) ->
     return entries
 
 
+class _Coverage:
+    """CIDRs of one address family that come and go, answering "do they cover the whole
+    space?" as _covers_everything does, without re-collapsing them.
+
+    A binary trie of networks: a node is covered when a CIDR present is that network, or
+    both its halves are covered; adding or removing a CIDR updates the path to the root."""
+
+    def __init__(self, world: str):
+        import ipaddress
+        self._version = ipaddress.ip_network(world).version
+        self._bits = ipaddress.ip_network(world).max_prefixlen
+        self._count: Dict[Tuple[int, int], int] = {}     # (prefix length, prefix) -> CIDRs present
+        self._covered: set = set()
+
+    def add(self, cidr: str, step: int = 1) -> None:
+        """Add (*step* 1) or remove (-1) one CIDR; invalid ones and the other family's are skipped."""
+        import ipaddress
+        try:
+            network = ipaddress.ip_network(str(cidr), strict=False)
+        except ValueError:
+            return
+        if network.version != self._version:
+            return
+        depth, prefix = network.prefixlen, int(network.network_address) >> (self._bits - network.prefixlen)
+        self._count[(depth, prefix)] = self._count.get((depth, prefix), 0) + step
+        while True:
+            node = (depth, prefix)
+            covered = self._count.get(node, 0) > 0 or (
+                (depth + 1, prefix * 2) in self._covered and (depth + 1, prefix * 2 + 1) in self._covered)
+            if covered == (node in self._covered):
+                return                       # unchanged: so are its ancestors
+            if covered:
+                self._covered.add(node)
+            else:
+                self._covered.discard(node)
+            if depth == 0:
+                return
+            depth, prefix = depth - 1, prefix >> 1
+
+    def complete(self) -> bool:
+        return (0, 0) in self._covered
+
+
 def world_open_runs(rules: Iterable[Dict[str, Any]], protocol: str, world: str) -> List[Tuple[int, int]]:
     """Port runs of *protocol* ('tcp' / 'udp') that *rules* TOGETHER open to the whole
     address space *world* (WORLD_IPV4 / WORLD_IPV6).
@@ -217,15 +260,23 @@ def world_open_runs(rules: Iterable[Dict[str, Any]], protocol: str, world: str) 
     open port 22 to the internet. A port counts only when the rules covering THAT port
     cover the whole space: halves on different ports open neither port.
     """
-    entries = _port_entries(rules, protocol, world)
     # Every rule covers each elementary interval between consecutive range bounds
-    # entirely or not at all.
-    bounds = sorted({start for (start, _end), _c in entries} | {end + 1 for (_start, end), _c in entries})
+    # entirely or not at all. A sweep over the bounds adds a rule's CIDRs where its range
+    # starts and removes them after it ends: one coverage update per CIDR and bound, not a
+    # re-collapse of every covering CIDR per interval (1000 overlapping rules took seconds).
+    events: Dict[int, List[Tuple[List[str], int]]] = {}
+    for (start, end), cidrs in _port_entries(rules, protocol, world):
+        if start <= end:                     # an empty range covers no interval
+            events.setdefault(start, []).append((cidrs, 1))
+            events.setdefault(end + 1, []).append((cidrs, -1))
+    bounds = sorted(events)
+    coverage = _Coverage(world)
     runs: List[Tuple[int, int]] = []
     for low, next_low in zip(bounds, bounds[1:]):
-        cidrs = [c for (start, end), rule_cidrs in entries if start <= low and next_low - 1 <= end
-                 for c in rule_cidrs]
-        if _covers_everything(cidrs, world):
+        for cidrs, step in events[low]:
+            for cidr in cidrs:
+                coverage.add(cidr, step)
+        if coverage.complete():
             if runs and runs[-1][1] == low - 1:
                 runs[-1] = (runs[-1][0], next_low - 1)
             else:
