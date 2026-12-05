@@ -49,6 +49,7 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                     statements = doc.get('Statement', [])
                     if isinstance(statements, dict):
                         statements = [statements]
+                    denies = [s for s in statements if isinstance(s, dict) and s.get('Effect') == 'Deny']
                     for stmt in statements:
                         if not isinstance(stmt, dict) or stmt.get('Effect') != 'Allow':
                             continue
@@ -80,7 +81,7 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                                 ))
                                 break
                             continue
-                        web_identity = _open_web_identity(principal, condition) \
+                        web_identity = _open_web_identity(principal, condition, denies) \
                             if _allows_web_identity(stmt) else None
                         if web_identity:
                             # An OIDC / web identity provider: a token of ANY of its users,
@@ -307,9 +308,10 @@ def _web_identity_claims(provider: str):
     return None
 
 
-def _open_web_identity(principal, condition):
+def _open_web_identity(principal, condition, denies=()):
     """(provider, its pinning claims, shared?) when *principal* is a web identity provider
-    and *condition* pins none of the claims naming whose token it is; None otherwise.
+    and *condition* pins none of the claims naming whose token it is, nor a Deny statement
+    of *denies* refusing every other token (see _denied_unless_pinned); None otherwise.
 
     SAML providers (``arn:...:saml-provider/...``, no known issuer) are not rated: a SAML
     provider is the account's own IdP (its metadata document is the account's), there is no
@@ -325,9 +327,48 @@ def _open_web_identity(principal, condition):
         prefix = provider.lower().rstrip('/') + ':'
         # a claim with a colon is a global key (sts:RoleSessionName), not one of the issuer
         if not any(_claim_pinned(condition, (claim if ':' in claim else prefix + claim).lower(), head)
-                   for claim, head in claims.items()):
+                   for claim, head in claims.items()) \
+                and not _denied_unless_pinned(denies, value, claims, prefix):
             return provider, list(claims), shared
     return None
+
+
+# A negated operator in a Deny pins as its positive form in an Allow ("Deny unless"); with
+# ...IfExists the Deny also refuses a token without the claim (stronger, still a pin).
+_NEGATED_PINS = {'stringnotequals': 'stringequals', 'stringnotequalsignorecase': 'stringequalsignorecase',
+                 'stringnotlike': 'stringlike'}
+
+
+def _denied_unless_pinned(denies, federated: str, claims, prefix: str) -> bool:
+    """True when a Deny statement refuses sts:AssumeRoleWithWebIdentity to this provider's
+    tokens unless a pinning claim matches: Allow on ``aud`` only + Deny ``StringNotLike
+    sub repo:octo-org/*`` lets only octo-org's repositories in (an explicit Deny overrides
+    the Allow: IAM User Guide, "Policy evaluation logic").
+
+    Only a Deny naming the provider (``Federated``, or ``Principal "*"``) whose whole
+    condition is ONE negated string operator on ONE claim, with values that would pin it
+    in an Allow: keys of a condition are ANDed, so a Deny with a second key (``aud``, a
+    second claim) does not refuse a token matching that other key, whatever its subject.
+    ForAllValues: / ForAnyValue: forms are not read (conservative: the role stays reported)."""
+    for stmt in denies:
+        principal = stmt.get('Principal')
+        named = principal.get('Federated') if isinstance(principal, dict) else None
+        named = named if isinstance(named, list) else [named]
+        if principal != '*' and federated not in [str(n or '') for n in named]:
+            continue
+        condition = stmt.get('Condition')
+        if not _allows_web_identity(stmt) or not isinstance(condition, dict) or len(condition) != 1:
+            continue
+        (operator, block), = condition.items()
+        op = str(operator).lower()
+        op = op[:-len('ifexists')] if op.endswith('ifexists') else op
+        if op not in _NEGATED_PINS or not isinstance(block, dict) or len(block) != 1:
+            continue
+        positive = {_NEGATED_PINS[op]: block}
+        if any(_claim_pinned(positive, (claim if ':' in claim else prefix + claim).lower(), head)
+               for claim, head in claims.items()):
+            return True
+    return False
 
 
 _PINNING_OPERATORS = ('stringequals', 'stringequalsignorecase', 'stringlike')

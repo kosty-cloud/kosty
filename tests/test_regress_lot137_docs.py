@@ -167,6 +167,15 @@ CHANGES = [
      'warn when their CloudWatch Logs Insights query does not complete'),
     ('organization TOP COST SAVINGS lines name the account',
      'Organization "TOP COST SAVINGS"', 'Reports', 'each "TOP COST SAVINGS" line of the console summary names its account'),
+    # lot 144 (audit 35)
+    ('public exposure / bedrock-010 public access points behind a delegating bucket',
+     'Public exposure and bedrock-010 read access points', 'Security',
+     'public exposure and bedrock-010 report a bucket that delegates'),
+    ('the internet through several rules or groups is open',
+     'The internet through several rules or groups', 'Security',
+     'The internet opened by several rules or groups together'),
+    ('iam-012 honours a "Deny unless" on the subject',
+     'iam-012 reads a "Deny unless" on the subject', 'Security', 'pinned by a "Deny unless" on the subject'),
 ]
 
 

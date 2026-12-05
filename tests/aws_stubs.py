@@ -287,7 +287,9 @@ class StubbedAWS:
         # next StubbedAWS of the same test (bedrock-010 failed ~1.5% of runs)
         from kosty.providers.aws.services.bedrock import _usage
         from kosty.providers.aws.services.iam import _authz
+        from kosty.providers.aws.services.s3 import _regions
         _usage.clear_cache()
+        _regions.clear_cache()   # bucket regions too (lot 144: one test, several bucket locations)
         with _authz._LOCK:   # the snapshots only: AWS-managed documents are shared on purpose
             _authz._CACHE.clear()
         self._stack = ExitStack()

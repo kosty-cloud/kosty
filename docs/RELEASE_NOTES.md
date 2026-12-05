@@ -19,8 +19,9 @@ or option change.
     `ec2:DescribeVerifiedAccessInstanceWebAclAssociations`,
     `elasticloadbalancing:ListProxyWafAssociations` and
     `bedrock-agentcore:GatewayListResourcesForWebACL`;
-  - for s3-009, on a bucket whose policy delegates to its access points:
-    `s3:ListAccessPoints`, `s3:GetAccessPointPolicyStatus` and `s3:GetAccessPoint`.
+  - for s3-009, public exposure and bedrock-010, on a bucket whose policy delegates to its
+    access points: `s3:ListAccessPoints`, `s3:GetAccessPointPolicyStatus` and
+    `s3:GetAccessPoint`.
 - **Findings that change:** lb-001 says "No registered targets" ($16.43) for a
   load balancer whose targets are absent, stopped or draining, and a LOW "All targets unhealthy
   (… fails open …)" with no saving when they are only unhealthy (it was always HIGH; a Gateway
@@ -201,6 +202,14 @@ or option change.
     exposure calls EKS `publicAccessCidrs` covering the internet together open; public
     exposure, ec2-005 to 008 and eip-003 read a public IP on a secondary interface or private
     IP, with that interface's security groups.
+  - public exposure and bedrock-010 report a bucket that delegates to an Internet-origin
+    access point whose policy S3 calls public, as s3-009 does (access points that cannot be read
+    are a recorded error, not a finding).
+  - The internet opened by several rules or groups together (`0.0.0.0/1` + `128.0.0.0/1` on
+    one port) is open: sg-001 / 002 / 004 per group, ec2-005 / 006 / 007, eip-003 and public
+    exposure over every group of the public interface.
+  - iam-012 no longer reports a web identity role pinned by a "Deny unless" on the subject
+    (`Deny` ... `StringNotLike sub repo:octo-org/*`).
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan, no more `unknown`) and their JSON has `summary` and
   `errors` (dashboard banner).
@@ -1001,6 +1010,42 @@ or option change.
 - **Organization "TOP COST SAVINGS":** the lines did not name the account: two accounts both
   showed "EC2 audit: $X/mo". With several accounts in the report, each line starts with its
   account id.
+- **Public exposure and bedrock-010 read access points:** a bucket whose policy delegates
+  access control to its access points (`s3:DataAccessPointAccount` = the account, the S3 guide's
+  pattern) is not public by itself, and public exposure and bedrock-010 stopped there: the bucket
+  was dropped, while s3-009 reported its Internet-origin access point whose own policy S3 calls
+  public. Both now read the access points with s3-009's helpers and rules (Block Public Access
+  of the account, the bucket and the access point; `NetworkOrigin` VPC skipped): public exposure
+  lists the bucket with "Access point(s) with a public policy: <names> ✗", bedrock-010 reports
+  "Training data bucket: access point(s) with a public policy: <names>" (its one finding for the
+  bucket). An access point list or policy status that cannot be read is no evidence of exposure:
+  the error is recorded (the scan says it is incomplete) and the bucket is not reported for it,
+  as for an unreadable bucket policy; a bucket reported for a public access point also lists the
+  unreadable ones ("Access point(s) <name> unknown"). bedrock-010 still reports a delegating
+  bucket's grant to another account when its access points cannot be read. The IAM actions are
+  s3-009's (`s3:ListAccessPoints`, `s3:GetAccessPointPolicyStatus`, `s3:GetAccessPoint`).
+- **The internet through several rules or groups:** `0.0.0.0/1` + `128.0.0.0/1` (`::/1` +
+  `8000::/1`) was read as the internet only inside one rule: port 22 opened to `0.0.0.0/1` by
+  one rule and to `128.0.0.0/1` by another rule, or by another security group of the same
+  interface, was missed by sg-001 / 002 / 004, ec2-005 / 006 / 007, eip-003 and public
+  exposure. A group allows the union of its rules and an interface the union of its groups'
+  rules: coverage is now computed per port and protocol over every rule of a group (sg-001 /
+  002 / 004, which then say "(several rules together)"; public exposure's per-group ratings) and
+  over every group of the public interface (ec2-005 / 006 / 007, eip-003, public exposure EC2;
+  public exposure still rates the groups of a database or cluster one by one), once per set of
+  groups in a scan (instances sharing groups are not recomputed).
+  Halves on different ports, on different interfaces, of different protocols (TCP / UDP) or of
+  different address families open nothing; a rule's port range counts only where it overlaps.
+- **iam-012 reads a "Deny unless" on the subject:** a GitHub Actions role allowed on `aud`
+  only, with a Deny of the same provider (or `Principal "*"`) refusing
+  `sts:AssumeRoleWithWebIdentity` unless `sub` matches (`StringNotLike sub repo:octo-org/*`)
+  lets only that organization in, but was reported CRITICAL: Deny statements were not read.
+  A Deny whose whole condition is one `StringNotEquals` / `StringNotEqualsIgnoreCase` /
+  `StringNotLike` (`...IfExists` too: it also refuses a token without the claim) on one claim,
+  with values that would pin the role in an Allow, now pins it. A Deny with a second key or
+  operator (ANDed: it no longer refuses every other token), a `ForAnyValue:` / `ForAllValues:`
+  operator or an `{"AWS": "*"}` principal is not read (the role stays reported); on the Allow,
+  `...IfExists` and `ForAllValues:` still pin nothing.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

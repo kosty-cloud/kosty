@@ -79,10 +79,13 @@ def delegates_to_access_points(policy: Any, account_id: str) -> bool:
     return False
 
 
-def public_access_points(session: Any, account_id: str, bucket: str, region: str) -> list:
+def public_access_points(session: Any, account_id: str, bucket: str, region: str, unknown: list = None) -> list:
     """Internet-origin access points of *bucket* whose policy S3 calls public
     (GetAccessPointPolicyStatus) and whose own Block Public Access does not
-    restrict it (RestrictPublicBuckets)."""
+    restrict it (RestrictPublicBuckets).
+
+    *unknown*: when given, receives the names of the access points whose status or
+    settings could not be read (the error is recorded either way)."""
     s3control = session.client('s3control', region_name=region)
     names = []
     for point in iter_items(s3control, 'list_access_points', 'AccessPointList', AccountId=account_id, Bucket=bucket):
@@ -96,6 +99,8 @@ def public_access_points(session: Any, account_id: str, bucket: str, region: str
         except Exception as exc:
             if not is_absent_resource_error(exc):   # no policy: nothing granted
                 handle_check_error(exc)
+                if unknown is not None:
+                    unknown.append(point['Name'])
             continue
         if (detail.get('PublicAccessBlockConfiguration') or {}).get('RestrictPublicBuckets'):
             continue

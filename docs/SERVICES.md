@@ -335,7 +335,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | ALB/NLB | internet-facing | WAF (ALB), HTTPS |
 | Classic LB | internet-facing | HTTPS (an HTTP listener cannot redirect) |
 | EC2 | public IP assigned | SG web-only, IMDSv2 |
-| S3 | public ACL or bucket policy | PublicAccessBlock (a CloudFront origin is noted in the details) |
+| S3 | public ACL or bucket policy, or a public Internet-origin access point of a bucket delegating to its access points (as s3-009) | PublicAccessBlock (a CloudFront origin is noted in the details) |
 | RDS | PubliclyAccessible=true | SG restrictions, encryption |
 | RDS Snapshots | restore=all | — (always critical) |
 | Aurora cluster snapshots | restore=all | — (always critical) |
