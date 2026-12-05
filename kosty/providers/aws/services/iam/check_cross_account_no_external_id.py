@@ -202,16 +202,24 @@ def _org_pinned(condition) -> bool:
 # (before its first * or ?) must match: one naming the owner.
 _ID = None
 _SUBJECT = r'[^/:]+:[^/:]+[/:]'      # <kind>:<owner>/ or <kind>:<owner>: (repo:org/..., organization:org:...)
+# GitHub: the default subject (repo:<owner>/<repo>:...) or a customized one whose first
+# claim names the owner or the repository; one starting with environment:, ref:, context:
+# ... names no owner (any repository's job can have that environment).
+_GITHUB_SUBJECT = (r'(?:repo|repository|repository_owner|repository_owner_id|repository_id'
+                   r'|job_workflow_ref):[^/:]+[/:]')
 _OWNER_PATH = r'[^/:]+/'             # <owner>/... (GitHub repository, job_workflow_ref)
+_GITHUB_CLAIMS = {'sub': _GITHUB_SUBJECT, 'job_workflow_ref': _OWNER_PATH, 'repository': _OWNER_PATH,
+                  'repository_id': _ID, 'repository_owner_id': _ID, 'enterprise_id': _ID}
+# Microsoft Sentinel: one Microsoft tenant issues every customer's token; the workspace is
+# the role session name (MicrosoftSentinel_<workspace id>), a global key (no issuer prefix).
+_SENTINEL_SESSION = r'MicrosoftSentinel_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 
 # Shared issuers: one issuer for every customer, so an unpinned trust is open to anyone.
 _SHARED_WEB_IDENTITY = {
     'accounts.google.com': {'aud': _ID, 'oaud': _ID, 'sub': _ID, 'google/organization_number': _ID},
     'graph.facebook.com': {'app_id': _ID, 'id': _ID},
     'www.amazon.com': {'app_id': _ID, 'user_id': _ID, 'sub': _ID},
-    'token.actions.githubusercontent.com': {'sub': _SUBJECT, 'job_workflow_ref': _OWNER_PATH,
-                                            'repository': _OWNER_PATH, 'repository_id': _ID,
-                                            'repository_owner_id': _ID, 'enterprise_id': _ID},
+    'token.actions.githubusercontent.com': _GITHUB_CLAIMS,
     'vstoken.actions.githubusercontent.com': {'sub': _SUBJECT},
     'oidc-configuration.audit-log.githubusercontent.com': {'sub': _ID},
     'gitlab.com': {'sub': _SUBJECT, 'namespace_id': _ID, 'project_id': _ID},
@@ -222,9 +230,20 @@ _SHARED_WEB_IDENTITY = {
     'scalr.io': {'sub': _SUBJECT},
     'tokens.cloud.shisho.dev': {'sub': _SUBJECT},
     'proidc.upbound.io': {'sub': _SUBJECT},
-    'api.pulumi.com/oidc': {'aud': _ID},                # the Pulumi organization
+    # aud (the organization / team) is IAM's control; a subject naming the organization
+    # (pulumi:deploy:org:<org>:..., owner:<team>:...) pins it too (roles made before the control)
+    'api.pulumi.com/oidc': {'aud': _ID, 'sub': r'pulumi:[^:]+:org:[^:]+:'},
     'sandboxes.cloud': {'aud': _ID},
-    'oidc.vercel.com': {'aud': _ID},                     # https://vercel.com/<team>
+    'oidc.vercel.com': {'aud': _ID, 'sub': r'owner:[^:]+:'},  # aud: https://vercel.com/<team>
+    'sts.windows.net/33e01921-4d64-4f8c-a055-5bdaffd5e33d': {'sts:RoleSessionName': _SENTINEL_SESSION},
+    # IBM Turbonomic SaaS (the IAM guide's issuers, one per platform version)
+    **{issuer: {'sub': _ID} for issuer in (
+        'rh-oidc.s3.us-east-1.amazonaws.com/22ejnvnnturfmt6km08idd0nt4hekbn7',
+        'rh-oidc.s3.us-east-1.amazonaws.com/23e3sd27sju1hoou6ohfs68vbno607tr',
+        'rh-oidc.s3.us-east-1.amazonaws.com/23ne21h005qjl3n33d8dui5dlrmv2tmg',
+        'rh-oidc.s3.us-east-1.amazonaws.com/24jrf12m5dj7ljlfb4ta2frhrcoadm26',
+        'oidc.op1.openshiftapps.com/2f785sojlpb85i7402pk3qogugim5nfb',
+        'oidc.op1.openshiftapps.com/2c51blsaqa9gkjt0o9rt11mle8mmropu')},
 }
 # Per-tenant issuers (an EKS cluster, a CircleCI organization): an unpinned trust is open
 # to every workload of that tenant. The audience of their tokens (sts.amazonaws.com, the
@@ -238,6 +257,8 @@ _TENANT_WEB_IDENTITY = (
      {'sub': r'system:serviceaccount:[^/:]+:'}),       # a namespace, at least
     (re.compile(r'oidc\.circleci\.com/org/[^/]+'),
      {'sub': r'org/[^/]+/project/[^/]+/', 'oidc.circleci.com/project-id': _ID}),
+    # a GitHub Enterprise Cloud issuer of its own: every repository of the enterprise
+    (re.compile(r'token\.actions\.githubusercontent\.com/[^/]+'), _GITHUB_CLAIMS),
 )
 
 
@@ -246,7 +267,7 @@ def _web_identity_claims(provider: str):
 
     An unknown (private) issuer is not rated: for one's own IdP, IAM's guide pins the
     application with ``aud``, which the provider's client id list already enforces."""
-    host = provider.lower()
+    host = provider.lower().rstrip('/')
     if host in _SHARED_WEB_IDENTITY:
         return _SHARED_WEB_IDENTITY[host], True
     for pattern, claims in _TENANT_WEB_IDENTITY:
@@ -270,8 +291,10 @@ def _open_web_identity(principal, condition):
         if known is None:
             continue
         claims, shared = known
-        prefix = provider.lower() + ':'
-        if not any(_claim_pinned(condition, prefix + claim, head) for claim, head in claims.items()):
+        prefix = provider.lower().rstrip('/') + ':'
+        # a claim with a colon is a global key (sts:RoleSessionName), not one of the issuer
+        if not any(_claim_pinned(condition, (claim if ':' in claim else prefix + claim).lower(), head)
+                   for claim, head in claims.items()):
             return provider, list(claims), shared
     return None
 
@@ -295,7 +318,7 @@ def _claim_pinned(condition, key: str, head) -> bool:
         if op not in _PINNING_OPERATORS or not isinstance(block, dict):
             continue
         for name, values in block.items():
-            if str(name).lower() != key:
+            if str(name).lower().replace('/:', ':') != key:   # issuer/:sub = issuer:sub
                 continue
             items = [str(v) for v in (values if isinstance(values, list) else [values])]
             if items and all(_value_pins(v, op == 'stringlike', head) for v in items):
@@ -314,8 +337,13 @@ def _value_pins(value: str, wildcards: bool, head) -> bool:
 
 def _allows_web_identity(stmt) -> bool:
     """True when the statement's actions include sts:AssumeRoleWithWebIdentity (a
-    statement allowing only sts:TagSession lets no token in)."""
-    if 'Action' not in stmt:
-        return True        # NotAction (or no action): not narrowed to other actions
-    actions = stmt['Action'] if isinstance(stmt['Action'], list) else [stmt['Action']]
-    return any(fnmatch.fnmatchcase('sts:assumerolewithwebidentity', str(a).lower()) for a in actions)
+    statement allowing only sts:TagSession lets no token in; NotAction excluding it neither)."""
+    def matches(field):
+        actions = stmt[field] if isinstance(stmt[field], list) else [stmt[field]]
+        return any(fnmatch.fnmatchcase('sts:assumerolewithwebidentity', str(a).lower().replace('[', '[[]'))
+                   for a in actions)
+    if 'Action' in stmt:
+        return matches('Action')
+    if 'NotAction' in stmt:
+        return not matches('NotAction')
+    return True            # no action element: not narrowed to other actions

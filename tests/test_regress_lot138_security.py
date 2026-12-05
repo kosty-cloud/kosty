@@ -24,6 +24,10 @@ def _quietly(call):
 GITHUB = 'token.actions.githubusercontent.com'
 EKS = 'oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B71EXAMPLE'
 CIRCLECI = 'oidc.circleci.com/org/0d1e2f3a-aaaa-bbbb-cccc-1234567890ab'
+SENTINEL = 'sts.windows.net/33e01921-4d64-4f8c-a055-5bdaffd5e33d'
+SENTINEL_SESSION = 'MicrosoftSentinel_0d1e2f3a-aaaa-bbbb-cccc-1234567890ab'
+GH_ENTERPRISE = f'{GITHUB}/my-enterprise'
+TURBONOMIC = 'rh-oidc.s3.us-east-1.amazonaws.com/24jrf12m5dj7ljlfb4ta2frhrcoadm26'
 
 
 def _role(name, *statements):
@@ -120,6 +124,34 @@ OPEN = [
     ('circleci aud only', _oidc(CIRCLECI, {"StringEquals": {f"{CIRCLECI}:aud": "0d1e2f3a-aaaa-bbbb-cccc-1234567890ab"}}),
      'high'),
     ('circleci any project', _oidc(CIRCLECI, {"StringLike": {f"{CIRCLECI}:sub": "org/0d1e2f3a/project/*"}}), 'high'),
+    # review of lot 138: GitHub subjects whose head names no owner (customized templates)
+    ('github sub environment head', _oidc(GITHUB, {"StringLike": {f"{GITHUB}:sub": "environment:prod*"}}), 'critical'),
+    ('github sub environment value', _oidc(GITHUB, {"StringLike": {f"{GITHUB}:sub": "environment:prod:*"}}),
+     'critical'),
+    ('github sub ref head', _oidc(GITHUB, {"StringLike": {f"{GITHUB}:sub": "ref:refs/heads/main:*"}}), 'critical'),
+    ('pulumi sub any org', _oidc('api.pulumi.com/oidc', {"StringLike": {"api.pulumi.com/oidc:sub": "pulumi:deploy:org:*"}}),
+     'critical'),
+    ('vercel sub any owner', _oidc('oidc.vercel.com', {"StringLike": {"oidc.vercel.com:sub": "owner:*"}}), 'critical'),
+    # Microsoft Sentinel: one issuer for every customer, the workspace is the session name
+    ('sentinel no condition', _oidc(SENTINEL), 'critical'),
+    ('sentinel trailing slash', _oidc(SENTINEL + '/'), 'critical'),
+    ('sentinel any workspace', _oidc(SENTINEL, {"StringLike": {"sts:RoleSessionName": "MicrosoftSentinel_*"}}),
+     'critical'),
+    ('sentinel partial workspace', _oidc(SENTINEL, {"StringLike": {"sts:RoleSessionName": "MicrosoftSentinel_0d1e*"}}),
+     'critical'),
+    ('sentinel session negated', _oidc(SENTINEL, {"StringNotEquals": {"sts:RoleSessionName": SENTINEL_SESSION}}),
+     'critical'),
+    ('sentinel issuer-prefixed key is no session name',
+     _oidc(SENTINEL, {"StringEquals": {f"{SENTINEL}:sts:RoleSessionName": SENTINEL_SESSION}}), 'critical'),
+    ('turbonomic no sub', _oidc(TURBONOMIC), 'critical'),
+    ('turbonomic sub wildcard', _oidc(TURBONOMIC, {"StringLike": {f"{TURBONOMIC}:sub": "system:serviceaccount:*"}}),
+     'critical'),
+    # a GitHub Enterprise Cloud issuer of its own: every repository of the enterprise
+    ('github enterprise issuer', _oidc(GH_ENTERPRISE), 'high'),
+    ('github enterprise issuer repo:*', _oidc(GH_ENTERPRISE, {"StringLike": {f"{GH_ENTERPRISE}:sub": "repo:*"}}), 'high'),
+    # NotAction leaving the action allowed
+    ('github NotAction other sts action', {k: v for k, v in dict(_oidc(GITHUB), NotAction=["sts:TagSession"]).items()
+                                           if k != 'Action'}, 'critical'),
 ]
 
 PINNED = [
@@ -160,6 +192,31 @@ PINNED = [
               "Action": "sts:AssumeRoleWithSAML",
               "Condition": {"StringEquals": {"SAML:aud": "https://signin.aws.amazon.com/saml"}}}),
     ('deny statement', dict(_oidc(GITHUB), Effect='Deny')),
+    # review of lot 138: NotAction excluding the web identity action allows no token
+    ('NotAction excludes web identity', {k: v for k, v in dict(
+        _oidc(GITHUB), NotAction="sts:AssumeRoleWithWebIdentity").items() if k != 'Action'}),
+    ('NotAction sts:* list', {k: v for k, v in dict(
+        _oidc(GITHUB), NotAction=["iam:*", "STS:*"]).items() if k != 'Action'}),
+    ('NotAction wildcard', {k: v for k, v in dict(_oidc(GITHUB), NotAction="sts:AssumeRoleWith*").items()
+                            if k != 'Action'}),
+    # roles made before IAM's control: a subject naming the organization / team
+    ('pulumi sub org (deployments)', _oidc('api.pulumi.com/oidc', {
+        "StringLike": {"api.pulumi.com/oidc:sub": "pulumi:deploy:org:acme:project:*"}})),
+    ('pulumi sub org (environments)', _oidc('api.pulumi.com/oidc', {
+        "StringLike": {"api.pulumi.com/oidc:sub": "pulumi:environments:org:acme:*"}})),
+    ('vercel sub owner', _oidc('oidc.vercel.com', {"StringLike": {"oidc.vercel.com:sub": "owner:acme:*"}})),
+    ('sentinel workspace (Microsoft guide)', _oidc(SENTINEL, {"StringEquals": {
+        f"{SENTINEL}:aud": "api://1462b192-27f7-4cb9-8523-0f4ecb54b47e", "sts:RoleSessionName": SENTINEL_SESSION}})),
+    ('sentinel workspace trailing slash', _oidc(SENTINEL + '/', {
+        "StringLike": {"STS:RoleSessionName": SENTINEL_SESSION + "*"}})),
+    ('turbonomic sub', _oidc(TURBONOMIC, {"StringEquals": {f"{TURBONOMIC}:sub": "system:serviceaccount:turbo:t8c"}})),
+    ('github enterprise repo:org/*', _oidc(GH_ENTERPRISE, {"StringLike": {f"{GH_ENTERPRISE}:sub": "repo:my-org/*"}})),
+    ('github custom sub repository_id', _oidc(GITHUB, {"StringLike": {f"{GITHUB}:sub": "repository_id:42:*"}})),
+    ('github custom sub repository', _oidc(GITHUB, {"StringLike": {f"{GITHUB}:sub": "repository:my-org/app:*"}})),
+    ('github custom sub repository_owner', _oidc(GITHUB, {"StringLike": {f"{GITHUB}:sub": "repository_owner:my-org:*"}})),
+    ('github custom sub job_workflow_ref', _oidc(GITHUB, {"StringLike": {
+        f"{GITHUB}:sub": "job_workflow_ref:my-org/ci/.github/workflows/deploy.yml@*"}})),
+    ('issuer with trailing slash key', _oidc(GITHUB + '/', {"StringLike": {f"{GITHUB}/:sub": "repo:my-org/*"}})),
     ('tag session only', dict(_oidc(GITHUB), Action=["sts:TagSession", "sts:SetSourceIdentity"])),
 ]
 
@@ -195,6 +252,18 @@ def test_federated_list_and_one_finding_per_role():
     stmt['Principal']['Federated'] = [f"arn:aws:iam::{ACCOUNT_ID}:saml-provider/Okta", stmt['Principal']['Federated']]
     findings = _iam012(_role('both', stmt, _oidc('gitlab.com')))
     assert [(f.resource_id, f.severity.value) for f in findings] == [('both', 'critical')]
+    assert GITHUB in findings[0].issue and 'gitlab' not in findings[0].issue
+
+
+def test_federated_list_names_the_open_provider_not_the_first():
+    """Review of lot 138: the finding names the provider that is open, not Federated[0]."""
+    stmt = _oidc(GITHUB)
+    stmt['Principal']['Federated'] = ['idp.example.com', f"arn:aws:iam::{ACCOUNT_ID}:oidc-provider/{EKS}",
+                                      stmt['Principal']['Federated']]
+    stmt['Condition'] = {"StringEquals": {f"{EKS}:sub": "system:serviceaccount:ns:app"}}
+    finding, = _iam012(_role('r', stmt))
+    assert finding.issue.startswith(f"Web identity role open to every identity of {GITHUB} ")
+    assert finding.severity.value == 'critical'
 
 
 def test_web_identity_pinned_statement_does_not_hide_the_aws_principal_branch():
@@ -471,9 +540,17 @@ CLAIMS = [
     ('scalr.io', ['sub'], True),
     ('tokens.cloud.shisho.dev', ['sub'], True),
     ('proidc.upbound.io', ['sub'], True),
-    ('api.pulumi.com/oidc', ['aud'], True),
+    ('api.pulumi.com/oidc', ['aud', 'sub'], True),
     ('sandboxes.cloud', ['aud'], True),
-    ('oidc.vercel.com', ['aud'], True),
+    ('oidc.vercel.com', ['aud', 'sub'], True),
+    (TURBONOMIC, ['sub'], True),
+    ('rh-oidc.s3.us-east-1.amazonaws.com/22ejnvnnturfmt6km08idd0nt4hekbn7', ['sub'], True),
+    ('rh-oidc.s3.us-east-1.amazonaws.com/23e3sd27sju1hoou6ohfs68vbno607tr', ['sub'], True),
+    ('rh-oidc.s3.us-east-1.amazonaws.com/23ne21h005qjl3n33d8dui5dlrmv2tmg', ['sub'], True),
+    ('oidc.op1.openshiftapps.com/2f785sojlpb85i7402pk3qogugim5nfb', ['sub'], True),
+    ('oidc.op1.openshiftapps.com/2c51blsaqa9gkjt0o9rt11mle8mmropu', ['sub'], True),
+    (GH_ENTERPRISE, ['sub', 'job_workflow_ref', 'repository', 'repository_id', 'repository_owner_id',
+                     'enterprise_id'], False),
     ('cognito-identity.amazonaws.com', ['aud'], False),
     (EKS, ['sub'], False),
     (CIRCLECI, ['sub', 'oidc.circleci.com/project-id'], False),
@@ -488,6 +565,13 @@ def test_each_provider_and_claim(provider, claims, shared):
                              f"(no condition pins {' / '.join(claims)})")
     for claim in claims:
         assert _rated(_oidc(provider, {"StringEquals": {f"{provider}:{claim}": "one-exact-value"}})) is None, claim
+
+
+def test_sentinel_names_the_session_name_key():
+    finding, = _iam012(_role('r', _oidc(SENTINEL)))
+    assert finding.issue == (f"Web identity role open to every identity of {SENTINEL} "
+                             "(no condition pins sts:RoleSessionName)")
+    assert finding.severity.value == 'critical'
 
 
 def test_odd_federated_values_do_not_stop_the_role():
