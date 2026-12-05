@@ -63,7 +63,7 @@ def mistyped_s3_url(value: Any) -> str:
     wrote the report to a local directory (./S3:/bkt/) and said "saved", nothing reached S3."""
     if not isinstance(value, str):
         return ''
-    stripped = value.strip()
+    stripped = value.strip().strip('\u200b\ufeff').strip()   # zero-width space / BOM: invisible too
     if stripped[:3].lower() == 's3:' and (stripped != value or not value.startswith('s3://')):
         return f"{value!r} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes, no spaces around)"
     return ''
