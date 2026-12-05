@@ -144,6 +144,19 @@ CHANGES = [
      'Mistyped S3 URL in `save_to`', 'Config', '`save_to: "S3://bkt/"`'),
     ('--save-to s3:// behind a proxy page exits 1 (was "saved", 0)',
      'the S3 client saving the report', 'Exit codes', 'when a proxy answers the S3 upload with an HTML page'),
+    # lot 143 (audit 35)
+    ('exclude.arns of a Multi-AZ DB cluster member drops the cluster',
+     '`exclude.arns` on the DB instances of a Multi-AZ DB cluster', 'Costs',
+     'an `exclude.arns` pattern matching one of its DB instances'),
+    ('route53-001 prices zones beyond 25 at $0.10',
+     'route53-001 hosted zone price tiers', 'Costs', 'route53-001 prices an empty hosted zone $0.10/mo'),
+    ('sagemaker-008 skips multi-model endpoints',
+     'sagemaker-008 multi-model endpoints', 'Costs', 'sagemaker-008 skips multi-model endpoints'),
+    ('bedrock-011 / bedrock-012 warn when the Logs Insights query does not complete',
+     'bedrock-011 / bedrock-012 queries that do not complete', 'Messages',
+     'warn when their CloudWatch Logs Insights query does not complete'),
+    ('organization TOP COST SAVINGS lines name the account',
+     'Organization "TOP COST SAVINGS"', 'Reports', 'each "TOP COST SAVINGS" line of the console summary names its account'),
 ]
 
 
