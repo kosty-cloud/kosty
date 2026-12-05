@@ -1,0 +1,106 @@
+"""Regression tests of lot 148 (audit 36, core / dependencies).
+
+1. The minimum boto3 / botocore (1.41.2) had no SageMaker ProductionVariant.InstancePools:
+   botocore drops a member its model does not have, so sagemaker-001 / -008 never saw a
+   variant's instance pools on the minimum versions (their tests skipped there). The minimum
+   is 1.43.1, the first botocore with it, everywhere it is pinned.
+"""
+import os
+import re
+
+import botocore
+import botocore.session
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MINIMUM = '1.43.1'   # botocore 1.43.1 added ProductionVariant.InstancePools (1.43.0 had it not)
+
+
+def _read(*parts):
+    with open(os.path.join(ROOT, *parts), encoding='utf-8') as fh:
+        return fh.read()
+
+
+def _version(text):
+    return tuple(int(x) for x in text.split('.'))
+
+
+def test_minimum_boto3_is_the_same_everywhere():
+    assert re.search(r'"boto3>=([\d.]+)"', _read('pyproject.toml'))[1] == MINIMUM
+    assert re.search(r'^boto3>=([\d.]+)$', _read('requirements.txt'), re.M)[1] == MINIMUM
+    ci = _read('.github', 'workflows', 'tests.yml')
+    assert f"'boto3=={MINIMUM}' 'botocore=={MINIMUM}'" in ci   # the minimum-versions job tests it
+
+
+def test_installed_botocore_models_every_field_kosty_reads():
+    """The suite runs on the minimum versions too (CI minimum job): InstancePools must be in
+    the model there, or sagemaker-001 / -008 silently miss instance pools."""
+    assert _version(botocore.__version__) >= _version(MINIMUM)
+    members = botocore.session.get_session().get_service_model('sagemaker').shape_for('ProductionVariant').members
+    assert 'InstancePools' in members
+
+
+def test_no_test_skips_for_an_old_botocore():
+    """The InstancePools tests skipped on the minimum botocore and hid the gap."""
+    for name in os.listdir(os.path.join(ROOT, 'tests')):
+        if name.endswith('.py') and name != os.path.basename(__file__):
+            assert 'botocore too old for InstancePools' not in _read('tests', name), name
+
+
+# --------------------------------------------------------------------------
+# 2. Every invisible character around an S3 URL (lot 142 listed ZWSP / BOM only)
+# --------------------------------------------------------------------------
+import pytest  # noqa: E402
+
+from tests.test_regress_lot140_core import cli  # noqa: E402,F401 (fixture)
+
+INVISIBLE = ['\u2060', '\u200c', '\u200d', '\u180e', '\xad', '\u200b', '\ufeff', '\xa0', '\u3000', '\u2028', '\x0b',
+             '\x7f', '\x1f', ' ', '\t', '\n', '\u2009']
+
+
+@pytest.mark.parametrize('char', INVISIBLE, ids=[f'U+{ord(c):04X}' for c in INVISIBLE])
+@pytest.mark.parametrize('where', ['before', 'after'])
+def test_invisible_characters_around_an_s3_url_are_mistyped(char, where):
+    from kosty.core.config import mistyped_s3_url
+    value = char + 's3://bkt/r/' if where == 'before' else 's3://bkt/r/' + char
+    assert 'is not an S3 URL' in mistyped_s3_url(value)
+
+
+@pytest.mark.parametrize('value', ['s3://bkt/', 's3://bkt/my report/', 'reports/', '\u2060reports/', 'a\u200bs3:/x',
+                                   's3://bkt/caf\u00e9/', 'r\u00e9sultats/'])
+def test_legitimate_values_are_not_refused(value):
+    from kosty.core.config import mistyped_s3_url
+    assert mistyped_s3_url(value) == ''
+
+
+def test_word_joiner_s3_url_writes_nothing_locally(cli, tmp_path):
+    """Bug: --save-to '<U+2060>s3://bkt/r/' wrote ./<U+2060>s3:/bkt/r/kosty_...json, exit 0."""
+    result = cli(['sqs', 'audit', '--save-to', '\u2060s3://bkt/r/'])
+    assert result.exit_code == 2 and 'is not an S3 URL' in result.output
+    assert not [p for p in tmp_path.rglob('*') if p.suffix in ('.json', '.csv')]
+
+
+# --------------------------------------------------------------------------
+# 3. Per-service and `kosty ai`: output / save_to config errors before the credentials
+# --------------------------------------------------------------------------
+
+PROFILE_BAD_SAVE_TO = 'default:\n  regions: [us-east-1]\n  output: json\nprofiles:\n  p:\n    save_to: " s3://bkt/"\n'
+PROFILE_EMPTY_SAVE_TO = 'default:\n  regions: [us-east-1]\n  output: json\nprofiles:\n  p:\n    save_to: ""\n'
+
+
+@pytest.mark.parametrize('args', [['sqs', 'audit', '--profile', 'p'], ['ai', 'audit', '--profile', 'p'],
+                                  ['iam', 'check-root-mfa', '--profile', 'p'], ['audit', '--profile', 'p']],
+                         ids=lambda a: ' '.join(a[:2]))
+@pytest.mark.parametrize('config', [PROFILE_BAD_SAVE_TO, PROFILE_EMPTY_SAVE_TO], ids=['mistyped', 'empty'])
+def test_output_config_errors_exit_1_before_the_credentials(cli, monkeypatch, args, config):
+    """Bug: `kosty audit --profile p` exited 1 on the profile's bad save_to, `sqs audit` and
+    `ai audit` asked for the credentials first (STS, an MFA code) and exited 3."""
+    import kosty.cli.utils as utils
+
+    def no_credentials(*a, **k):
+        raise AssertionError('credentials looked up before the config error')
+    monkeypatch.setattr(utils, 'session_or_exit', no_credentials)
+    import kosty.cli as cli_module
+    monkeypatch.setattr(cli_module, 'session_or_exit', no_credentials, raising=False)
+    result = cli(args, config)
+    assert result.exit_code == 1, result.output
+    assert "'save_to'" in result.output and ('is not an S3 URL' in result.output or "'save_to' is empty" in result.output)

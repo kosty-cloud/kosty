@@ -7,6 +7,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 (lambda-002 reads every published version, as `kosty audit --deep` does).
 
 ### Upgrade notes (behaviour changes)
+- **Dependencies:** boto3 / botocore 1.43.1 at least (was 1.41.2): the first botocore whose
+  SageMaker model has `ProductionVariant.InstancePools`; older ones drop the field, and
+  sagemaker-001 / -008 never saw a variant's instance pools there.
 - **New IAM permissions:** 13 actions the 3.13.0 policy did not grant (added to the
   documented policy). A role built from the 3.13.0 policy needs them: without them, the
   checks record an AccessDenied and the run exits 4.
@@ -83,6 +86,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `--regions` / `--region` (it scanned the configured regions), with `--profiles` too.
   - 1: `regions: []` in kosty.yaml when no profile or `--regions` gives the regions (it
     scanned us-east-1).
+  - 1: a profile's mistyped or empty `save_to` in a per-service or `kosty ai` command, before
+    the credentials (it exited 3, after the STS lookup or an MFA prompt).
   - 5: `kosty public-exposure` when AWS cannot be reached, times out or throttles (it
     reported "no issues", exit 0); with one region down and the others answering, 0 and
     warnings.
@@ -111,7 +116,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     location check now fails before the scan, and a report upload the proxy blocks after the
     check got through is "not saved" (exit 1, or 3 / 4 / 5 when the scan says so; the CSV is
     still tried).
-  - 2: a mistyped S3 URL in `--save-to` (`S3://bkt/`, `s3:/bkt/`, `" s3://bkt/"` with spaces):
+  - 2: a mistyped S3 URL in `--save-to` (`S3://bkt/`, `s3:/bkt/`, `" s3://bkt/"` with spaces or
+    invisible characters around it):
     the report was written to a local `./S3:/bkt/` directory (with a trailing space, uploaded
     under a `" /"` key prefix).
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
@@ -1078,6 +1084,21 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   reported with `MultiAZ` and a non-production name was reported "Multi-AZ on
   non-production", with the saving of one instance. It is skipped: rds-001 / rds-002 judge the
   cluster as a whole (lot 120; it was in no note).
+- **Minimum boto3 / botocore 1.43.1:** botocore drops a response member its model does not
+  have, and botocore 1.41.2 (the minimum) had no SageMaker `ProductionVariant.InstancePools`:
+  on the minimum versions sagemaker-008 missed a GPU endpoint whose variant uses instance
+  pools and sagemaker-001 could not price it (their tests skipped there). The minimum is
+  1.43.1 (pyproject, requirements.txt, the CI minimum-versions job), the first botocore with
+  the field; the tests no longer skip.
+- **Invisible characters around an S3 URL:** only spaces, a zero-width space and a BOM were
+  trimmed: a word joiner (U+2060), a zero-width joiner / non-joiner, a soft hyphen or a
+  Mongolian vowel separator before `s3:` (or after the URL) still wrote the report to a
+  local directory, exit 0. Every Unicode format, space or control character around the value
+  counts now.
+- **Per-service and `kosty ai` commands check the report settings first:** a profile's
+  mistyped or empty `save_to` exited 3 in `kosty sqs audit --profile p` (credentials looked up
+  first, an MFA code asked first) and 1 in `kosty audit --profile p`. The output / save_to
+  config errors now exit 1 before the credentials in every command.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
