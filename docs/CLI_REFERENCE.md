@@ -29,7 +29,7 @@ kosty audit [OPTIONS]
 - `--regions TEXT` - Comma-separated regions (e.g., us-east-1,eu-west-1)
 - `--max-workers INTEGER` - Parallel workers, 1–200 (default: 5)
 - `--output [console|json|csv|all]` - Output format (default: `output` in kosty.yaml, else console)
-- `--save-to TEXT` - S3 bucket, local path, or network share
+- `--save-to TEXT` - S3 bucket (`s3://bucket/path`: a mistyped `S3://` or `s3:/` is refused, exit 2), local path, or network share
 - `--cross-account-role TEXT` - Role name for cross-account access
 - `--org-admin-account-id TEXT` - Organization admin account ID
 - `--profiles` - Run all profiles from kosty.yaml in parallel
@@ -757,7 +757,7 @@ the subcommand unless it sets its own. Precedence: command option > group option
 - `--regions TEXT` - Comma-separated regions
 - `--max-workers INTEGER` - Parallel workers, 1–200 (default: 5)
 - `--output [console|json|csv|all]` - Output format (default: console); `all` = console + JSON + CSV, accepted by every command
-- `--save-to TEXT` - S3 bucket (s3://…), local path, or network share
+- `--save-to TEXT` - S3 bucket (s3://…), local path, or network share; a value starting with `s3:` but not exactly `s3://` (`S3://bkt/`, `s3:/bkt/`) is refused (exit 2): it was written to a local `./S3:/bkt/` directory
 - `--profile TEXT` - Configuration profile from kosty.yaml
 - `--cross-account-role TEXT` - Role assumed in each member account with `--organization` (default: OrganizationAccountAccessRole)
 - `--org-admin-account-id TEXT` - Account that lists the organization (delegated administrator), assumed before ListAccounts
@@ -840,10 +840,10 @@ report's directory (`cd reports && sha256sum -c kosty_full_*.json.sha256`).
 
 - `0` - Success (findings never change the exit code)
 - `1` - General error: invalid configuration, refused plugins (failed integrity check, or not in the manifest in strict mode), a check file listed in the manifest but missing, a per-service command whose check is not registered, a report that could not be saved, a failed profile with `--profiles`, a check that failed outright (e.g. a plugin bug), an organization account that could not be scanned
-- `2` - Invalid arguments (unknown command/option, `--max-workers` out of 1–200, `--days` / `--cpu-threshold` below 1, `--all` with a subcommand, an invalid or empty `--region` / `--regions`, an empty `--save-to`, `--profile`, `--config-file` or `--cross-account-role` (an unset shell variable is not the default), `--max-accounts` out of 1–50, `--profile` with `--profiles`)
+- `2` - Invalid arguments (unknown command/option, `--max-workers` out of 1–200, `--days` / `--cpu-threshold` below 1, `--all` with a subcommand, an invalid or empty `--region` / `--regions`, an empty `--save-to`, `--profile`, `--config-file` or `--cross-account-role` (an unset shell variable is not the default), a mistyped S3 URL in `--save-to` (`S3://bkt/`, `s3:/bkt/`), `--max-accounts` out of 1–50, `--profile` with `--profiles`)
 - `3` - AWS credentials error: no, expired or rejected credentials (an expired SSO login included), failed `role_arn` / `aws_profile` (an empty MFA code included); with `--profiles`, in any profile
 - `4` - Permission denied: at least one check was refused by IAM (results are partial)
-- `5` - Service unavailable: an AWS endpoint could not be reached (a TLS failure included: an inspecting proxy, a certificate mismatch), or a check / account / the organization listing failed on a timeout, a 5xx (whatever its error code: `InternalServerException`, `ServiceException` ...) or throttling after retries (STS too, also when assuming a role: kosty.yaml `role_arn` or a `~/.aws/config` role), or AWS answered no call of the scan (every check found nothing, hit an unreachable endpoint, a 5xx, a 429 or throttling, or a proxy's page instead of AWS — an HTML 403 / 404 / 407 without AWS request id, or a page botocore cannot parse (`ResponseParserError`: a Squid error page, an empty 407) —, and got no other answer from AWS; a check that called no AWS API, such as a global check outside the first region, is no answer; STS aside: no network, AWS down; judged per account with `--organization`, per profile with `--profiles`, Bedrock and SageMaker together for `kosty ai audit`)
+- `5` - Service unavailable: an AWS endpoint could not be reached (a TLS failure included: an inspecting proxy, a certificate mismatch), or a check / account / the organization listing failed on a timeout, a 5xx (whatever its error code: `InternalServerException`, `ServiceException` ...) or throttling after retries (STS too, also when assuming a role: kosty.yaml `role_arn` or a `~/.aws/config` role), or AWS answered no call of the scan (every check found nothing, hit an unreachable endpoint, a 5xx, a 429 or throttling, or a proxy's page instead of AWS — an HTML 403 / 404 / 407 without AWS request id, an HTML page answered with HTTP 200 without AWS request id (the block page of a TLS-inspecting proxy: Zscaler, Netskope), or a page botocore cannot parse (`ResponseParserError`: a Squid error page, an empty 407) —, and got no other answer from AWS; a check that called no AWS API, such as a global check outside the first region, is no answer; STS aside: no network, AWS down; judged per account with `--organization`, per profile with `--profiles`, Bedrock and SageMaker together for `kosty ai audit`)
 - Interrupted: Ctrl-C exits `1` (click prints "Aborted!", except for some rapid repeated Ctrl-C), SIGTERM (`docker stop`, systemd, `kill`) exits `143` (GNU `timeout` reports its own 124 unless `--preserve-status`)
 
 When several apply, `3` wins over `4`, `4` over `5`, and `5` over `1`. Errors a check
