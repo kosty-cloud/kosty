@@ -238,12 +238,15 @@ class CostOptimizationReporter:
             report.append("-" * 40)
 
             cost_items = []
-            for account_data in self.results.values():
+            # an organization scan: "EC2 audit" of each account, named
+            several = len(self.results) > 1
+            for account_id, account_data in self.results.items():
                 for service, service_data in account_data.items():
                     for command, command_data in service_data.items():
                         savings = command_data.get('monthly_savings', 0)
                         if savings > 0:
                             cost_items.append({
+                                'account': f"{account_id} " if several else '',
                                 'service': service,
                                 'command': command,
                                 'count': command_data['count'],
@@ -252,7 +255,8 @@ class CostOptimizationReporter:
 
             cost_items.sort(key=lambda x: x['savings'], reverse=True)
             for i, item in enumerate(cost_items[:10], 1):
-                report.append(f"  {i}. {item['service'].upper()} {item['command']}: ${item['savings']:,.2f}/mo ({item['count']} issues)")
+                report.append(f"  {i}. {item['account']}{item['service'].upper()} {item['command']}:"
+                              f" ${item['savings']:,.2f}/mo ({item['count']} issues)")
             report.append("")
 
         # Deduplicate security findings by (service, issue text) so a finding

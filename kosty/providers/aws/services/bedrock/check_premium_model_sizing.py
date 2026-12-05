@@ -52,7 +52,7 @@ def check_premium_model_for_simple_tasks(session: 'boto3.Session', region: str, 
             queryString="fields modelId, input.inputTokenCount, output.outputTokenCount | stats avg(input.inputTokenCount) as avgIn, avg(output.outputTokenCount) as avgOut, count() as n by modelId | sort n desc | limit 20"
         )
         if rows is None:
-            return findings  # query failed, was cancelled or timed out: no partial guess
+            return findings  # failed, cancelled or timed out (recorded by run_query): no partial guess
 
         for row in rows:
             d = {f['field']: f['value'] for f in row}

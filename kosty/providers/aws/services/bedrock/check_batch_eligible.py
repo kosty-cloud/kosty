@@ -43,7 +43,7 @@ def check_on_demand_batch_eligible(session: 'boto3.Session', region: str, days=7
             queryString="fields modelId | stats count() as n by modelId, datefloor(@timestamp, 1h) as hour | stats max(n) as peak, avg(n) as avg by modelId | filter peak > avg * 5 | sort peak desc | limit 10"
         )
         if rows is None:
-            return findings  # query failed, was cancelled or timed out: no partial guess
+            return findings  # failed, cancelled or timed out (recorded by run_query): no partial guess
 
         for row in rows:
             d = {f['field']: f['value'] for f in row}

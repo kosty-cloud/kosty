@@ -30,6 +30,19 @@ def cluster_members(instances) -> dict:
     return members
 
 
+def excluded_cluster_member(db, kwargs) -> bool:
+    """A member of a Multi-AZ DB cluster whose own ARN matches kosty.yaml's
+    exclude.arns. The cluster is reported under the cluster's ARN, the one the
+    scan's exclude.arns filter reads: a pattern of its DB instances
+    (`arn:aws:rds:us-east-1:*:db:*`, "All RDS databases in us-east-1" in
+    docs/CONFIGURATION.md) no longer hid them. Skipped like a member excluded by
+    tags, so its cluster (deleted or resized only as a whole) is not reported.
+    Other instances are reported under their own ARN: the scan's filter drops them."""
+    config_manager = kwargs.get('config_manager')
+    return (bool(config_manager) and multi_az_cluster_member(db)
+            and config_manager.should_exclude_arn(str(db.get('DBInstanceArn') or '')))
+
+
 def cluster_arn(db) -> str:
     """The ARN of the DB cluster of member *db*."""
     return db['DBInstanceArn'].rsplit(':db:', 1)[0] + f":cluster:{db['DBClusterIdentifier']}"
