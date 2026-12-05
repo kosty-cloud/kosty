@@ -4,7 +4,8 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.sg_utils import covered_ports, describe_sources, format_ranges, is_world_open, rule_port_range
+from kosty.providers.aws.sg_utils import (covered_ports, describe_sources, format_ranges, is_world_open, port_sources_text,
+                                          rule_port_range, world_open_port_sources)
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -34,6 +35,19 @@ def check_database_ports_open(session: 'boto3.Session', region: str, **kwargs) -
                         resource_name=sg.get('GroupName', ''),
                     ))
                     break
+            else:
+                # No rule alone, several together: 0.0.0.0/1 + 128.0.0.0/1 on the port
+                open_ports = world_open_port_sources(sg.get('IpPermissions', []), db_ports)
+                if open_ports:
+                    findings.append(Finding(
+                        check_id="aws-sg-004", service="SG",
+                        resource_id=sg['GroupId'], region=region, account_id=account_id,
+                        issue=(f"Database ports open to {port_sources_text(open_ports)} (several rules together)"
+                               f" (ports {', '.join(str(p) for p in sorted(open_ports))})"),
+                        severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                        risk="Direct database access from the internet",
+                        resource_name=sg.get('GroupName', ''),
+                    ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings

@@ -4,8 +4,8 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_instances, iter_items
-from kosty.providers.aws.sg_utils import (WORLD_IPV4, WORLD_IPV6, covered_ports, is_world_open, public_families,
-                                          public_interfaces, world_sources)
+from kosty.providers.aws.sg_utils import (WORLD_IPV4, WORLD_IPV6, public_families, public_interfaces,
+                                          world_open_port_sources)
 from typing import Dict, Iterable, List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -14,37 +14,40 @@ if TYPE_CHECKING:  # annotations only
 DB_PORTS = (3306, 5432, 1433, 27017)
 
 
-def _world_open_groups(ec2, ports: Iterable[int]) -> Dict[str, List[str]]:
-    """Map GroupId -> internet sources for SGs opening any of *ports*.
+def _group_rules(ec2, ports: Iterable[int]) -> Dict[str, List[dict]]:
+    """Map GroupId -> inbound rules of every security group of the region, or {} when
+    even all their rules together open none of *ports* to the internet (then no
+    interface can be open: the instances need not be listed).
 
     Handles port ranges, all-traffic (protocol -1) rules and IPv6 ::/0.
     """
-    ports = tuple(ports)
-    open_groups: Dict[str, List[str]] = {}
-    for sg in iter_items(ec2, 'describe_security_groups', 'SecurityGroups'):
-        for rule in sg.get('IpPermissions', []):
-            if covered_ports(rule, ports) and is_world_open(rule):
-                sources = open_groups.setdefault(sg['GroupId'], [])
-                for source in world_sources(rule):
-                    if source not in sources:
-                        sources.append(source)
-    return open_groups
+    groups = {sg['GroupId']: sg.get('IpPermissions', []) or []
+              for sg in iter_items(ec2, 'describe_security_groups', 'SecurityGroups')}
+    if not world_open_port_sources([rule for rules in groups.values() for rule in rules], ports):
+        return {}
+    return groups
 
 
-def _instances_behind(ec2, open_groups, kwargs):
-    """Yield (instance, sources) for instances attached to an open group."""
-    if not open_groups:
+def _instances_behind(ec2, group_rules, ports, kwargs):
+    """Yield (instance, sources) for instances whose public interface opens one of *ports*."""
+    if not group_rules:
         return
+    opened = {}   # group ids -> internet sources opening one of *ports*
     for inst in iter_instances(ec2):
         if excluded_by_tags(inst, kwargs) or not _reachable(inst):
             continue
         # A rule for an address family the interface does not have exposes
         # nothing: ::/0 on an IPv4-only interface, 0.0.0.0/0 on an IPv6-only one;
-        # each interface carrying a public address is reached through its own groups.
+        # each interface carrying a public address is reached through its own groups,
+        # all of them together (0.0.0.0/1 in one group + 128.0.0.0/1 in another is
+        # the internet: an interface allows the union of its groups' rules).
         found = set()
         for group_ids, reachable_from in public_interfaces(inst):
-            for group_id in group_ids:
-                found.update(s for s in open_groups.get(group_id, []) if s in reachable_from)
+            key = tuple(group_ids)
+            if key not in opened:   # once per set of groups: instances share them
+                rules = [rule for group_id in group_ids for rule in group_rules.get(group_id, [])]
+                opened[key] = {s for sources in world_open_port_sources(rules, ports).values() for s in sources}
+            found.update(s for s in opened[key] if s in reachable_from)
         sources = [s for s in (WORLD_IPV4, WORLD_IPV6) if s in found]
         if sources:
             yield inst, ' and '.join(sources)
@@ -73,8 +76,8 @@ def _open_port_findings(session, region, kwargs, ports, check_id, label, risk):
     account_id = get_account_id(session)
     findings = []
     try:
-        open_groups = _world_open_groups(ec2, ports)
-        for inst, sources in _instances_behind(ec2, open_groups, kwargs):
+        group_rules = _group_rules(ec2, ports)
+        for inst, sources in _instances_behind(ec2, group_rules, ports, kwargs):
             findings.append(Finding(
                 check_id=check_id, service="EC2",
                 resource_id=inst['InstanceId'], region=region, account_id=account_id,
