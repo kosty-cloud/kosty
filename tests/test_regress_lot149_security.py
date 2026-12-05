@@ -134,16 +134,19 @@ def test_iam_012_roles_listed_before_judging():
     """The own role on page 2 is known when the role on page 1 is judged; every role of
     both pages is still judged (the open role on page 2 too)."""
     open_role = _role('open', 'AROAOPENROLE00000001', ALLOW_ANY)
-    errors, findings = _run(_deny({'StringNotLike': {'aws:userid': f'{OWN_ROLE_ID}:*'}}), more_roles=[open_role])
+    errors, findings = _run(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': f'{OWN_ROLE_ID}:*'}}),
+                            more_roles=[open_role])
+    # 'trust' (Allow {"AWS": "*"} + Deny unless the own role of page 2): no finding
     assert errors == [] and findings == [('open', 'critical')]
 
 
 def test_iam_012_incomplete_role_list_keeps_unique_ids_unknown():
     """ListRoles failing on page 2: an id may be a role of that page, it is not called
     another account's (no false HIGH); the roles of page 1 are still judged."""
-    errors, findings = _run(_deny({'StringNotLike': {'aws:userid': f'{FOREIGN_ROLE_ID}:*'}}),
+    errors, findings = _run(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': f'{FOREIGN_ROLE_ID}:*'}}),
                             second_page_error=True, more_roles=[_role('open', 'AROAOPENROLE00000001', ALLOW_ANY)])
     assert len(errors) == 1 and 'boom' in errors[0]
+    # 'trust' is judged, but its id may be a role of the unread page: no false HIGH
     assert findings == [('open', 'critical')]
 
 
@@ -237,3 +240,21 @@ def test_iam_009_risk_template_rejects_other_texts():
     assert templates
     for text in ('God-mode permissions — violates least privilege', 'Privilege escalation risk!', 'garbage'):
         assert not any(re.match(t, text) for t in templates), text
+
+
+def test_demo_generator_reproduces_the_committed_demo_files():
+    """Review of lot 149: dashboard/demo_full_audit.json was edited by hand while
+    scripts/generate_demo_dashboard.py still wrote the old iam-009 texts: a regeneration
+    reverted them and broke test_demo_texts_follow_the_checks."""
+    import importlib.util
+    import json
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location('gen_demo', os.path.join(root, 'scripts', 'generate_demo_dashboard.py'))
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    expected = {'demo_full_audit.json': gen.build_report(gen.demo_full_findings()),
+                'demo_ai_audit.json': gen.build_report(gen.demo_ai_findings(), extra_top_level={'method': 'ai_audit'})}
+    for name, report in expected.items():
+        with open(os.path.join(root, 'dashboard', name), encoding='utf-8') as fh:
+            assert json.load(fh) == json.loads(json.dumps(report)), name
