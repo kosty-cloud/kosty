@@ -59,10 +59,13 @@ def is_valid_region_name(region: Any) -> bool:
 
 def mistyped_s3_url(value: Any) -> str:
     """Why *value* (--save-to, kosty.yaml save_to) is a mistyped S3 URL ('S3://bkt/',
-    's3:/bkt/', 's3:bkt'), '' when it is not one: kosty wrote the report to a local
-    directory (./S3:/bkt/) and said "saved", nothing reached S3."""
-    if isinstance(value, str) and value[:3].lower() == 's3:' and not value.startswith('s3://'):
-        return f"{value!r} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes)"
+    's3:/bkt/', 's3:bkt', ' s3://bkt/' with a stray space), '' when it is not one: kosty
+    wrote the report to a local directory (./S3:/bkt/) and said "saved", nothing reached S3."""
+    if not isinstance(value, str):
+        return ''
+    stripped = value.strip()
+    if stripped[:3].lower() == 's3:' and (stripped != value or not value.startswith('s3://')):
+        return f"{value!r} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes, no spaces around)"
     return ''
 
 

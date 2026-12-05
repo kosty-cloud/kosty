@@ -691,11 +691,14 @@ def _persist_report(content, filename, save_to, file_format, allow_outside_cwd, 
 
 
 # Everything a report write can raise once the scan is done: a refused path,
-# an S3 error, a read-only or unreachable directory, a share timeout.
+# an S3 error, a read-only or unreachable directory, a share timeout, and a
+# proxy's HTML page answering the upload (ResponseParserError, raised by
+# refuse_html_page: not a BotoCoreError, it crashed the run with a traceback).
 def _save_errors():
     from botocore.exceptions import BotoCoreError, ClientError
+    from botocore.parsers import ResponseParserError
     from ..core.exceptions import SaveLocationError
-    return (SaveLocationError, ClientError, BotoCoreError, OSError)
+    return (SaveLocationError, ClientError, BotoCoreError, ResponseParserError, OSError)
 
 
 def validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=None):

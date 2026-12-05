@@ -144,6 +144,13 @@ CHANGES = [
      'Mistyped S3 URL in `save_to`', 'Config', '`save_to: "S3://bkt/"`'),
     ('--save-to s3:// behind a proxy page exits 1 (was "saved", 0)',
      'the S3 client saving the report', 'Exit codes', 'when a proxy answers the S3 upload with an HTML page'),
+    # lot 142 (audit 35)
+    ('a report upload a proxy blocks is "not saved" (was a traceback)',
+     "page's `ResponseParserError` was not among", 'Exit codes', 'a report upload the proxy blocks after the'),
+    ('--save-to " s3://bkt/" exits 2 (was written locally)',
+     'S3 URL with spaces around it', 'Exit codes', '`" s3://bkt/"` with spaces'),
+    ('save_to: " s3://bkt/" is a configuration error',
+     'S3 URL with spaces around it', 'Config', 'So is an S3 URL with spaces around it'),
 ]
 
 
