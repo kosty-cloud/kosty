@@ -41,7 +41,7 @@ from typing import List
 
 import boto3
 
-from kosty.providers.aws.error_utils import describe_error
+from kosty.providers.aws.error_utils import describe_error, refuse_html_pages
 from .engine import ScanEngine
 from .registry import registry
 from .reporter import CostOptimizationReporter
@@ -489,6 +489,7 @@ class EngineScanner:
             validation_session = await self._org_session(self.session or boto3.Session())
 
             org_client = validation_session.client('organizations', config=self._boto_config(validation_session))
+            refuse_html_pages(org_client)   # a proxy's 200 page is no account list
             loop = asyncio.get_running_loop()
             await loop.run_in_executor(None, org_client.list_accounts)
             return True
@@ -516,6 +517,7 @@ class EngineScanner:
             org_session = await self._org_session(session)
 
             org_client = org_session.client('organizations', config=self._boto_config(org_session))
+            refuse_html_pages(org_client)   # a proxy's 200 page is no account list
             accounts = []
             paginator = org_client.get_paginator('list_accounts')
             for page in paginator.paginate():

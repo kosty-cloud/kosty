@@ -135,6 +135,15 @@ CHANGES = [
     ('a public IP on a secondary interface / private IP, with its groups',
      'an Elastic IP on eth1 or on a secondary private IP', 'Security',
      'a public IP on a secondary interface or private IP'),
+    # lot 140 (audit 34)
+    ("exit 5 for a proxy's HTTP 200 HTML page (was 0)",
+     "A proxy's HTTP 200 page", 'Exit codes', 'every AWS call answered with an HTML page and HTTP 200'),
+    ('--save-to S3://bkt/ / s3:/bkt/ exits 2 (was written locally)',
+     'Mistyped S3 URL in `save_to`', 'Exit codes', 'a mistyped S3 URL in `--save-to`'),
+    ('save_to: "S3://bkt/" in kosty.yaml is a configuration error',
+     'Mistyped S3 URL in `save_to`', 'Config', '`save_to: "S3://bkt/"`'),
+    ('--save-to s3:// behind a proxy page exits 1 (was "saved", 0)',
+     'the S3 client saving the report', 'Exit codes', 'when a proxy answers the S3 upload with an HTML page'),
 ]
 
 

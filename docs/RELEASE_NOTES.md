@@ -49,6 +49,9 @@ or option change.
   - `regions: "us-east-1,eu-west-1"` is read as `--regions` reads it (it was refused as an
     invalid region); `regions: ""` is the "regions is empty" error of `regions: []`.
   - NaN / infinite thresholds and timeouts are refused (exit 1).
+  - `save_to: "S3://bkt/"` or `"s3:/bkt/"` (starting with `s3:`, in any case, but not exactly
+    `s3://`) is a configuration error, exit 1: the report was written to a local `./S3:/bkt/`
+    directory and said "saved".
 - **Exit codes:**
   - 3: an AWS profile whose role cannot be assumed, a profile whose AWS config is unusable
     (also with `--profiles`), an empty or wrong MFA code, an expired SSO login.
@@ -77,6 +80,16 @@ or option change.
   - 2: an empty `--profile`, `--config-file` or `--cross-account-role` (an unset shell
     variable): it audited the default profile, or read `./kosty.yaml`.
   - 1: a check file listed in `plugins.sha256` but deleted (the scan said "No issues found").
+  - 5: every AWS call answered with an HTML page and HTTP 200 without AWS request id (the
+    block page of a TLS-inspecting proxy: Zscaler, Netskope ...): it exited 0, often "No issues
+    found", with nothing scanned; with STS behind the proxy too it exited 1 (`KeyError:
+    'GetCallerIdentityResult'`, an organization's "Failed to list accounts: 'Accounts'") or 3
+    (assuming a role of kosty.yaml or `~/.aws/config`, a web identity role, an SSO profile).
+  - 1: `--save-to s3://...` when a proxy answers the S3 upload with an HTML page and HTTP 200
+    (a DLP proxy blocking uploads): it said "saved", exit 0, and nothing reached S3; the save
+    location check now fails before the scan.
+  - 2: a mistyped S3 URL in `--save-to` (`S3://bkt/`, `s3:/bkt/`): the report was written to a
+    local `./S3:/bkt/` directory.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -902,6 +915,29 @@ or option change.
   and private IP association is read, and each public interface is judged by its own security
   groups (`Groups`), not the instance's: public exposure, ec2-005 to 008, and eip-003 (the
   groups of the interface the Elastic IP is on).
+- **A proxy's HTTP 200 page:** a TLS-inspecting proxy (Zscaler, Netskope ...) answering every
+  AWS call with its block or "caution" page and HTTP 200 made botocore read an empty answer
+  (JSON services, and XML ones when the page is well-formed): the scan exited 0, often
+  "✅ No issues found", with nothing scanned. An HTML page (`text/html`,
+  `application/xhtml+xml`) answered with a 2xx and without AWS request id (no
+  `x-amzn-RequestId` / `x-amz-request-id` header, no `<RequestId>` element: every AWS answer
+  has one, and no AWS API kosty calls answers HTML) is now refused as an unparsable body
+  (`ResponseParserError`): AWS could not answer, exit 5 when AWS answered nothing else. The
+  refusal is registered on every session kosty builds, so every client inherits it: STS (the
+  account id, a role of kosty.yaml or `~/.aws/config`), the SSO client of an SSO profile,
+  Organizations (listing the accounts) and the S3 client saving the report (and a web identity
+  role's STS client). They failed with
+  `KeyError: 'GetCallerIdentityResult'` / `'AssumeRoleResult'` / `'roleCredentials'` /
+  `'Accounts'` (exit 1, or 3 for a role or SSO profile), and an upload a proxy answered was
+  "saved" (it is now refused when the save location is checked, before the scan, exit 1); STS
+  still does not count as "AWS answered".
+- **Mistyped S3 URL in `save_to`:** `--save-to S3://bkt/` or `s3:/bkt/` (or `save_to:` in
+  kosty.yaml) wrote the report to a local `./S3:/bkt/` directory and said "saved", nothing
+  reached S3. A value starting with `s3:` (any case) but not exactly `s3://` is refused:
+  `--save-to` exits 2, `save_to:` in kosty.yaml is a configuration error (exit 1).
+- **Exit codes (docstring):** `exit_code_for_errors` gave "a disabled region" as an example of
+  exit 1; a region not enabled answers `AuthFailure` / `InvalidClientTokenId`, a permission
+  error (4).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

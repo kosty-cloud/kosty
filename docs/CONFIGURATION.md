@@ -124,7 +124,7 @@ not the numbers or booleans YAML would read. A key written twice in kosty.yaml (
 | `regions` | list | AWS regions to scan (a comma-separated string, `"us-east-1,eu-west-1"`, is read as `--regions` reads it) | `['us-east-1']` |
 | `max_workers` | integer | Concurrent workers, 1–200 | `5` |
 | `output` | string | Output format (console/json/csv/all) | `console` |
-| `save_to` | string | S3 or local path for reports | `null` |
+| `save_to` | string | S3 (`s3://bucket/path`) or local path for reports; a value starting with `s3:` but not exactly `s3://` (`S3://bkt/`, `s3:/bkt/`) is a configuration error | `null` |
 | `cross_account_role` | string | Role name for cross-account | `OrganizationAccountAccessRole` |
 | `org_admin_account_id` | string | Org admin account ID | `null` |
 | `role_arn` | string | Role ARN to assume (the identity running Kosty needs `sts:AssumeRole` on it; the role needs the audit policy of docs/DOCUMENTATION.md) | `null` |
@@ -207,7 +207,10 @@ By default `--save-to` with a local path confines report writes to the current
 working directory (and its subdirectories). A destination that resolves outside is
 rejected. Set `save_to_allow_outside: true` (or pass `--allow-outside-cwd`) to write
 elsewhere. `s3://` destinations are unaffected. `~` and `~/…` are your home directory
-(`~backup/…` is a folder named `~backup`); an empty `save_to` is a configuration error.
+(`~backup/…` is a folder named `~backup`); an empty `save_to` is a configuration error, and so is
+a mistyped S3 URL (`S3://bkt/`, `s3:/bkt/`, `s3:bkt`: anything starting with `s3:`, in any case,
+but not exactly `s3://`), which was written to a local `./S3:/bkt/` directory and reported
+"saved" (`--save-to` exits 2, `save_to:` in kosty.yaml exits 1).
 
 ## Exclusions
 

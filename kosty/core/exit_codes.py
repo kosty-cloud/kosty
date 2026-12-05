@@ -97,8 +97,9 @@ def exit_code_for_errors(errors: Iterable[str]) -> int:
       region without a Bedrock endpoint) leaves the code alone;
     - a check that failed outright (not contained) or an organization account
       that was not scanned: 5 when AWS could not answer (timeout, throttling
-      after retries), 1 otherwise (a plugin bug, a disabled region ...): the
-      scan is incomplete, it must not pass as a success;
+      after retries), 1 otherwise (a plugin bug, an unexpected response ...):
+      the scan is incomplete, it must not pass as a success (a region not
+      enabled answers AuthFailure / InvalidClientTokenId: a permission error, 4);
     - an organization scan that could not start (access validation failed, no
       account to scan): 5 when AWS could not answer, 4 / 3 for a denial or
       credentials, otherwise a general error (1);

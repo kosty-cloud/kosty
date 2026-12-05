@@ -28,6 +28,7 @@ from typing import Dict, Any, Optional, List, TYPE_CHECKING
 if TYPE_CHECKING:  # annotations only
     from botocore.config import Config
 from .exceptions import ConfigValidationError, ConfigNotFoundError, AuthenticationError, AWSUnavailableError
+from kosty.providers.aws.error_utils import session_refuses_html_pages
 
 
 def _summarize_auth_error(exc: Exception) -> str:
@@ -54,6 +55,15 @@ REGION_PATTERN = re.compile(r'^[a-z]{2}(-[a-z]+)+-\d{1,2}$')
 def is_valid_region_name(region: Any) -> bool:
     """Return True when *region* is a well-formed AWS region name."""
     return isinstance(region, str) and bool(REGION_PATTERN.match(region))
+
+
+def mistyped_s3_url(value: Any) -> str:
+    """Why *value* (--save-to, kosty.yaml save_to) is a mistyped S3 URL ('S3://bkt/',
+    's3:/bkt/', 's3:bkt'), '' when it is not one: kosty wrote the report to a local
+    directory (./S3:/bkt/) and said "saved", nothing reached S3."""
+    if isinstance(value, str) and value[:3].lower() == 's3:' and not value.startswith('s3://'):
+        return f"{value!r} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes)"
+    return ''
 
 
 def normalize_service_name(name: Any) -> str:
@@ -801,6 +811,8 @@ class ConfigManager:
                 and 'save_to' not in (getattr(self, 'profile_block', {}) or {}):
             # (a profile's save_to is ignored by --profiles: it fails only where it is used)
             errors.append("'save_to' is empty: a path or s3:// URL (or remove the key)")
+        elif mistyped_s3_url(save_to) and 'save_to' not in (getattr(self, 'profile_block', {}) or {}):
+            errors.append(f"'save_to' {mistyped_s3_url(save_to)}")
         output = self.config.get('output')
         if output is not None and output not in _OUTPUT_FORMATS:
             errors.append(f"'output' must be one of {', '.join(_OUTPUT_FORMATS)} (got {output!r})")
@@ -1042,6 +1054,7 @@ class ConfigManager:
                 # Inside the try: a missing aws_profile (ProfileNotFound) is a
                 # credentials error (exit 3), not a traceback.
                 base = boto3.Session(profile_name=aws_profile) if aws_profile else boto3.Session()
+                session_refuses_html_pages(base)   # a proxy's page is no AWS answer (exit 5)
                 session = assumed_session(
                     base, role_arn, role_session_name(self.profile), region, duration,
                     external_id=self.get('external_id'), serial_number=mfa_serial, token_code=mfa_token)
@@ -1074,6 +1087,7 @@ class ConfigManager:
             try:
                 session = boto3.Session(profile_name=aws_profile, region_name=region) if region \
                     else boto3.Session(profile_name=aws_profile)
+                session_refuses_html_pages(session)   # its ~/.aws/config role / SSO clients too
                 config_file = self._find_config_file() or 'no config file'
                 print(f"🔑 Auth: AWS profile '{aws_profile}'", file=sys.stderr)
                 print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
@@ -1096,7 +1110,7 @@ class ConfigManager:
             print(f"🔑 Auth: default credential chain", file=sys.stderr)
             print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
             try:
-                return boto3.Session(region_name=region) if region else boto3.Session()
+                return session_refuses_html_pages(boto3.Session(region_name=region) if region else boto3.Session())
             except Exception as e:
                 # e.g. AWS_PROFILE names a profile missing from ~/.aws/config:
                 # a credentials error (exit 3), not a traceback.
