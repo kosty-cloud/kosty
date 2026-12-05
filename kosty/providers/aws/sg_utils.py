@@ -105,18 +105,80 @@ def covered_ports(rule: Dict[str, Any], ports: Iterable[int], tcp_only: bool = T
     return [p for p in ports if rule_covers_port(rule, p, tcp_only=tcp_only)]
 
 
+def _address_ipv4(address: Dict[str, Any]) -> str:
+    """The public IPv4 associated with an interface or one of its private IPs ('' if none)."""
+    return str((address.get('Association') or {}).get('PublicIp') or '')
+
+
+def _interface_ipv4s(eni: Dict[str, Any]) -> List[str]:
+    """Every public IPv4 of interface *eni*: its primary private IP's and its secondary ones'
+    (an Elastic IP may be associated with any private IP of any interface)."""
+    found = []
+    for address in [eni] + list(eni.get('PrivateIpAddresses') or []):
+        ip = _address_ipv4(address)
+        if ip and ip not in found:
+            found.append(ip)
+    return found
+
+
+def _interface_ipv6s(eni: Dict[str, Any]) -> List[str]:
+    return [a['Ipv6Address'] for a in eni.get('Ipv6Addresses') or [] if a.get('Ipv6Address')]
+
+
+def public_ipv4(inst: Dict[str, Any]) -> str:
+    """The instance's public IPv4 ('' if none): PublicIpAddress (eth0's primary private IP),
+    else one associated with another interface or a secondary private IP."""
+    if inst.get('PublicIpAddress'):
+        return inst['PublicIpAddress']
+    for eni in inst.get('NetworkInterfaces') or []:
+        for ip in _interface_ipv4s(eni):
+            return ip
+    return ''
+
+
+def public_interfaces(inst: Dict[str, Any]) -> List[Tuple[List[str], set]]:
+    """(security group ids, internet sources) of each interface of *inst* the internet reaches.
+
+    An interface with a public IPv4 (on any of its private IPs) is reached from 0.0.0.0/0,
+    one with an IPv6 address from ::/0, through ITS security groups (``Groups``): an
+    instance's interfaces may have different groups. An interface listed without its
+    groups, and an instance-level address no interface entry carries, are read with the
+    instance's ``SecurityGroups``.
+    """
+    instance_groups = [sg['GroupId'] for sg in inst.get('SecurityGroups') or [] if sg.get('GroupId')]
+    parts = []
+    ipv4s, ipv6s = set(), set()
+    for eni in inst.get('NetworkInterfaces') or []:
+        families = set()
+        if _interface_ipv4s(eni):
+            families.add(WORLD_IPV4)
+            ipv4s.update(_interface_ipv4s(eni))
+        if eni.get('Ipv6Addresses'):
+            families.add(WORLD_IPV6)
+            ipv6s.update(_interface_ipv6s(eni))
+        if families:
+            groups = ([g['GroupId'] for g in eni.get('Groups') or [] if g.get('GroupId')]
+                      if 'Groups' in eni else instance_groups)
+            parts.append((groups, families))
+    rest = set()
+    if inst.get('PublicIpAddress') and inst['PublicIpAddress'] not in ipv4s:
+        rest.add(WORLD_IPV4)
+    if inst.get('Ipv6Address') and inst['Ipv6Address'] not in ipv6s:
+        rest.add(WORLD_IPV6)
+    if rest:
+        parts.append((instance_groups, rest))
+    return parts
+
+
 def public_families(inst: Dict[str, Any]) -> set:
     """The internet sources that can reach instance *inst*: '0.0.0.0/0' and/or '::/0'.
 
     A rule for an address family the instance does not have exposes nothing:
     ::/0 on an IPv4-only instance, 0.0.0.0/0 on an IPv6-only one.
     """
-    enis = inst.get('NetworkInterfaces', []) or []
     families = set()
-    if inst.get('PublicIpAddress') or any((eni.get('Association') or {}).get('PublicIp') for eni in enis):
-        families.add(WORLD_IPV4)
-    if inst.get('Ipv6Address') or any(eni.get('Ipv6Addresses') for eni in enis):
-        families.add(WORLD_IPV6)
+    for _groups, sources in public_interfaces(inst):
+        families |= sources
     return families
 
 
