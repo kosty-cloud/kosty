@@ -99,7 +99,7 @@ def _too_broad(values: List[str]) -> bool:
     return False
 
 
-def _covers_the_internet(values: List[str]) -> bool:
+def covers_the_internet(values: List[str]) -> bool:
     """True when the CIDRs, together, cover every IPv4 or every IPv6 address."""
     import ipaddress
     by_version = {4: [], 6: []}
@@ -179,7 +179,7 @@ def _restricting_values(operator: str, values: Any, key: str = '') -> bool:
     if not items:
         return False
     if operator == 'ipaddress':
-        return not _covers_the_internet(items) and not _too_broad(items)
+        return not covers_the_internet(items) and not _too_broad(items)
     wildcard = operator in _WILDCARD_OPERATORS
     # Matching any one value is enough: every value must be pinned.
     return all(_pinned(key, v, wildcard, per_field=operator != 'stringlike') for v in items)

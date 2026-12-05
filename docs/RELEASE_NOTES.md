@@ -165,6 +165,12 @@ or option change.
     reports a training bucket open to `Principal "*"` pinned to another account, and ANDs
     condition keys.
   - s3-010 no longer reports every bucket (it read the wrong MFA delete key).
+  - iam-012 reports a role trusting a web identity (OIDC) provider when no condition pins whose
+    token it is (`sub` `repo:*`, `aud` only, Cognito without the pool's `aud`): CRITICAL for a
+    shared issuer (GitHub, GitLab.com, Google ...), HIGH for an EKS, CircleCI or Cognito one; public
+    exposure calls EKS `publicAccessCidrs` covering the internet together open; public
+    exposure, ec2-005 to 008 and eip-003 read a public IP on a secondary interface or private
+    IP, with that interface's security groups.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan, no more `unknown`) and their JSON has `summary` and
   `errors` (dashboard banner).
@@ -847,6 +853,34 @@ or option change.
   rule), so `kosty audit` and `kosty public-exposure` exited 5 on a partial outage; its sections'
   errors are now contained like any other check's: one region down exits 0 with warnings,
   nothing answered still exits 5.
+- **iam-012 reads web identity trust:** a role trusting an OIDC provider (`Principal.Federated`)
+  was never read: a GitHub Actions role with `sub` `repo:*` (IAM accepts it: not solely a
+  wildcard), a GitLab role pinned on `aud` only (the job chooses its token's `aud`), a Cognito
+  identity-pool role conditioned on `amr` only could be assumed by any repository, any project,
+  any identity pool of the account. iam-012 reports a web identity statement unless a positive string condition
+  (`StringEquals`, `StringLike`, `ForAnyValue:`; not `...IfExists`, not `ForAllValues:`) pins a
+  claim saying whose token it is (IAM User Guide, "Available keys for AWS OIDC federation" and
+  "Identity-provider controls for shared OIDC providers"): `sub` for the shared CI issuers
+  (GitHub also `job_workflow_ref`, `repository`, `repository_id`, `repository_owner_id`,
+  `enterprise_id`; GitLab.com also `namespace_id`, `project_id`), `aud` for Cognito (the
+  identity pool), Pulumi and Vercel, `app_id` for Facebook and Login with Amazon, `aud` /
+  `oaud` for Google. With `StringLike` the text before the first wildcard must name the owner
+  (`repo:my-org/*` pins, `repo:*` and `repo:my-org*` do not); an id takes no wildcard.
+  CRITICAL for a shared issuer; HIGH for an EKS cluster's issuer (`sub` must name a namespace:
+  `system:serviceaccount:*` is every pod), a CircleCI organization's (`sub` with the project,
+  or `oidc.circleci.com/project-id`) and Cognito (without `aud`, STS refuses another account's
+  identity pool, but takes every pool of the account, guests included). Only statements whose
+  actions include `sts:AssumeRoleWithWebIdentity` are read. SAML providers and unknown (private) OIDC issuers are not
+  rated: they are the account's own identity provider, which IAM's guide pins with `aud`, and
+  the provider's client id list already enforces it. No new IAM action (ListRoles).
+  **Public exposure, EKS:** `publicAccessCidrs` covering the internet together (`0.0.0.0/1` +
+  `128.0.0.0/1`, `::/1` + `8000::/1`) was "Public CIDR restricted ✓"; it is open, as security
+  groups already read it. **Public address on another interface:** `PublicIpAddress` is the
+  address of eth0's primary private IP only: an Elastic IP on eth1 or on a secondary private IP
+  was missed by public exposure and ec2-008 (and by ec2-005 / 006 / 007 on a secondary private
+  IP). Every interface and private IP association is read, and each public interface is judged
+  by its own security groups (`Groups`), not the instance's: public exposure, ec2-005 to 008,
+  and eip-003 (the groups of the interface the Elastic IP is on).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

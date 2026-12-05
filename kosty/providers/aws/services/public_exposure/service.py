@@ -9,9 +9,10 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import (
     handle_check_error, is_absent_resource_error, is_permission_error, record_check_error,
 )
-from kosty.providers.aws.policy_utils import public_statements
+from kosty.providers.aws.policy_utils import covers_the_internet, public_statements
 from kosty.core.tag_utils import excluded_by_tags
-from kosty.providers.aws.sg_utils import (format_ranges, public_families, ranges_within, security_groups_contained,
+from kosty.providers.aws.sg_utils import (format_ranges, public_interfaces, public_ipv4, ranges_within,
+                                          security_groups_contained,
                                           world_open_ranges)
 
 
@@ -283,25 +284,30 @@ class PublicExposureService:
                                                  Filters=[{'Name': 'instance-state-name', 'Values': ['running']}])
                          for i in res['Instances'] if _public_address(i) and not excluded_by_tags(i, tags or {})]
             # One batched DescribeSecurityGroups instead of one per instance and group.
-            groups = security_groups_contained(ec2, [sg['GroupId'] for i in instances for sg in i.get('SecurityGroups', [])])
+            # The groups of the interfaces carrying a public address: an instance's
+            # interfaces may have different groups.
+            groups = security_groups_contained(ec2, [g for i in instances for parts in public_interfaces(i)
+                                                     for g in parts[0]])
             for inst in instances:
                 public_ip = _public_address(inst)
 
                 protections = []
                 open_ranges = []
                 unreadable = []
-                for sg in inst.get('SecurityGroups', []):
-                    try:
-                        if sg['GroupId'] not in groups:
-                            unreadable.append(sg['GroupId'])   # lookup failed: not "restricted"
+                for group_ids, families in public_interfaces(inst):
+                    for group_id in group_ids:
+                        try:
+                            if group_id not in groups:
+                                if group_id not in unreadable:
+                                    unreadable.append(group_id)   # lookup failed: not "restricted"
+                                continue
+                            # IPv4 + IPv6 (the families this interface has), port
+                            # ranges and all-traffic rules.
+                            open_ranges.extend(world_open_ranges(groups[group_id].get('IpPermissions', []),
+                                                                 families))
+                        except Exception as _exc:
+                            handle_check_error(_exc)
                             continue
-                        # IPv4 + IPv6 (the families the instance has), port
-                        # ranges and all-traffic rules.
-                        open_ranges.extend(world_open_ranges(groups[sg['GroupId']].get('IpPermissions', []),
-                                                             public_families(inst)))
-                    except Exception as _exc:
-                        handle_check_error(_exc)
-                        continue
 
                 if open_ranges and ranges_within(open_ranges, {80, 443, 8080, 8443}):
                     protections.append('SG web-only ✓')
@@ -805,8 +811,9 @@ class PublicExposureService:
                     protections.append('Private endpoint ✓' if vpc_config.get('endpointPrivateAccess') else 'Private endpoint ✗')
 
                     public_cidrs = vpc_config.get('publicAccessCidrs', ['0.0.0.0/0'])
-                    # Any world-wide entry opens the endpoint, even next to others.
-                    if any(c in ('0.0.0.0/0', '::/0') for c in public_cidrs):
+                    # Any world-wide entry opens the endpoint, even next to others, and
+                    # so do ranges covering it together (0.0.0.0/1 + 128.0.0.0/1).
+                    if covers_the_internet([str(c) for c in public_cidrs or []]):
                         protections.append('Public CIDR 0.0.0.0/0 ✗')
                     else:
                         protections.append('Public CIDR restricted ✓')
@@ -903,9 +910,10 @@ class PublicExposureService:
 
 
 def _public_address(inst) -> str:
-    """The instance's public IPv4, else its first IPv6 address ('' if neither)."""
-    if inst.get('PublicIpAddress'):
-        return inst['PublicIpAddress']
+    """The instance's public IPv4 (on any interface or private IP), else its first IPv6
+    address ('' if neither)."""
+    if public_ipv4(inst):
+        return public_ipv4(inst)
     for eni in inst.get('NetworkInterfaces', []) or []:
         for address in eni.get('Ipv6Addresses', []) or []:
             if address.get('Ipv6Address'):

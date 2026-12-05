@@ -122,6 +122,16 @@ CHANGES = [
      'pinned by a condition to another account', 'Security', 'bedrock-010 reports a training bucket'),
     ('s3-010 no longer reports every bucket',
      "reads boto3's `MFADelete` key", 'Security', 's3-010 no longer reports every bucket'),
+    # lot 138 (audit 34)
+    ('iam-012 reports web identity trust open to any token',
+     'iam-012 reads web identity trust', 'Security',
+     'iam-012 reports a role trusting a web identity (OIDC) provider'),
+    ('public exposure EKS CIDRs covering the internet together are open',
+     '`0.0.0.0/1` + `128.0.0.0/1`, `::/1` + `8000::/1`', 'Security',
+     'EKS `publicAccessCidrs` covering the internet together open'),
+    ('a public IP on a secondary interface / private IP, with its groups',
+     'an Elastic IP on eth1 or on a secondary private IP', 'Security',
+     'a public IP on a secondary interface or private IP'),
 ]
 
 
