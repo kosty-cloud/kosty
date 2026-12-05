@@ -41,12 +41,11 @@ def check_no_inference_components(session: 'boto3.Session', region: str, **kwarg
                     resource_id=ep['EndpointName'], region=region, account_id=account_id,
                     issue=f"GPU endpoint ({', '.join(gpu_types)}) without Inference Components",
                     severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                    # AWS What's New, 2023-11-29 ("Amazon SageMaker adds new
-                    # inference capabilities to help reduce foundation model
-                    # deployment costs and latency") and AWS ML blog "Reduce model
-                    # deployment costs by 50% on average using the latest features
-                    # of Amazon SageMaker" (https://aws.amazon.com/blogs/machine-learning/
-                    # reduce-model-deployment-costs-by-50-on-average-using-sagemakers-latest-features/)
+                    # AWS News Blog, 2023-11-29, "Amazon SageMaker adds new inference
+                    # capabilities to help reduce foundation model deployment costs
+                    # and latency" (https://aws.amazon.com/blogs/aws/amazon-sagemaker-
+                    # adds-new-inference-capabilities-to-help-reduce-foundation-model-
+                    # deployment-costs-and-latency)
                     risk=("One model per GPU instance: Inference Components pack several models on one"
                           " instance, which AWS says reduces deployment costs by 50% on average"),
                     arn=ep.get('EndpointArn', ''),

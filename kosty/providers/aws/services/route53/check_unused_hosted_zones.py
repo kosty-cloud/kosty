@@ -8,7 +8,7 @@ from typing import List, TYPE_CHECKING
 if TYPE_CHECKING:  # annotations only
     import boto3
 
-ZONE_PRICE = 0.50         # $ per hosted zone a month, the first 25 of an account
+ZONE_PRICE = 0.50         # $ per hosted zone a month, the first 25
 EXTRA_ZONE_PRICE = 0.10   # $ per hosted zone a month beyond them
 FULL_PRICE_ZONES = 25
 
@@ -46,15 +46,19 @@ def check_unused_hosted_zones(session: 'boto3.Session', region: str, **kwargs) -
                 continue
         # Route 53 bills $0.50 per hosted zone a month for the first 25 hosted
         # zones and $0.10 for each additional one
-        # (https://aws.amazon.com/route53/pricing/): deleting the empty zones
-        # first removes the zones beyond 25, the $0.10 ones.
-        cheap = min(len(empty), max(len(zones) - FULL_PRICE_ZONES, 0))
-        total = round(cheap * EXTRA_ZONE_PRICE + (len(empty) - cheap) * ZONE_PRICE, 2)
-        tiers = (f"Route 53 bills ${ZONE_PRICE:.2f}/mo for each of an account's first {FULL_PRICE_ZONES} hosted"
-                 f" zones and ${EXTRA_ZONE_PRICE:.2f} for the others; this account has {len(zones)} hosted zones,"
-                 f" deleting the {len(empty)} empty zone(s) saves ${total:.2f}/mo")
-        for i, zone in enumerate(empty):
-            price = EXTRA_ZONE_PRICE if i < cheap else ZONE_PRICE
+        # (https://aws.amazon.com/route53/pricing/). Each zone is priced at what
+        # deleting it alone saves: $0.10 beyond 25 zones. Consolidated billing
+        # counts the tiers over every account of an AWS Organization
+        # ("Volume discounts", https://docs.aws.amazon.com/awsaccountbilling/latest/
+        # aboutv2/useconsolidatedbilling-effective.html): this account's count
+        # only gives an upper bound.
+        price = EXTRA_ZONE_PRICE if len(zones) > FULL_PRICE_ZONES else ZONE_PRICE
+        tiers = (f"Route 53 bills ${ZONE_PRICE:.2f}/mo per hosted zone for the first {FULL_PRICE_ZONES} hosted"
+                 f" zones and ${EXTRA_ZONE_PRICE:.2f} for the others; this account has {len(zones)} hosted zones")
+        if price == ZONE_PRICE:
+            tiers += (f" (with consolidated billing, AWS Organizations, the {FULL_PRICE_ZONES}-zone tier counts"
+                      f" every account's zones together: the saving may be ${EXTRA_ZONE_PRICE:.2f})")
+        for zone in empty:
             linked = zone.get('LinkedService')
             findings.append(Finding(
                 check_id="aws-route53-001", service="Route53",
@@ -65,8 +69,8 @@ def check_unused_hosted_zones(session: 'boto3.Session', region: str, **kwargs) -
                 region='global', account_id=account_id,
                 issue=f"Hosted zone with no custom records",
                 severity=Severity.LOW, finding_type=FindingType.COST,
-                risk=(f"${price:.2f}/mo: {tiers}" if not linked else
-                      f"${price:.2f}/mo; created by {linked.get('ServicePrincipal', 'another service')}"
+                risk=(f"At most ${price:.2f}/mo: {tiers}" if not linked else
+                      f"At most ${price:.2f}/mo; created by {linked.get('ServicePrincipal', 'another service')}"
                       f": it goes away with that service's resource (a Cloud Map namespace). {tiers}"),
                 monthly_savings=price,
             ))
