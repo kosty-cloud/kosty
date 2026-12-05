@@ -862,15 +862,19 @@ or option change.
   claim saying whose token it is (IAM User Guide, "Available keys for AWS OIDC federation" and
   "Identity-provider controls for shared OIDC providers"): `sub` for the shared CI issuers
   (GitHub also `job_workflow_ref`, `repository`, `repository_id`, `repository_owner_id`,
-  `enterprise_id`; GitLab.com also `namespace_id`, `project_id`), `aud` for Cognito (the
-  identity pool), Pulumi and Vercel, `app_id` for Facebook and Login with Amazon, `aud` /
-  `oaud` for Google. With `StringLike` the text before the first wildcard must name the owner
-  (`repo:my-org/*` pins, `repo:*` and `repo:my-org*` do not); an id takes no wildcard.
-  CRITICAL for a shared issuer; HIGH for an EKS cluster's issuer (`sub` must name a namespace:
+  `enterprise_id`; GitLab.com also `namespace_id`, `project_id`; IBM Turbonomic's issuers),
+  `aud` for Cognito (the identity pool), Pulumi and Vercel (or a `sub` naming the organization /
+  team), `sts:RoleSessionName` = `MicrosoftSentinel_<workspace id>` for Microsoft Sentinel,
+  `app_id` for Facebook and Login with Amazon, `aud` / `oaud` for Google. With `StringLike`
+  the text before the first wildcard must name the owner (`repo:my-org/*` pins, `repo:*`,
+  `repo:my-org*` and a GitHub subject starting with `environment:` or `ref:` do not); an id
+  takes no wildcard.
+  CRITICAL for a shared issuer; HIGH for a GitHub Enterprise Cloud issuer of its own (every
+  repository of the enterprise), an EKS cluster's issuer (`sub` must name a namespace:
   `system:serviceaccount:*` is every pod), a CircleCI organization's (`sub` with the project,
   or `oidc.circleci.com/project-id`) and Cognito (without `aud`, STS refuses another account's
   identity pool, but takes every pool of the account, guests included). Only statements whose
-  actions include `sts:AssumeRoleWithWebIdentity` are read. SAML providers and unknown (private) OIDC issuers are not
+  actions include `sts:AssumeRoleWithWebIdentity` (a `NotAction` that does not exclude it) are read. SAML providers and unknown (private) OIDC issuers are not
   rated: they are the account's own identity provider, which IAM's guide pins with `aud`, and
   the provider's client id list already enforces it. No new IAM action (ListRoles).
   **Public exposure, EKS:** `publicAccessCidrs` covering the internet together (`0.0.0.0/1` +
