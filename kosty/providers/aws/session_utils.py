@@ -98,10 +98,11 @@ def _sts(session: Any):
     Without a region boto3 uses the global endpoint (sts.amazonaws.com), which
     rejects GovCloud and China credentials (InvalidClientTokenId).
     """
+    from kosty.providers.aws.error_utils import refuse_html_pages
     region = getattr(session, 'region_name', None)
-    if isinstance(region, str) and region:
-        return session.client('sts', region_name=region)
-    return session.client('sts')
+    sts = session.client('sts', region_name=region) if isinstance(region, str) and region else session.client('sts')
+    refuse_html_pages(sts)   # a proxy's 200 page: GetCallerIdentityResult KeyError (exit 1)
+    return sts
 
 
 # Answers of STS GetCallerIdentity that mean "these keys are not valid".

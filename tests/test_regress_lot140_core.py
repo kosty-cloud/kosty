@@ -219,7 +219,9 @@ def test_real_clients_aws_answers_are_answers(page_server, service, content_type
 
 
 def test_sts_is_left_out():
-    """STS (the engine asks it for the account id) is not observed, as for "AWS answered"."""
+    """STS (the engine asks it for the account id) is not observed, as for "AWS answered",
+    but its HTML pages are refused too (review of lot 140: a page failed every check with
+    KeyError 'GetCallerIdentityResult', exit 1)."""
     import boto3
     from botocore.parsers import ResponseParserError
     from kosty.providers.aws.boto_session import wrap_session
@@ -228,7 +230,63 @@ def test_sts_is_left_out():
     page = dict(response_dict=_response(), operation_model=None, customized_response_dict={})
     with pytest.raises(ResponseParserError):
         session.client('ec2', endpoint_url=REFUSED).meta.events.emit('before-parse.ec2.DescribeVolumes', **page)
-    session.client('sts', endpoint_url=REFUSED).meta.events.emit('before-parse.sts.GetCallerIdentity', **page)
+    sts = session.client('sts', endpoint_url=REFUSED)
+    with pytest.raises(ResponseParserError):
+        sts.meta.events.emit('before-parse.sts.GetCallerIdentity', **page)
+    from kosty.providers.aws.error_utils import collect_contained_errors
+
+    def called(client, operation):
+        """aws_called after the client's before-call handlers ran for *operation*."""
+        model = client.meta.service_model.operation_model(operation)
+        with collect_contained_errors('aws-test-001', 'us-east-1') as contained:
+            client.meta.events.emit(f'before-call.{client.meta.service_model.endpoint_prefix}.{operation}',
+                                    model=model, params={'headers': {}, 'body': {}}, request_signer=None,
+                                    context={})
+        return contained.messages.aws_called
+    assert called(session.client('ec2', endpoint_url=REFUSED), 'DescribeVolumes') is True
+    assert called(sts, 'GetCallerIdentity') is False
+
+
+def test_refuse_html_pages_registers_once_and_leaves_doubles_alone():
+    import boto3
+    from unittest.mock import MagicMock
+    from botocore.parsers import ResponseParserError
+    from kosty.providers.aws.error_utils import refuse_html_pages
+    double = MagicMock()
+    assert refuse_html_pages(double) is double and not double.meta.events.register.called
+    client = boto3.Session(aws_access_key_id='AKIAFAKEFAKEFAKE', aws_secret_access_key='fake',
+                           region_name='us-east-1').client('organizations', endpoint_url=REFUSED)
+    assert refuse_html_pages(refuse_html_pages(client)) is client
+    page = dict(response_dict=_response(), operation_model=None, customized_response_dict={})
+    with pytest.raises(ResponseParserError):
+        client.meta.events.emit('before-parse.organizations.ListAccounts', **page)
+
+
+@pytest.mark.parametrize('build', ['session_utils', 'assume'])
+def test_kosty_sts_clients_refuse_html_pages(build):
+    import boto3
+    from botocore.parsers import ResponseParserError
+    from unittest.mock import patch
+    session = boto3.Session(aws_access_key_id='AKIAFAKEFAKEFAKE', aws_secret_access_key='fake',
+                            region_name='us-east-1')
+    if build == 'session_utils':
+        from kosty.providers.aws.session_utils import _sts
+        sts = _sts(session)
+    else:
+        from kosty.providers.aws import assume
+        made = []
+        real = session.client
+
+        def client(*args, **kwargs):   # the discard port: the call is refused locally
+            made.append(real(*args, **dict(kwargs, endpoint_url=REFUSED)))
+            return made[-1]
+        with patch.object(session, 'client', side_effect=client), pytest.raises(Exception):
+            assume.assumed_session(session, 'arn:aws:iam::222222222222:role/R', 's', 'us-east-1',
+                                   serial_number='arn:aws:iam::111111111111:mfa/u', token_code='123456')
+        sts, = made
+    page = dict(response_dict=_response(), operation_model=None, customized_response_dict={})
+    with pytest.raises(ResponseParserError):
+        sts.meta.events.emit('before-parse.sts.GetCallerIdentity', **page)
 
 
 # The engine: a scan every endpoint answered with a 200 page exits 5
@@ -313,6 +371,8 @@ def _fake_aws(mode):
         def _any(self):
             body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
             text = body.decode('utf-8', 'replace')
+            if mode == 'html-all':
+                return self._reply(200, PAGE, 'text/html')     # STS too
             if 'Action=GetCallerIdentity' in text:
                 return self._reply(200, STS_OK, 'text/xml')
             if mode == 'html':
@@ -344,7 +404,7 @@ def _fake_aws(mode):
 
 @pytest.fixture(scope='module')
 def fake_aws():
-    servers = {mode: _fake_aws(mode) for mode in ('html', 'squid', 'aws', 'aws-html')}
+    servers = {mode: _fake_aws(mode) for mode in ('html', 'squid', 'aws', 'aws-html', 'html-all')}
     yield {mode: url for mode, (_server, url) in servers.items()}
     for server, _url in servers.values():
         server.shutdown()
@@ -403,6 +463,25 @@ def test_cli_against_aws_answers_exits_0(kosty, fake_aws, command, mode):
 def test_full_audit_behind_a_proxy_exits_5(kosty, fake_aws):
     result = kosty(['audit'], fake_aws['html'])
     assert result.returncode == 5, result.stdout[-1500:] + result.stderr[-1500:]
+
+
+ROLES = ("default:\n  role_arn: arn:aws:iam::222222222222:role/Audit\n"
+         "profiles:\n  b:\n    role_arn: arn:aws:iam::333333333333:role/Audit\n")
+
+
+@pytest.mark.parametrize('args', [['dynamodb', 'audit'], ['dynamodb', 'audit', '--organization'],
+                                  ['--config-file', 'k.yaml', 'dynamodb', 'audit'],
+                                  ['--config-file', 'k.yaml', 'audit', '--profiles']],
+                         ids=['account id', 'organization', 'assume role', 'profiles'])
+def test_cli_sts_and_organizations_pages_exit_5(kosty, fake_aws, tmp_path, args):
+    """Review of lot 140: with STS behind the proxy too, every check failed with KeyError
+    'GetCallerIdentityResult' (exit 1), an organization scan with "Failed to list accounts:
+    'Accounts'" (exit 1). The page is refused there too: AWS could not answer, exit 5."""
+    (tmp_path / 'k.yaml').write_text(ROLES, encoding='utf-8')
+    result = kosty(args, fake_aws['html-all'])
+    output = result.stdout + result.stderr
+    assert result.returncode == 5, output[-3000:]
+    assert 'KeyError' not in output and "'Accounts'" not in output
 
 
 # --------------------------------------------------------------------------

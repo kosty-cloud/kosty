@@ -402,13 +402,24 @@ def refuse_html_page(response_dict=None, **kwargs) -> None:
                               "a proxy answered in place of AWS")
 
 
+def refuse_html_pages(client: Any) -> Any:
+    """Register refuse_html_page on a botocore *client* (any other object is left
+    as is) and return it: STS too, whose 200 page was read as an empty answer and
+    failed every check with KeyError 'GetCallerIdentityResult' (exit 1)."""
+    from botocore.client import BaseClient
+    if isinstance(client, BaseClient):
+        client.meta.events.register('before-parse', refuse_html_page, unique_id='kosty-html-page')
+    return client
+
+
 def observe_aws_answers(client: Any) -> None:
     """Have *client* report its calls and AWS's answers to the running check
     (record_aws_call, record_aws_answer), and refuse a proxy's HTML page as an
     answer (refuse_html_page).
 
-    STS is left out: the engine itself asks it for the account id, and it
-    answers while every other endpoint is down. A client whose answers cannot
+    STS is left out of the answers: the engine itself asks it for the account
+    id, and it answers while every other endpoint is down (its HTML pages are
+    refused all the same). A client whose answers cannot
     be observed (not a botocore client: a test double) counts as answered, so
     the scan is never failed on what kosty could not see.
     """
@@ -418,11 +429,11 @@ def observe_aws_answers(client: Any) -> None:
         if collector is not None:
             collector.messages.aws_answered = True
         return
+    refuse_html_pages(client)
     if client.meta.service_model.service_name == 'sts':
         return
     client.meta.events.register('before-call', record_aws_call, unique_id='kosty-aws-call')
     client.meta.events.register('after-call', record_aws_answer, unique_id='kosty-aws-answer')
-    client.meta.events.register('before-parse', refuse_html_page, unique_id='kosty-html-page')
 
 
 def record_check_error(exc: BaseException) -> bool:

@@ -38,7 +38,9 @@ def assumed_session(base_session: Any, role_arn: str, session_name: str, region:
     STS is called in *region* (GovCloud / China roles cannot be assumed on the
     global endpoint). Errors of the first AssumeRole propagate to the caller.
     """
+    from kosty.providers.aws.error_utils import refuse_html_pages
     sts = base_session.client('sts', region_name=region) if region else base_session.client('sts')
+    refuse_html_pages(sts)   # a proxy's 200 page: AssumeRoleResult KeyError (exit 3)
     params = {'RoleArn': role_arn, 'RoleSessionName': session_name, 'DurationSeconds': duration_seconds}
     if external_id:
         params['ExternalId'] = external_id
