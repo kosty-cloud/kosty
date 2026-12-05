@@ -176,8 +176,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     instances); its risk text no longer says "Up to 80% savings".
   - cloudwatch-003 prices an unused custom metric from the region's custom metric count
     (it was always $0.30): $0.10 beyond 10,000 metrics, $0.05 beyond 250,000, $0.02 beyond
-    1,000,000; "at most" (other metrics of the account can lower it; up to 10, the free tier:
-    the saving may be $0), "at least" $0.02.
+    1,000,000 ("at most"; "at least" at $0.02); near the 10 free metrics the findings add up
+    to what deleting them all saves ("at least": 12 unused of 12 are $0.05 each, $0.60; 10 or
+    fewer are $0.00).
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -249,8 +250,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `total_savings` is rounded to cents.
   - Organization scans: each "TOP COST SAVINGS" line of the console summary names its
     account when the report has several.
-  - Each "TOP COST SAVINGS" line counts its cost findings ("(1 cost issues)"), not the
-    security findings of the same service.
+  - Each "TOP COST SAVINGS" line counts its cost findings, not the security findings of the
+    same service.
 - **CLI:** `AWS_PROFILE` naming a missing profile exits 3 (it crashed, exit 1); `audit
   --profiles --region <invalid>` exits 2; `--verbose` with a file-only output says it only
   changes the console.
@@ -1087,19 +1088,30 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **"TOP COST SAVINGS" counted security findings:** a service's findings are grouped on one
   line, and the line's count included its security findings: 1 EC2 cost finding of $60.74
   and 24 EC2 security findings printed "1. EC2 audit: $60.74/mo (25 issues)". The savings
-  ranking now counts the line's cost findings ("(1 cost issues)"); the per-account lines,
-  the totals and the JSON / CSV reports still count every finding.
+  ranking now counts the line's cost findings ("(1 issues)"); the per-account lines, the
+  totals and the JSON / CSV reports still count every finding.
 - **cloudwatch-003 custom metric price tiers:** every unused custom metric was $0.30/mo.
   CloudWatch bills custom and detailed monitoring metrics $0.30 a month for the first 10,000
-  metrics, $0.10 for the next 240,000, $0.05 for the next 750,000 and $0.02 beyond, and the
-  Free Tier covers 10 metrics. Each unused metric is now priced at what deleting it alone
-  saves, from the count of the region's custom metrics (those an alarm uses too): "at most"
-  (detailed monitoring metrics, with consolidated billing the other accounts of an AWS
-  Organization, maybe the account's other regions can put it in a cheaper tier; with 10 custom metrics or
-  fewer the risk text says the saving may be $0, free tier), "at least" at $0.02. The risk
-  text gives the tiers and the count, "at least N" when the listing was not read to the end
-  (`max_metrics` findings reached with more pages, or a listing error). After `max_metrics`
-  findings the rest of the page is still counted; no further page is read.
+  metrics of a region, $0.10 for the next 240,000, $0.05 for the next 750,000 and $0.02 beyond,
+  and the Free Tier covers 10 metrics per account, all regions together (AWS price list: tiers
+  per region, `CW:MetricMonitorUsage`; free metrics `Global-CW:MetricMonitorUsage`). Each
+  unused metric is now priced from the count of the region's custom metrics (those an alarm
+  uses too) at what deleting it alone saves, capped so that the findings of a region never
+  add up to more than deleting them all saves with the 10 free metrics (rounded down to the
+  cent): 12 unused metrics of 12 were $3.60/mo for $0.60 saved, they are now $0.05 each. The
+  price is "at most" (detailed monitoring metrics and, with consolidated billing, the other
+  accounts of an AWS Organization count in the region's tiers too), "at least" where the free
+  tier caps it (metrics in other regions use free metrics, which raises the saving; 10 custom
+  metrics or fewer are $0.00) and at $0.02. The risk text gives the tiers and the count, "at
+  least N" when the listing was not read to the end (`max_metrics` findings reached with more
+  pages, or a listing error). After `max_metrics` findings the rest of the page is still
+  counted; no further page is read.
+- **Dashboard demo texts of computed risks:** the demo check that compares each demo text with
+  its check's own text found no text for a risk built in a variable, a helper, a module dict or
+  a parameter (cloudwatch-003, ebs-007, ec2-003 / 005 / 007, iam-009, rds-001, sagemaker-001)
+  and compared nothing. It now follows those to their texts and fails when a check with demo
+  findings yields none. Five demo risks were not their check's (cloudwatch-003's old $0.30
+  text, ec2-005, ec2-007, ebs-007, iam-009): the demo now shows the checks' texts.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

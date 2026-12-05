@@ -217,6 +217,8 @@ CHANGES = [
      'Reports', 'Each "TOP COST SAVINGS" line counts its cost findings'),
     ('cloudwatch-003 prices metrics from the price tiers', 'cloudwatch-003 custom metric price tiers', 'Costs',
      'cloudwatch-003 prices an unused custom metric from the region\'s custom metric count'),
+    ('cloudwatch-003 findings capped by the free tier', 'add up to more than deleting them all saves with the 10 free',
+     'Costs', 'near the 10 free metrics the findings add up\n    to what deleting them all saves'),
 ]
 
 
