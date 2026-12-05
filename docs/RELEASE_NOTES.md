@@ -122,6 +122,8 @@ or option change.
     instance is no longer idle); lb-003 skips an NLB with a flow open (`ActiveFlowCount` daily
     Maximum) on at least half of the days; cloudwatch-003 skips SageMaker's `/aws/sagemaker/...`
     metrics; sagemaker-003 skips training jobs on a training plan. No new IAM action.
+  - ec2-003 / ec2-013 / rds-002 no longer downsize a burstable instance (T2, T3, T3a, T4g,
+    `db.t3` ...) whose CPU would run above the smaller size's baseline: fewer findings.
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -848,6 +850,16 @@ or option change.
   rule), so `kosty audit` and `kosty public-exposure` exited 5 on a partial outage; its sections'
   errors are now contained like any other check's: one region down exits 0 with warnings,
   nothing answered still exits 5.
+- **ec2-003 / rds-002 / ec2-013 on burstable instances:** a T2 / T3 / T3a / T4g / T8i / T9g (and
+  `db.t2` / `db.t3` / `db.t4g`) instance under 20% CPU was told to move to the next smaller
+  size whatever that size's CPU baseline: a `t3.small` at 15% to a `t3.micro` (baseline 10%),
+  which then bills surplus credits in Unlimited mode (EC2 $0.05 per vCPU-hour for T2 / T3,
+  $0.04 for T4g; RDS, always Unlimited, $0.075) or is throttled to its baseline in Standard
+  mode. A burstable instance is oversized only when its average CPU x its vCPUs / the
+  smaller size's vCPUs stays at or under the smaller size's baseline (the EC2 credit table:
+  t3.medium 20%, t3.large 30%, t3.xlarge 40% ...): a `t3.large` at 15%
+  still moves to `t3.medium`, a `t3.xlarge` (4 vCPU) only at or under 15% to `t3.large` (2 vCPU at
+  30%). The next smaller size is still the only target (never two sizes down).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
