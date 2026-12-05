@@ -160,6 +160,12 @@ OPEN = [
     ('github sub literal repo property', _oidc(GITHUB, {"StringEquals": {
         f"{GITHUB}:sub": "repo_property_workspace_id:ws-abc123"}}), 'critical'),
     ('github sub literal ref', _oidc(GITHUB, {"StringEquals": {f"{GITHUB}:sub": "ref:refs/heads/main"}}), 'critical'),
+    ('github sub literal no owner claim anywhere', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "environment:production:ref:refs/heads/main"}}), 'critical'),
+    ('github sub literal owner kind empty', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "environment:prod:repository_owner:"}}), 'critical'),
+    ('github sub upper-case kind StringEquals (case-sensitive)', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "Repo:octo-org/octo-repo"}}), 'critical'),
     ('github sub literal one bad value of two', _oidc(GITHUB, {"StringEquals": {
         f"{GITHUB}:sub": ["repo:my-org/app:ref:refs/heads/main", "environment:production"]}}), 'critical'),
     ('github enterprise sub literal environment', _oidc(GH_ENTERPRISE, {"StringEquals": {
@@ -237,6 +243,16 @@ PINNED = [
     ('github sub literal owner id only', _oidc(GITHUB, {"StringEquals": {f"{GITHUB}:sub": "repository_owner_id:123"}})),
     ('github sub literal job_workflow_ref', _oidc(GITHUB, {"StringEquals": {
         f"{GITHUB}:sub": "job_workflow_ref:my-org/ci/.github/workflows/d.yml@refs/heads/main"}})),
+    # round 3 review: the owner's claim after another one (include_claim_keys order; a ':'
+    # inside a value is sent as %3A), GitHub's own example
+    ('github sub literal owner after environment', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "environment:production%3Aeastus:repository_owner:octo-org"}})),
+    ('github sub literal repo after context', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "ref:refs/heads/main:repo:octo-org/octo-repo"}})),
+    ('github sub literal repo after actor', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "actor:octocat:repo:octo-org/octo-repo"}})),
+    ('github sub IgnoreCase upper-case kind', _oidc(GITHUB, {"StringEqualsIgnoreCase": {
+        f"{GITHUB}:sub": "Repo:octo-org/octo-repo:ref:refs/heads/main"}})),
     ('github immutable subject owner@', _oidc(GITHUB, {"StringLike": {f"{GITHUB}:sub": "repo:octo-org@*"}})),
     ('github immutable subject literal', _oidc(GITHUB, {"StringEquals": {
         f"{GITHUB}:sub": "repo:octo-org@123/app@456:ref:refs/heads/main"}})),

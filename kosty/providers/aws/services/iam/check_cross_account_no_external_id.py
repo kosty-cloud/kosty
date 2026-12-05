@@ -208,9 +208,12 @@ _SUBJECT = r'[^/:]+:[^/:]+[/:]'      # <kind>:<owner>/ or <kind>:<owner>: (repo:
 # The owner ends at / or : (or @ in the immutable form repo:<owner>@<id>/<repo>@<id>).
 _GITHUB_KINDS = r'(?:repo|repository|repository_owner|repository_owner_id|repository_id|job_workflow_ref)'
 _GITHUB_SUBJECT = _GITHUB_KINDS + r':[^/:@]+[/:@]'
-# A whole value (no wildcard) is held to the same rule: any organization can make its
-# subject environment:production with a customized template (it may end at the owner).
-_WHOLE_VALUE_RULES = {_GITHUB_SUBJECT: _GITHUB_KINDS + r':[^/:@]+(?:[/:@]|$)'}
+# A whole value (no wildcard) must name the owner or repository too: any organization can
+# make its subject environment:production with a customized template. The claims follow
+# include_claim_keys' order (environment:prod:repository_owner:octo-org) and a ':' inside
+# a claim value is sent as %3A, so the owner's claim may come at any ':' boundary (and
+# the value may end at the owner).
+_WHOLE_VALUE_RULES = {_GITHUB_SUBJECT: r'(?:.*:)?' + _GITHUB_KINDS + r':[^/:@]+(?:[/:@]|$)'}
 _OWNER_PATH = r'[^/:]+/'             # <owner>/... (GitHub repository, job_workflow_ref)
 _GITHUB_CLAIMS = {'sub': _GITHUB_SUBJECT, 'job_workflow_ref': _OWNER_PATH, 'repository': _OWNER_PATH,
                   'repository_id': _ID, 'repository_owner_id': _ID, 'enterprise_id': _ID}
@@ -328,18 +331,20 @@ def _claim_pinned(condition, key: str, head) -> bool:
             if str(name).lower().replace('/:', ':') != key:   # issuer/:sub = issuer:sub
                 continue
             items = [str(v) for v in (values if isinstance(values, list) else [values])]
-            if items and all(_value_pins(v, op == 'stringlike', head) for v in items):
+            if items and all(_value_pins(v, op == 'stringlike', head, op == 'stringequalsignorecase')
+                             for v in items):
                 return True
     return False
 
 
-def _value_pins(value: str, wildcards: bool, head) -> bool:
+def _value_pins(value: str, wildcards: bool, head, ignore_case: bool = False) -> bool:
     literal = re.split(r'[*?]', value)[0] if wildcards else value
     if not literal:
         return False
     if literal == value:
         whole = _WHOLE_VALUE_RULES.get(head)
-        return whole is None or re.match(whole, value) is not None   # no wildcard: one value
+        # no wildcard: one value (StringEqualsIgnoreCase: Repo:octo-org/... too)
+        return whole is None or re.match(whole, value, re.IGNORECASE if ignore_case else 0) is not None
     return head is not None and re.match(head, literal) is not None
 
 
