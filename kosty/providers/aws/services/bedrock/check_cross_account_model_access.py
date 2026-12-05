@@ -4,7 +4,9 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.arn_utils import partition_of
-from kosty.providers.aws.services.s3._pab import account_pab, bucket_pab, policies_restricted
+from kosty.providers.aws.services.s3._pab import (account_pab, bucket_pab, delegates_to_access_points,
+                                                  policies_restricted, public_access_points)
+from kosty.providers.aws.services.s3._regions import bucket_location
 from kosty.providers.aws.policy_utils import public_statements, statements
 from kosty.providers.aws.pagination import iter_items
 from typing import List, TYPE_CHECKING
@@ -49,6 +51,28 @@ def check_cross_account_model_access(session: 'boto3.Session', region: str, **kw
                             # owner account and AWS services keep access, the
                             # named accounts included (S3 Block Public Access guide).
                             continue
+                    elif delegates_to_access_points(policy, account_id):
+                        # Delegated to the account's access points: as s3-009, an
+                        # Internet-origin access point with a public policy opens the
+                        # data to everyone (Block Public Access of the account, bucket
+                        # and access point respected).
+                        if account_block is None:
+                            account_block = account_pab(session, account_id, region)
+                        if not policies_restricted(account_block, bucket_pab(s3, bucket)):
+                            location = bucket_location(session, s3, bucket)
+                            points = public_access_points(session, account_id, bucket,
+                                                          location['LocationConstraint'] or 'us-east-1')
+                            if points:
+                                findings.append(Finding(
+                                    check_id="aws-bedrock-010", service="Bedrock",
+                                    resource_id=bucket, region=region, account_id=account_id,
+                                    arn=f"arn:{partition_of(region)}:s3:::{bucket}",
+                                    issue=f"Training data bucket: access point(s) with a public policy: "
+                                          f"{', '.join(points)}",
+                                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                                    risk="Unauthorized access to model training data",
+                                ))
+                                continue
                     for stmt in statements(policy):
                         if stmt in public:
                             issue = "Training data bucket has wildcard principal"

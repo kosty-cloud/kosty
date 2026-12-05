@@ -4,7 +4,9 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.sg_utils import covered_ports, describe_sources, is_world_open, rule_is_all_ports
+from kosty.providers.aws.sg_utils import (WORLD_IPV4, WORLD_IPV6, covered_ports, describe_sources, is_world_open,
+                                          port_sources_text, rule_is_all_ports, world_open_port_sources,
+                                          world_open_runs)
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -36,6 +38,19 @@ def check_ssh_rdp_open(session: 'boto3.Session', region: str, **kwargs) -> List[
                         resource_name=sg.get('GroupName', ''),
                     ))
                     break
+            else:
+                # No rule alone, several together: 0.0.0.0/1 + 128.0.0.0/1 on the port
+                open_ports = world_open_port_sources(sg.get('IpPermissions', []), ADMIN_PORTS)
+                if open_ports:
+                    findings.append(Finding(
+                        check_id="aws-sg-001", service="SG",
+                        resource_id=sg['GroupId'], region=region, account_id=account_id,
+                        issue=f"Port {'/'.join(str(p) for p in sorted(open_ports))} open to "
+                              f"{port_sources_text(open_ports)} (several rules together)",
+                        severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                        risk="Brute force attacks from the internet",
+                        resource_name=sg.get('GroupName', ''),
+                    ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
@@ -63,6 +78,22 @@ def check_all_ports_open(session: 'boto3.Session', region: str, **kwargs) -> Lis
                         resource_name=sg.get('GroupName', ''),
                     ))
                     break
+            else:
+                # No rule alone, several together (0.0.0.0/1 + 128.0.0.0/1 on every port)
+                for protocol in ('tcp', 'udp'):
+                    sources = [w for w in (WORLD_IPV4, WORLD_IPV6)
+                               if any(start <= 1 and end >= 65535
+                                      for start, end in world_open_runs(sg.get('IpPermissions', []), protocol, w))]
+                    if sources:
+                        findings.append(Finding(
+                            check_id="aws-sg-002", service="SG",
+                            resource_id=sg['GroupId'], region=region, account_id=account_id,
+                            issue=f"All {protocol} ports open to {' and '.join(sources)} (several rules together)",
+                            severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                            risk="Entire instance exposed to the internet",
+                            resource_name=sg.get('GroupName', ''),
+                        ))
+                        break
     except Exception as _exc:
         handle_check_error(_exc)
     return findings

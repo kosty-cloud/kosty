@@ -1,6 +1,7 @@
 import boto3
 from kosty.providers.aws.pagination import iter_items, iter_pages
 from kosty.providers.aws.services.s3._regions import bucket_location
+from kosty.providers.aws.services.s3._pab import delegates_to_access_points, public_access_points
 from typing import List, Dict, Any
 import json
 import re
@@ -295,19 +296,20 @@ class PublicExposureService:
                 open_ranges = []
                 unreadable = []
                 for group_ids, families in public_interfaces(inst):
+                    rules = []
                     for group_id in group_ids:
-                        try:
-                            if group_id not in groups:
-                                if group_id not in unreadable:
-                                    unreadable.append(group_id)   # lookup failed: not "restricted"
-                                continue
-                            # IPv4 + IPv6 (the families this interface has), port
-                            # ranges and all-traffic rules.
-                            open_ranges.extend(world_open_ranges(groups[group_id].get('IpPermissions', []),
-                                                                 families))
-                        except Exception as _exc:
-                            handle_check_error(_exc)
+                        if group_id not in groups:
+                            if group_id not in unreadable:
+                                unreadable.append(group_id)   # lookup failed: not "restricted"
                             continue
+                        rules.extend(groups[group_id].get('IpPermissions', []) or [])
+                    try:
+                        # IPv4 + IPv6 (the families this interface has), port ranges and
+                        # all-traffic rules, the rules of all the interface's groups
+                        # together (0.0.0.0/1 in one + 128.0.0.0/1 in another is open).
+                        open_ranges.extend(world_open_ranges(rules, families))
+                    except Exception as _exc:
+                        handle_check_error(_exc)
 
                 if open_ranges and ranges_within(open_ranges, {80, 443, 8080, 8443}):
                     protections.append('SG web-only ✓')
@@ -406,11 +408,23 @@ class PublicExposureService:
                                 break
 
                     # Check policy (a Condition pinning the caller is not public)
+                    location = None
+                    access_points = []    # (protection entry) when exposed through access points
                     if not is_public and not restrict_policy:
                         try:
                             policy = json.loads(s3.get_bucket_policy(Bucket=bucket_name)['Policy'])
                             if public_statements(policy):
                                 is_public = True
+                            elif delegates_to_access_points(policy, account_id):
+                                # Delegated to the account's access points (the S3 guide's
+                                # pattern): not public by itself, but an access point's own
+                                # policy may open the data to everyone. Same helpers and
+                                # rules as s3-009 (Block Public Access of the account and
+                                # bucket above, of the access point, NetworkOrigin VPC).
+                                location = bucket_location(session, s3, bucket)
+                                access_points = self._s3_access_points(
+                                    session, account_id, bucket_name, location['LocationConstraint'] or 'us-east-1')
+                                is_public = bool(access_points)
                         except Exception as _exc:
                             handle_check_error(_exc)
 
@@ -425,6 +439,7 @@ class PublicExposureService:
                         # unreadable: not a protection, and the rating must not
                         # depend on the permissions of the scan
                         protections.append('Account PublicAccessBlock unknown')
+                    protections.extend(access_points)
                     details = {}
 
                     # Check if CloudFront is in front
@@ -450,7 +465,7 @@ class PublicExposureService:
                     except Exception as _exc:
                         handle_check_error(_exc)
 
-                    location = bucket_location(session, s3, bucket)
+                    location = location or bucket_location(session, s3, bucket)
                     bucket_region = location['LocationConstraint'] or 'us-east-1'
 
                     results.append(self._build_finding(
@@ -462,6 +477,22 @@ class PublicExposureService:
         except Exception as e:
             handle_check_error(e)
         return results
+
+    @staticmethod
+    def _s3_access_points(session, account_id, bucket_name, region) -> List[str]:
+        """Protection entries of a bucket delegating to its access points: the public
+        ones (as s3-009 names them) and those that could not be read. An access point
+        list or status that cannot be read is unknown, recorded, not "not public"."""
+        unknown = []
+        try:
+            points = public_access_points(session, account_id, bucket_name, region, unknown)
+        except Exception as exc:
+            handle_check_error(exc)
+            return ['Access points unknown (not listed)']
+        entries = [f"Access point(s) with a public policy: {', '.join(points)} ✗"] if points else []
+        if unknown:
+            entries.append(f"Access point(s) {', '.join(unknown)} unknown")
+        return entries
 
     # --- RDS Public ---
     def _check_rds_public(self, session: boto3.Session, region: str, tags=None) -> List[Dict[str, Any]]:
