@@ -182,19 +182,111 @@ def public_families(inst: Dict[str, Any]) -> set:
     return families
 
 
+def _rule_protocols(rule: Dict[str, Any]) -> Tuple[str, ...]:
+    """The port protocols *rule* opens ports of: both for an all-traffic rule."""
+    protocol = str(rule.get('IpProtocol', '')).lower()
+    if protocol in _ALL_PROTOCOLS:
+        return ('tcp', 'udp')
+    if protocol in _TCP:
+        return ('tcp',)
+    if protocol in ('udp', '17'):
+        return ('udp',)
+    return ()
+
+
+def _port_entries(rules: Iterable[Dict[str, Any]], protocol: str, world: str) -> List[Tuple[Tuple[int, int], List[str]]]:
+    """(port range, CIDRs of *world*'s family) of each rule of *rules* opening *protocol* ports."""
+    key = 'CidrIp' if world == WORLD_IPV4 else 'CidrIpv6'
+    field = 'IpRanges' if world == WORLD_IPV4 else 'Ipv6Ranges'
+    entries = []
+    for rule in rules or []:
+        port_range = rule_port_range(rule)
+        cidrs = [r.get(key, '') for r in rule.get(field, []) or []]
+        if protocol in _rule_protocols(rule) and port_range is not None and cidrs:
+            entries.append((port_range, cidrs))
+    return entries
+
+
+def world_open_runs(rules: Iterable[Dict[str, Any]], protocol: str, world: str) -> List[Tuple[int, int]]:
+    """Port runs of *protocol* ('tcp' / 'udp') that *rules* TOGETHER open to the whole
+    address space *world* (WORLD_IPV4 / WORLD_IPV6).
+
+    A security group allows the union of its rules, and an interface the union of its
+    groups' rules (EC2 User Guide, "Security group rules"): 0.0.0.0/1 on port 22 in one
+    rule and 128.0.0.0/1 on 0-65535 in another (or in another group of the interface)
+    open port 22 to the internet. A port counts only when the rules covering THAT port
+    cover the whole space: halves on different ports open neither port.
+    """
+    entries = _port_entries(rules, protocol, world)
+    # Every rule covers each elementary interval between consecutive range bounds
+    # entirely or not at all.
+    bounds = sorted({start for (start, _end), _c in entries} | {end + 1 for (_start, end), _c in entries})
+    runs: List[Tuple[int, int]] = []
+    for low, next_low in zip(bounds, bounds[1:]):
+        cidrs = [c for (start, end), rule_cidrs in entries if start <= low and next_low - 1 <= end
+                 for c in rule_cidrs]
+        if _covers_everything(cidrs, world):
+            if runs and runs[-1][1] == low - 1:
+                runs[-1] = (runs[-1][0], next_low - 1)
+            else:
+                runs.append((low, next_low - 1))
+    return runs
+
+
+def world_open_port_sources(rules: Iterable[Dict[str, Any]], ports: Iterable[int],
+                            tcp_only: bool = True) -> Dict[int, List[str]]:
+    """{port: internet sources} for the members of *ports* that *rules* open to the whole
+    internet, one rule alone or several together (see world_open_runs); TCP (and
+    all-traffic rules) by default. Judged port by port: cheap on every rule of a region."""
+    rules = list(rules or [])
+    open_ports: Dict[int, List[str]] = {}
+    for world in (WORLD_IPV4, WORLD_IPV6):
+        for protocol in (('tcp',) if tcp_only else ('tcp', 'udp')):
+            entries = _port_entries(rules, protocol, world)
+            for port in ports:
+                if world not in open_ports.get(port, []) and _covers_everything(
+                        [c for (start, end), cidrs in entries if start <= port <= end for c in cidrs], world):
+                    open_ports.setdefault(port, []).append(world)
+    return open_ports
+
+
+def port_sources_text(open_ports: Dict[int, List[str]]) -> str:
+    """'0.0.0.0/0 and ::/0' style text of the sources of world_open_port_sources' ports."""
+    found = {source for sources in open_ports.values() for source in sources}
+    return ' and '.join(source for source in (WORLD_IPV4, WORLD_IPV6) if source in found)
+
+
+def _subtract(run: Tuple[int, int], ranges: Iterable[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """The parts of port run *run* outside every range of *ranges*."""
+    parts = [run]
+    for start, end in ranges:
+        parts = [piece for low, high in parts
+                 for piece in ((low, min(high, start - 1)), (max(low, end + 1), high)) if piece[0] <= piece[1]]
+    return parts
+
+
 def world_open_ranges(rules: Iterable[Dict[str, Any]], families=None) -> List[Tuple[int, int]]:
     """Port ranges opened to the internet by *rules* (ICMP-only rules skipped).
 
     *families*: only count rules open to these sources (see public_families).
+    The ranges of the rules open to the internet by themselves, then the ports only
+    several rules open together (0.0.0.0/1 + 128.0.0.0/1, see world_open_runs).
     """
+    rules = list(rules or [])
     ranges = []
-    for rule in rules or []:
+    for rule in rules:
         sources = world_sources(rule)
         if not sources or (families is not None and not set(sources) & set(families)):
             continue
         port_range = rule_port_range(rule)
         if port_range is not None:
             ranges.append(port_range)
+    for world in (WORLD_IPV4, WORLD_IPV6):
+        if families is not None and world not in families:
+            continue
+        for protocol in ('tcp', 'udp'):
+            for run in world_open_runs(rules, protocol, world):
+                ranges.extend(_subtract(run, ranges))   # the ports no range lists yet
     return ranges
 
 
