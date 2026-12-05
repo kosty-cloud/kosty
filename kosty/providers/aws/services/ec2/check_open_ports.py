@@ -4,7 +4,8 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_instances, iter_items
-from kosty.providers.aws.sg_utils import covered_ports, is_world_open, public_families, world_sources
+from kosty.providers.aws.sg_utils import (WORLD_IPV4, WORLD_IPV6, covered_ports, is_world_open, public_families,
+                                          public_interfaces, world_sources)
 from typing import Dict, Iterable, List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -37,14 +38,14 @@ def _instances_behind(ec2, open_groups, kwargs):
     for inst in iter_instances(ec2):
         if excluded_by_tags(inst, kwargs) or not _reachable(inst):
             continue
-        # A rule for an address family the instance does not have exposes
-        # nothing: ::/0 on an IPv4-only instance, 0.0.0.0/0 on an IPv6-only one.
-        reachable_from = _public_families(inst)
-        sources = []
-        for sg in inst.get('SecurityGroups', []):
-            for source in open_groups.get(sg['GroupId'], []):
-                if source not in sources and source in reachable_from:
-                    sources.append(source)
+        # A rule for an address family the interface does not have exposes
+        # nothing: ::/0 on an IPv4-only interface, 0.0.0.0/0 on an IPv6-only one;
+        # each interface carrying a public address is reached through its own groups.
+        found = set()
+        for group_ids, reachable_from in public_interfaces(inst):
+            for group_id in group_ids:
+                found.update(s for s in open_groups.get(group_id, []) if s in reachable_from)
+        sources = [s for s in (WORLD_IPV4, WORLD_IPV6) if s in found]
         if sources:
             yield inst, ' and '.join(sources)
 
@@ -63,12 +64,8 @@ def _reachable(inst) -> bool:
     """
     if (inst.get('State') or {}).get('Name', 'running') not in ('running', 'pending'):
         return False
-    if inst.get('PublicIpAddress'):
-        return True
-    for eni in inst.get('NetworkInterfaces', []) or []:
-        if (eni.get('Association') or {}).get('PublicIp') or eni.get('Ipv6Addresses'):
-            return True
-    return False
+    # a public IPv4 on any interface or private IP, or an IPv6 address
+    return bool(_public_families(inst))
 
 
 def _open_port_findings(session, region, kwargs, ports, check_id, label, risk):

@@ -98,11 +98,12 @@ def check_eips_with_dangerous_sg(session: 'boto3.Session', region: str, **kwargs
         # DescribeSecurityGroups per 200 groups, not one of each per address.
         instances = _instances_by_id(ec2, [a['InstanceId'] for a in addresses])
         groups = security_groups_contained(
-            ec2, [sg['GroupId'] for inst in instances.values() for sg in inst.get('SecurityGroups', [])])
+            ec2, [g for addr in addresses if addr['InstanceId'] in instances
+                  for g in _address_group_ids(addr, instances[addr['InstanceId']])])
         for addr in addresses:
             try:
                 for inst in [instances[addr['InstanceId']]] if addr['InstanceId'] in instances else []:
-                    group_ids = [sg['GroupId'] for sg in inst.get('SecurityGroups', [])]
+                    group_ids = _address_group_ids(addr, inst)
                     if not group_ids:
                         continue
                     open_ports = []
@@ -128,3 +129,14 @@ def check_eips_with_dangerous_sg(session: 'boto3.Session', region: str, **kwargs
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _address_group_ids(addr, inst) -> list:
+    """The security groups guarding Elastic IP *addr*: those of the interface it is
+    associated with (an instance's interfaces may have different groups), else the
+    instance's."""
+    for eni in inst.get('NetworkInterfaces') or []:
+        if addr.get('NetworkInterfaceId') and eni.get('NetworkInterfaceId') == addr['NetworkInterfaceId'] \
+                and 'Groups' in eni:
+            return [g['GroupId'] for g in eni.get('Groups') or [] if g.get('GroupId')]
+    return [sg['GroupId'] for sg in inst.get('SecurityGroups', [])]
