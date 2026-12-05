@@ -1,0 +1,206 @@
+"""Regression tests for lot 137 (3.13.1): the "Upgrade notes (behaviour changes)" of 3.13.1
+name the behaviour changes made later in the cycle (each documented only by a bullet further
+down), the bullets of the last audit section are back in chronological order, and lb-002's
+description covers a redirecting listener whose rule forwards in clear."""
+
+import os
+import re
+
+import pytest
+
+ROOT = os.path.join(os.path.dirname(__file__), '..')
+
+
+def _read(*parts):
+    with open(os.path.join(ROOT, *parts), encoding='utf-8') as fh:
+        return fh.read()
+
+
+def _flat(text):
+    """Whitespace collapsed: markers match whatever the line wrapping."""
+    return re.sub(r'\s+', ' ', text)
+
+
+def _section_3131():
+    text = _read('docs', 'RELEASE_NOTES.md')
+    return text.split('\n## Version 3.13.1 ', 1)[1].split('\n## Version ', 1)[0]
+
+
+def _notes_and_bullets():
+    """(upgrade notes, every 3.13.1 section after them) of the 3.13.1 release notes."""
+    after = _section_3131().split('\n### Upgrade notes', 1)[1]
+    notes, rest = after.split('\n### ', 1)
+    return notes, rest
+
+
+def _notes_groups(notes):
+    """Top-level "- **Title:**" bullets of the upgrade notes, with their sub-bullets,
+    by title (a title used twice, such as "Reports", has both bodies)."""
+    groups = {}
+    for chunk in re.split(r'\n(?=- \*\*)', notes):
+        m = re.match(r'- \*\*(.+?):\*\*', chunk)
+        if m:
+            groups[m.group(1)] = groups.get(m.group(1), '') + '\n' + chunk
+    return groups
+
+
+# A behaviour change a CI script or a reader of the findings notices, made after the
+# upgrade notes were written: (change, words of its bullet further down, upgrade-notes
+# group that must name it, words that must appear in that group). Add a row with each
+# new behaviour-change bullet of the 3.13.1 section.
+CHANGES = [
+    # lots 134-136 (audit 33)
+    ('s3-009 public access points behind a delegating bucket', 's3-009 and access points', 'Security',
+     'delegates to an Internet-origin access point'),
+    ('ec2-002 needs low network too', 'ec2-002:** an instance was idle from its CPU alone', 'Costs',
+     'ec2-002 also needs network I/O of 5 MB a day'),
+    ('lb-003 NLB flows on half of the days', 'an NLB in front of a database pool', 'Costs',
+     'on at least half of the days'),
+    # exit codes
+    ('exit 5 when AWS answered no call of a scan (was 0)',
+     'Exit code 5 when AWS answered nothing', 'Exit codes', 'when AWS answered no call of the scan'),
+    ('empty --profile / --config-file / --cross-account-role exit 2 (defaults were used)',
+     '`--cross-account-role ""`', 'Exit codes',
+     '`--cross-account-role` (an unset shell variable): it audited the default profile'),
+    ('a check file pinned in plugins.sha256 but deleted exits 1',
+     'listed in `plugins.sha256` but deleted', 'Exit codes', '`plugins.sha256` but deleted'),
+    # config
+    ('empty role_arn / aws_profile / ... in kosty.yaml is a configuration error',
+     '`role_arn: ""`', 'Config', '`role_arn: ""`'),
+    ('regions as a comma-separated string in kosty.yaml',
+     'regions: "us-east-1,eu-west-1"', 'Config', '`regions: "us-east-1,eu-west-1"`'),
+    ('NaN / infinite thresholds and timeouts refused',
+     'NaN / infinite thresholds', 'Config', 'NaN / infinite thresholds'),
+    # reports
+    ('--profiles totals count a resource once',
+     'is counted once in the summary', 'Reports', 'counts once in `total_issues`'),
+    # costs
+    ('lb-003 also needs low bytes and connections (fewer ALBs)',
+     'an ALB also needs low `ProcessedBytes`', 'Costs', 'lb-003'),
+    ('rds-001 / rds-002 skip Aurora DR clusters',
+     "Aurora global database's secondary cluster", 'Costs', "Aurora global database's secondary cluster"),
+    ('rds-001 / rds-002 report a Multi-AZ DB cluster once',
+     'report a Multi-AZ DB cluster (not Aurora) once', 'Costs', 'Multi-AZ DB cluster (not Aurora) is one finding'),
+    ('RDS storage-optimized families priced',
+     'storage-optimized families', 'Costs', 'storage-optimized families'),
+    ('rds-002 db.c6gd starts at medium', '`db.c6gd` (Multi-AZ DB clusters) starts at medium', 'Costs', '`db.c6gd`'),
+    ('ec2-001 leaves a shared Multi-Attach volume out of the saving',
+     'Multi-Attach volume', 'Costs', 'Multi-Attach volume'),
+    # security findings
+    ('lb-002 reports a redirecting listener whose rule forwards in clear',
+     'redirects to HTTPS but whose rule forwards', 'Security', 'lb-002 also reports an HTTP listener that redirects'),
+    ('lb-002 / lb-004 / lb-005 read Classic Load Balancers',
+     'since lot 121 Classic Load Balancers too', 'Security', 'lb-002 / lb-004 / lb-005 also read Classic Load Balancers'),
+    ('public-exposure lists Classic Load Balancers',
+     'internet-facing Classic Load Balancers are listed', 'Security', 'public exposure lists internet-facing Classic Load Balancers'),
+    ('public-exposure keeps unreadable resources, "Auth unknown"',
+     '"Auth unknown"', 'Security', '"Auth unknown" when the methods cannot be listed'),
+    ('iam-018 --deep keeps implicitly denied paths',
+     'denies only implicitly is kept', 'Security', 'denies only implicitly'),
+    ('iam-018 --deep keeps paths denied for want of a request value',
+     'for want of a request value', 'Security', 'for want of a request value'),
+    ('NotResource arn:aws:iam::*:* plus iam:* is an administrator',
+     'plus `iam:*` is an administrator again', 'Security', 'plus `iam:*` and no MFA'),
+    ('a Deny with NotResource on roles is honoured',
+     'a Deny with `NotResource` on roles', 'Security',
+     'a Deny with `NotResource` on roles, or on `*role*`, is honoured'),
+    ('IAM wildcards and service patterns read as IAM does',
+     'IAM service patterns', 'Security', '`arn:aws:s3*`'),
+    ('Denies are case-sensitive on resources, `?` needs one character',
+     'Denies are case-sensitive on resources', 'Security', 'Denies are case-sensitive on resources'),
+    ('bedrock-004 counts InvokeAgent / InvokeInlineAgent / RetrieveAndGenerate',
+     '`bedrock:InvokeAgent`', 'Security', '`bedrock:InvokeAgent`, `InvokeInlineAgent` and `RetrieveAndGenerate`'),
+    ('lambda-002 reads published versions (10 most recent)',
+     '10 most recent published versions', 'Security', 'lambda-002 also reads the published versions'),
+    ('lambda-002 reports S3 invoke without aws:SourceAccount',
+     'without `aws:SourceAccount`', 'Security', 'without `aws:SourceAccount`'),
+    ('acm-001 reports expired certificates still in use',
+     'an expired certificate still in use', 'Security', 'acm-001 reports an expired certificate still in use'),
+    ('rds-013 knows SQL Server and RDS Custom engines',
+     'rds-013 knows SQL Server', 'Security', 'rds-013 knows SQL Server'),
+    ('bedrock-010 reports a bucket pinned to another account, ANDs condition keys',
+     'pinned by a condition to another account', 'Security', 'bedrock-010 reports a training bucket'),
+    ('s3-010 no longer reports every bucket',
+     "reads boto3's `MFADelete` key", 'Security', 's3-010 no longer reports every bucket'),
+]
+
+
+@pytest.mark.parametrize('change, bullet_words, group, notes_words', CHANGES,
+                         ids=[c[0] for c in CHANGES])
+def test_behaviour_change_is_in_the_upgrade_notes(change, bullet_words, group, notes_words):
+    """Bug: exit 5 instead of 0, exit 2 for empty options, lb-002 / lb-003 / rds-001 /
+    iam-018 / bedrock-004 / public-exposure changes ... were documented only by a bullet
+    further down; the upgrade notes, which a CI owner reads before upgrading, did not
+    name them."""
+    notes, rest = _notes_and_bullets()
+    assert _flat(bullet_words) in _flat(rest), (
+        f'no 3.13.1 bullet contains {bullet_words!r} ({change}): update this table')
+    groups = _notes_groups(notes)
+    assert group in groups, f'the upgrade notes have no "- **{group}:**" list (have {sorted(groups)})'
+    assert _flat(notes_words) in _flat(groups[group]), (
+        f'3.13.1 upgrade notes, "{group}": missing {notes_words!r} ({change})')
+
+
+def test_table_markers_are_specific():
+    """Each notes marker names one change: two rows sharing one would let a removed line pass."""
+    markers = [(c[2], c[3]) for c in CHANGES]
+    assert len(markers) == len(set(markers))
+
+
+# --------------------------------------------------------------------------
+# 2. Chronological order of the last audit section
+# --------------------------------------------------------------------------
+
+def _thirtieth_bullets():
+    section = _section_3131().split('### Thirtieth audit (full)\n', 1)[1]
+    return [b for b in re.split(r'\n(?=- )', section) if b.startswith('- ')]
+
+
+def _index(bullets, start):
+    found = [i for i, b in enumerate(bullets) if b.startswith(start)]
+    assert len(found) == 1, f'{start!r}: {len(found)} bullets'
+    return found[0]
+
+
+def test_older_bullets_come_before_later_lots():
+    """Bug: the s3-010 (lot 117) and RDS prices (lot 120) bullets were pushed after every
+    bullet of lots 123-132 (the last ones of the section)."""
+    bullets = _thirtieth_bullets()
+    kosty_ai = _index(bullets, '- **`kosty ai`:**')                        # lot 118
+    s3_010 = _index(bullets, '- **s3-010**')                                # lot 117
+    rds_prices = _index(bullets, '- **RDS prices:**')                       # lot 120
+    iam_wildcards = _index(bullets, '- **IAM wildcards as IAM reads them:**')   # lot 123
+    exit_5 = _index(bullets, '- **Exit code 5 when AWS answered nothing:**')    # lot 132
+    assert kosty_ai < s3_010 < rds_prices < iam_wildcards < exit_5
+    regions = _index(bullets, '- **kosty.yaml `regions:')                    # lot 132
+    assert exit_5 < regions   # later lots append after it
+
+
+def test_moved_bullets_keep_their_text():
+    bullets = [_flat(b) for b in _thirtieth_bullets()]
+    assert any(b.startswith("- **s3-010** reads boto3's `MFADelete` key") and
+               'SourceIp and port boundaries, assumed sessions).' in b for b in bullets)
+    assert any(b.startswith('- **RDS prices:** the storage-optimized families') and
+               'about 2.8x one instance), for rds-001 and rds-002.' in b for b in bullets)
+
+
+# --------------------------------------------------------------------------
+# 3. lb-002's description
+# --------------------------------------------------------------------------
+
+def test_lb_002_description_covers_a_rule_forwarding_in_clear():
+    """Bug: "Find HTTP listeners without HTTPS redirect" did not cover the listener that
+    redirects but whose rule forwards in clear, reported since lot 130."""
+    from kosty.core.loader import PluginLoader
+    from kosty.core.registry import registry
+    from tests.conftest import _services_dir
+    PluginLoader().load_directory(_services_dir())
+    description = registry.get_check('aws-lb-002')['metadata'].description
+    assert 'forwarding in clear' in description and 'no redirect' in description
+
+    from kosty.cli.lb_commands import lb_check_no_https
+    assert 'forwarding in clear' in lb_check_no_https.help
+    for doc in (('docs', 'SERVICES.md'), ('docs', 'CLI_REFERENCE.md')):
+        text = _read(*doc)
+        assert 'without HTTPS redirect' not in text
+        assert 'forwarding in clear' in text

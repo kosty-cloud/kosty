@@ -85,7 +85,7 @@ def check_no_healthy_targets(session: 'boto3.Session', region: str, **kwargs) ->
     return findings
 
 
-@register_check(check_id="aws-lb-002", service="LB", provider="aws", finding_type=FindingType.SECURITY, description="Find HTTP listeners without HTTPS redirect (ALB, Classic)")
+@register_check(check_id="aws-lb-002", service="LB", provider="aws", finding_type=FindingType.SECURITY, description="Find HTTP listeners that serve content without HTTPS: no redirect, or a rule forwarding in clear (ALB, Classic)")
 def check_http_without_redirect(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag listeners accepting plaintext HTTP without forcing TLS."""
     from kosty.providers.aws.services.public_exposure.service import PublicExposureService

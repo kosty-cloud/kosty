@@ -39,7 +39,7 @@ def lb_check_no_targets(ctx, profile, organization, region, max_workers, regions
 @common_options
 @click.pass_context
 def lb_check_no_https(ctx, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
-    """Find HTTP listeners without HTTPS redirect"""
+    """Find HTTP listeners that serve content without HTTPS (no redirect, or a rule forwarding in clear)"""
     execute_engine_command(ctx, 'LB', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-lb-002')
 
 @lb.command('check-underutilized')
