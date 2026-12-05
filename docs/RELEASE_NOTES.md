@@ -866,17 +866,20 @@ or option change.
   `aud` for Cognito (the identity pool), Pulumi and Vercel (or a `sub` naming the organization /
   team), `sts:RoleSessionName` = `MicrosoftSentinel_<workspace id>` for Microsoft Sentinel,
   `app_id` for Facebook and Login with Amazon, `aud` / `oaud` for Google. With `StringLike`
-  the text before the first wildcard must name the owner (`repo:my-org/*` pins, `repo:*`,
-  `repo:my-org*` and a GitHub subject starting with `environment:` or `ref:` do not); an id
-  takes no wildcard.
+  the text before the first wildcard must name the owner (`repo:my-org/*` pins, `repo:*` and
+  `repo:my-org*` do not); an id takes no wildcard. A GitHub subject must start with the owner
+  or repository (`repo:`, `repository_owner:`, `repository_id:` ...), with or without a
+  wildcard: `environment:production` or `ref:refs/heads/main` (a customized subject any
+  organization can produce) pins nothing.
   CRITICAL for a shared issuer; HIGH for a GitHub Enterprise Cloud issuer of its own (every
-  repository of the enterprise), an EKS cluster's issuer (`sub` must name a namespace:
+  repository of the enterprise; `enterprise_id` pins nothing there), an EKS cluster's issuer (`sub` must name a namespace:
   `system:serviceaccount:*` is every pod), a CircleCI organization's (`sub` with the project,
   or `oidc.circleci.com/project-id`) and Cognito (without `aud`, STS refuses another account's
   identity pool, but takes every pool of the account, guests included). Only statements whose
-  actions include `sts:AssumeRoleWithWebIdentity` (a `NotAction` that does not exclude it) are read. SAML providers and unknown (private) OIDC issuers are not
-  rated: they are the account's own identity provider, which IAM's guide pins with `aud`, and
-  the provider's client id list already enforces it. No new IAM action (ListRoles).
+  actions include `sts:AssumeRoleWithWebIdentity` (a `NotAction` that does not exclude it)
+  are read. SAML providers and unknown (private) OIDC issuers are not rated: they are the
+  account's own identity provider, which IAM's guide pins with `aud`, and the provider's
+  client id list already enforces it. No new IAM action (ListRoles).
   **Public exposure, EKS:** `publicAccessCidrs` covering the internet together (`0.0.0.0/1` +
   `128.0.0.0/1`, `::/1` + `8000::/1`) was "Public CIDR restricted ✓"; it is open, as security
   groups already read it. **Public address on another interface:** `PublicIpAddress` is the

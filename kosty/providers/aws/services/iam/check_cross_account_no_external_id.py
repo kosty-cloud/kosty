@@ -205,11 +205,18 @@ _SUBJECT = r'[^/:]+:[^/:]+[/:]'      # <kind>:<owner>/ or <kind>:<owner>: (repo:
 # GitHub: the default subject (repo:<owner>/<repo>:...) or a customized one whose first
 # claim names the owner or the repository; one starting with environment:, ref:, context:
 # ... names no owner (any repository's job can have that environment).
-_GITHUB_SUBJECT = (r'(?:repo|repository|repository_owner|repository_owner_id|repository_id'
-                   r'|job_workflow_ref):[^/:]+[/:]')
+# The owner ends at / or : (or @ in the immutable form repo:<owner>@<id>/<repo>@<id>).
+_GITHUB_KINDS = r'(?:repo|repository|repository_owner|repository_owner_id|repository_id|job_workflow_ref)'
+_GITHUB_SUBJECT = _GITHUB_KINDS + r':[^/:@]+[/:@]'
+# A whole value (no wildcard) is held to the same rule: any organization can make its
+# subject environment:production with a customized template (it may end at the owner).
+_WHOLE_VALUE_RULES = {_GITHUB_SUBJECT: _GITHUB_KINDS + r':[^/:@]+(?:[/:@]|$)'}
 _OWNER_PATH = r'[^/:]+/'             # <owner>/... (GitHub repository, job_workflow_ref)
 _GITHUB_CLAIMS = {'sub': _GITHUB_SUBJECT, 'job_workflow_ref': _OWNER_PATH, 'repository': _OWNER_PATH,
                   'repository_id': _ID, 'repository_owner_id': _ID, 'enterprise_id': _ID}
+# An enterprise's own issuer serves only its repositories: enterprise_id is the same in
+# every token it issues, it pins nothing there.
+_GITHUB_ENTERPRISE_CLAIMS = {k: v for k, v in _GITHUB_CLAIMS.items() if k != 'enterprise_id'}
 # Microsoft Sentinel: one Microsoft tenant issues every customer's token; the workspace is
 # the role session name (MicrosoftSentinel_<workspace id>), a global key (no issuer prefix).
 _SENTINEL_SESSION = r'MicrosoftSentinel_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
@@ -258,7 +265,7 @@ _TENANT_WEB_IDENTITY = (
     (re.compile(r'oidc\.circleci\.com/org/[^/]+'),
      {'sub': r'org/[^/]+/project/[^/]+/', 'oidc.circleci.com/project-id': _ID}),
     # a GitHub Enterprise Cloud issuer of its own: every repository of the enterprise
-    (re.compile(r'token\.actions\.githubusercontent\.com/[^/]+'), _GITHUB_CLAIMS),
+    (re.compile(r'token\.actions\.githubusercontent\.com/[^/]+'), _GITHUB_ENTERPRISE_CLAIMS),
 )
 
 
@@ -331,7 +338,8 @@ def _value_pins(value: str, wildcards: bool, head) -> bool:
     if not literal:
         return False
     if literal == value:
-        return True        # no wildcard: one value
+        whole = _WHOLE_VALUE_RULES.get(head)
+        return whole is None or re.match(whole, value) is not None   # no wildcard: one value
     return head is not None and re.match(head, literal) is not None
 
 

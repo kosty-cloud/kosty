@@ -153,6 +153,27 @@ OPEN = [
      'critical'),
     ('irsa aws-cn aud only', _oidc('oidc.eks.cn-north-1.amazonaws.com.cn/id/ABC', {"StringEquals": {
         "oidc.eks.cn-north-1.amazonaws.com.cn/id/abc:aud": "sts.amazonaws.com"}}, partition='aws-cn'), 'high'),
+    # round 2 review: a whole GitHub subject naming no owner pins nothing either (any
+    # organization can customize its subject to environment:production)
+    ('github sub literal environment', _oidc(GITHUB, {"StringEquals": {f"{GITHUB}:sub": "environment:production"}}),
+     'critical'),
+    ('github sub literal repo property', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "repo_property_workspace_id:ws-abc123"}}), 'critical'),
+    ('github sub literal ref', _oidc(GITHUB, {"StringEquals": {f"{GITHUB}:sub": "ref:refs/heads/main"}}), 'critical'),
+    ('github sub literal one bad value of two', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": ["repo:my-org/app:ref:refs/heads/main", "environment:production"]}}), 'critical'),
+    ('github enterprise sub literal environment', _oidc(GH_ENTERPRISE, {"StringEquals": {
+        f"{GH_ENTERPRISE}:sub": "environment:production"}}), 'high'),
+    # an enterprise's own issuer: enterprise_id is the same in all its tokens
+    ('github enterprise issuer enterprise_id only', _oidc(GH_ENTERPRISE, {"StringEquals": {
+        f"{GH_ENTERPRISE}:enterprise_id": "1234"}}), 'high'),
+    ('github enterprise issuer trailing slash', _oidc(GH_ENTERPRISE + '/'), 'high'),
+    ('pulumi org prefix without :', _oidc('api.pulumi.com/oidc', {"StringLike": {
+        "api.pulumi.com/oidc:sub": "pulumi:deploy:org:acme*"}}), 'critical'),
+    ('vercel owner prefix without :', _oidc('oidc.vercel.com', {"StringLike": {"oidc.vercel.com:sub": "owner:acme*"}}),
+     'critical'),
+    ('sentinel last GUID group cut short', _oidc(SENTINEL, {"StringLike": {
+        "sts:RoleSessionName": SENTINEL_SESSION[:-1] + "*"}}), 'critical'),
     ('github no action element', {k: v for k, v in _oidc(GITHUB).items() if k != 'Action'}, 'critical'),
     ('turbonomic no sub', _oidc(TURBONOMIC), 'critical'),
     ('turbonomic sub wildcard', _oidc(TURBONOMIC, {"StringLike": {f"{TURBONOMIC}:sub": "system:serviceaccount:*"}}),
@@ -211,6 +232,19 @@ PINNED = [
     ('bracket in the action is literal (IAM has no [] class)',
      dict(_oidc(GITHUB), Action="sts:AssumeRoleWith[W]ebIdentity")),
     ('StringEqualsIgnoreCase takes no wildcard', _oidc(GITHUB, {"StringEqualsIgnoreCase": {f"{GITHUB}:sub": "repo:*"}})),
+    ('github sub literal default form', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "repo:my-org/app:environment:production"}})),
+    ('github sub literal owner id only', _oidc(GITHUB, {"StringEquals": {f"{GITHUB}:sub": "repository_owner_id:123"}})),
+    ('github sub literal job_workflow_ref', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "job_workflow_ref:my-org/ci/.github/workflows/d.yml@refs/heads/main"}})),
+    ('github immutable subject owner@', _oidc(GITHUB, {"StringLike": {f"{GITHUB}:sub": "repo:octo-org@*"}})),
+    ('github immutable subject literal', _oidc(GITHUB, {"StringEquals": {
+        f"{GITHUB}:sub": "repo:octo-org@123/app@456:ref:refs/heads/main"}})),
+    ('github enterprise repository_owner_id', _oidc(GH_ENTERPRISE, {"StringEquals": {
+        f"{GH_ENTERPRISE}:repository_owner_id": "123"}})),
+    ('sentinel upper-case workspace id', _oidc(SENTINEL, {"StringLike": {
+        "sts:RoleSessionName": SENTINEL_SESSION.upper().replace('MICROSOFTSENTINEL', 'MicrosoftSentinel') + "*"}})),
+    ('unclosed bracket in the action is literal', dict(_oidc(GITHUB), Action="sts:AssumeRoleWith[WebIdentity")),
     ('unknown deeper GitHub issuer path', _oidc(f'{GITHUB}/my-enterprise/extra')),
     ('NotAction wildcard', {k: v for k, v in dict(_oidc(GITHUB), NotAction="sts:AssumeRoleWith*").items()
                             if k != 'Action'}),
@@ -564,8 +598,7 @@ CLAIMS = [
     ('rh-oidc.s3.us-east-1.amazonaws.com/23ne21h005qjl3n33d8dui5dlrmv2tmg', ['sub'], True),
     ('oidc.op1.openshiftapps.com/2f785sojlpb85i7402pk3qogugim5nfb', ['sub'], True),
     ('oidc.op1.openshiftapps.com/2c51blsaqa9gkjt0o9rt11mle8mmropu', ['sub'], True),
-    (GH_ENTERPRISE, ['sub', 'job_workflow_ref', 'repository', 'repository_id', 'repository_owner_id',
-                     'enterprise_id'], False),
+    (GH_ENTERPRISE, ['sub', 'job_workflow_ref', 'repository', 'repository_id', 'repository_owner_id'], False),
     ('cognito-identity.amazonaws.com', ['aud'], False),
     (EKS, ['sub'], False),
     (CIRCLECI, ['sub', 'oidc.circleci.com/project-id'], False),
@@ -579,7 +612,7 @@ def test_each_provider_and_claim(provider, claims, shared):
     assert finding.issue == (f"Web identity role open to every identity of {provider} "
                              f"(no condition pins {' / '.join(claims)})")
     for claim in claims:
-        assert _rated(_oidc(provider, {"StringEquals": {f"{provider}:{claim}": "one-exact-value"}})) is None, claim
+        assert _rated(_oidc(provider, {"StringEquals": {f"{provider}:{claim}": "repo:one-owner/exact-value"}})) is None, claim
 
 
 def test_sentinel_names_the_session_name_key():
