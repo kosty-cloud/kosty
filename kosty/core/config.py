@@ -79,11 +79,18 @@ def _invisible(char: str) -> bool:
     return any(low <= code <= high for low, high in _DEFAULT_IGNORABLE)
 
 
+# Part of the glyph before them at the end of a value (an emoji's variation selector, a flag's
+# tag characters): s3://bkt/❤️ is a valid key prefix, not an invisible character.
+_GLYPH_PARTS = ((0xFE00, 0xFE0F), (0xE0100, 0xE01EF), (0xE0020, 0xE007F))
+
+
 def _strip_invisible(value: str) -> str:
+    """*value* without the invisible characters around it (before `s3:`: any of them)."""
     start, end = 0, len(value)
     while start < end and _invisible(value[start]):
         start += 1
-    while end > start and _invisible(value[end - 1]):
+    while end > start and _invisible(value[end - 1]) and not any(
+            low <= ord(value[end - 1]) <= high for low, high in _GLYPH_PARTS):
         end -= 1
     return value[start:end]
 

@@ -65,10 +65,19 @@ INVISIBLE = ['\u2060', '\u200c', '\u200d', '\u180e', '\xad', '\u200b', '\ufeff',
 def test_invisible_characters_around_an_s3_url_are_mistyped(char, where):
     from kosty.core.config import mistyped_s3_url
     value = char + 's3://bkt/r/' if where == 'before' else 's3://bkt/r/' + char
-    assert 'is not an S3 URL' in mistyped_s3_url(value)
+    glyph_part = 0xFE00 <= ord(char) <= 0xFE0F or 0xE0100 <= ord(char) <= 0xE01EF
+    if where == 'after' and glyph_part:
+        # at the end, a variation selector belongs to the character before it (an emoji)
+        assert mistyped_s3_url(value) == ''
+    else:
+        assert 'is not an S3 URL' in mistyped_s3_url(value)
 
 
 @pytest.mark.parametrize('value', ['s3://bkt/', 's3://bkt/my report/', 'reports/', '\u2060reports/', 'a\u200bs3:/x',
+                                   # an emoji ending the key (variation selector, flag tags): review of lot 148
+                                   's3://bkt/\u2764\ufe0f', 's3://bkt/\u2601\ufe0f',
+                                   's3://bkt/\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f',
+                                   's3://bkt/\u845b\U000e0100',
                                    's3://bkt/caf\u00e9/', 'r\u00e9sultats/'])
 def test_legitimate_values_are_not_refused(value):
     from kosty.core.config import mistyped_s3_url

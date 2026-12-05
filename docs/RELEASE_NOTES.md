@@ -1095,10 +1095,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   trimmed: a word joiner (U+2060), a zero-width joiner / non-joiner, a soft hyphen, a
   variation selector or a Hangul filler before `s3:` (or after the URL) still wrote the report
   to a local directory, exit 0. Every Unicode format, space or control character and every
-  default-ignorable code point around the value counts now.
+  default-ignorable code point around the value counts now (at the end, a variation selector
+  or a flag's tag characters belong to the emoji before them: `s3://bkt/❤️` stays valid).
 - **Per-service and `kosty ai` commands check the report settings first:** a profile's
   mistyped or empty `save_to` was checked after the credentials in `kosty sqs audit --profile p`
-  (STS looked up, an MFA code asked first; exit 3 when the credentials failed), before them in
+  (credentials resolved first, an MFA code asked first; exit 3 when they failed), before them in
   `kosty audit --profile p` (exit 1). The output / save_to config errors now exit 1 before the
   credentials in every command.
 
