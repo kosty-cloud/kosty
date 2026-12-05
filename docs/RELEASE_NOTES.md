@@ -41,8 +41,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   accepts read and write from different selectors; every RDS check skips Neptune and
   DocumentDB instances (the RDS API returns them); eip-001 skips service-managed addresses
   (an ALB's, an NLB's, a regional NAT gateway's or RDS's: not the user's to release).
-  - rds-004 no longer reports each DB instance of a Multi-AZ DB cluster (not Aurora): the
-    cluster is judged as a whole by rds-001 / rds-002. rds-006 reports an Aurora cluster once,
+  - rds-004 skips a DB instance of a Multi-AZ DB cluster (not Aurora) reported with `MultiAZ`:
+    the cluster is judged as a whole by rds-001 / rds-002. rds-006 reports an Aurora cluster once,
     under its cluster ARN (it was once per DB instance). rds-003 skips Oracle mounted replicas
     (not idle). snapshots-001 prices an archived snapshot as a full snapshot (savings change).
     bedrock-011 knows the premium Claude families whatever the version (Claude 5 was missed:
@@ -131,7 +131,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - iam-003 skips a root without password and access keys (centralized root access).
   - sagemaker-001 skips asynchronous endpoints; ebs-005 honours snapshot Block Public
     Access; lambda-003 flags `provided.al2`.
-  - nat-001 prices a regional NAT gateway per active AZ and reads its traffic per AZ.
+  - nat-001 prices a regional NAT gateway per active AZ and reads its traffic per AZ; nat-002
+    skips regional NAT gateways (never "in the same AZ"); sagemaker-001 / -008 read the
+    instance types of variants with `InstancePools` (more findings).
   - ec2-004 no longer flags T2 (current generation) and flags A1, M2, I2, G3, P3dn.
   - sg-006 counts one rule per CIDR / prefix list / group reference, so more groups reach
     its threshold; public exposure S3 no longer rates a public bucket behind CloudFront
@@ -980,10 +982,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   directory (`"s3://bkt/ "` uploaded it under a `" /"` key prefix; a zero-width space or a
   BOM before `s3:` acted as the leading space). A value that is an `s3:` URL once trimmed must have no spaces around it:
   `--save-to` exits 2, `save_to:` in kosty.yaml is a configuration error (exit 1).
-- **rds-004 on a Multi-AZ DB cluster:** each DB instance of a Multi-AZ DB cluster (not Aurora;
-  its members report `MultiAZ`) with a non-production name was reported "Multi-AZ on
-  non-production", with the saving of one instance each. They are skipped: rds-001 / rds-002
-  judge the cluster as a whole (lot 120; it was in no note).
+- **rds-004 on a Multi-AZ DB cluster:** a DB instance of a Multi-AZ DB cluster (not Aurora)
+  reported with `MultiAZ` and a non-production name was reported "Multi-AZ on
+  non-production", with the saving of one instance. It is skipped: rds-001 / rds-002 judge the
+  cluster as a whole (lot 120; it was in no note).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

@@ -77,9 +77,8 @@ def test_header_parser_is_exact():
                              '`check-public` (x).')
     assert named == {'--deep': {'lambda audit', 'lambda security-audit', 'lambda check-public'}}
     assert _named_in_header('`--x` on `kosty audit`') == {'--x': {'audit'}}
-    # an option added to another command than the ones named is a mismatch
-    assert named != {'--deep': {'lambda audit', 'lambda security-audit', 'lambda check-public',
-                                's3 security-audit'}}
+    assert _named_in_header('`--a` on `kosty ec2 audit` and `cost-audit`; `--b` on `kosty s3 audit`') == {
+        '--a': {'ec2 audit', 'ec2 cost-audit'}, '--b': {'s3 audit'}}
 
 def test_header_names_the_lambda_deep_option():
     header = _header()

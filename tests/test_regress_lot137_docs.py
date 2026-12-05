@@ -167,7 +167,7 @@ CHANGES = [
      'iam-012 reports a role trusting `Principal "*"` pinned to another account'),
     ('rds-004 skips the DB instances of a Multi-AZ DB cluster',
      'rds-004 on a Multi-AZ DB cluster', 'Findings that change',
-     'rds-004 no longer reports each DB instance of a Multi-AZ DB cluster'),
+     'rds-004 skips a DB instance of a Multi-AZ DB cluster'),
     ('rds-006 reports an Aurora cluster once under its cluster ARN',
      'rds-006 reports an Aurora cluster once', 'Findings that change',
      'rds-006 reports an Aurora cluster once, under its cluster ARN'),
@@ -183,6 +183,10 @@ CHANGES = [
      'Findings that change', 'keeps\n    one finding per check, resource and issue'),
     ('cloudwatch-003 skips every /aws/ namespace', 'nor any other `/aws/...` namespace', 'Costs',
      'cloudwatch-003 skips every `/aws/...` namespace'),
+    ('nat-002 skips regional NAT gateways', 'regional\n  gateways are never "in the same AZ"', 'Severity and scope',
+     'nat-002\n    skips regional NAT gateways'),
+    ('sagemaker-001 / -008 read InstancePools variants', 'SageMaker variants with `InstancePools` have their',
+     'Severity and scope', 'read the\n    instance types of variants with `InstancePools`'),
 ]
 
 
