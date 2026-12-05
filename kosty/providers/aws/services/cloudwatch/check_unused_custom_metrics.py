@@ -97,8 +97,10 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
     # several can take some back to a higher tier).
     # Near the Free Tier the findings must not add up to more than deleting them
     # all saves (12 unused metrics of 12: $0.60, not 12 x $0.30): each is then
-    # priced at its share of that saving, rounded down, a lower bound ("at
-    # least": the account's other regions use free metrics too, which raises it).
+    # priced at its share of that saving, rounded down. Neither bound: the
+    # account's other regions use free metrics too, which raises it, while
+    # detailed monitoring metrics and other accounts billed together count in the
+    # region's tiers, which lowers it ($0.10 or less beyond 10,000): "About".
     cents, free_tier = _unused_price(custom, len(unused)) if unused else (0, False)
     price = cents / 100
     lowest = price == METRIC_TIERS[-1][1]
@@ -114,12 +116,15 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
         tiers += (f": the account's free tier covers part of these metrics: each is priced at its share of"
                   f" what deleting the {len(unused)} unused ones saves, ${shared / 100:.2f}/mo (metrics in the"
                   f" account's other regions use free tier metrics, which raises it, up to"
-                  f" ${METRIC_TIERS[0][1]:.2f} each)")
+                  f" ${METRIC_TIERS[0][1]:.2f} each; detailed monitoring metrics and, with consolidated"
+                  f" billing, the other accounts of an AWS Organization count in the region's tiers, which"
+                  f" lowers it: beyond {METRIC_TIERS[0][0]:,} billed metrics it is ${METRIC_TIERS[1][1]:.2f}"
+                  f" or less)")
     elif not lowest:
         tiers += (": detailed monitoring metrics and, with consolidated billing, the other accounts of an"
                   " AWS Organization count in the region's tiers too, the saving may be lower")
-    risk = (f"{'At least' if free_tier or lowest else 'At most'} ${price:.2f}/mo — check dashboards before"
-            f" you stop publishing it. {tiers}")
+    bound = 'About' if free_tier else 'At least' if lowest else 'At most'
+    risk = f"{bound} ${price:.2f}/mo — check dashboards before you stop publishing it. {tiers}"
     for metric in unused:
         dims = ','.join(f"{d['Name']}={d['Value']}" for d in metric.get('Dimensions', []))
         findings.append(Finding(

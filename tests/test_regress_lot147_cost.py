@@ -153,28 +153,44 @@ def test_cw003_beyond_the_free_tier_one_metric_saves_its_tier_price():
 def test_cw003_findings_together_save_no_more_than_the_free_tier_leaves(custom, total):
     """Review of lot 147: 12 unused metrics (all a region has) were $0.30 each, $3.60/mo,
     for $0.60 saved (the Free Tier's 10 metrics). Each is now priced at its share of
-    what deleting them all saves: "at least" (metrics in other regions take free tier
-    metrics, which raises the saving, up to $0.30 each)."""
+    what deleting them all saves: "About" (metrics in other regions take free tier
+    metrics, which raises the saving, up to $0.30 each; detailed monitoring metrics and
+    other accounts of an organization count in the region's tiers, which lowers it,
+    $0.10 or less beyond 10,000 billed metrics: review of lot 147, "At least" was false)."""
     findings, _ = _cw003([_unused(custom)])
     assert len(findings) == custom
     assert round(sum(f.monthly_savings for f in findings), 2) == total
     price = total / custom
     assert {f.monthly_savings for f in findings} == {round(price, 2)}
     for f in findings:
-        assert f.risk.startswith(f"At least ${price:.2f}/mo — check dashboards")
+        assert f.risk.startswith(f"About ${price:.2f}/mo — check dashboards")
         assert (f"the account's free tier covers part of these metrics: each is priced at its share of what"
                 f" deleting the {custom} unused ones saves, ${total:.2f}/mo (metrics in the account's other"
-                f" regions use free tier metrics, which raises it, up to $0.30 each)") in f.risk
-        assert "the saving may be lower" not in f.risk
+                f" regions use free tier metrics, which raises it, up to $0.30 each; detailed monitoring"
+                f" metrics and, with consolidated billing, the other accounts of an AWS Organization count in"
+                f" the region's tiers, which lowers it: beyond 10,000 billed metrics it is $0.10 or less)"
+                ) in f.risk
+        assert "the saving may be lower" not in f.risk and "At least" not in f.risk
 
 
 @pytest.mark.parametrize("custom", [1, 3, 10])
-def test_cw003_ten_metrics_or_fewer_save_nothing_but_at_least(custom):
-    """Within the free tier: $0.00, "at least" (other regions' metrics can use it)."""
+def test_cw003_ten_metrics_or_fewer_save_about_nothing(custom):
+    """Within the free tier: about $0.00 (other regions' metrics can use it)."""
     findings, _ = _cw003([_unused(custom)])
     assert [f.monthly_savings for f in findings] == [0.0] * custom
-    assert all(f.risk.startswith("At least $0.00/mo") and f"deleting the {custom} unused ones saves, $0.00/mo"
+    assert all(f.risk.startswith("About $0.00/mo") and f"deleting the {custom} unused ones saves, $0.00/mo"
                in f.risk for f in findings)
+
+
+def test_cw003_used_metrics_take_free_tier_metrics_first():
+    """Review of lot 147 (T1): 15 custom metrics, 3 used by an alarm, 12 unused: deleting the
+    12 lowers the region's bill by $1.50 (15 to 3 metrics, the 10 free ones among them);
+    the findings are $0.12 each, $1.44, not more (U - 1 in the share gave $1.56)."""
+    findings, _ = _cw003([_used(3) + _unused(12)], alarms=[_INSIGHTS_ALARM])
+    assert [f.monthly_savings for f in findings] == [0.12] * 12
+    assert round(sum(f.monthly_savings for f in findings), 2) == 1.44 <= (_ref_bill(15) - _ref_bill(3)) / 100
+    assert all(f.risk.startswith("About $0.12/mo") and "deleting the 12 unused ones saves, $1.50/mo" in f.risk
+               and "this region lists 15 custom metrics" in f.risk for f in findings)
 
 
 def test_cw003_part_unused_beyond_the_free_tier():
@@ -182,7 +198,7 @@ def test_cw003_part_unused_beyond_the_free_tier():
     and 1 unused: $0.30, "at most" (the free tier is not involved)."""
     findings, _ = _cw003([_used(1) + _unused(10)], alarms=[_INSIGHTS_ALARM])
     assert [f.monthly_savings for f in findings] == [0.03] * 10
-    assert all(f.risk.startswith("At least $0.03/mo") and "this region lists 11 custom metrics" in f.risk
+    assert all(f.risk.startswith("About $0.03/mo") and "this region lists 11 custom metrics" in f.risk
                for f in findings)
     findings, _ = _cw003([_used(10) + _unused(1)], alarms=[_INSIGHTS_ALARM])
     assert [f.monthly_savings for f in findings] == [0.30]

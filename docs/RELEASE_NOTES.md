@@ -177,7 +177,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - cloudwatch-003 prices an unused custom metric from the region's custom metric count
     (it was always $0.30): $0.10 beyond 10,000 metrics, $0.05 beyond 250,000, $0.02 beyond
     1,000,000 ("at most"; "at least" at $0.02); near the 10 free metrics the findings add up
-    to what deleting them all saves ("at least": 12 unused of 12 are $0.05 each, $0.60; 10 or
+    to what deleting them all saves ("about": 12 unused of 12 are $0.05 each, $0.60; 10 or
     fewer are $0.00).
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
@@ -1100,9 +1100,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   add up to more than deleting them all saves with the 10 free metrics (rounded down to the
   cent): 12 unused metrics of 12 were $3.60/mo for $0.60 saved, they are now $0.05 each. The
   price is "at most" (detailed monitoring metrics and, with consolidated billing, the other
-  accounts of an AWS Organization count in the region's tiers too), "at least" where the free
-  tier caps it (metrics in other regions use free metrics, which raises the saving; 10 custom
-  metrics or fewer are $0.00) and at $0.02. The risk text gives the tiers and the count, "at
+  accounts of an AWS Organization count in the region's tiers too), "about" where the free
+  tier caps it (metrics in other regions use free metrics, which raises the saving, up to
+  $0.30; detailed monitoring metrics and the other accounts billed together count in the
+  region's tiers, which lowers it, $0.10 or less beyond 10,000 billed metrics; 10 custom
+  metrics or fewer are $0.00) and "at least" at $0.02. The risk text gives the tiers and the count, "at
   least N" when the listing was not read to the end (`max_metrics` findings reached with more
   pages, or a listing error). After `max_metrics` findings the rest of the page is still
   counted; no further page is read.
