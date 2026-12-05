@@ -89,8 +89,12 @@ def _strip_invisible(value: str) -> str:
     start, end = 0, len(value)
     while start < end and _invisible(value[start]):
         start += 1
-    while end > start and _invisible(value[end - 1]) and not any(
-            low <= ord(value[end - 1]) <= high for low, high in _GLYPH_PARTS):
+    while end > start and _invisible(value[end - 1]):
+        glyph_end = end
+        while glyph_end > start and any(low <= ord(value[glyph_end - 1]) <= high for low, high in _GLYPH_PARTS):
+            glyph_end -= 1
+        if glyph_end < end and glyph_end > start and not _invisible(value[glyph_end - 1]):
+            break   # an emoji's selector / tags after a visible character: part of the key
         end -= 1
     return value[start:end]
 
