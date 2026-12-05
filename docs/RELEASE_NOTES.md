@@ -3,7 +3,8 @@
 ## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
 
 One version for every fix of the stabilisation loop (audit, fix, audit again). No check ID
-or option change.
+change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `check-public`
+(lambda-002 reads every published version, as `kosty audit --deep` does).
 
 ### Upgrade notes (behaviour changes)
 - **New IAM permissions:** 13 actions the 3.13.0 policy did not grant (added to the
@@ -38,7 +39,21 @@ or option change.
   (PowerUserAccess + IAMFullAccess, `NotAction iam:*` plus `iam:*`) as administrator; rds-015
   requires, for every DB instance, subscriptions covering maintenance, configuration change and
   failure events (RDS.20) that can deliver, and ignores DocumentDB / Neptune; cloudtrail-001
-  accepts read and write from different selectors.
+  accepts read and write from different selectors; every RDS check skips Neptune and
+  DocumentDB instances (the RDS API returns them); eip-001 skips service-managed addresses
+  (an ALB's, an NLB's, a regional NAT gateway's or RDS's: not the user's to release).
+  - rds-004 skips a DB instance of a Multi-AZ DB cluster (not Aurora) reported with `MultiAZ`:
+    the cluster is judged as a whole by rds-001 / rds-002. rds-006 reports an Aurora cluster once,
+    under its cluster ARN (it was once per DB instance). rds-003 skips Oracle mounted replicas
+    (not idle). snapshots-001 prices an archived snapshot as a full snapshot (savings change).
+    bedrock-011 knows the premium Claude families whatever the version (Claude 5 was missed:
+    more findings).
+  - bedrock-005 skips regions without Bedrock; bedrock-002 ignores budgets that exclude
+    Bedrock (more findings); bedrock-007 counts only the models that support prompt caching,
+    where Bedrock is used (fewer findings); a regional check reporting a global resource keeps
+    one finding per check, resource and issue (bedrock-010 reports a bucket once, with its ARN,
+    not once per region); sagemaker-001 counts shadow variants; sagemaker-003 does not suggest
+    Spot for warm-pool jobs; cloudwatch-003 keeps metrics read by Metrics Insights alarms.
 - **Config:** a tag exclusion with a field other than `key` / `value` (e.g. `Value:`) is a
   configuration error (exit 1): it excluded every value of the key. An empty `save_to` is
   refused: `--save-to ""` exits 2 and `save_to: ""` in kosty.yaml exits 1 (3.13.0 wrote the
@@ -50,6 +65,10 @@ or option change.
   - `regions: "us-east-1,eu-west-1"` is read as `--regions` reads it (it was refused as an
     invalid region); `regions: ""` is the "regions is empty" error of `regions: []`.
   - NaN / infinite thresholds and timeouts are refused (exit 1).
+  - `save_to: "~/reports"` is the `reports` directory of your home (3.13.0 wrote to a
+    `./~/reports/` directory and the scan went on): outside the current directory, the save
+    location is refused before the scan, exit 1, unless `--allow-outside-cwd` or
+    `save_to_allow_outside: true`.
   - `save_to: "S3://bkt/"` or `"s3:/bkt/"` (starting with `s3:`, in any case, but not exactly
     `s3://`) is a configuration error, exit 1: the report was written to a local `./S3:/bkt/`
     directory and said "saved". So is an S3 URL with spaces around it (`" s3://bkt/"`): it
@@ -115,7 +134,9 @@ or option change.
   - iam-003 skips a root without password and access keys (centralized root access).
   - sagemaker-001 skips asynchronous endpoints; ebs-005 honours snapshot Block Public
     Access; lambda-003 flags `provided.al2`.
-  - nat-001 prices a regional NAT gateway per active AZ and reads its traffic per AZ.
+  - nat-001 prices a regional NAT gateway per active AZ and reads its traffic per AZ; nat-002
+    skips regional NAT gateways (never "in the same AZ"); sagemaker-001 / -008 read the
+    instance types of variants with `InstancePools` (more findings).
   - ec2-004 no longer flags T2 (current generation) and flags A1, M2, I2, G3, P3dn.
   - sg-006 counts one rule per CIDR / prefix list / group reference, so more groups reach
     its threshold; public exposure S3 no longer rates a public bucket behind CloudFront
@@ -142,8 +163,9 @@ or option change.
     instance.
   - ec2-002 also needs network I/O of 5 MB a day or less (a low-CPU NAT, proxy or VPN
     instance is no longer idle); lb-003 skips an NLB with a flow open (`ActiveFlowCount` daily
-    Maximum) on at least half of the days; cloudwatch-003 skips SageMaker's `/aws/sagemaker/...`
-    metrics; sagemaker-003 skips training jobs on a training plan. No new IAM action.
+    Maximum) on at least half of the days; cloudwatch-003 skips every `/aws/...` namespace
+    (SageMaker's `/aws/sagemaker/...` metrics, published by AWS services); sagemaker-003 skips
+    training jobs on a training plan. No new IAM action.
   - ec2-003 / ec2-013 / rds-002 no longer downsize a burstable instance (T2, T3, T3a, T4g,
     `db.t3` ...) whose CPU would run above the smaller size's baseline: fewer findings.
   - route53-001 prices an empty hosted zone $0.10/mo when the account has more than 25
@@ -196,6 +218,11 @@ or option change.
     reports a training bucket open to `Principal "*"` pinned to another account, and ANDs
     condition keys.
   - s3-010 no longer reports every bucket (it read the wrong MFA delete key).
+  - bedrock-003 reports a guardrail enforced for some models only as MEDIUM (3.13.0 said INFO,
+    "enforced at account level");
+    iam-012 reports a role trusting `Principal "*"` pinned to another account
+    (`aws:PrincipalAccount`, `aws:PrincipalArn`) without ExternalId (HIGH, as a role trusting
+    that account directly).
   - iam-012 reports a role trusting a web identity (OIDC) provider when no condition pins whose
     token it is (`sub` `repo:*`, `aud` only, Cognito without the pool's `aud`): CRITICAL for a
     shared issuer (GitHub, GitLab.com, Google ...), HIGH for an EKS, CircleCI or Cognito one; public
@@ -211,8 +238,8 @@ or option change.
   - iam-012 no longer reports a web identity role pinned by a "Deny unless" on the subject
     (`Deny` ... `StringNotLike sub repo:octo-org/*`).
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
-  (`org` for an organization scan, no more `unknown`) and their JSON has `summary` and
-  `errors` (dashboard banner).
+  (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
+  and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
   - `--profiles` summary: a resource seen by several profiles counts once in `total_issues`
     / `total_savings` (`totals_note` says the per-profile lines may add up to more), and
     `total_savings` is rounded to cents.
@@ -873,7 +900,8 @@ or option change.
   unknown)": it is told `a1.2xlarge` (A1 prices are still unknown).
 - **cloudwatch-003:** SageMaker's endpoint and job instance metrics (`/aws/sagemaker/Endpoints`,
   `/aws/sagemaker/TrainingJobs` ...) are published by SageMaker, not by the account: they are
-  no longer reported as custom metrics to stop publishing. `CWAgent`, `ContainerInsights`,
+  no longer reported as custom metrics to stop publishing (nor any other `/aws/...` namespace,
+  as `AWS/...` already was). `CWAgent`, `ContainerInsights`,
   `CloudWatchSynthetics` (billed per metric) still are.
 - **sagemaker-003:** a training job on a SageMaker training plan (`ResourceConfig.TrainingPlanArn`:
   Reserved Capacity paid upfront, which cannot be cancelled) is no longer told to use Spot.
@@ -1046,6 +1074,10 @@ or option change.
   operator (ANDed: it no longer refuses every other token), a `ForAnyValue:` / `ForAllValues:`
   operator or an `{"AWS": "*"}` principal is not read (the role stays reported); on the Allow,
   `...IfExists` and `ForAllValues:` still pin nothing.
+- **rds-004 on a Multi-AZ DB cluster:** a DB instance of a Multi-AZ DB cluster (not Aurora)
+  reported with `MultiAZ` and a non-production name was reported "Multi-AZ on
+  non-production", with the saving of one instance. It is skipped: rds-001 / rds-002 judge the
+  cluster as a whole (lot 120; it was in no note).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
