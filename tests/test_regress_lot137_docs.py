@@ -219,7 +219,7 @@ CHANGES = [
     ('ec2-008 counts only web ports open to a public source',
      'ec2-008 counts only web ports open to a public source', 'Security',
      'ec2-008 reports an instance whose web ports are open to no public IPv4 source'),
-    ('iam-012 policy-variable ExternalId and aws:userid of another account',
+    ('iam-012 policy-variable ExternalId',
      'a policy\n  variable (`sts:ExternalId` = `${aws:PrincipalAccount}`', 'Security',
      'iam-012 reports (HIGH) a role whose ExternalId is a policy variable'),
     # lot 148 (audit 36)
@@ -234,8 +234,13 @@ CHANGES = [
      'Reports', 'Each "TOP COST SAVINGS" line counts its cost findings'),
     ('cloudwatch-003 prices metrics from the price tiers', 'cloudwatch-003 custom metric price tiers', 'Costs',
      'cloudwatch-003 prices an unused custom metric from the region\'s custom metric count'),
-    ('cloudwatch-003 findings capped by the free tier', 'add up to more than deleting them all saves with the 10 free',
-     'Costs', 'near the 10 free metrics the findings add up\n    to what deleting them all saves'),
+    # lot 150 (audit 37)
+    ('iam-012: aws:userid of a root or federated user lets nobody in',
+     'lets nobody in:\n  AssumeRole is called with "IAM user or IAM role" credentials', 'Security',
+     'iam-012 no longer reports (CRITICAL) `Principal "*"` pinned by `aws:userid` to\n    `<account>:*`'),
+    ('cloudwatch-003 Free Tier shared by the regions and accounts of an organization',
+     'once to all the regions of an account and, in an AWS Organization', 'Costs',
+     'the Free Tier\'s 10 metrics are not taken off\n    a region\'s metrics'),
     # lot 149
     ('iam-012 HIGH for another account\'s unique role / user id',
      'iam-012 tells another account\'s unique ids', 'Security',
