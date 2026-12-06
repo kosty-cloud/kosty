@@ -245,6 +245,25 @@ CHANGES = [
     ('iam-012 HIGH for another account\'s unique role / user id',
      'iam-012 tells another account\'s unique ids', 'Security',
      'pinned by `aws:userid` to another account\'s unique\n    role or user id'),
+    # lot 151 (audit 37)
+    ('s3: save_to ending in a selector / tags after a letter exits 2 (1 in kosty.yaml)',
+     'Variation selectors and tags at the end of an S3 URL', 'Exit codes',
+     '`s3://bkt/reports` followed by U+FE0F (uploaded under an invisible key)'),
+    ('a save_to of invisible characters only is empty (exit 2 / 1)',
+     'A save_to of invisible characters only is empty', 'Exit codes',
+     'a `--save-to` of invisible characters only'),
+    ('--profiles no longer validates a profile block\'s output',
+     '`--profiles` and a profile\'s `output:`', 'Config',
+     'no longer validates a profile block\'s `output:`'),
+    ('a path segment with invisible characters around it exits 2 (1 in kosty.yaml)',
+     'Invisible characters around a path segment', 'Exit codes',
+     'a `--save-to` with a path segment,\n    local or S3, made of invisible characters or with one around it'),
+    ('other standardized variation sequences refused at the end of a segment',
+     'are refused too at the end of an S3 URL', 'Exit codes',
+     'also the other\n    standardized variation sequences ending a segment'),
+    ('--profiles no longer validates a profile block\'s save_to (any type)',
+     '`save_to: 123`, a list, `true`) failed the profile', 'Config',
+     '`output: xml` or `save_to: 123` in a profile failed that profile'),
 ]
 
 

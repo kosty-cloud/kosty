@@ -65,12 +65,9 @@ INVISIBLE = ['\u2060', '\u200c', '\u200d', '\u180e', '\xad', '\u200b', '\ufeff',
 def test_invisible_characters_around_an_s3_url_are_mistyped(char, where):
     from kosty.core.config import mistyped_s3_url
     value = char + 's3://bkt/r/' if where == 'before' else 's3://bkt/r/' + char
-    glyph_part = 0xFE00 <= ord(char) <= 0xFE0F or 0xE0100 <= ord(char) <= 0xE01EF
-    if where == 'after' and glyph_part:
-        # at the end, a variation selector belongs to the character before it (an emoji)
-        assert mistyped_s3_url(value) == ''
-    else:
-        assert 'is not an S3 URL' in mistyped_s3_url(value)
+    # after `/` a variation selector selects nothing: invisible (lot 151; it was kept as an
+    # emoji's whatever the character before it)
+    assert 'is not an S3 URL' in mistyped_s3_url(value)
 
 
 @pytest.mark.parametrize('value', ['s3://bkt/', 's3://bkt/my report/', 'reports/', '\u2060reports/', 'a\u200bs3:/x',

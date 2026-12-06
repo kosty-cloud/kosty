@@ -49,7 +49,9 @@ With only `profiles:`, the profiles listed run (3 here). A top-level `default:` 
 is a profile too: add one and `default` is audited as well, with the ambient
 credentials. `output:` and `save_to:` are read from `default:` and the command line
 only (one format and one folder for every profile); set in a profile block, they are
-reported as ignored.
+reported as ignored, and not validated (`output: xml` or `save_to: 123` in a profile
+block does not stop its scan). Used alone (`kosty audit --profile b`), the profile's `output` is validated,
+and its `save_to` when no `--save-to` replaces it (exit 1).
 
 ## Output Structure
 
