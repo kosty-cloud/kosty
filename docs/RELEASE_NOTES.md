@@ -76,6 +76,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `s3://`) is a configuration error, exit 1: the report was written to a local `./S3:/bkt/`
     directory and said "saved". So is an S3 URL with spaces around it (`" s3://bkt/"`): it
     was written to a local `./ s3:/bkt/` directory.
+  - `kosty audit --profiles` no longer validates a profile block's `output:`, which it
+    ignores: `output: xml` in a profile failed that profile, which was not scanned (exit 1).
+    `kosty audit --profile b` still refuses it (exit 1).
 - **Exit codes:**
   - 3: an AWS profile whose role cannot be assumed, a profile whose AWS config is unusable
     (also with `--profiles`), an empty or wrong MFA code, an expired SSO login.
@@ -121,6 +124,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     invisible characters around it):
     the report was written to a local `./S3:/bkt/` directory (with a trailing space, uploaded
     under a `" /"` key prefix).
+  - 2: a `--save-to` of invisible characters only (a zero-width space: the report was written
+    to a `./<U+200B>/` directory), and an `s3:` `--save-to` ending in a variation selector or
+    tag characters after a letter or `/` (`s3://bkt/reports` followed by U+FE0F: uploaded under an
+    invisible key); the same `save_to:` in kosty.yaml exits 1. A Mongolian key ending in a free
+    variation selector after a Mongolian letter is accepted (it exited 2).
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -1216,6 +1224,30 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   "Managed policy 'demo-admin-policy' uses Action:*", "Privilege escalation risk"
   (`scripts/generate_demo_dashboard.py` too: a test now checks that the generator reproduces
   both committed demo files with the same content).
+- **Variation selectors and tags at the end of an S3 URL:** a variation selector or tag
+  characters ending the value were kept whenever the character before them was visible:
+  `s3://bkt/reports` or `s3://bkt/` followed by U+FE0F, `s3://bkt/r` followed by tag characters
+  were accepted as save_to and the report was uploaded under an invisible key
+  (`PUT /bkt/reports%EF%B8%8F/...`). They are part of the key now only after the character they
+  belong to: U+FE0E / U+FE0F after an emoji (Unicode Extended_Pictographic, a table, as Python
+  3.10 knows Unicode 13 only: `s3://bkt/❤️`, a ZWJ sequence ending in U+FE0F; a keycap `1️⃣` ends
+  with U+20E3), tag characters closed by U+E007F after the black flag (the flag of Scotland),
+  an ideographic variation selector or U+FE00–FE02 after a CJK unified ideograph, a Mongolian
+  free variation selector (U+180B–180D, U+180F) after a Mongolian letter (`s3://bkt/ᠠ᠋` was
+  refused, exit 2; it is valid now). Anything else at the end is an invisible character around
+  the URL: `--save-to` exits 2, `save_to:` in kosty.yaml 1 (other standardized variation
+  sequences, U+FE00 after a math symbol for example, are refused at the very end of an S3 URL).
+- **A save_to of invisible characters only is empty:** the emptiness test used `str.strip()`,
+  which keeps the zero-width characters: `--save-to $'\u200b'` wrote the report to a
+  `./<U+200B>/` directory and said "saved". A value of invisible characters only is now empty
+  wherever an empty one is refused: `--save-to` exits 2, `save_to:` in kosty.yaml exits 1 (a
+  profile's where it is used; `--profiles` ignores a profile's save_to, as an empty one).
+- **`--profiles` and a profile's `output:`:** "profile 'b': output ignored by --profiles" was
+  followed by "[b] 'output' must be one of console, json, csv, all (got 'xml')": the profile
+  failed, was not scanned, and the run exited 1. As its save_to, a profile's ignored `output`
+  is no longer validated by `--profiles` (the default block's, which it uses, still is);
+  `kosty audit --profile b`, a per-service or `kosty ai` command with `--profile b` still
+  refuse it (exit 1). Only `kosty audit` has `--profiles`.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
