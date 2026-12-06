@@ -5,9 +5,9 @@ from ..core.interrupts import run_async
 import os
 import sys
 from .. import __version__
-from ..core.config import DEFAULT_MAX_WORKERS, blank, save_to_problem
-from .utils import (MAX_WORKERS_RANGE, account_id_option, exit_with_status, implied_output, explicit_option, group_args,
-                    load_config_or_exit, print_config_error, scanned_regions_or_exit,
+from ..core.config import DEFAULT_MAX_WORKERS
+from .utils import (MAX_WORKERS_RANGE, account_id_option, config_save_to_or_exit, exit_with_status, implied_output,
+                    explicit_option, group_args, load_config_or_exit, print_config_error, scanned_regions_or_exit,
                     save_to_notice, session_or_exit, settings_or_exit, verbose_notice, nonempty_save_to,
                     nonempty_option)
 
@@ -235,17 +235,9 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         ctx.exit(1)
     verbose_notice(verbose, output)
     save_to_notice(save_to, output)
-    save_to = settings['save_to']
-    if isinstance(save_to, str) and blank(save_to):
-        # a profile's empty (or invisible) save_to (validated where it is used)
-        from ..core.exceptions import ConfigValidationError
-        print_config_error(ConfigValidationError("'save_to' is empty: a path or s3:// URL (or remove the key)"))
-        ctx.exit(1)
-    if save_to_problem(save_to):
-        # a profile's save_to: S3://bkt/ was written to ./S3:/bkt/ and reported "saved"
-        from ..core.exceptions import ConfigValidationError
-        print_config_error(ConfigValidationError(f"'save_to' {save_to_problem(save_to)}"))
-        ctx.exit(1)
+    # --save-to, else kosty.yaml's: a profile's save_to is validated here, where it is used
+    # (S3://bkt/ was written to ./S3:/bkt/ and reported "saved"; save_to: ~ to the current directory)
+    save_to = config_save_to_or_exit(ctx, config_manager, save_to)
 
     # The opt-out is enabled by either the CLI flag or the config key.
     if config_manager.get('save_to_allow_outside', False):

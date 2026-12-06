@@ -178,13 +178,11 @@ class StorageManager:
                 print("   • Testing network connectivity...", file=sys.stderr)
 
             # resolve() normalizes the path; confinement to the working
-            # directory is enforced separately by confine_local_path().
-            resolved = confine_local_path(file_path, allow_outside_cwd=allow_outside_cwd)
-            path = resolved
-
-            # Same rule as the write (_save_to_local_path): without a report
-            # suffix the target is a directory, and the report goes inside it.
-            directory = path if _is_directory_target(path, file_path) else path.parent
+            # directory is enforced by confine_local_path(). Same rule as the write
+            # (_save_to_local_path): without a report suffix the target is a
+            # directory, and the report goes inside it.
+            path, is_directory = await self._locate(file_path, allow_outside_cwd, is_network, 10)
+            directory = path if is_directory else path.parent
             # A unique name: path.with_suffix('.test') overwrote and then
             # deleted a user's file of that name.
             import uuid
@@ -269,6 +267,20 @@ class StorageManager:
         except asyncio.TimeoutError as exc:
             raise TimeoutError(f"operation timed out after {timeout}s") from exc
 
+    async def _locate(self, file_path: str, allow_outside_cwd: bool, is_network: bool, timeout: float):
+        """(confined resolved path, whether it names a directory) of a local --save-to value.
+
+        On a network path, inside the timeout too: resolve() (lstat of every part) and
+        is_dir() (stat) block forever on a hung hard NFS / SMB mount, as the mkdir and the
+        write do; they ran before the timed calls, and kosty hung (Ctrl-C included).
+        """
+        def locate():
+            path = confine_local_path(file_path, allow_outside_cwd=allow_outside_cwd)
+            return path, _is_directory_target(path, file_path)
+        if is_network:
+            return await self._run_with_timeout(locate, timeout)
+        return locate()
+
     async def _create_directory_with_timeout(self, directory: Path, timeout: float = 10):
         await self._run_with_timeout(lambda: directory.mkdir(parents=True, exist_ok=True), timeout)
 
@@ -325,12 +337,12 @@ class StorageManager:
         resolve() normalizes the path; confinement to the working directory
         is enforced by confine_local_path() unless allow_outside_cwd is set.
         """
-        path = confine_local_path(file_path, allow_outside_cwd=allow_outside_cwd)
         is_network = self._is_network_path(file_path)
+        path, is_directory = await self._locate(file_path, allow_outside_cwd, is_network, 30)
 
         # A path is a file name only with a report extension: reports/2026.11
         # (a directory not created yet) is a directory, not "2026" + ".11".
-        if _is_directory_target(path, file_path):
+        if is_directory:
             final_path = path / filename
         else:
             # An explicit file name serves every requested format: the JSON

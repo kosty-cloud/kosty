@@ -79,6 +79,25 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - `kosty audit --profiles` no longer validates a profile block's `output:` or `save_to:`,
     which it ignores: `output: xml` or `save_to: 123` in a profile failed that profile, which
     was not scanned (exit 1). `kosty audit --profile b` still refuses them (exit 1).
+  - `save_to: ~` (an unquoted `~`, `null` or nothing after the colon: YAML null) is a
+    configuration error, exit 1, before the credentials: the report was written to the current
+    directory, not the home directory the docs promise; quote it (`save_to: "~"`). A profile's
+    null save_to is refused where it is used: `save_to: null` in a profile no longer unsets the
+    `save_to` of `default:` (the report went to the current directory); write
+    `save_to: "."` for that.
+  - A profile's `save_to`, whatever its type, is validated only where it is used: `save_to: 123`
+    with `kosty audit --profile b --save-to ok/` runs (it exited 1); without `--save-to`, still
+    exit 1. `kosty audit --profiles` no longer validates a profile's `save_to_allow_outside:`,
+    which it ignores (`"yes"` failed that profile) and now says so.
+  - kosty.yaml `connect_timeout` / `read_timeout` / `max_retries` also apply to the
+    `--save-to s3://` upload, the startup STS calls and the AssumeRole STS client of
+    `role_arn` (they kept botocore's own defaults: an S3 that never answered took 180 s, 3
+    attempts of 60 s, with `read_timeout: 2, max_retries: 0`). Without those keys, these
+    clients, and botocore's own STS / SSO clients resolving a `~/.aws/config` role or an SSO
+    profile, now follow kosty's client defaults, as the check clients do: `standard` retries,
+    4 attempts, 60 s timeouts (botocore alone: 3 attempts in 1.44, `legacy` mode and 5 in
+    1.43, and a 1.1 s connect timeout with `defaults_mode = in-region`); `AWS_RETRY_MODE`,
+    `AWS_MAX_ATTEMPTS` and the AWS profile's `retry_mode` / `max_attempts` still win.
 - **Exit codes:**
   - 3: an AWS profile whose role cannot be assumed, a profile whose AWS config is unusable
     (also with `--profiles`), an empty or wrong MFA code, an expired SSO login.
@@ -138,6 +157,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     standardized variation sequences ending a segment (U+FE00 after a math symbol, a curly quote,
     a Myanmar letter or a hieroglyph, `0` + U+FE00 ...). The same `save_to:` in kosty.yaml exits
     1.
+  - 2: `--save-to s3://` or `s3:///x/` (no bucket name): it failed the save location check after
+    the credentials, exit 1 (3 when they were refused); 1 for the same `save_to:` in kosty.yaml.
+  - 2 (1 in kosty.yaml) for a save_to path segment of U+1D159 MUSICAL SYMBOL NULL NOTEHEAD,
+    drawn blank (it was accepted); a segment starting with an Arabic number or year sign or an
+    end of ayah (`out/؁٢٠٢٦/`), or ending with a ZWJ after an Arabic letter that joins (`ه‍`),
+    stays accepted.
+  - 1: a network `--save-to` path on a hung mount times out after 10 s ("Network path access
+    timeout"); it hung forever, Ctrl-C included, when resolving the path.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -1335,6 +1362,73 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   savings (and in a `--profiles` summary's notice), and the README, SERVICES.md,
   CLI_REFERENCE.md, MULTI_PROFILE_GUIDE.md, ARCHITECTURE_V3.md and the dashboard README say so;
   the plugin authors' note in `_pricing.py` asks for these prices. CSV reports are unchanged.
+
+- **`save_to: ~` is not "unset":** YAML reads an unquoted `~` (like `null` or nothing after the
+  colon) as null, and a null save_to was taken as unset: `save_to: ~` wrote the report to the
+  current directory and said "saved", exit 0, while docs/CONFIGURATION.md says `~` is the home
+  directory (with `save_to_allow_outside: true` the user expected the home). A `save_to` key with
+  a null value is now a configuration error (exit 1, before the credentials) telling to quote
+  `"~"`, write `"."` for the current directory, or remove the key: in `default:` (also
+  `profiles: default:`, and under `--profiles`) always, in a profile where it is used (not when
+  `--save-to` replaces it; `--profiles` ignores it, saying so). A conscious break:
+  `save_to: null` in a profile unset the `save_to` it inherits from `default:` (the report went
+  to the current directory); it exits 1 now, and `save_to: "."` does that. The other keys
+  keep their documented null: "unset" for `role_arn`, `aws_profile`, `cross_account_role`, `external_id`,
+  `mfa_serial`, `output` (console) and `max_accounts`; the number, boolean and region keys
+  already refused it.
+- **A hung network mount inside the timeout:** the 10 s validation timeout (30 s for the write)
+  of a network `--save-to` path (UNC, `/mnt/`, `/media/`, `/net/`, `/Volumes/`) covered the
+  mkdir and the writes, not `Path.resolve()` (the confinement to the current directory) nor
+  `is_dir()`, which ran before them: on a hung hard NFS / SMB mount their `lstat` blocks, and
+  kosty hung forever, Ctrl-C included (the main thread was blocked in the call). They run in
+  the same daemon thread and timeout now: the save location check fails after 10 s ("Network
+  path access timeout", exit 1), a report write that hangs there fails after 30 s (not saved);
+  the hung thread does not keep the process alive and Ctrl-C stops the wait. Local paths are
+  unchanged (no timeout).
+- **kosty.yaml timeouts on every client:** `read_timeout` / `connect_timeout` / `max_retries`
+  reached the checks' clients (the engine passes the botocore `Config`) and the Organizations
+  clients, not the `--save-to s3://` client, the startup STS client (account id, rejected
+  credentials) nor the AssumeRole STS client of `role_arn`: with `read_timeout: 2,
+  max_retries: 0`, an S3 that never answers took 180 s (3 PUTs of 60 s), an STS 183 s then
+  exit 5. The `Config` is now the default client config of the session kosty builds (role,
+  AWS profile or default chain; the role's session too), so those clients get it;
+  `AWS_MAX_ATTEMPTS`, `AWS_RETRY_MODE` and the AWS profile's `retry_mode` / `max_attempts`
+  apply as for the checks. Without timeouts in kosty.yaml, they get kosty's client defaults
+  (`standard` retries, 4 attempts, 60 s), as the check clients, instead of botocore's own.
+- **A profile's save_to replaced by `--save-to`:** `save_to: 123` in profile `b` was refused
+  with `--profile b --save-to ok/` ("must be a path or s3:// URL", exit 1), while an empty or
+  invisible one replaced by `--save-to` was accepted, and docs/MULTI_PROFILE_GUIDE.md says a
+  profile's save_to is validated "when no `--save-to` replaces it". A profile's save_to,
+  whatever its type (a number, a list, null, `""`, invisible characters, `S3://bkt/`), is now
+  validated only where it is used (per-service, `kosty ai` and `kosty audit` with
+  `--profile b` and no `--save-to`: exit 1, before the credentials); the default block's is
+  validated as before, used or not.
+- **`--profiles` and a profile's `save_to_allow_outside:`:** ignored by `--profiles` (the
+  default block's and `--allow-outside-cwd` decide), it was not in the "ignored by --profiles"
+  warning, and an invalid value (`"yes"`) failed the profile ("[b] ✗ Failed:
+  'save_to_allow_outside' must be boolean", not scanned, exit 1). It is treated as the
+  profile's output / save_to there: said ignored ("profile 'b': output, save_to and
+  save_to_allow_outside ignored by --profiles"), not validated; `--profile b` alone still
+  validates it (exit 1).
+- **Drawn characters in a save_to path segment:** lot 151's segment rule refused visible
+  values: a prepended concatenation mark starting a segment (Cf, but drawn over the digits
+  after it, Unicode Prepended_Concatenation_Mark: U+0600–0605, U+06DD, U+070F, U+0890–0891,
+  U+08E2, U+110BD, U+110CD: `out/؁٢٠٢٦/`, `out/۝١/`), a ZWJ ending a segment after a letter
+  that joins to the next one (Joining_Type dual or left joining, ArabicShaping.txt: the initial
+  form `ه‍`). They are accepted now; a ZWJ after a letter that does not join (alef, a digit, a
+  Latin letter) stays refused, and so does everything lot 151 refuses, the Hangul fillers
+  included even with the jamo of their syllable block (`ᄀᅠ` displays as `ᄀ`: a look-alike
+  folder). Before `s3:` and around an S3 bucket name, any format character still counts as
+  invisible, a prepended concatenation mark included: `$'\u0600s3://bkt/'` is a mistyped S3
+  URL (exit 2, not a local `./<U+0600>s3:/bkt/` directory) and `s3://\u0600/x` has no bucket
+  name (exit 2 before the credentials). U+1D159 MUSICAL SYMBOL NULL NOTEHEAD (So, drawn as an empty
+  advance, as U+2800) was accepted around a segment: it is invisible now.
+- **`s3://` without a bucket:** `--save-to s3://` or `s3:///x/` passed the argument check and
+  failed the save location check after the credentials ("S3 access validation failed:
+  Parameter validation failed", exit 1, or 3 with refused credentials instead of 2). An empty
+  bucket name is refused with the other save_to problems: `--save-to` exits 2, `save_to:` in
+  kosty.yaml 1, before the credentials. `s3://bkt//a//` (an empty-named key segment) stays a
+  valid key.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
