@@ -237,14 +237,14 @@ CHANGES = [
     # lot 150 (audit 37)
     ('iam-012: aws:userid of a root or federated user lets nobody in',
      'lets nobody in:\n  AssumeRole is called with "IAM user or IAM role" credentials', 'Security',
-     'iam-012 no longer reports (CRITICAL) `Principal "*"` pinned by `aws:userid` to\n    `<account>:*`'),
+     '`<account>:<name>` / `<account>:*` (federated users)'),
     ('cloudwatch-003 Free Tier shared by the regions and accounts of an organization',
      'once to all the regions of an account and, in an AWS Organization', 'Costs',
      'the Free Tier\'s 10 metrics are not taken off\n    a region\'s metrics'),
     # lot 149
     ('iam-012 HIGH for another account\'s unique role / user id',
      'iam-012 tells another account\'s unique ids', 'Security',
-     'pinned by `aws:userid` to another account\'s unique\n    role or user id'),
+     'HIGH (was CRITICAL) when it names another account\'s unique\n    role or user id'),
     # lot 151 (audit 37)
     ('s3: save_to ending in a selector / tags after a letter exits 2 (1 in kosty.yaml)',
      'Variation selectors and tags at the end of an S3 URL', 'Exit codes',
@@ -264,6 +264,16 @@ CHANGES = [
     ('--profiles no longer validates a profile block\'s save_to (any type)',
      '`save_to: 123`, a list, `true`) failed the profile', 'Config',
      '`output: xml` or `save_to: 123` in a profile failed that profile'),
+    # lot 152 (audit 38)
+    ('iam-012 ignores a trust statement allowing only sts:TagSession',
+     'iam-012 reads the Action of a trust statement', 'Security',
+     'iam-012 no longer reports a trust statement that allows only `sts:TagSession`'),
+    ('iam-012 root / federated aws:userid in every operator form',
+     'iam-012: every form of a root / federated-user `aws:userid`', 'Security',
+     '`StringEquals`, `StringLike`, `StringEqualsIgnoreCase` or `ForAnyValue:`'),
+    ('iam-012 own-account unique id: no finding (was CRITICAL in 3.13.0)',
+     'aws:userid` restricts the caller', 'Security',
+     'no finding when it names a unique id of the account\'s own role or\n    user'),
 ]
 
 

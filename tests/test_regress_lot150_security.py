@@ -45,8 +45,8 @@ def test_cross_account_principal_limited_to_its_root_user_lets_nobody_in():
     ([dict(ALLOW_ANY, Condition={'StringLike': {'aws:userid': [OTHER, f'{FOREIGN_ROLE_ID}:*']}})], ['high']),
     # a negated operator lets every other caller in
     ([dict(ALLOW_ANY, Condition={'StringNotEquals': {'aws:userid': OTHER}})], ['critical']),
-    # a wildcard account head pins nothing
-    ([dict(ALLOW_ANY, Condition={'StringLike': {'aws:userid': '22222222222?:*'}})], ['critical']),
+    # a pattern beginning with a wildcard can match a role's id (AROA...): nothing pinned
+    ([dict(ALLOW_ANY, Condition={'StringLike': {'aws:userid': '?2222222222:*'}})], ['critical']),
     # the cross-account Allow without the userid condition, the Deny only on another key
     ([ALLOW_OTHER, _deny({'StringNotEquals': {'aws:PrincipalAccount': OTHER}})], ['high']),
     # the root-user way in is closed, the other Deny alternative (ExternalId) is not needed
