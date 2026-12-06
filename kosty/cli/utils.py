@@ -10,7 +10,7 @@ import click
 import json
 import os
 from datetime import datetime, timezone
-from ..core.config import ConfigManager, DEFAULT_MAX_WORKERS, blank, mistyped_s3_url, resolve_run_settings
+from ..core.config import ConfigManager, DEFAULT_MAX_WORKERS, blank, save_to_problem, resolve_run_settings
 
 # Bounds shared by every --max-workers option (kosty.yaml enforces the same).
 MAX_WORKERS_RANGE = click.IntRange(1, 200)
@@ -266,9 +266,9 @@ def nonempty_save_to(ctx, param, value):
     So is a value of invisible characters only (a zero-width space): it was a directory."""
     if value is not None and blank(str(value)):
         raise click.BadParameter("is empty", param_hint="'--save-to'")
-    if mistyped_s3_url(value):
+    if save_to_problem(value):
         # S3://bkt/ or s3:/bkt/ was written to ./S3:/bkt/ and reported "saved"
-        raise click.BadParameter(mistyped_s3_url(value), param_hint="'--save-to'")
+        raise click.BadParameter(save_to_problem(value), param_hint="'--save-to'")
     return value
 
 
@@ -306,10 +306,10 @@ def resolve_output(ctx, config_manager, output, save_to):
         from ..core.exceptions import ConfigValidationError
         print_config_error(ConfigValidationError("'save_to' is empty: a path or s3:// URL (or remove the key)"))
         ctx.exit(1)
-    if mistyped_s3_url(save_to):
+    if save_to_problem(save_to):
         # a profile's save_to (checked where it is used, as an empty one)
         from ..core.exceptions import ConfigValidationError
-        print_config_error(ConfigValidationError(f"'save_to' {mistyped_s3_url(save_to)}"))
+        print_config_error(ConfigValidationError(f"'save_to' {save_to_problem(save_to)}"))
         ctx.exit(1)
     return output, save_to
 

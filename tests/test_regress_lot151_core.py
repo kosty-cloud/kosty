@@ -5,7 +5,7 @@
    `s3://bkt/<VS16>` and `s3://bkt/r<tags>` were accepted as save_to and the report was
    uploaded under an invisible key (`PUT /bkt/reports%EF%B8%8F/...`). They are kept now only
    as part of the glyph before them: VS15 / VS16 after an emoji (Extended_Pictographic), a
-   flag's tags after U+1F3F4, an ideographic variation selector (or FE00..FE0D) after a CJK
+   flag's tags after U+1F3F4, an ideographic variation selector (or FE00..FE02) after a CJK
    unified ideograph.
 2. Mongolian free variation selectors after a Mongolian letter (`s3://bkt/<A><FVS1>`) are part
    of the text: they were refused (exit 2).
@@ -15,6 +15,16 @@
 4. `audit --profiles` failed a profile over an `output:` it says it ignores ("'output' must
    be one of ..."): the profile was not scanned. As a profile's save_to, an ignored output
    is not validated under --profiles (still validated with --profile).
+
+Review of lot 151:
+5. Only the whole value was tested: a path segment made of invisible characters
+   (`--save-to $'\u200b/'`, `out/\u200b/`, `s3://bkt/\u200b/`) or with one around it
+   (`reports\u200b/`, `\u2060reports/`, `reports\ufe0f/`) wrote to a folder (or key) that
+   looks like another, exit 0. Every segment between `/` or `\\` is checked now.
+6. U+2800 BRAILLE PATTERN BLANK renders blank: invisible.
+7. A flag tag sequence takes only tag digits and lowercase tag letters (a subdivision code).
+8. A profile's non-string save_to (`save_to: 123`) failed the profile under --profiles,
+   which ignores it.
 """
 import pytest
 
@@ -41,6 +51,16 @@ REFUSED = {
     'tags after a white flag': 's3://bkt/\U0001f3f3\U000e0067\U000e0062\U000e007f',
     'flag with a language tag': 's3://bkt/\U0001f3f4\U000e0001\U000e007f',
     'flag tag below E0020': 's3://bkt/\U0001f3f4\U000e001f\U000e007f',
+    'flag tag uppercase A': 's3://bkt/\U0001f3f4\U000e0041\U000e007f',
+    'flag tag space': 's3://bkt/\U0001f3f4\U000e0020\U000e007f',
+    'flag tag tilde': 's3://bkt/\U0001f3f4\U000e007e\U000e007f',
+    'flag tag /': 's3://bkt/\U0001f3f4\U000e002f\U000e007f',
+    'flag tag :': 's3://bkt/\U0001f3f4\U000e003a\U000e007f',
+    'flag tag `': 's3://bkt/\U0001f3f4\U000e0060\U000e007f',
+    'flag tag {': 's3://bkt/\U0001f3f4\U000e007b\U000e007f',
+    'flag tags gb then uppercase': 's3://bkt/\U0001f3f4\U000e0067\U000e0062\U000e0053\U000e007f',
+    'braille blank': 's3://bkt/\u2800',
+    'braille blank before s3:': '\u2800s3://bkt/',
     'flag then invisible then tags': 's3://bkt/\U0001f3f4\u200b\U000e0067\U000e007f',
     'IVS after a letter': 's3://bkt/r\U000e0100',
     'IVS after /': 's3://bkt/\U000e0100',
@@ -84,7 +104,7 @@ ACCEPTED = {
     'keycap 1': 's3://bkt/1\ufe0f\u20e3',
     'keycap #': 's3://bkt/#\ufe0f\u20e3',
     'flag of Scotland': 's3://bkt/' + FLAG_SCOTLAND,
-    'flag tag E0020 and E007E': 's3://bkt/\U0001f3f4\U000e0020\U000e007e\U000e007f',
+    'flag tags E0030 E0039 E0061 E007A': 's3://bkt/\U0001f3f4\U000e0030\U000e0039\U000e0061\U000e007a\U000e007f',
     'kanji + IVS': 's3://bkt/\u845b\U000e0100',
     'kanji + last IVS': 's3://bkt/\u845b\U000e01ef',
     'extension A ideograph + IVS': 's3://bkt/\u3400\U000e0101',
@@ -290,3 +310,133 @@ def test_profiles_scans_a_profile_with_an_ignored_output(kosty):
     assert "must be one of" not in result.stderr + result.stdout
     assert '[b] Starting audit' in result.stderr and 'Failed: 0' in result.stdout
     assert result.returncode == 0, result.stderr[-2000:]
+
+
+# --------------------------------------------------------------------------
+# Review of lot 151: every path segment, U+2800, non-string save_to under --profiles
+# --------------------------------------------------------------------------
+
+SEGMENT_REFUSED = ['\u200b/', './\u200b', '\u200b\u2060/', '\u200b/\u200b/', 'out/\u200b/', 'reports\u200b/',
+                   '\u2060reports/', 'reports\ufe0f/', 'reports/\ufe0f', 's3://bkt/\u200b/', 's3://bkt/r/\u2060\u200b/',
+                   'out\\\u200b\\', 'out\\reports\u200b', ' reports/', 'reports /', 'out/ /x', 'reports/\n',
+                   '\u2800', 'reports/\u2800/', 's3://bkt/\u2800/', 's3://bkt/r\u200b/x', 's3://bkt/\u200br/x',
+                   'out/x\U000e0041\U000e007f/', 'out/\u2764\ufe0f\u200b/', 'out/\u845b\ufe0f/', 'out/a\u180b/']
+SEGMENT_ACCEPTED = ['reports/', './reports/', '~/x', '~', 'C:\\x\\', '\\\\server\\share\\', '..', '../out/', '.',
+                    'reports/\u2764\ufe0f/', 'reports/\u2764\ufe0f', 'r/1\ufe0f\u20e3/', 'r/' + FLAG_SCOTLAND + '/',
+                    'r/\U0001f3f3\ufe0f\u200d\u26a7\ufe0f/', 'r/\u845b\U000e0100/', 'r/\u1820\u180b/', 'my report/',
+                    's3://bkt/my report/', 'a\u200bb/', 'caf\u00e9/', 'e\u0301/', 's3://bkt/', 's3://bkt',
+                    's3://bkt/\u2764\ufe0f/x', '//share/x', 'out//x']
+
+
+@pytest.mark.parametrize('value', SEGMENT_REFUSED, ids=[repr(v) for v in SEGMENT_REFUSED])
+def test_invisible_segment_is_a_save_to_problem(value):
+    from kosty.core.config import save_to_problem
+    assert 'invisible characters' in save_to_problem(value) or 'is not an S3 URL' in save_to_problem(value)
+
+
+@pytest.mark.parametrize('value', SEGMENT_ACCEPTED, ids=[repr(v) for v in SEGMENT_ACCEPTED])
+def test_visible_segments_are_no_problem(value):
+    from kosty.core.config import save_to_problem
+    assert save_to_problem(value) == ''
+
+
+def test_save_to_problem_names_the_segment():
+    from kosty.core.config import save_to_problem
+    assert save_to_problem('out/reports\u200b/x') == (
+        "'out/reports\\u200b/x' has invisible characters around a path segment ('reports\\u200b'): "
+        "a folder or S3 key that looks like another; remove them")
+    assert 'is not an S3 URL' in save_to_problem(' s3://bkt/')   # the S3 message first
+    assert save_to_problem(None) == '' and save_to_problem(5) == ''
+
+
+def test_braille_blank_is_blank():
+    from kosty.core.config import blank
+    assert blank('\u2800') and blank(' \u2800\u200b') and not blank('\u2801') and not blank('\u27ff')
+
+
+@pytest.mark.parametrize('value', ['\u200b/', 'out/\u200b/', 'reports\u200b/', '\u2060reports/', 'reports\ufe0f/',
+                                   's3://bkt/\u200b/', 's3://bkt/r/\u2060\u200b/', '\u2800'], ids=repr)
+@pytest.mark.parametrize('args', [['sqs', 'audit'], ['audit'], ['ai', 'audit'], ['audit', '--profiles']],
+                         ids=' '.join)
+def test_invisible_segment_option_exits_2(cli, tmp_path, args, value):
+    """Review: `--save-to $'\\u200b/'` wrote ./<U+200B>/kosty_SQS_...json, exit 0."""
+    result = cli(args + ['--output', 'json', '--save-to', value])
+    expected = "'--save-to': is empty" if value == '\u2800' else 'invisible characters'   # U+2800 alone: blank
+    assert result.exit_code == 2 and expected in result.output, result.output
+    assert not [p for p in tmp_path.rglob('*') if p.suffix in ('.json', '.csv')]
+
+
+@pytest.mark.parametrize('args', [['sqs', 'audit'], ['ai', 'audit'], ['audit'], ['audit', '--profiles']],
+                         ids=' '.join)
+def test_invisible_segment_in_kosty_yaml_exits_1(cli, monkeypatch, args):
+    import kosty.cli.utils as utils
+
+    def no_credentials(*a, **k):
+        raise AssertionError('credentials looked up before the config error')
+    monkeypatch.setattr(utils, 'session_or_exit', no_credentials)
+    result = cli(args, 'default:\n  regions: [us-east-1]\n  output: json\n  save_to: "\\u200b/"\n')
+    assert result.exit_code == 1 and 'invisible characters around a path segment' in result.output, result.output
+
+
+@pytest.mark.parametrize('args', [['sqs', 'audit', '--profile', 'p'], ['ai', 'audit', '--profile', 'p'],
+                                  ['audit', '--profile', 'p']], ids=lambda a: ' '.join(a[:2]))
+def test_profile_invisible_segment_exits_1_where_used(cli, monkeypatch, args):
+    import kosty.cli.utils as utils
+    import kosty.cli as cli_module
+
+    def no_credentials(*a, **k):
+        raise AssertionError('credentials looked up before the config error')
+    monkeypatch.setattr(utils, 'session_or_exit', no_credentials)
+    monkeypatch.setattr(cli_module, 'session_or_exit', no_credentials, raising=False)
+    result = cli(args, 'default:\n  regions: [us-east-1]\n  output: json\nprofiles:\n  p:\n'
+                       '    save_to: "reports\\u200b/"\n')
+    assert result.exit_code == 1 and 'invisible characters around a path segment' in result.output, result.output
+
+
+def test_profile_invisible_segment_is_ignored_by_profiles(tmp_path):
+    from kosty.core.config import ConfigManager
+    (tmp_path / 'k.yaml').write_text('profiles:\n  p:\n    save_to: "reports\\u200b/"\n')
+    ConfigManager(config_file=str(tmp_path / 'k.yaml'), profile='p', multi_profile=True)
+
+
+def test_invisible_segment_writes_nothing(kosty, tmp_path):
+    """End to end: refused before the scan, nothing written."""
+    result = kosty(['sqs', 'audit', '--output', 'json', '--save-to', 'reports\u200b/'])
+    assert result.returncode == 2, result.stderr[-2000:]
+    result = kosty(['sqs', 'audit'], config='default:\n  output: json\n  save_to: "\\u200b/"\n')
+    assert result.returncode == 1, result.stderr[-2000:]
+    assert not [p for p in tmp_path.rglob('kosty_*') if p.suffix in ('.json', '.csv')]
+
+
+def test_legitimate_local_save_to_is_written(kosty, tmp_path):
+    result = kosty(['sqs', 'audit', '--output', 'json', '--save-to', 'out/\u2764\ufe0f/'])
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert list((tmp_path / 'out' / '\u2764\ufe0f').glob('kosty_*.json'))
+
+
+@pytest.mark.parametrize('value', ['123', '[a, b]', 'true', '{x: 1}'])
+def test_profile_non_string_save_to_is_not_validated_under_profiles(tmp_path, value):
+    """Review: `profiles: {b: {save_to: 123}}` failed b under --profiles ("'save_to' must be a
+    path ..."), after "save_to ignored by --profiles"."""
+    from kosty.core.config import ConfigManager
+    from kosty.core.exceptions import ConfigValidationError
+    (tmp_path / 'k.yaml').write_text(f'profiles:\n  b:\n    save_to: {value}\n')
+    ConfigManager(config_file=str(tmp_path / 'k.yaml'), profile='b', multi_profile=True)
+    with pytest.raises(ConfigValidationError, match="'save_to' must be a path"):
+        ConfigManager(config_file=str(tmp_path / 'k.yaml'), profile='b')   # used alone: validated
+
+
+def test_default_non_string_save_to_is_validated_under_profiles(tmp_path):
+    from kosty.core.config import ConfigManager
+    from kosty.core.exceptions import ConfigValidationError
+    (tmp_path / 'k.yaml').write_text('default:\n  save_to: 123\nprofiles:\n  b: {}\n')
+    with pytest.raises(ConfigValidationError, match="'save_to' must be a path"):
+        ConfigManager(config_file=str(tmp_path / 'k.yaml'), profile='b', multi_profile=True)
+
+
+def test_profiles_scans_a_profile_with_a_non_string_save_to(kosty):
+    result = kosty(['audit', '--profiles'],
+                   config='default:\n  regions: [us-east-1]\nprofiles:\n  a: {}\n  b:\n    save_to: 123\n')
+    assert "profile 'b': save_to ignored by --profiles" in result.stderr
+    assert "must be a path" not in result.stderr + result.stdout
+    assert 'Failed: 0' in result.stdout and result.returncode == 0, result.stderr[-2000:]

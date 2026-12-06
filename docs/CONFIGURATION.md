@@ -124,7 +124,7 @@ not the numbers or booleans YAML would read. A key written twice in kosty.yaml (
 | `regions` | list | AWS regions to scan (a comma-separated string, `"us-east-1,eu-west-1"`, is read as `--regions` reads it) | `['us-east-1']` |
 | `max_workers` | integer | Concurrent workers, 1–200 | `5` |
 | `output` | string | Output format (console/json/csv/all) | `console` |
-| `save_to` | string | S3 (`s3://bucket/path`) or local path for reports; a value starting with `s3:` but not exactly `s3://` (`S3://bkt/`, `s3:/bkt/`), or an `s3:` value with spaces or invisible characters around it (`" s3://bkt/"`), is a configuration error, and so is a value of invisible characters only (as an empty one) | `null` |
+| `save_to` | string | S3 (`s3://bucket/path`) or local path for reports; a value starting with `s3:` but not exactly `s3://` (`S3://bkt/`, `s3:/bkt/`), or an `s3:` value with spaces or invisible characters around it (`" s3://bkt/"`), is a configuration error, and so is a value of invisible characters only (as an empty one) or a path segment made of invisible characters or with one around it (`"reports\u200b/"`) | `null` |
 | `cross_account_role` | string | Role name for cross-account | `OrganizationAccountAccessRole` |
 | `org_admin_account_id` | string | Org admin account ID | `null` |
 | `role_arn` | string | Role ARN to assume (the identity running Kosty needs `sts:AssumeRole` on it; the role needs the audit policy of docs/DOCUMENTATION.md) | `null` |
@@ -215,10 +215,15 @@ but not exactly `s3://`; or an `s3:` value with spaces or invisible characters a
 `./S3:/bkt/` directory and reported "saved" (`--save-to` exits 2, `save_to:` in kosty.yaml
 exits 1). At the end of the value, a variation selector or tag characters are part of the key
 only with the character they belong to: U+FE0E / U+FE0F after an emoji (`s3://bkt/❤️`), a
-flag's tag characters after the black flag, an ideographic variation selector (or U+FE00–FE02)
-after a CJK unified ideograph, a free variation selector after a Mongolian letter. After a
-letter or `/` (`s3://bkt/reports` followed by U+FE0F) they are invisible characters around the
-URL: the report was uploaded under an invisible key.
+flag's tag characters (digits and lowercase letters, then a cancel tag) after the black flag, an
+ideographic variation selector (or U+FE00–FE02) after a CJK unified ideograph, a free variation
+selector after a Mongolian letter. Anywhere else (`s3://bkt/reports` followed by U+FE0F, or a
+math symbol followed by U+FE00) they are invisible characters around the URL: the report was
+uploaded under an invisible key. The same holds for every path segment of the value, local or
+S3, between `/` or `\`: a segment made of invisible characters, or beginning or ending with one
+(a space, a zero-width space, U+2800 braille blank: `"\u200b/"`, `"reports\u200b/"`,
+`" reports/"`, `"s3://bkt/\u200b/"`), is a configuration error (`--save-to` exits 2), as it
+made a folder or key that looks like another.
 
 ## Exclusions
 
