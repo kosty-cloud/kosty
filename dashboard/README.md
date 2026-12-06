@@ -35,8 +35,8 @@ There is no build pipeline. Open the HTML and it works.
 - **Overview** — the landing page after a report loads. Two large summary cards:
   - **Security**: total security findings with a critical/high/medium/low
     breakdown.
-  - **Cost**: estimated monthly and annual savings, number of cost
-    optimizations, and the top wasteful service.
+  - **Cost**: estimated monthly and annual savings (with the report's
+    `pricing_basis`), number of cost optimizations, and the top wasteful service.
   Click a card to open the matching view.
 - **Security view** — severity stat cards, a findings-by-service bar chart, a
   severity distribution chart, and a findings grid filterable by service and
@@ -75,9 +75,14 @@ The dashboard consumes the `save_json_report` output:
   "total_issues": 0,
   "results": { "<account_id>": [ { "...finding..." } ] },
   "summary": { "total_accounts": 0, "accounts_with_findings": 0, "total_issues": 0 },
-  "errors": []
+  "errors": [],
+  "pricing_basis": "estimates at us-east-1 On-Demand list prices, in USD; ..."
 }
 ```
+
+`pricing_basis` (3.13.1+) says what the savings are: estimates at us-east-1 On-Demand list
+prices, in USD, whatever the region (other regions are priced differently, China regions
+bill in CNY). The dashboard shows it under the savings; older reports have none.
 
 Per-service reports (`kosty ec2 audit --output json`) have `results` as a flat
 list of findings, and `--profiles` reports nest `results` per account and service

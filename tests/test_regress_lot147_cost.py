@@ -96,8 +96,9 @@ def _cw003(pages, alarms=(), error_page=None, truncated=False, **kwargs):
     cw.add_response("describe_alarms", {"MetricAlarms": list(alarms)})
     for i, page in enumerate(pages):
         last = i == len(pages) - 1 and error_page is None and not truncated
+        # every page is asked for the metrics published in the past 3 hours (lot 153)
         cw.add_response("list_metrics", dict({"Metrics": page}, **({} if last else {"NextToken": f"t{i}"})),
-                        {"NextToken": f"t{i - 1}"} if i else {})
+                        dict({"RecentlyActive": "PT3H"}, **({"NextToken": f"t{i - 1}"} if i else {})))
     if error_page is not None:
         cw.add_client_error("list_metrics", "InternalFailure", http_status_code=500)
     with aws:
@@ -227,7 +228,8 @@ def test_cw003_count_stopped_by_max_metrics_is_a_lower_bound():
     bound, stays one: more metrics only lower it)."""
     findings, errors = _cw003([_used(12) + _unused(3)], alarms=[_INSIGHTS_ALARM], truncated=True, max_metrics=2)
     assert errors == [] and len(findings) == 2
-    assert all("this region lists at least 15 custom metrics (the listing was not read to the end)" in f.risk
+    assert all(("this region lists at least 15 custom metrics published in the past 3 hours"
+                " (the listing was not read to the end)") in f.risk
                and f.risk.startswith("At most $0.30/mo") for f in findings)
 
 

@@ -174,5 +174,6 @@
     "accounts_with_findings": 1,
     "total_issues": 9
   },
-  "errors": []
+  "errors": [],
+  "pricing_basis": "estimates at us-east-1 On-Demand list prices, in USD; other regions are priced differently, and China regions bill in CNY"
 }

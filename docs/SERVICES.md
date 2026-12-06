@@ -324,6 +324,21 @@ the others run in every scanned region. `--deep` marks checks that only run with
 
 <!-- END GENERATED: check catalogue -->
 
+### Savings figures
+
+The `monthly_savings` of a cost finding (and the dollar amounts in its risk text) is an
+estimate at us-east-1 On-Demand list prices, in USD, whatever the region of the resource:
+other regions are priced differently (an Application Load Balancer is $0.0225/h in us-east-1,
+$0.034/h in sa-east-1), and China regions bill in CNY. The figures are not converted;
+the console prints this basis with the savings, and every JSON report carries it as
+`pricing_basis`.
+
+`aws-cloudwatch-003` lists the custom metrics published in the past three hours
+(ListMetrics `RecentlyActive=PT3H`, an approximation: metrics last published up to about
+50 minutes earlier may be listed too). A metric sent less often than every three hours is
+billed only for the hours it is sent, and is listed only within about three hours of one of
+its datapoints: it comes and goes between scans.
+
 ---
 
 ## Public Exposure Audit (1 check)

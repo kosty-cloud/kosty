@@ -105,6 +105,11 @@ def finding(
     return item
 
 
+# kosty/core/models.py PRICING_BASIS (not imported: the script runs without kosty)
+PRICING_BASIS = ("estimates at us-east-1 On-Demand list prices, in USD; other regions are"
+                 " priced differently, and China regions bill in CNY")
+
+
 def build_report(
     findings: List[Dict[str, Any]], extra_top_level: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
@@ -124,6 +129,7 @@ def build_report(
     report["summary"] = {"total_accounts": 1, "accounts_with_findings": 1 if findings else 0,
                          "total_issues": total}
     report["errors"] = []
+    report["pricing_basis"] = PRICING_BASIS
     return report
 
 
@@ -294,10 +300,11 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         risk=("At most $0.30/mo — check dashboards before you stop publishing it. CloudWatch bills $0.30/mo"
               " per metric for the first 10,000 custom and detailed monitoring metrics of a region, $0.10 for"
               " the next 240,000, $0.05 for the next 750,000 and $0.02 beyond; this region lists 14 custom"
-              " metrics: detailed monitoring metrics and, with consolidated billing, the other accounts of an"
+              " metrics published in the past 3 hours: detailed monitoring metrics and, with consolidated billing, the other accounts of an"
               " AWS Organization count in the region's tiers too, the saving may be lower; the Free Tier's 10"
               " metrics are shared by every region of the account and, with consolidated billing, every"
-              " account of the AWS Organization: deleting metrics it covers saves nothing"),
+              " account of the AWS Organization: deleting metrics it covers saves nothing; a metric sent less"
+              " often than every 3 hours is listed only within about 3 hours of one of its datapoints"),
     ))
 
     # --- Bedrock ---

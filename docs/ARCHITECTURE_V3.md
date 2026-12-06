@@ -277,7 +277,7 @@ def myservice_check_something(ctx, profile, ...):
 | `arn` | Optional | Full ARN of the resource |
 | `resource_name` | Optional | Friendly name (defaults to resource_id) |
 | `details` | Optional | Dict of extra context (flattened in JSON output) |
-| `monthly_savings` | Optional | For COST findings only |
+| `monthly_savings` | Optional | For COST findings only: USD at us-east-1 On-Demand list prices, whatever the resource's region (`models.PRICING_BASIS`, the reports' `pricing_basis`) |
 | `compliance_ids` | Reserved | Pro version — maps to CIS/PCI/GDPR controls |
 
 ## Gating (OSS vs Pro)

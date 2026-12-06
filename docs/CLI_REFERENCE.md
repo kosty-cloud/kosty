@@ -806,16 +806,20 @@ lower case.
     ]
   },
   "summary": {"total_accounts": 1, "accounts_with_findings": 1, "total_issues": 1},
-  "errors": []
+  "errors": [],
+  "pricing_basis": "estimates at us-east-1 On-Demand list prices, in USD; other regions are priced differently, and China regions bill in CNY"
 }
 ```
+`pricing_basis` says what every `monthly_savings` figure is: an estimate at us-east-1
+On-Demand list prices, in USD, whatever the finding's region (other regions are priced
+differently, China regions bill in CNY); the console summary prints it with the savings.
 `summary.total_accounts` counts the accounts scanned (an organization account with no
 finding included); `errors` lists the checks and accounts that could not complete
 (an account that was not scanned has no findings, but is not clean).
 Each finding also carries lower-case aliases (`region`, `service`, `resource_id`,
 `resource_name`) for older consumers. Per-service commands (`kosty ec2 audit --output json`)
 write `kosty_<service>_<account>_<timestamp>.json` with `{scan_timestamp, service,
-total_issues, results, summary, errors}`, where `results` is the list of findings,
+total_issues, results, summary, errors, pricing_basis}`, where `results` is the list of findings,
 `summary` holds `total_issues`, `accounts_with_findings` and `total_accounts` (the accounts
 scanned: 1, 0 when the account cannot be known, or the organization's accounts that were
 scanned),

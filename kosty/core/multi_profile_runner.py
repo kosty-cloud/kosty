@@ -23,7 +23,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from .config import ConfigManager, resolve_run_settings
 from .engine_scanner import EngineScanner
-from .models import deduplicated_savings, savings_entries, total_savings_of
+from .models import PRICING_BASIS, PRICING_BASIS_LINE, deduplicated_savings, savings_entries, total_savings_of
 from .reporter import sanitize_csv_field, _write_with_hash
 
 # Said with the cross-profile totals (console and kosty_summary_*.json).
@@ -424,6 +424,7 @@ class MultiProfileRunner:
             'total_issues': total_issues,
             'total_savings': total_savings,
             'totals_note': TOTALS_NOTE,
+            'pricing_basis': PRICING_BASIS,   # what the savings figures are
             'profiles': {
                 profile: {
                     'issues': result['total_issues'],
@@ -480,6 +481,7 @@ class MultiProfileRunner:
                     },
                     # checks / accounts that could not complete (see save_json_report)
                     'errors': list(getattr(reporter, 'scan_errors', []) or []),
+                    'pricing_basis': PRICING_BASIS,   # what the savings figures are
                 }
                 _write_with_hash(json.dumps(report_data, indent=2, default=str), filename)
                 saved_files.append(filename)
@@ -563,6 +565,8 @@ class MultiProfileRunner:
                   f"or plugins could not run, see their warnings")
         print(f"\nTotal Issues: {summary['total_issues']}")
         print(f"Total Savings: ${summary['total_savings']:,.2f}/month (${summary['total_savings'] * 12:,.2f}/year)")
+        if summary['total_savings'] > 0:
+            print(PRICING_BASIS_LINE)   # us-east-1 prices, whatever the region
         if summary['total_profiles'] > 1:
             print(TOTALS_NOTE)
         print("\n" + "-" * 70)

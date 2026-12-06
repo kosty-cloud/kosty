@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 import click
 
+from ..core.models import PRICING_BASIS, PRICING_BASIS_LINE
 from .utils import (
     common_options,
     execute_engine_command,
@@ -138,6 +139,8 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
                         print(f"     Savings: ${savings:.2f}/mo")
                     if item.get('check'):
                         print(f"     Check: {item['check']}")
+            if verbose and any((item.get('monthly_savings') or 0) > 0 for item in items):
+                print(PRICING_BASIS_LINE)   # us-east-1 prices, whatever the region
 
     timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
     account_id = (_report_account(items, bool(org.get('organization')), session)
@@ -156,7 +159,9 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
                               # accounts scanned (the dashboard's account count)
                               'total_accounts': (accounts_scanned if org.get('organization')
                                                  else (1 if account_id not in (None, 'unknown') else 0))},
-                  'errors': [str(e) for e in all_errors]}
+                  'errors': [str(e) for e in all_errors],
+                  # what the monthly_savings figures are (models.PRICING_BASIS)
+                  'pricing_basis': PRICING_BASIS}
         content = json.dumps(report, indent=2, default=str)
         try:
             dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)

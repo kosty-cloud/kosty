@@ -203,6 +203,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     1,000,000 ("at most"; "at least" at $0.02); the Free Tier's 10 metrics are not taken off
     a region's metrics: they are shared by every region of the account and every account of an
     AWS Organization, the risk text says deleting the metrics they cover saves nothing.
+  - cloudwatch-003 lists only the custom metrics published in the past three hours
+    (`RecentlyActive=PT3H`): a metric no longer published is no longer reported nor counted in
+    the region's price tiers (fewer findings; the others may move to a higher tier price).
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -296,6 +299,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     account when the report has several.
   - Each "TOP COST SAVINGS" line counts its cost findings, not the security findings of the
     same service.
+  - Every JSON report has a top-level `pricing_basis`: the savings are estimates at us-east-1
+    On-Demand list prices, in USD, whatever the region; the console prints it as a
+    "Pricing basis:" line with the savings. The dollar figures are unchanged.
 - **CLI:** `AWS_PROFILE` naming a missing profile exits 3 (it crashed, exit 1); `audit
   --profiles --region <invalid>` exits 2; `--verbose` with a file-only output says it only
   changes the console.
@@ -1306,6 +1312,29 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   (`AIDA...`, `AROA...:session`). `ForAllValues:` is not read (the role stays reported), nor is
   a `"*"` statement that also allows `sts:AssumeRoleWithSAML` / `AssumeRoleWithWebIdentity`
   (what `aws:userid` holds while those requests are judged is not documented).
+- **cloudwatch-003 and metrics no longer published:** ListMetrics returns every metric with data
+  in the past two weeks, and CloudWatch bills a metric only in the hours it is sent: a metric whose
+  publisher stopped up to 14 days earlier was reported "published but not used" at $0.30/mo, and
+  such metrics counted in the region's price tiers (9,995 metrics published and 10 stale ones: the
+  stale ones were reported "At most $0.10", and an unused metric still published was priced
+  $0.10 instead of $0.30). The check now lists with `RecentlyActive=PT3H` (the metrics with data
+  in the past three hours), reading on through sparse or empty pages, for the findings and the
+  tier count; the risk text says "custom metrics published in the past 3 hours". A metric sent
+  less often than every three hours (billed only for the hours it is sent) is reported only
+  within about three hours of one of its datapoints, so it comes and goes between scans (the
+  risk text and SERVICES.md say so). No new IAM action.
+- **Savings name their price basis:** every dollar figure (`monthly_savings`, the amounts in the
+  risk texts) is a us-east-1 On-Demand list price in USD, in every region, and only code comments
+  said so; the README promised "actual monthly amounts". An ALB in sa-east-1 ($0.034/h, $24.82/mo)
+  was reported at $16.43/mo with nothing naming the basis, and China regions bill in CNY. The
+  figures are unchanged; the console prints "Pricing basis: estimates at us-east-1 On-Demand list
+  prices, in USD; other regions are priced differently, and China regions bill in CNY" with the
+  savings (`kosty audit` summary, per-service commands, `kosty ai --verbose`, the `--profiles`
+  summary), every JSON report (`kosty audit`, per-service, `kosty ai`, `--profiles` reports and
+  summary) has a top-level `pricing_basis` with that text, the dashboard shows it under the
+  savings (and in a `--profiles` summary's notice), and the README, SERVICES.md,
+  CLI_REFERENCE.md, MULTI_PROFILE_GUIDE.md, ARCHITECTURE_V3.md and the dashboard README say so;
+  the plugin authors' note in `_pricing.py` asks for these prices. CSV reports are unchanged.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

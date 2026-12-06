@@ -274,6 +274,12 @@ CHANGES = [
     ('iam-012 own-account unique id: no finding (was CRITICAL in 3.13.0)',
      'aws:userid` restricts the caller', 'Security',
      'no finding when it names a unique id of the account\'s own role or\n    user'),
+    # lot 153 (audit 38)
+    ('cloudwatch-003 lists only the metrics published in the past 3 hours',
+     'cloudwatch-003 and metrics no longer published', 'Costs',
+     'cloudwatch-003 lists only the custom metrics published in the past three hours'),
+    ('JSON reports and the console name the price basis of the savings',
+     'Savings name their price basis', 'Reports', 'Every JSON report has a top-level `pricing_basis`'),
 ]
 
 
