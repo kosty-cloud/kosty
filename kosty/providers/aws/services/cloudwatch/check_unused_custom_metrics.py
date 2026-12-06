@@ -77,9 +77,11 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
         # only when metrics are sent to CloudWatch in a given hour",
         # https://aws.amazon.com/cloudwatch/pricing/): a metric whose publisher stopped
         # days ago was reported at $0.30 and counted in the region's tiers. PT3H (the only
-        # value) lists the metrics with data in the past three hours; a metric sent less
-        # often (billed for the hours it is sent only) is listed when the scan follows one
-        # of its datapoints. With it "a page of results can contain few or no metrics and
+        # value) lists the metrics with data in the past three hours ("an approximation":
+        # metrics last published up to 50 minutes earlier may come back, same page); a
+        # metric sent less often (billed for the hours it is sent only) is listed only
+        # within about three hours of one of its datapoints, so it comes and goes between
+        # scans (the risk text says so). With it "a page of results can contain few or no metrics and
         # still include a NextToken" (RecentlyActive, same page): the paginator reads on
         # until no token is returned.
         for page in cw.get_paginator('list_metrics').paginate(RecentlyActive='PT3H'):
@@ -131,7 +133,8 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
                   f" with consolidated billing, every account of the AWS Organization: deleting metrics it"
                   f" covers saves nothing")
     bound = 'At least' if lowest else 'At most'
-    risk = f"{bound} ${price:.2f}/mo — check dashboards before you stop publishing it. {tiers}"
+    risk = (f"{bound} ${price:.2f}/mo — check dashboards before you stop publishing it. {tiers}; a metric"
+            f" sent less often than every 3 hours is listed only within about 3 hours of one of its datapoints")
     for metric in unused:
         dims = ','.join(f"{d['Name']}={d['Value']}" for d in metric.get('Dimensions', []))
         findings.append(Finding(

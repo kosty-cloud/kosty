@@ -303,7 +303,8 @@ def demo_full_findings() -> List[Dict[str, Any]]:
               " metrics published in the past 3 hours: detailed monitoring metrics and, with consolidated billing, the other accounts of an"
               " AWS Organization count in the region's tiers too, the saving may be lower; the Free Tier's 10"
               " metrics are shared by every region of the account and, with consolidated billing, every"
-              " account of the AWS Organization: deleting metrics it covers saves nothing"),
+              " account of the AWS Organization: deleting metrics it covers saves nothing; a metric sent less"
+              " often than every 3 hours is listed only within about 3 hours of one of its datapoints"),
     ))
 
     # --- Bedrock ---

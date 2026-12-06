@@ -123,6 +123,18 @@ def test_cw003_reads_on_after_empty_pages():
     assert all("this region lists 2 custom metrics published in the past 3 hours" in f.risk for f in findings)
 
 
+def test_cw003_risk_says_sparse_metrics_come_and_go():
+    """Review of lot 153: a metric sent less often than every 3 hours is listed only within
+    about 3 hours of a datapoint; the risk text and SERVICES.md say so."""
+    [finding] = _cw003_aged(_aged(_unused(1), 1))
+    assert finding.risk.endswith("; a metric sent less often than every 3 hours is listed only within about 3"
+                                 " hours of one of its datapoints")
+    services = " ".join((REPO / "docs" / "SERVICES.md").read_text(encoding="utf-8").split())
+    assert ("A metric sent less often than every three hours is billed only for the hours it is sent, and is"
+            " listed only within about three hours of one of its datapoints") in services
+    assert "50 minutes" in services
+
+
 def test_cw003_docstring_says_what_is_listed():
     doc = importlib.import_module(CW003).check_unused_custom_metrics.__doc__
     assert "RecentlyActive=PT3H" in doc and "two weeks" not in doc
@@ -280,7 +292,12 @@ def test_dashboard_reads_the_price_basis():
     """)
     assert out == ["us-east-1 prices", "", "", ""]
     html = (REPO / "dashboard" / "index.html").read_text(encoding="utf-8")
-    assert html.count("Pricing basis: {basis}") == 2   # overview card and cost banner
+    assert html.count("Pricing basis: {basis}") == 3   # overview card, cost banner, --profiles notice
+    # shown with savings only, as on the console (review of lot 153)
+    assert html.count("{basis && costStats.totalMonthlySavings > 0 && (") == 1
+    assert html.count("{basis && Number(data.total_savings) > 0 && (") == 1
+    banner = html.split("{isCost && stats.totalMonthlySavings > 0 && (", 1)[1].split("Stat cards", 1)[0]
+    assert "Pricing basis: {basis}" in banner
 
 
 def test_demo_reports_carry_the_price_basis():
@@ -303,3 +320,14 @@ def test_docs_name_the_price_basis():
         assert "us-east-1 On-Demand list prices" in text and "CNY" in text, doc
     for doc in ("docs/CLI_REFERENCE.md", "dashboard/README.md", "docs/MULTI_PROFILE_GUIDE.md"):
         assert "pricing_basis" in (REPO / doc).read_text(encoding="utf-8"), doc
+
+
+def test_plugin_authors_are_told_the_price_basis():
+    """Review of lot 153: _pricing.py invited plugins to price other regions through the
+    Pricing API, ARCHITECTURE_V3 said nothing of the basis: both contradicted pricing_basis."""
+    import kosty.providers.aws.services._pricing as pricing
+    doc = " ".join(pricing.__doc__.split())
+    assert "Pricing API directly" not in doc and "us-east-1 On-Demand list prices in USD" in doc
+    [row] = [line for line in (REPO / "docs" / "ARCHITECTURE_V3.md").read_text(encoding="utf-8").splitlines()
+             if line.startswith("| `monthly_savings`")]
+    assert "USD at us-east-1 On-Demand list prices" in row and "pricing_basis" in row
