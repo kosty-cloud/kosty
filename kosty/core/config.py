@@ -244,6 +244,9 @@ def mistyped_s3_url(value: Any) -> str:
     return ''
 
 
+_BUCKET_CHARS = re.compile(r'[A-Za-z0-9._-]+')
+
+
 def save_to_problem(value: Any) -> str:
     """Why *value* (--save-to, kosty.yaml save_to) cannot be a report location, '' when it can:
     a mistyped S3 URL, or a path segment (between `/` or `\\`, local or S3) made of invisible
@@ -262,6 +265,13 @@ def save_to_problem(value: Any) -> str:
     if bucket is not None and _strip_format(bucket) != bucket:
         return (f"{value!r} has invisible characters around its bucket name ({bucket!r}): "
                 "write s3://bucket/path")
+    if bucket is not None and not _BUCKET_CHARS.fullmatch(bucket):
+        # A bucket name is ASCII letters, digits, '.', '-' (and '_' or upper case for legacy
+        # us-east-1 buckets; "Bucket naming rules", Amazon S3 User Guide): `s3://b<U+0600>kt/x`,
+        # `s3://my bucket/x` or `s3://bkt:1/x` failed the save location check after the
+        # credentials (exit 1, 3 when they were refused) instead of exit 2 / 1 before them.
+        return (f"{value!r} has a bucket name S3 cannot have ({bucket!r}): letters, digits, '.' and '-' "
+                "only; write s3://bucket/path")
     for segment in re.split(r'[/\\]', value):
         if _strip_invisible(segment) != segment:   # ('' between two slashes: unchanged)
             return (f"{value!r} has invisible characters around a path segment ({segment!r}): "
