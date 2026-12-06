@@ -108,11 +108,17 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                     principal = stmt.get('Principal', {})
                     condition = stmt.get('Condition', {}) or {}
                     if is_wildcard_principal(principal):
+                        if not any(_covers_action(stmt, action) for action in _ASSUME_ACTIONS):
+                            continue   # sts:TagSession / SetSourceIdentity only: lets nobody in
                         # Anyone in any AWS account can assume this role
                         # unless a condition, or a "Deny unless", pins the caller down.
+                        # The root / federated-user rule is about sts:AssumeRole callers: what
+                        # aws:userid holds while a SAML / web identity request is judged is not
+                        # documented (review of lot 152).
                         severity = _wildcard_trust_severity(
                             _variants(condition, _deny_alternatives(denies, is_wildcard_principal)),
-                            account_id, own)
+                            account_id, own, root_rule=not any(
+                                _covers_action(stmt, action) for action in _ASSUME_ACTIONS[1:]))
                         if severity == Severity.CRITICAL:
                             findings.append(Finding(
                                 check_id="aws-iam-012", service="IAM",
@@ -158,6 +164,8 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                         break
                     if not isinstance(principal, dict) or 'AWS' not in principal:
                         continue
+                    if not _covers_action(stmt, 'sts:assumerole'):
+                        continue   # an AWS principal assumes with sts:AssumeRole only
                     aws_p = principal['AWS']
                     if not isinstance(aws_p, list):
                         aws_p = [aws_p]
@@ -281,39 +289,42 @@ def _guarded(conditions) -> bool:
     return any(_has_external_id(c) or _org_pinned(c) for c in conditions)
 
 
-_ROOT_OR_FEDERATED_USER = re.compile(r'[0-9]{12}(:.*)?')
-
-
 def _no_role_caller(conditions) -> bool:
-    """True when ANDed *conditions* let in only callers that cannot call AssumeRole:
-    aws:userid tested (StringEquals / StringLike) against account ids (the root user) or
-    <account>:<name> (federated users) only. AssumeRole is called by "IAM user or IAM
-    role" credentials (IAM User Guide, "Compare AWS STS credentials"), and GetFederationToken
-    credentials "cannot call any AWS STS operations except GetCallerIdentity ..." (STS API
-    Reference): such a way in lets nobody in (audit 37: it was HIGH, CRITICAL with
-    "222222222222:*")."""
+    """True when ANDed *conditions* let in only callers that cannot call AssumeRole: aws:userid
+    tested (StringEquals / StringLike, IgnoreCase, IfExists, ForAnyValue:) against values that
+    all begin with a digit: an account id (the root user), <account>:<name> (federated users),
+    or a pattern of them (`<account>*`). The callers that can assume a role are IAM users and
+    roles, whose aws:userid begins with their unique id (AIDA..., AROA...:session; IAM User
+    Guide, "Request information that you can use for policy variables"); AssumeRole is called
+    with "IAM user or IAM role" credentials ("Compare AWS STS credentials"), and
+    GetFederationToken credentials "cannot call any AWS STS operations except GetCallerIdentity
+    ..." (STS API Reference). Such a way in lets nobody in (audit 37: it was HIGH, CRITICAL with
+    "222222222222:*"; audit 38: StringEqualsIgnoreCase, ForAnyValue: and `<account>*` too).
+    aws:userid is in every request context, so IfExists and ForAnyValue: (true when one value
+    matches) test the caller's value as the plain operator does."""
     for condition in conditions:
         if not isinstance(condition, dict):
             continue    # malformed (IAM refuses it): judged by the other rules as before
         for operator, pairs in condition.items():
-            if not isinstance(pairs, dict) or not re.fullmatch(r'string(equals|like)(ifexists)?',
-                                                               str(operator).lower()):
+            if not isinstance(pairs, dict) or not re.fullmatch(
+                    r'(foranyvalue:)?string(equals|equalsignorecase|like)(ifexists)?', str(operator).lower()):
                 continue
             for key, values in pairs.items():
                 values = values if isinstance(values, list) else [values]
                 if str(key).lower() == 'aws:userid' and values and all(
-                        _ROOT_OR_FEDERATED_USER.fullmatch(str(v)) for v in values):
+                        re.match(r'[0-9]', str(v)) for v in values):
                     return True
     return False
 
 
-def _wildcard_trust_severity(variants, account_id: str, own=None):
+def _wildcard_trust_severity(variants, account_id: str, own=None, root_rule: bool = True):
     """CRITICAL when one way in pins no caller, HIGH when one pins the caller to another
-    account without ExternalId nor organization (lot 138), else None. A way in only the
-    root user or federated users pass lets nobody assume the role."""
+    account without ExternalId nor organization (lot 138), else None. With *root_rule* (a
+    statement allowing sts:AssumeRole only), a way in only the root user or federated users
+    pass lets nobody assume the role."""
     severities = set()
     for conditions in variants:
-        if _no_role_caller(conditions):
+        if root_rule and _no_role_caller(conditions):
             continue
         if not any(restricts_caller(c) for c in conditions):
             severities.add(Severity.CRITICAL)
@@ -588,6 +599,13 @@ def _allows_web_identity(stmt) -> bool:
     """True when the statement's actions include sts:AssumeRoleWithWebIdentity (a
     statement allowing only sts:TagSession lets no token in; NotAction excluding it neither)."""
     return _covers_action(stmt, 'sts:assumerolewithwebidentity')
+
+
+# The actions that assume a role. sts:TagSession, sts:SetSourceIdentity ... are
+# "permissions-only" actions allowed next to them (IAM User Guide, "Passing session tags in
+# AWS STS": a statement allowing only sts:TagSession lets nobody assume the role; audit 38:
+# the guide's own example trust policy was reported HIGH, CRITICAL for Principal "*").
+_ASSUME_ACTIONS = ('sts:assumerole', 'sts:assumerolewithsaml', 'sts:assumerolewithwebidentity')
 
 
 def _covers_action(stmt, action: str) -> bool:
