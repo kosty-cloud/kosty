@@ -281,7 +281,7 @@ def _guarded(conditions) -> bool:
     return any(_has_external_id(c) or _org_pinned(c) for c in conditions)
 
 
-_ROOT_OR_FEDERATED_USER = re.compile(r'\d{12}(:.*)?')
+_ROOT_OR_FEDERATED_USER = re.compile(r'[0-9]{12}(:.*)?')
 
 
 def _no_role_caller(conditions) -> bool:
@@ -293,7 +293,9 @@ def _no_role_caller(conditions) -> bool:
     Reference): such a way in lets nobody in (audit 37: it was HIGH, CRITICAL with
     "222222222222:*")."""
     for condition in conditions:
-        for operator, pairs in (condition or {}).items():
+        if not isinstance(condition, dict):
+            continue    # malformed (IAM refuses it): judged by the other rules as before
+        for operator, pairs in condition.items():
             if not isinstance(pairs, dict) or not re.fullmatch(r'string(equals|like)(ifexists)?',
                                                                str(operator).lower()):
                 continue
