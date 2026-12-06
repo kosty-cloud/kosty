@@ -1437,10 +1437,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **S3 bucket names in save_to:** a bucket name with a character no bucket name can have (a
   format character inside it, `s3://b<U+0600>kt/x`, a space, a colon, non-ASCII) reached the S3
   call and failed the save location check after the credentials. It is now refused before them,
-  like a missing bucket name: `--save-to` exits 2, `save_to:` in kosty.yaml 1. Only the
-  characters are checked (ASCII letters, digits, `.`, `-`, and `_` / upper case of legacy
-  us-east-1 buckets: "Bucket naming rules", Amazon S3 User Guide), so access point aliases and
-  directory buckets stay valid.
+  like a missing bucket name: `--save-to` exits 2, `save_to:` in kosty.yaml 1. The checks
+  are botocore's own for a Bucket (ASCII letters, digits, `.`, `-`, and `_` / upper case
+  of legacy us-east-1 buckets, 255 characters at most: "Bucket naming rules", Amazon S3 User
+  Guide; or an access point ARN), so access point aliases, directory buckets and access point
+  ARNs (`s3://arn:aws:s3:<region>:<account>:accesspoint:<name>/reports/`) stay valid.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
