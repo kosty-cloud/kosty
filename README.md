@@ -29,7 +29,7 @@
 
 🛡️ **151 Security & Cost Checks** — WAF hardening, API Gateway auth/throttling/TLS, CloudTrail, GuardDuty, VPC Flow Logs, KMS rotation
 
-💰 **Real Dollar Savings** — not just recommendations, actual monthly amounts for 10 services ($700/mo per oversized db.r5.4xlarge, $33/mo per unused NAT Gateway)
+💰 **Dollar Savings Estimates** — not just recommendations, estimated monthly amounts for 10 services ($700/mo per oversized db.r5.4xlarge, $33/mo per unused NAT Gateway), at us-east-1 On-Demand list prices
 
 ---
 
@@ -130,7 +130,7 @@ kosty ai sagemaker check-idle-endpoints     # endpoints billed with zero invocat
 
 ### 💰 Cost Optimization
 
-Real dollar savings for 10 services — not just recommendations, actual monthly amounts:
+Dollar savings for 10 services — not just recommendations, estimated monthly amounts:
 
 | Finding | Typical Savings |
 |---------|----------------|
@@ -140,6 +140,10 @@ Real dollar savings for 10 services — not just recommendations, actual monthly
 | Orphaned EBS volumes | $10/mo per 100GB |
 | Load Balancers with no targets | $16/mo each |
 | Unused secrets | $0.40/mo each |
+
+Savings are estimates at us-east-1 On-Demand list prices, in USD, whatever the region of
+the resource: other regions are priced differently, and China regions bill in CNY. The
+console prints this basis with the savings; JSON reports carry it as `pricing_basis`.
 
 ```bash
 kosty audit --output json   # generates report with $ amounts

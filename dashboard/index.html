@@ -491,6 +491,10 @@
             // A `kosty audit --profiles` summary file: per-profile totals, no findings
             const isProfilesSummary = (currentData) =>
                 !!currentData && currentData.total_profiles !== undefined && !currentData.results;
+            // What the savings figures are (report `pricing_basis`, 3.13.1+: us-east-1
+            // On-Demand list prices in USD, whatever the region); '' for older reports.
+            const pricingBasis = (currentData) =>
+                (currentData && typeof currentData.pricing_basis === 'string') ? currentData.pricing_basis : '';
             // kosty:data-end
 
             const getFilteredIssues = (issues) => filterGroups(issues, filters);
@@ -693,6 +697,7 @@
             const costStats = getStats(data, 'cost');
             const totalAccounts = accountCount(data);
             const incomplete = scanErrors(data);
+            const basis = pricingBasis(data);
 
             // --- Header (shared across views) ---
 
@@ -840,6 +845,9 @@
                                                     <p className="text-4xl font-bold">${annualSavings.toFixed(2)}</p>
                                                 </div>
                                             </div>
+                                            {basis && (
+                                                <p className="text-green-100 text-xs mb-4">Pricing basis: {basis}</p>
+                                            )}
                                             <div className="flex items-center justify-between text-sm">
                                                 <span className="bg-white bg-opacity-20 rounded-lg px-3 py-2">
                                                     {costStats.costIssues} cost optimizations
@@ -1101,6 +1109,9 @@
                                             <p className="text-green-100 text-sm mt-2">
                                                 Based on {stats.costIssues} cost optimization opportunities
                                             </p>
+                                            {basis && (
+                                                <p className="text-green-100 text-xs mt-1">Pricing basis: {basis}</p>
+                                            )}
                                         </div>
                                     </div>
                                 </div>

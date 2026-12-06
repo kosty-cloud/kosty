@@ -39,7 +39,7 @@ from datetime import datetime, timezone
 from io import StringIO
 from typing import Dict, List, Any
 
-from .models import savings_entries, total_savings_of
+from .models import PRICING_BASIS, PRICING_BASIS_LINE, savings_entries, total_savings_of
 
 # Characters that trigger formula evaluation when a cell is opened in a
 # spreadsheet. A value starting with one of these is a CSV-injection vector.
@@ -211,6 +211,7 @@ class CostOptimizationReporter:
         if total_savings > 0:
             report.append(f"Potential Monthly Savings: ${total_savings:,.2f}")
             report.append(f"Potential Annual Savings: ${total_savings * 12:,.2f}")
+            report.append(PRICING_BASIS_LINE)   # us-east-1 prices, whatever the region
         report.append("")
 
         for account_id, account_data in self.results.items():
@@ -362,6 +363,8 @@ class CostOptimizationReporter:
             # checks or accounts that could not complete: an empty account is
             # not necessarily a clean one
             'errors': list(self.scan_errors),
+            # what the monthly_savings figures are (models.PRICING_BASIS)
+            'pricing_basis': PRICING_BASIS,
         }
 
         content = json.dumps(report_data, indent=2, default=str)

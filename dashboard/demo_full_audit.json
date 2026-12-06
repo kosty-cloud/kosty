@@ -360,7 +360,7 @@
         "Issue": "Custom metric published but not used by any alarm",
         "type": "cost",
         "severity": "low",
-        "Risk": "At most $0.30/mo \u2014 check dashboards before you stop publishing it. CloudWatch bills $0.30/mo per metric for the first 10,000 custom and detailed monitoring metrics of a region, $0.10 for the next 240,000, $0.05 for the next 750,000 and $0.02 beyond; this region lists 14 custom metrics: detailed monitoring metrics and, with consolidated billing, the other accounts of an AWS Organization count in the region's tiers too, the saving may be lower; the Free Tier's 10 metrics are shared by every region of the account and, with consolidated billing, every account of the AWS Organization: deleting metrics it covers saves nothing",
+        "Risk": "At most $0.30/mo \u2014 check dashboards before you stop publishing it. CloudWatch bills $0.30/mo per metric for the first 10,000 custom and detailed monitoring metrics of a region, $0.10 for the next 240,000, $0.05 for the next 750,000 and $0.02 beyond; this region lists 14 custom metrics published in the past 3 hours: detailed monitoring metrics and, with consolidated billing, the other accounts of an AWS Organization count in the region's tiers too, the saving may be lower; the Free Tier's 10 metrics are shared by every region of the account and, with consolidated billing, every account of the AWS Organization: deleting metrics it covers saves nothing",
         "check": "aws-cloudwatch-003",
         "monthly_savings": 0.3
       },
@@ -425,5 +425,6 @@
     "accounts_with_findings": 1,
     "total_issues": 23
   },
-  "errors": []
+  "errors": [],
+  "pricing_basis": "estimates at us-east-1 On-Demand list prices, in USD; other regions are priced differently, and China regions bill in CNY"
 }

@@ -90,9 +90,13 @@ Each profile gets its own report with:
   "total_savings": 1234.56,
   "results": { ... },
   "summary": {"total_accounts": 1, "accounts_with_findings": 1, "total_issues": 15},
-  "errors": []
+  "errors": [],
+  "pricing_basis": "estimates at us-east-1 On-Demand list prices, in USD; ..."
 }
 ```
+
+`pricing_basis` (also in the summary report) says what the savings figures are: us-east-1
+On-Demand list prices, in USD, whatever the region.
 
 ### Summary Report
 
@@ -116,6 +120,7 @@ so). Profiles of different accounts are simply added.
   "total_issues": 46,
   "total_savings": 5257.89,
   "totals_note": "A resource seen by several profiles (profiles of one account, an organization profile and a member account's) is counted once in the totals: the profiles' figures may add up to more.",
+  "pricing_basis": "estimates at us-east-1 On-Demand list prices, in USD; ...",
   "profiles": {
     "customer01": {
       "issues": 15,

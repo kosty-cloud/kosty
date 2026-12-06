@@ -11,6 +11,7 @@ import json
 import os
 from datetime import datetime, timezone
 from ..core.config import ConfigManager, DEFAULT_MAX_WORKERS, blank, save_to_problem, resolve_run_settings
+from ..core.models import PRICING_BASIS, PRICING_BASIS_LINE
 
 # Bounds shared by every --max-workers option (kosty.yaml enforces the same).
 MAX_WORKERS_RANGE = click.IntRange(1, 200)
@@ -658,6 +659,8 @@ def _serialize_findings_json(items, service_name, total, errors=None, accounts=N
         # checks / accounts that could not complete (dashboard banner): an
         # account that was not scanned has no findings but is not clean
         'errors': [str(e) for e in errors or []],
+        # what the monthly_savings figures are (models.PRICING_BASIS)
+        'pricing_basis': PRICING_BASIS,
     }
     return json.dumps(report, indent=2, default=str)
 
@@ -785,6 +788,8 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
             for item in items:
                 for line in render_finding_lines(item, verbose=verbose):
                     print(line)
+            if any((item.get('monthly_savings') or 0) > 0 for item in items):
+                print(PRICING_BASIS_LINE)   # us-east-1 prices, whatever the region
 
     # One name (timestamp, account) for the JSON and the CSV of one run.
     timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
