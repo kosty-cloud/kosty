@@ -264,6 +264,12 @@ CHANGES = [
     ('--profiles no longer validates a profile block\'s save_to (any type)',
      '`save_to: 123`, a list, `true`) failed the profile', 'Config',
      '`output: xml` or `save_to: 123` in a profile failed that profile'),
+    # lot 153 (audit 38)
+    ('cloudwatch-003 lists only the metrics published in the past 3 hours',
+     'cloudwatch-003 and metrics no longer published', 'Costs',
+     'cloudwatch-003 lists only the custom metrics published in the past three hours'),
+    ('JSON reports and the console name the price basis of the savings',
+     'Savings name their price basis', 'Reports', 'Every JSON report has a top-level `pricing_basis`'),
 ]
 
 
