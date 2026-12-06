@@ -1293,8 +1293,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   $0.10 instead of $0.30). The check now lists with `RecentlyActive=PT3H` (the metrics with data
   in the past three hours), reading on through sparse or empty pages, for the findings and the
   tier count; the risk text says "custom metrics published in the past 3 hours". A metric sent
-  less often than every three hours (billed only for the hours it is sent) is reported only when
-  the scan follows one of its datapoints. No new IAM action.
+  less often than every three hours (billed only for the hours it is sent) is reported only
+  within about three hours of one of its datapoints, so it comes and goes between scans (the
+  risk text and SERVICES.md say so). No new IAM action.
 - **Savings name their price basis:** every dollar figure (`monthly_savings`, the amounts in the
   risk texts) is a us-east-1 On-Demand list price in USD, in every region, and only code comments
   said so; the README promised "actual monthly amounts". An ALB in sa-east-1 ($0.034/h, $24.82/mo)
@@ -1304,7 +1305,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   savings (`kosty audit` summary, per-service commands, `kosty ai --verbose`, the `--profiles`
   summary), every JSON report (`kosty audit`, per-service, `kosty ai`, `--profiles` reports and
   summary) has a top-level `pricing_basis` with that text, the dashboard shows it under the
-  savings, and the README, SERVICES.md and CLI_REFERENCE.md say so. CSV reports are unchanged.
+  savings (and in a `--profiles` summary's notice), and the README, SERVICES.md,
+  CLI_REFERENCE.md, MULTI_PROFILE_GUIDE.md, ARCHITECTURE_V3.md and the dashboard README say so;
+  the plugin authors' note in `_pricing.py` asks for these prices. CSV reports are unchanged.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

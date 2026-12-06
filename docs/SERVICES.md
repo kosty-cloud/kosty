@@ -333,6 +333,12 @@ $0.034/h in sa-east-1), and China regions bill in CNY. The figures are not conve
 the console prints this basis with the savings, and every JSON report carries it as
 `pricing_basis`.
 
+`aws-cloudwatch-003` lists the custom metrics published in the past three hours
+(ListMetrics `RecentlyActive=PT3H`, an approximation: metrics last published up to about
+50 minutes earlier may be listed too). A metric sent less often than every three hours is
+billed only for the hours it is sent, and is listed only within about three hours of one of
+its datapoints: it comes and goes between scans.
+
 ---
 
 ## Public Exposure Audit (1 check)

@@ -4,9 +4,10 @@ These are us-east-1 Linux on-demand prices as of 2025, used as a
 conservative baseline when the AWS Pricing API is not available or
 when we want a fast, offline estimate.
 
-Plugins that need pricing for other regions or want live prices can
-call the Pricing API directly — this table is intentionally simple.
-The goal is a reasonable order-of-magnitude figure, not a billing
+Every saving kosty reports is priced at us-east-1 On-Demand list prices
+in USD, whatever the resource's region (models.PRICING_BASIS, printed
+with the savings and written in every JSON report): plugins price at
+those too, not at another region's or live prices. The goal is a reasonable order-of-magnitude figure, not a billing
 statement.
 
 Sources:

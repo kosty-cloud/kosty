@@ -731,6 +731,9 @@
                                 This is a --profiles summary ({Number(data.total_profiles) || 0} profile(s),
                                 ${(Number(data.total_savings) || 0).toFixed(2)}/month in total): it holds no findings.
                                 Open a profile's report (kosty_audit_&lt;profile&gt;_*.json) to see them.
+                                {basis && Number(data.total_savings) > 0 && (
+                                    <span className="block mt-1">Pricing basis: {basis}</span>
+                                )}
                             </div>
                         )}
                         {incomplete.length > 0 && (
@@ -845,7 +848,7 @@
                                                     <p className="text-4xl font-bold">${annualSavings.toFixed(2)}</p>
                                                 </div>
                                             </div>
-                                            {basis && (
+                                            {basis && costStats.totalMonthlySavings > 0 && (
                                                 <p className="text-green-100 text-xs mb-4">Pricing basis: {basis}</p>
                                             )}
                                             <div className="flex items-center justify-between text-sm">
