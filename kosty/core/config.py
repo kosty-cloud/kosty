@@ -19,6 +19,7 @@ import os
 import re
 import sys
 import threading
+import unicodedata
 import yaml
 import boto3
 import fnmatch
@@ -146,6 +147,11 @@ def _glyph_tail(value: str, end: int) -> bool:
         return _within(base, _UNIFIED_IDEOGRAPH)
     if last in (0x180B, 0x180C, 0x180D, 0x180F):   # Mongolian free variation selectors
         return _within(base, _MONGOLIAN_LETTERS)
+    if last in (0x200C, 0x200D):
+        # ZWNJ / ZWJ after a virama (canonical combining class 9) selects a half form or a
+        # chillu (The Unicode Standard, 12.2 "Rendering Requirements": क्‌, ന്‍), a word-final
+        # form; after anything else (an emoji ZWJ sequence cut short) it shows nothing.
+        return unicodedata.combining(base) == 9
     if last == 0xE007F:
         # emoji tag sequence (UTS #51 ED-14a): U+1F3F4, tag_spec, cancel tag. The flags it
         # makes name a CLDR subdivision (UTS #51 Annex C, valid tag sequences: gbsct, usca):

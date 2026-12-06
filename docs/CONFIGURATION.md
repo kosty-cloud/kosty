@@ -217,7 +217,8 @@ exits 1). At the end of the value, a variation selector or tag characters are pa
 only with the character they belong to: U+FE0E / U+FE0F after an emoji (`s3://bkt/❤️`), a
 flag's tag characters (digits and lowercase letters, then a cancel tag) after the black flag, an
 ideographic variation selector (or U+FE00–FE02) after a CJK unified ideograph, a free variation
-selector after a Mongolian letter. Anywhere else (`s3://bkt/reports` followed by U+FE0F, or a
+selector after a Mongolian letter, a ZWJ / ZWNJ after a virama (a half form or a chillu,
+`क्‌`). Anywhere else (`s3://bkt/reports` followed by U+FE0F, or a
 math symbol followed by U+FE00) they are invisible characters around the URL: the report was
 uploaded under an invisible key. The same holds for every path segment of the value, local or
 S3, between `/` or `\`: a segment made of invisible characters, or beginning or ending with one

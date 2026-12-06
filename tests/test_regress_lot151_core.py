@@ -440,3 +440,20 @@ def test_profiles_scans_a_profile_with_a_non_string_save_to(kosty):
     assert "profile 'b': save_to ignored by --profiles" in result.stderr
     assert "must be a path" not in result.stderr + result.stdout
     assert 'Failed: 0' in result.stdout and result.returncode == 0, result.stderr[-2000:]
+
+
+@pytest.mark.parametrize('value', ['out/ന്‍/', 'out/क्‌/', 's3://bkt/ന്‍',
+                                   'क्‍/'])
+def test_virama_with_zwj_or_zwnj_ends_a_segment(value):
+    """Review 2 of lot 151: a word-final half form or old-encoded chillu (virama + ZWNJ / ZWJ:
+    ന്‍, क्‌) was refused as an invisible character around the segment."""
+    from kosty.core.config import save_to_problem
+    assert save_to_problem(value) == ''
+
+
+@pytest.mark.parametrize('value', ['out/a‍/', 'out/❤‍/', 's3://bkt/x‌', 'out/്‍‍/',
+                                   'out/é‍/'])   # another combining mark (class 230): no form
+def test_zwj_or_zwnj_without_a_virama_still_refused(value):
+    from kosty.core.config import save_to_problem
+    problem = save_to_problem(value)
+    assert 'invisible characters' in problem or 'is not an S3 URL' in problem

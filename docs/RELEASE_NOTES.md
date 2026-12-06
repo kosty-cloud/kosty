@@ -132,7 +132,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     segment are part of it only after the character they belong to: U+FE0E / U+FE0F after an
     emoji, U+FE00–FE02 or an ideographic variation selector after a CJK unified ideograph, a
     Mongolian free variation selector after a Mongolian letter, tag digits and lowercase tag
-    letters closed by a cancel tag after the black flag. Anything else is refused:
+    letters closed by a cancel tag after the black flag, a ZWJ / ZWNJ after a virama (a
+    half form or a chillu: `क्‌`). Anything else is refused:
     `s3://bkt/reports` followed by U+FE0F (uploaded under an invisible key) and also the other
     standardized variation sequences ending a segment (U+FE00 after a math symbol, a curly quote,
     a Myanmar letter or a hieroglyph, `0` + U+FE00 ...). The same `save_to:` in kosty.yaml exits
@@ -1269,8 +1270,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   or `\` (local, Windows or S3) is now checked: one made of invisible characters, or beginning or
   ending with one (a space too: `" reports/"`, `out/ /x`), is refused, `--save-to` exits 2 and
   `save_to:` in kosty.yaml exits 1, before the credentials (a profile's where it is used). An
-  emoji's selector, a flag's tags, a CJK ideograph's or a Mongolian letter's selector ending a
-  segment are part of it (`out/❤️/` stays valid); `./reports/`, `~/x`, `C:\x\`, `\\server\share\`
+  emoji's selector, a flag's tags, a CJK ideograph's or a Mongolian letter's selector, or a
+  ZWJ / ZWNJ after a virama (a word-final half form or chillu: `ന്‍`), ending a segment are
+  part of it (`out/❤️/` stays valid); `./reports/`, `~/x`, `C:\x\`, `\\server\share\`
   and `..` are unchanged.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
