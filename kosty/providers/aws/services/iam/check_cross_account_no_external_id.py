@@ -112,9 +112,13 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                             continue   # sts:TagSession / SetSourceIdentity only: lets nobody in
                         # Anyone in any AWS account can assume this role
                         # unless a condition, or a "Deny unless", pins the caller down.
+                        # The root / federated-user rule is about sts:AssumeRole callers: what
+                        # aws:userid holds while a SAML / web identity request is judged is not
+                        # documented (review of lot 152).
                         severity = _wildcard_trust_severity(
                             _variants(condition, _deny_alternatives(denies, is_wildcard_principal)),
-                            account_id, own)
+                            account_id, own, root_rule=not any(
+                                _covers_action(stmt, action) for action in _ASSUME_ACTIONS[1:]))
                         if severity == Severity.CRITICAL:
                             findings.append(Finding(
                                 check_id="aws-iam-012", service="IAM",
@@ -303,23 +307,24 @@ def _no_role_caller(conditions) -> bool:
             continue    # malformed (IAM refuses it): judged by the other rules as before
         for operator, pairs in condition.items():
             if not isinstance(pairs, dict) or not re.fullmatch(
-                    r'(foranyvalue:)?string(equals|like)(ignorecase)?(ifexists)?', str(operator).lower()):
+                    r'(foranyvalue:)?string(equals|equalsignorecase|like)(ifexists)?', str(operator).lower()):
                 continue
             for key, values in pairs.items():
                 values = values if isinstance(values, list) else [values]
                 if str(key).lower() == 'aws:userid' and values and all(
-                        str(v)[:1] in '0123456789' and str(v)[:1] for v in values):
+                        re.match(r'[0-9]', str(v)) for v in values):
                     return True
     return False
 
 
-def _wildcard_trust_severity(variants, account_id: str, own=None):
+def _wildcard_trust_severity(variants, account_id: str, own=None, root_rule: bool = True):
     """CRITICAL when one way in pins no caller, HIGH when one pins the caller to another
-    account without ExternalId nor organization (lot 138), else None. A way in only the
-    root user or federated users pass lets nobody assume the role."""
+    account without ExternalId nor organization (lot 138), else None. With *root_rule* (a
+    statement allowing sts:AssumeRole only), a way in only the root user or federated users
+    pass lets nobody assume the role."""
     severities = set()
     for conditions in variants:
-        if _no_role_caller(conditions):
+        if root_rule and _no_role_caller(conditions):
             continue
         if not any(restricts_caller(c) for c in conditions):
             severities.add(Severity.CRITICAL)

@@ -63,7 +63,6 @@ def test_assume_actions_still_judged(stmt, expected):
 @pytest.mark.parametrize('condition', [
     {'StringEqualsIgnoreCase': {'aws:userid': OTHER}},
     {'StringEqualsIgnoreCase': {'aws:userid': f'{OTHER}:partner'}},
-    {'StringLikeIgnoreCase': {'aws:userid': f'{OTHER}:*'}},
     {'ForAnyValue:StringEquals': {'aws:userid': OTHER}},
     {'ForAnyValue:StringLike': {'aws:userid': f'{OTHER}:*'}},
     {'foranyvalue:stringequalsignorecaseifexists': {'aws:userid': OTHER}},
@@ -97,3 +96,13 @@ def test_empty_userid_list_is_not_a_root_only_way_in():
     """Audit 38 (mutation M48): an empty value list admits nobody in IAM's evaluation either,
     but it is no root / federated-user pin: judged as before (no caller pinned, CRITICAL)."""
     assert _iam012(dict(ALLOW_ANY, Condition={'StringEquals': {'aws:userid': []}})) == ['critical']
+
+
+@pytest.mark.parametrize('action', ['sts:AssumeRoleWithWebIdentity', 'sts:AssumeRoleWithSAML', 'sts:*',
+                                    ['sts:AssumeRole', 'sts:AssumeRoleWithSAML']])
+def test_root_rule_only_for_assume_role_statements(action):
+    """Review of lot 152: what aws:userid holds while a SAML / web identity request is judged
+    is not documented (a token subject can be all digits): a "*" statement allowing those
+    actions keeps its finding."""
+    assert _iam012(_allow('*', action, {'StringLike': {'aws:userid': '1*'}})) == ['critical']
+    assert _iam012(_allow('*', 'sts:AssumeRole', {'StringLike': {'aws:userid': '1*'}})) == []
