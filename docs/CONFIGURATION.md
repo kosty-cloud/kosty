@@ -124,7 +124,7 @@ not the numbers or booleans YAML would read. A key written twice in kosty.yaml (
 | `regions` | list | AWS regions to scan (a comma-separated string, `"us-east-1,eu-west-1"`, is read as `--regions` reads it) | `['us-east-1']` |
 | `max_workers` | integer | Concurrent workers, 1–200 | `5` |
 | `output` | string | Output format (console/json/csv/all) | `console` |
-| `save_to` | string | S3 (`s3://bucket/path`) or local path for reports; a value starting with `s3:` but not exactly `s3://` (`S3://bkt/`, `s3:/bkt/`), or an `s3:` value with spaces or invisible characters around it (`" s3://bkt/"`), is a configuration error, and so is a value of invisible characters only (as an empty one) or a path segment made of invisible characters or with one around it (`"reports\u200b/"`) | `null` |
+| `save_to` | string | S3 (`s3://bucket/path`) or local path for reports; a value starting with `s3:` but not exactly `s3://` (`S3://bkt/`, `s3:/bkt/`), or an `s3:` value with spaces or invisible characters around it (`" s3://bkt/"`), is a configuration error, and so is a value of invisible characters only (as an empty one) or a path segment made of invisible characters or with one around it (`"reports\u200b/"`), an S3 URL without a bucket name (`s3://`, `s3:///x/`), and a null value (an unquoted `save_to: ~`, `save_to: null`, nothing after the colon: quote `"~"` for your home) | unset |
 | `cross_account_role` | string | Role name for cross-account | `OrganizationAccountAccessRole` |
 | `org_admin_account_id` | string | Org admin account ID | `null` |
 | `role_arn` | string | Role ARN to assume (the identity running Kosty needs `sts:AssumeRole` on it; the role needs the audit policy of docs/DOCUMENTATION.md) | `null` |
@@ -143,7 +143,9 @@ An empty string (`role_arn: ""`, `aws_profile: ""`, `cross_account_role: ""`, `e
 `mfa_serial: ""`, under `default:` or a profile) is a configuration error, as an empty `save_to`:
 it is not "unset" (a profile with `role_arn: ""` would scan the ambient account instead of the
 role of `default:`). To unset a key a profile inherits from `default:`, write `null` (`role_arn:
-null`) or remove it.
+null`) or remove it. Not `save_to`: an unquoted `save_to: ~` is YAML null, not your home
+directory, so a null `save_to` is a configuration error (exit 1, a profile's where it is used);
+write `save_to: "~"` for your home, `save_to: "."` for the current directory.
 
 ### Plugin integrity (`strict_plugins`)
 
@@ -164,8 +166,11 @@ remain the control against that.
 ## boto3 Client Timeouts
 
 Kosty builds a botocore `Config` from these keys and applies it at client
-construction: the scan engine wraps the session so every check's AWS clients are
-created with that `Config`. A slow or degraded account can therefore be tuned from
+construction: it is the default client config of the session kosty builds (`role_arn`,
+`aws_profile` or the default credential chain), so every AWS client of the run gets it: the
+checks' and the Organizations clients (the engine passes the same `Config`), the startup STS
+calls (account id, rejected credentials), the AssumeRole STS client of `role_arn`, and the
+`--save-to s3://` upload. A slow or degraded account can therefore be tuned from
 `kosty.yaml` instead of only the `AWS_DEFAULT_SOCKET_TIMEOUT` environment variable.
 The timeout defaults are boto3's own (60 s); retries are described below.
 
@@ -207,13 +212,16 @@ By default `--save-to` with a local path confines report writes to the current
 working directory (and its subdirectories). A destination that resolves outside is
 rejected. Set `save_to_allow_outside: true` (or pass `--allow-outside-cwd`) to write
 elsewhere. `s3://` destinations are unaffected. `~` and `~/…` are your home directory
-(`~backup/…` is a folder named `~backup`); an empty `save_to` (or one of invisible characters
+(`~backup/…` is a folder named `~backup`; in kosty.yaml, quote it: an unquoted `save_to: ~` is
+YAML null, a configuration error, exit 1); an empty `save_to` (or one of invisible characters
 only, a zero-width space: it was a directory of that name) is a configuration error, and so is
 a mistyped S3 URL (`S3://bkt/`, `s3:/bkt/`, `s3:bkt`: anything starting with `s3:`, in any case,
 but not exactly `s3://`; or an `s3:` value with spaces or invisible characters around it,
 `" s3://bkt/"`, a zero-width space or word joiner before `s3:`), which was written to a local
 `./S3:/bkt/` directory and reported "saved" (`--save-to` exits 2, `save_to:` in kosty.yaml
-exits 1). At the end of the value, a variation selector or tag characters are part of the key
+exits 1), and so is an S3 URL without a bucket name (`s3://`, `s3:///x/`: it failed after the
+credentials; `s3://bkt//a/`, an empty key segment, is a valid key). At the end of the value,
+a variation selector or tag characters are part of the key
 only with the character they belong to: U+FE0E / U+FE0F after an emoji (`s3://bkt/❤️`), a
 flag's tag characters (digits and lowercase letters, then a cancel tag) after the black flag, an
 ideographic variation selector (or U+FE00–FE02) after a CJK unified ideograph, a free variation
@@ -222,9 +230,16 @@ selector after a Mongolian letter, a ZWJ / ZWNJ after a virama (a half form or a
 math symbol followed by U+FE00) they are invisible characters around the URL: the report was
 uploaded under an invisible key. The same holds for every path segment of the value, local or
 S3, between `/` or `\`: a segment made of invisible characters, or beginning or ending with one
-(a space, a zero-width space, U+2800 braille blank: `"\u200b/"`, `"reports\u200b/"`,
-`" reports/"`, `"s3://bkt/\u200b/"`), is a configuration error (`--save-to` exits 2), as it
-made a folder or key that looks like another.
+(a space, a zero-width space, U+2800 braille blank, U+1D159 null notehead: `"\u200b/"`,
+`"reports\u200b/"`, `" reports/"`, `"s3://bkt/\u200b/"`), is a configuration error (`--save-to`
+exits 2), as it made a folder or key that looks like another. Drawn characters are not
+invisible there: a prepended concatenation mark (Unicode Prepended_Concatenation_Mark: the
+Arabic number, year or page signs U+0600–0605, the end of ayah U+06DD, the Syriac abbreviation
+mark, the Kaithi number signs) starting a segment (`out/؁٢٠٢٦/`), a ZWJ ending a segment after
+a letter that joins to the next one (Joining_Type dual or left joining, ArabicShaping.txt:
+the initial form `ه‍`; after an alef, a digit or a Latin letter it shows nothing and is
+refused), the Hangul fillers completing a syllable block (U+1160 after a leading consonant
+jamo, `ᄀᅠ`; U+115F before a vowel jamo, `ᅟᅡ`, or before U+1160 and a trailing jamo).
 
 ## Exclusions
 

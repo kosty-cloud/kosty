@@ -10,7 +10,8 @@ import click
 import json
 import os
 from datetime import datetime, timezone
-from ..core.config import ConfigManager, DEFAULT_MAX_WORKERS, blank, save_to_problem, resolve_run_settings
+from ..core.config import (ConfigManager, DEFAULT_MAX_WORKERS, blank, config_save_to_problem, save_to_problem,
+                           resolve_run_settings)
 
 # Bounds shared by every --max-workers option (kosty.yaml enforces the same).
 MAX_WORKERS_RANGE = click.IntRange(1, 200)
@@ -300,18 +301,30 @@ def resolve_output(ctx, config_manager, output, save_to):
         print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
               file=sys.stderr)
         ctx.exit(1)
-    save_to = save_to or (config_manager.get('save_to') if config_manager else None)
-    if isinstance(save_to, str) and blank(save_to):
-        # a profile's empty (or invisible) save_to, used by this run (kosty.yaml): a config error
+    return output, config_save_to_or_exit(ctx, config_manager, save_to)
+
+
+def config_save_to_or_exit(ctx, config_manager, save_to):
+    """--save-to, else kosty.yaml's save_to, validated where it is used: a config error
+    (exit 1, before the credentials) when that one cannot be a report location.
+
+    The config loader validates the default block's save_to; a profile's (`save_to: ~`,
+    `123`, `""`, invisible characters, `S3://bkt/`) is validated here, only when no
+    --save-to replaces it (`save_to: 123` was refused with `--save-to ok/` while `""` was not).
+    """
+    if save_to or config_manager is None:
+        return save_to
+    value = config_manager.get('save_to')
+    block = getattr(config_manager, 'profile_block', None)
+    if isinstance(block, dict) and 'save_to' in block:
+        problem = config_save_to_problem(block['save_to'])   # any type, null too
+    else:
+        problem = config_save_to_problem(value) if isinstance(value, str) else ''
+    if problem:
         from ..core.exceptions import ConfigValidationError
-        print_config_error(ConfigValidationError("'save_to' is empty: a path or s3:// URL (or remove the key)"))
+        print_config_error(ConfigValidationError(problem))
         ctx.exit(1)
-    if save_to_problem(save_to):
-        # a profile's save_to (checked where it is used, as an empty one)
-        from ..core.exceptions import ConfigValidationError
-        print_config_error(ConfigValidationError(f"'save_to' {save_to_problem(save_to)}"))
-        ctx.exit(1)
-    return output, save_to
+    return value
 
 
 def implied_output(chosen, cli_save_to):
