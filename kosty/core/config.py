@@ -153,27 +153,6 @@ _JOINS_TO_NEXT = _ranges(
     "10D00-10D21 10D23 10EC3-10EC4 10EC6-10EC7 10F30-10F32 10F34-10F44 10F51-10F53 10F70-10F73 "
     "10F76-10F81 10FB0 10FB2-10FB3 10FB8 10FBB-10FBC 10FBE-10FBF 10FC1 10FC4 10FCA-10FCB "
     "1E900-1E943")
-# Conjoining jamo (HangulSyllableType.txt): leading consonants (L) without the choseong filler
-# U+115F, vowels (V) without the jungseong filler U+1160, trailing consonants (T). A filler
-# completes a syllable block of the jamo it goes with (The Unicode Standard 3.12, "Conjoining
-# Jamo Behavior"): U+1100 U+1160 (L + V filler) shows U+1100, U+115F U+1161 (L filler + V)
-# shows U+1161, U+115F U+1160 U+11A8 shows U+11A8.
-_LEADING_JAMO = _ranges("1100-115E A960-A97C")
-_VOWEL_JAMO = _ranges("1161-11A7 D7B0-D7C6")
-_TRAILING_JAMO = _ranges("11A8-11FF D7CB-D7FB")
-
-
-def _glyph_head(value: str, start: int) -> bool:
-    """True when the invisible character value[start] belongs to the syllable after it: the
-    choseong filler U+115F before a vowel jamo, or before the jungseong filler and a trailing
-    jamo (an old-Hangul syllable block without a leading consonant). Anything else invisible
-    starting a value is an invisible character around it."""
-    after = value[start + 1:start + 3]
-    if value[start] != '\u115f' or not after:
-        return False
-    if _within(after[0], _VOWEL_JAMO):
-        return True
-    return after[0] == '\u1160' and len(after) == 2 and _within(after[1], _TRAILING_JAMO)
 
 
 def _glyph_tail(value: str, end: int) -> bool:
@@ -196,8 +175,6 @@ def _glyph_tail(value: str, end: int) -> bool:
         return _within(base, _MONGOLIAN_LETTERS)
     if last == 0x200D and _within(base, _JOINS_TO_NEXT):
         return True   # the joining form of the letter before it (U+0647 U+200D)
-    if last == 0x1160:
-        return _within(base, _LEADING_JAMO)   # a lone leading jamo's syllable block (U+1100 U+1160)
     if last in (0x200C, 0x200D):
         # ZWNJ / ZWJ after a virama (canonical combining class 9) selects a half form or a
         # chillu (The Unicode Standard, 12.2 "Rendering Requirements": क्‌, ന്‍), a word-final
@@ -218,11 +195,29 @@ def _glyph_tail(value: str, end: int) -> bool:
 def _strip_invisible(value: str) -> str:
     """*value* without the invisible characters around it (before `s3:`: any of them)."""
     start, end = 0, len(value)
-    while start < end and _invisible(value[start]) and not _glyph_head(value, start):
+    while start < end and _invisible(value[start]):
         start += 1
     while end > start and _invisible(value[end - 1]) and not _glyph_tail(value, end):
         end -= 1
     return value[start:end]
+
+
+def _hidden(char: str) -> bool:
+    """An invisible or format (Cf) character, the prepended concatenation marks included:
+    before `s3:` and around an S3 bucket name (lowercase letters, digits, dots and hyphens
+    only: Amazon S3 User Guide, "General purpose bucket naming rules"), a drawn format
+    character is no text of the URL either."""
+    return _invisible(char) or unicodedata.category(char) == 'Cf'
+
+
+def _strip_format(text: str) -> str:
+    """*text* without the _hidden characters around it."""
+    start, end = 0, len(text)
+    while start < end and _hidden(text[start]):
+        start += 1
+    while end > start and _hidden(text[end - 1]):
+        end -= 1
+    return text[start:end]
 
 
 def blank(value: str) -> bool:
@@ -238,7 +233,12 @@ def mistyped_s3_url(value: Any) -> str:
     wrote the report to a local directory (./S3:/bkt/) and said "saved", nothing reached S3."""
     if not isinstance(value, str):
         return ''
-    stripped = _strip_invisible(value)
+    # Before `s3:`, any format character too: a prepended concatenation mark is drawn (kept
+    # in a path segment), but `$'\u0600s3://bkt/'` is no S3 URL either (./<U+0600>s3:/bkt/).
+    lead = 0
+    while lead < len(value) and _hidden(value[lead]):
+        lead += 1
+    stripped = _strip_invisible(value[lead:])
     if stripped[:3].lower() == 's3:' and (stripped != value or not value.startswith('s3://')):
         return f"{value!r} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes, no spaces around)"
     return ''
@@ -253,10 +253,15 @@ def save_to_problem(value: Any) -> str:
     problem = mistyped_s3_url(value)
     if problem or not isinstance(value, str):
         return problem
-    if value.startswith('s3://') and not value[5:].split('/', 1)[0]:
-        # s3:// or s3:///x/: refused by the S3 call after the credentials ("Parameter
-        # validation failed", exit 1 or 3); `s3://bkt//a/` (an empty key segment) is a valid key
+    bucket = value[5:].split('/', 1)[0] if value.startswith('s3://') else None
+    if bucket is not None and not _strip_format(bucket):
+        # s3:// or s3:///x/ (or a bucket of format characters only, s3://<U+0600>/x): refused by
+        # the S3 call after the credentials ("Parameter validation failed", exit 1 or 3);
+        # `s3://bkt//a/` (an empty key segment) is a valid key
         return f"{value!r} has no bucket name: write s3://bucket/path"
+    if bucket is not None and _strip_format(bucket) != bucket:
+        return (f"{value!r} has invisible characters around its bucket name ({bucket!r}): "
+                "write s3://bucket/path")
     for segment in re.split(r'[/\\]', value):
         if _strip_invisible(segment) != segment:   # ('' between two slashes: unchanged)
             return (f"{value!r} has invisible characters around a path segment ({segment!r}): "
@@ -1257,11 +1262,14 @@ class ConfigManager:
         config of a boto3 *session* (any other object is left as is) and return it.
 
         The engine passes that Config to every check's client (boto_session.wrap_session)
-        and to the Organizations clients, but the clients made outside a check used
-        botocore's defaults (60 s, 4 attempts): the `--save-to s3://` upload, the startup
-        STS (account id, rejected credentials) and role_arn's AssumeRole STS client; an
-        S3 that never answers took 180 s with `read_timeout: 2, max_retries: 0`. An explicit
-        Config, the engine's, is merged over this one (botocore Session.create_client).
+        and to the Organizations clients, but the clients made outside a check (the
+        `--save-to s3://` upload, the startup STS: account id, rejected credentials, and
+        role_arn's AssumeRole STS client) kept botocore's own defaults whatever kosty.yaml
+        said: an S3 that never answers took 180 s (3 attempts of 60 s) with `read_timeout: 2,
+        max_retries: 0`. Untuned, they now follow kosty's client defaults as the check clients
+        do (60 s timeouts, `standard` retries, 4 attempts; AWS_RETRY_MODE / AWS_MAX_ATTEMPTS
+        and the profile's retry_mode / max_attempts still win). An explicit Config, the
+        engine's, is merged over this one (botocore Session.create_client).
         """
         from boto3.session import Session   # the class itself: boto3.Session may be a test double
         if isinstance(session, Session):

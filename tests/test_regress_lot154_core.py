@@ -18,7 +18,7 @@ client timeouts outside the engine).
 5. (L3) Under `--profiles`, a profile's `save_to_allow_outside` (ignored there) was not said
    ignored, and an invalid one ("yes") failed the profile.
 6. (L4) The path-segment rule refused visible values (an Arabic number sign or end of ayah
-   starting a segment, an Arabic letter + ZWJ, old-Hangul syllables with a filler) and
+   starting a segment, an Arabic letter + ZWJ) and
    accepted U+1D159 MUSICAL SYMBOL NULL NOTEHEAD (drawn empty, as U+2800).
 7. (L5) `--save-to s3://` / `s3:///x/` (no bucket) passed the argument check and failed after
    the credentials ("Parameter validation failed", exit 1, or 3).
@@ -117,6 +117,8 @@ def test_profile_null_save_to_exits_1_where_used(cli, credentials_asked, args):
     config = 'default:\n  regions: [us-east-1]\n  output: json\n  save_to: r/\nprofiles:\n  b:\n    save_to: ~\n'
     result = cli(args, config)
     assert result.exit_code == 1 and "'save_to' is null" in result.output, result.output
+    # how to get the old "unset" (the report in the current directory) back
+    assert '"." for the current directory' in result.output
     assert credentials_asked == []
     # replaced by --save-to: not used, not validated (the credentials are asked next)
     result = cli(args + ['--save-to', 'ok/'], config)
@@ -273,16 +275,6 @@ VISIBLE = {
     'Phags-pa ka + ZWJ': 'out/\ua840\u200d/',
     'Manichaean (left-joining) + ZWJ': 'out/\U00010acd\u200d/',
     'Adlam letter + ZWJ': 'out/\U0001e900\u200d/',
-    # Hangul: a syllable block with a filler (The Unicode Standard 3.12, conjoining jamo)
-    'leading jamo + vowel filler': 'out/\u1100\u1160/',
-    'old leading jamo + vowel filler': 'out/\u1140\u1160/',
-    'extended-A leading jamo + vowel filler': 'out/\ua960\u1160/',
-    'choseong filler + vowel': 'out/\u115f\u1161/',
-    'choseong filler + old vowel': 'out/\u115f\u11a7/',
-    'choseong filler + extended-B vowel': 'out/\u115f\ud7b0/',
-    'both fillers + trailing jamo': 'out/\u115f\u1160\u11a8/',
-    'both fillers + extended-B trailing jamo': 'out/\u115f\u1160\ud7cb/',
-    'filler syllable in S3': 's3://bkt/\u115f\u1161',
     # lot 151, unchanged
     'virama + ZWJ': 'out/\u0928\u094d\u200d/x',
     'emoji + VS16': 'out/\u2764\ufe0f/',
@@ -306,7 +298,14 @@ INVISIBLE = {
     'Latin + ZWJ': 'out/a\u200d/',
     'ZWJ before heh': 'out/\u200d\u0647/',
     'ZWJ alone': 'out/\u200d/',
-    # Hangul fillers alone or with no jamo they belong to
+    # Hangul fillers: refused even with the jamo of their syllable block (review of lot 154):
+    # U+1100 U+1160 displays as U+1100, a folder that looks like `out/\u1100/`
+    'leading jamo + vowel filler': 'out/\u1100\u1160/',
+    'extended-A leading jamo + vowel filler': 'out/\ua960\u1160/',
+    'choseong filler + vowel': 'out/\u115f\u1161/',
+    'choseong filler + extended-B vowel': 'out/\u115f\ud7b0/',
+    'both fillers + trailing jamo': 'out/\u115f\u1160\u11a8/',
+    'filler syllable in S3': 's3://bkt/\u115f\u1161',
     'vowel filler alone': 'out/\u1160/',
     'choseong filler alone': 'out/\u115f/',
     'both fillers': 'out/\u115f\u1160/',
@@ -366,9 +365,36 @@ def test_heh_zwj_save_to_reaches_the_save_location_check(cli, credentials_asked)
 # 7. s3:// without a bucket
 # --------------------------------------------------------------------------
 
-@pytest.mark.parametrize('value', ['s3://', 's3:///', 's3:///x/', 's3:////', 's3:///report.json'])
+@pytest.mark.parametrize('value', ['s3://', 's3:///', 's3:///x/', 's3:////', 's3:///report.json',
+                                   's3://\u0600/x', 's3://\u06dd/', 's3://\u200b/x', 's3:// /x'])
 def test_s3_url_without_a_bucket(value):
+    """Review: a bucket of a prepended concatenation mark only (drawn, so no longer an
+    invisible segment) failed after the credentials."""
     assert 'no bucket name' in save_to_problem(value)
+
+
+@pytest.mark.parametrize('value', ['s3://\u0600bkt/x', 's3://bkt\u06dd/', 's3://\u200bbkt/'])
+def test_s3_bucket_with_a_format_character_around_it(value):
+    assert 'invisible characters around its bucket name' in save_to_problem(value)
+
+
+@pytest.mark.parametrize('value', ['\u0600s3://bkt/', '\u06dds3://bkt/', '\u070fS3://bkt/', '\U000110bds3:/bkt',
+                                   '\u0600\u200bs3://bkt/'])
+def test_format_character_before_s3_is_a_mistyped_s3_url(value):
+    """Review: a prepended concatenation mark (drawn, kept in a path segment) before `s3:` let
+    `$'\\u0600s3://bkt/'` be written to a local ./<U+0600>s3:/bkt/ directory, exit 0 (2 at
+    972a899)."""
+    assert 'is not an S3 URL' in save_to_problem(value)
+
+
+def test_format_character_before_s3_exits_2_and_1(cli, credentials_asked, tmp_path):
+    result = cli(['sqs', 'audit', '--output', 'json', '--save-to', '\u0600s3://bkt/'])
+    assert result.exit_code == 2 and 'is not an S3 URL' in result.output, result.output
+    result = cli(['sqs', 'audit'], 'default:\n  output: json\n  save_to: "\\u06dds3://bkt/"\n')
+    assert result.exit_code == 1 and 'is not an S3 URL' in result.output, result.output
+    result = cli(['sqs', 'audit', '--save-to', 's3://\u0600/x'])
+    assert result.exit_code == 2 and 'no bucket name' in result.output, result.output
+    assert credentials_asked == [] and _reports(tmp_path) == []
 
 
 @pytest.mark.parametrize('value', ['s3://bkt', 's3://bkt/', 's3://bkt//a//', 's3://bkt/x/report.json'])
@@ -565,7 +591,8 @@ def keys(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize('auth', ['', '  aws_profile: p\n'], ids=['default chain', 'aws_profile'])
 def test_storage_and_startup_sts_clients_use_kosty_yaml_timeouts(tmp_path, keys, auth):
-    """Bug: read_timeout 60, 4 attempts: an S3 that never answers took 180 s, an STS 183 s."""
+    """Bug: botocore's own defaults whatever kosty.yaml said: an S3 that never answers took
+    180 s (3 attempts of 60 s), an STS 183 s."""
     from kosty.providers.aws import session_utils
     session = _manager(tmp_path, TUNED + auth).get_aws_session(region='us-east-1')
     assert _tuned(StorageManager(session=session)._get_s3_client())
@@ -600,8 +627,9 @@ def test_check_clients_keep_the_same_config(tmp_path, keys):
 
 
 def test_untuned_clients_keep_the_defaults(tmp_path, keys, monkeypatch):
-    """No kosty.yaml timeouts: boto3's 60 s and 4 attempts; AWS_MAX_ATTEMPTS still applies
-    unless max_retries is set; the profile's retry_mode is kept."""
+    """No kosty.yaml timeouts: kosty's client defaults, as the check clients (60 s, `standard`
+    retries, 4 attempts; botocore alone: 3 attempts in 1.44, `legacy` 5 in 1.43);
+    AWS_MAX_ATTEMPTS still applies unless max_retries is set; the profile's retry_mode is kept."""
     session = _manager(tmp_path, 'default: {}\n').get_aws_session(region='us-east-1')
     s3 = StorageManager(session=session)._get_s3_client()
     assert _tuned(s3, 60, 60, 4) and s3.meta.config.retries['mode'] == 'standard'

@@ -283,10 +283,17 @@ CHANGES = [
      '2: `--save-to s3://` or `s3:///x/` (no bucket name)'),
     ('drawn characters accepted in a save_to segment, U+1D159 refused',
      'Drawn characters in a save_to path segment', 'Exit codes',
-     'or a Hangul syllable block with a filler'),
+     'or ending with a ZWJ after an Arabic letter\n    that joins'),
     ('a hung network mount times out (exit 1) instead of hanging',
      'A hung network mount inside the timeout', 'Exit codes',
      '1: a network `--save-to` path on a hung mount times out after 10 s'),
+    # lot 154 review
+    ('untuned S3 / STS clients follow kosty\'s client defaults (standard, 4 attempts, 60 s)',
+     'they get kosty\'s client defaults', 'Config',
+     'now follow kosty\'s client defaults, as the check clients do'),
+    ('a profile\'s save_to: null no longer unsets the default block\'s',
+     'whatever its type (a number, a list, null', 'Config',
+     '`save_to: null` in a profile no longer unsets the\n    `save_to` of `default:`'),
 ]
 
 

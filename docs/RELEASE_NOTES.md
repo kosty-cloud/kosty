@@ -82,15 +82,22 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - `save_to: ~` (an unquoted `~`, `null` or nothing after the colon: YAML null) is a
     configuration error, exit 1, before the credentials: the report was written to the current
     directory, not the home directory the docs promise; quote it (`save_to: "~"`). A profile's
-    null save_to is refused where it is used.
+    null save_to is refused where it is used: `save_to: null` in a profile no longer unsets the
+    `save_to` of `default:` (the report went to the current directory); write
+    `save_to: "."` for that.
   - A profile's `save_to`, whatever its type, is validated only where it is used: `save_to: 123`
     with `kosty audit --profile b --save-to ok/` runs (it exited 1); without `--save-to`, still
     exit 1. `kosty audit --profiles` no longer validates a profile's `save_to_allow_outside:`,
     which it ignores (`"yes"` failed that profile) and now says so.
   - kosty.yaml `connect_timeout` / `read_timeout` / `max_retries` also apply to the
     `--save-to s3://` upload, the startup STS calls and the AssumeRole STS client of
-    `role_arn` (botocore's 60 s and 4 attempts: an S3 that never answered took 180 s with
-    `read_timeout: 2, max_retries: 0`).
+    `role_arn` (they kept botocore's own defaults: an S3 that never answered took 180 s, 3
+    attempts of 60 s, with `read_timeout: 2, max_retries: 0`). Without those keys, these
+    clients, and botocore's own STS / SSO clients resolving a `~/.aws/config` role or an SSO
+    profile, now follow kosty's client defaults, as the check clients do: `standard` retries,
+    4 attempts, 60 s timeouts (botocore alone: 3 attempts in 1.44, `legacy` mode and 5 in
+    1.43, and a 1.1 s connect timeout with `defaults_mode = in-region`); `AWS_RETRY_MODE`,
+    `AWS_MAX_ATTEMPTS` and the AWS profile's `retry_mode` / `max_attempts` still win.
 - **Exit codes:**
   - 3: an AWS profile whose role cannot be assumed, a profile whose AWS config is unusable
     (also with `--profiles`), an empty or wrong MFA code, an expired SSO login.
@@ -154,9 +161,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - 2: `--save-to s3://` or `s3:///x/` (no bucket name): it failed the save location check after
     the credentials, exit 1 (3 when they were refused); 1 for the same `save_to:` in kosty.yaml.
   - 0 instead of 2 (1 in kosty.yaml): a save_to path segment starting with an Arabic number or
-    year sign or an end of ayah (`out/؁٢٠٢٦/`), ending with a ZWJ after an Arabic letter that
-    joins (`ه‍`), or a Hangul syllable block with a filler (`ᄀᅠ`, `ᅟᅡ`); 2 (1) for a segment
-    of U+1D159 MUSICAL SYMBOL NULL NOTEHEAD, drawn blank (it was accepted).
+    year sign or an end of ayah (`out/؁٢٠٢٦/`), or ending with a ZWJ after an Arabic letter
+    that joins (`ه‍`); 2 (1) for a segment of U+1D159 MUSICAL SYMBOL NULL NOTEHEAD, drawn
+    blank (it was accepted).
   - 1: a network `--save-to` path on a hung mount times out after 10 s ("Network path access
     timeout"); it hung forever, Ctrl-C included, when resolving the path.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
@@ -1307,8 +1314,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   a null value is now a configuration error (exit 1, before the credentials) telling to quote
   `"~"`, write `"."` for the current directory, or remove the key: in `default:` (also
   `profiles: default:`, and under `--profiles`) always, in a profile where it is used (not when
-  `--save-to` replaces it; `--profiles` ignores it, saying so). The other keys keep their
-  documented null: "unset" for `role_arn`, `aws_profile`, `cross_account_role`, `external_id`,
+  `--save-to` replaces it; `--profiles` ignores it, saying so). A conscious break:
+  `save_to: null` in a profile unset the `save_to` it inherits from `default:` (the report went
+  to the current directory); it exits 1 now, and `save_to: "."` does that. The other keys
+  keep their documented null: "unset" for `role_arn`, `aws_profile`, `cross_account_role`, `external_id`,
   `mfa_serial`, `output` (console) and `max_accounts`; the number, boolean and region keys
   already refused it.
 - **A hung network mount inside the timeout:** the 10 s validation timeout (30 s for the write)
@@ -1327,7 +1336,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   max_retries: 0`, an S3 that never answers took 180 s (3 PUTs of 60 s), an STS 183 s then
   exit 5. The `Config` is now the default client config of the session kosty builds (role,
   AWS profile or default chain; the role's session too), so those clients get it;
-  `AWS_MAX_ATTEMPTS` and the AWS profile's `retry_mode` apply as for the checks.
+  `AWS_MAX_ATTEMPTS`, `AWS_RETRY_MODE` and the AWS profile's `retry_mode` / `max_attempts`
+  apply as for the checks. Without timeouts in kosty.yaml, they get kosty's client defaults
+  (`standard` retries, 4 attempts, 60 s), as the check clients, instead of botocore's own.
 - **A profile's save_to replaced by `--save-to`:** `save_to: 123` in profile `b` was refused
   with `--profile b --save-to ok/` ("must be a path or s3:// URL", exit 1), while an empty or
   invisible one replaced by `--save-to` was accepted, and docs/MULTI_PROFILE_GUIDE.md says a
@@ -1348,11 +1359,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   after it, Unicode Prepended_Concatenation_Mark: U+0600–0605, U+06DD, U+070F, U+0890–0891,
   U+08E2, U+110BD, U+110CD: `out/؁٢٠٢٦/`, `out/۝١/`), a ZWJ ending a segment after a letter
   that joins to the next one (Joining_Type dual or left joining, ArabicShaping.txt: the initial
-  form `ه‍`), the Hangul fillers of an old-Hangul syllable block (U+1160 after a leading
-  consonant jamo, `ᄀᅠ`; U+115F before a vowel jamo, `ᅟᅡ`, or before U+1160 and a trailing
-  jamo). They are accepted now; a ZWJ after a letter that does not join (alef, a digit, a
-  Latin letter), a lone filler or a filler with no jamo of its syllable stays refused, and so
-  does everything lot 151 refuses. U+1D159 MUSICAL SYMBOL NULL NOTEHEAD (So, drawn as an empty
+  form `ه‍`). They are accepted now; a ZWJ after a letter that does not join (alef, a digit, a
+  Latin letter) stays refused, and so does everything lot 151 refuses, the Hangul fillers
+  included even with the jamo of their syllable block (`ᄀᅠ` displays as `ᄀ`: a look-alike
+  folder). Before `s3:` and around an S3 bucket name, any format character still counts as
+  invisible, a prepended concatenation mark included: `$'\u0600s3://bkt/'` is a mistyped S3
+  URL (exit 2, not a local `./<U+0600>s3:/bkt/` directory) and `s3://\u0600/x` has no bucket
+  name (exit 2 before the credentials). U+1D159 MUSICAL SYMBOL NULL NOTEHEAD (So, drawn as an empty
   advance, as U+2800) was accepted around a segment: it is invisible now.
 - **`s3://` without a bucket:** `--save-to s3://` or `s3:///x/` passed the argument check and
   failed the save location check after the credentials ("S3 access validation failed:

@@ -238,8 +238,10 @@ Arabic number, year or page signs U+0600–0605, the end of ayah U+06DD, the Syr
 mark, the Kaithi number signs) starting a segment (`out/؁٢٠٢٦/`), a ZWJ ending a segment after
 a letter that joins to the next one (Joining_Type dual or left joining, ArabicShaping.txt:
 the initial form `ه‍`; after an alef, a digit or a Latin letter it shows nothing and is
-refused), the Hangul fillers completing a syllable block (U+1160 after a leading consonant
-jamo, `ᄀᅠ`; U+115F before a vowel jamo, `ᅟᅡ`, or before U+1160 and a trailing jamo).
+refused). The Hangul fillers stay invisible, even with the jamo of their syllable (`ᄀᅠ`
+displays as `ᄀ`). Before `s3:` and around an S3 bucket name any format character counts as
+invisible, a prepended concatenation mark included (`$'\u0600s3://bkt/'` is a mistyped S3 URL;
+`s3://\u0600/x` has no bucket name).
 
 ## Exclusions
 
