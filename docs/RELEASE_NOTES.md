@@ -1303,7 +1303,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   every request) or `StringLike` `<account>*` was still HIGH or CRITICAL. A way in whose
   `aws:userid` values all begin with a digit now gives no finding: the callers that can call
   AssumeRole, IAM users and roles, have an `aws:userid` beginning with their unique id
-  (`AIDA...`, `AROA...:session`). `ForAllValues:` is not read (the role stays reported).
+  (`AIDA...`, `AROA...:session`). `ForAllValues:` is not read (the role stays reported), nor is
+  a `"*"` statement that also allows `sts:AssumeRoleWithSAML` / `AssumeRoleWithWebIdentity`
+  (what `aws:userid` holds while those requests are judged is not documented).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
