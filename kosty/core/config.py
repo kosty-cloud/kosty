@@ -244,6 +244,13 @@ def mistyped_s3_url(value: Any) -> str:
     return ''
 
 
+try:   # what botocore accepts as a Bucket: a name, or an access point ARN (`...:accesspoint:ap`)
+    from botocore.handlers import VALID_BUCKET as _VALID_BUCKET, VALID_S3_ARN as _VALID_S3_ARN
+except ImportError:   # pragma: no cover - present in every supported botocore (1.43.1+)
+    _VALID_BUCKET = re.compile(r'^[a-zA-Z0-9.\-_]{1,255}$')
+    _VALID_S3_ARN = re.compile(r'^arn:(aws).*:(s3|s3-object-lambda|s3-outposts):.*accesspoint[/:]')
+
+
 def save_to_problem(value: Any) -> str:
     """Why *value* (--save-to, kosty.yaml save_to) cannot be a report location, '' when it can:
     a mistyped S3 URL, or a path segment (between `/` or `\\`, local or S3) made of invisible
@@ -262,6 +269,14 @@ def save_to_problem(value: Any) -> str:
     if bucket is not None and _strip_format(bucket) != bucket:
         return (f"{value!r} has invisible characters around its bucket name ({bucket!r}): "
                 "write s3://bucket/path")
+    if bucket is not None and not (_VALID_BUCKET.search(bucket) or _VALID_S3_ARN.search(bucket)):
+        # What botocore refuses as a Bucket ("Parameter validation failed": exit 1 after the
+        # credentials, 3 when they were refused): a name is ASCII letters, digits, '.', '-' (and
+        # '_' or upper case for legacy us-east-1 buckets; "Bucket naming rules", Amazon S3 User
+        # Guide), 255 characters at most, or an access point ARN (s3://arn:aws:s3:<region>:
+        # <account>:accesspoint:<name>/path, Outposts / Object Lambda too).
+        return (f"{value!r} has a bucket name S3 cannot have ({bucket!r}): ASCII letters, digits, '.', '-' "
+                "or '_', or an access point ARN; write s3://bucket/path")
     for segment in re.split(r'[/\\]', value):
         if _strip_invisible(segment) != segment:   # ('' between two slashes: unchanged)
             return (f"{value!r} has invisible characters around a path segment ({segment!r}): "
