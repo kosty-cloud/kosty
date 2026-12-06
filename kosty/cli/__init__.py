@@ -5,7 +5,7 @@ from ..core.interrupts import run_async
 import os
 import sys
 from .. import __version__
-from ..core.config import DEFAULT_MAX_WORKERS, blank, mistyped_s3_url
+from ..core.config import DEFAULT_MAX_WORKERS, blank, save_to_problem
 from .utils import (MAX_WORKERS_RANGE, account_id_option, exit_with_status, implied_output, explicit_option, group_args,
                     load_config_or_exit, print_config_error, scanned_regions_or_exit,
                     save_to_notice, session_or_exit, settings_or_exit, verbose_notice, nonempty_save_to,
@@ -241,10 +241,10 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         from ..core.exceptions import ConfigValidationError
         print_config_error(ConfigValidationError("'save_to' is empty: a path or s3:// URL (or remove the key)"))
         ctx.exit(1)
-    if mistyped_s3_url(save_to):
+    if save_to_problem(save_to):
         # a profile's save_to: S3://bkt/ was written to ./S3:/bkt/ and reported "saved"
         from ..core.exceptions import ConfigValidationError
-        print_config_error(ConfigValidationError(f"'save_to' {mistyped_s3_url(save_to)}"))
+        print_config_error(ConfigValidationError(f"'save_to' {save_to_problem(save_to)}"))
         ctx.exit(1)
 
     # The opt-out is enabled by either the CLI flag or the config key.

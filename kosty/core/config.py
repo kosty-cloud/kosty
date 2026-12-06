@@ -65,13 +65,17 @@ _DEFAULT_IGNORABLE = (
     (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
     (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
     (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+    # not default-ignorable, but drawn as an empty cell by every font: U+2800 BRAILLE PATTERN
+    # BLANK (a common "invisible character" trick, `--save-to $'\u2800'` made an empty-looking folder)
+    (0x2800, 0x2800),
 )
 
 
 def _invisible(char: str) -> bool:
     """A character one cannot see around a value: whitespace, the Unicode format / space /
     control characters (zero-width space and joiners, word joiner, BOM, soft hyphen, NBSP ...)
-    and every default-ignorable code point (variation selectors, Hangul fillers ...)."""
+    and every default-ignorable code point (variation selectors, Hangul fillers ...), and the
+    blank braille pattern."""
     import unicodedata
     if unicodedata.category(char) in ('Cf', 'Zs', 'Zl', 'Zp', 'Cc'):   # every whitespace is one of these
         return True
@@ -143,9 +147,12 @@ def _glyph_tail(value: str, end: int) -> bool:
     if last in (0x180B, 0x180C, 0x180D, 0x180F):   # Mongolian free variation selectors
         return _within(base, _MONGOLIAN_LETTERS)
     if last == 0xE007F:
-        # emoji tag sequence (UTS #51 ED-14a): U+1F3F4, tag_spec E0020..E007E, cancel tag
+        # emoji tag sequence (UTS #51 ED-14a): U+1F3F4, tag_spec, cancel tag. The flags it
+        # makes name a CLDR subdivision (UTS #51 Annex C, valid tag sequences: gbsct, usca):
+        # tag digits E0030..E0039 and tag lowercase letters E0061..E007A only; any other tag
+        # (an uppercase or punctuation tag) displays nothing, the black flag alone.
         tags = end - 1
-        while 0xE0020 <= ord(value[tags - 1]) <= 0xE007E:
+        while 0xE0030 <= ord(value[tags - 1]) <= 0xE0039 or 0xE0061 <= ord(value[tags - 1]) <= 0xE007A:
             tags -= 1
         return tags < end - 1 and value[tags - 1] == '\U0001F3F4'
     return False
@@ -177,6 +184,22 @@ def mistyped_s3_url(value: Any) -> str:
     stripped = _strip_invisible(value)
     if stripped[:3].lower() == 's3:' and (stripped != value or not value.startswith('s3://')):
         return f"{value!r} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes, no spaces around)"
+    return ''
+
+
+def save_to_problem(value: Any) -> str:
+    """Why *value* (--save-to, kosty.yaml save_to) cannot be a report location, '' when it can:
+    a mistyped S3 URL, or a path segment (between `/` or `\\`, local or S3) made of invisible
+    characters or with one around it (`\\u200b/`, `reports\\u200b/`, `s3://bkt/\\u2060r/`): the
+    report went to a folder or key that looks like another (`./reports/`) and was said "saved".
+    An emoji's selector or a flag's tags ending a segment are part of it (`out/❤️/`)."""
+    problem = mistyped_s3_url(value)
+    if problem or not isinstance(value, str):
+        return problem
+    for segment in re.split(r'[/\\]', value):
+        if _strip_invisible(segment) != segment:   # ('' between two slashes: unchanged)
+            return (f"{value!r} has invisible characters around a path segment ({segment!r}): "
+                    "a folder or S3 key that looks like another; remove them")
     return ''
 
 
@@ -924,14 +947,16 @@ class ConfigManager:
                 errors.append(f"'max_accounts' must be an integer between 1 and {MAX_ACCOUNTS_LIMIT}")
         
         save_to = self.config.get('save_to')
-        if save_to is not None and not isinstance(save_to, str):
+        if getattr(self, 'multi_profile', False) and 'save_to' in (getattr(self, 'profile_block', {}) or {}):
+            pass   # ignored by --profiles, whatever it is (`save_to: 123` failed the profile)
+        elif save_to is not None and not isinstance(save_to, str):
             errors.append("'save_to' must be a path or s3:// URL (quote it in kosty.yaml)")
         elif isinstance(save_to, str) and blank(save_to) \
                 and 'save_to' not in (getattr(self, 'profile_block', {}) or {}):
             # (a profile's save_to is ignored by --profiles: it fails only where it is used)
             errors.append("'save_to' is empty: a path or s3:// URL (or remove the key)")
-        elif mistyped_s3_url(save_to) and 'save_to' not in (getattr(self, 'profile_block', {}) or {}):
-            errors.append(f"'save_to' {mistyped_s3_url(save_to)}")
+        elif save_to_problem(save_to) and 'save_to' not in (getattr(self, 'profile_block', {}) or {}):
+            errors.append(f"'save_to' {save_to_problem(save_to)}")
         output = self.config.get('output')
         if getattr(self, 'multi_profile', False) and 'output' in (getattr(self, 'profile_block', {}) or {}):
             pass   # ignored by --profiles (the default block's output, used, is validated)
