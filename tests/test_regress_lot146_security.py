@@ -273,15 +273,19 @@ def test_iam_012_policy_variable_is_no_literal_external_id(external_id):
 
 
 def test_iam_012_userid_of_an_account_root_is_that_account():
-    """Review (lot 146): aws:userid of an account's root user is its account id: Principal "*"
-    pinned to another account's root (or one of its federated users) is that account without
-    ExternalId."""
-    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': OTHER}})) == ['high']   # observed: []
-    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': f'{OTHER}:partner'}})) == ['high']
-    assert _iam012(dict(ALLOW_ANY, Condition={'StringEquals': {'aws:userid': OTHER}})) == ['high']
-    assert _iam012(dict(ALLOW_ANY, Condition={'StringLike': {'aws:userid': f'{OTHER}:partner'}})) == ['high']
-    # with an ExternalId, or the role's own account: no finding
-    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': OTHER}}), _deny(NOT_EXTERNAL_ID)) == []
+    """Review (lot 146): aws:userid of an account's root user is its account id, and
+    <account>:<name> a federated user of it. Audit 37 (lot 150): neither can call
+    AssumeRole, so Principal "*" pinned to them lets nobody in: no finding (it was HIGH)."""
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': OTHER}})) == []
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': f'{OTHER}:partner'}})) == []
+    assert _iam012(dict(ALLOW_ANY, Condition={'StringEquals': {'aws:userid': OTHER}})) == []
+    assert _iam012(dict(ALLOW_ANY, Condition={'StringLike': {'aws:userid': f'{OTHER}:partner'}})) == []
+    # the same account pinned by aws:PrincipalAccount (its roles and users pass): HIGH, and
+    # no finding with an ExternalId or for the role's own account
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:PrincipalAccount': OTHER}})) == ['high']
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:PrincipalAccount': OTHER}}),
+                   _deny(NOT_EXTERNAL_ID)) == []
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:PrincipalAccount': ACCOUNT_ID}})) == []
     assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': ACCOUNT_ID}})) == []
     assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': f'{ACCOUNT_ID}:ops'}})) == []
     # a unique id (AROA...:session) of the account's own role: a pin with no other account;
@@ -289,8 +293,9 @@ def test_iam_012_userid_of_an_account_root_is_that_account():
     assert _iam012(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': 'AROAXXXXXXXXXXXXXXXX:*'}})) == []
     assert _iam012(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': 'AROAEXAMPLEID1234567:*'}})) == ['high']
     assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': f'{OTHER}1234'}})) == []   # 16 digits: an id
-    # a wildcard pins nothing (unchanged)
-    assert _iam012(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': f'{OTHER}:*'}})) == ['critical']
+    # <account>:* lets in only that account's federated users, who cannot call AssumeRole
+    # (lot 150; it was CRITICAL, the wildcard pinning nothing)
+    assert _iam012(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': f'{OTHER}:*'}})) == []
 
 
 @pytest.mark.parametrize('trusted', [f'arn:aws:iam::{OTHER}:role/deputy', f'arn:aws:iam::{OTHER}:user/ci',

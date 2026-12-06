@@ -114,8 +114,10 @@ def test_iam_012_userid_wildcards_and_other_forms_unchanged():
     # a wildcard id pins nothing (lot 146)
     assert _iam012(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': 'AROA*'}})) == ['critical']
     assert _iam012(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': 'AROAFOREIGN?ROLE00001:*'}})) == ['critical']
-    # the account forms (lot 146)
-    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': OTHER}})) == ['high']
+    # the account forms: the root user / federated users cannot call AssumeRole (lot 150),
+    # while the account pinned by aws:PrincipalAccount is another account's roles (HIGH)
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': OTHER}})) == []
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:PrincipalAccount': OTHER}})) == ['high']
     assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': ACCOUNT_ID}})) == []
     # another kind of unique id (an instance profile's AIPA...): not read, as before
     assert _iam012(ALLOW_ANY, _deny({'StringNotLike': {'aws:userid': 'AIPAFOREIGNPROFILE01:*'}})) == []

@@ -21,10 +21,13 @@ _VENDED_PREFIXES = ('AWS/', '/aws/')
 # 1000000"); the Free Tier covers 10 metrics
 # (https://aws.amazon.com/cloudwatch/pricing/, US East prices). In the AWS price
 # list the tiers are per region (usage type CW:MetricMonitorUsage, regionCode
-# us-east-1) and the 10 free metrics per account (Global-CW:MetricMonitorUsage,
-# location "Any", "Monthly free usage of metrics").
+# us-east-1) and the 10 free metrics global (Global-CW:MetricMonitorUsage, location
+# "Any", "Monthly free usage of metrics"), and in an AWS Organization "AWS applies
+# the free tier to the total usage across all accounts", not to each account
+# (https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/useconsolidatedbilling-effective.html):
+# one region of one account cannot tell whether its metrics are the free ones.
 METRIC_TIERS = ((10_000, 0.30), (250_000, 0.10), (1_000_000, 0.05), (None, 0.02))
-FREE_METRICS = 10
+FREE_METRICS = 10   # per AWS Organization (or standalone account), all regions together
 
 
 @register_check(
@@ -87,43 +90,35 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
         handle_check_error(_exc)
 
     # Each metric is priced at what deleting it alone saves: the price of the
-    # region's last custom metric. An upper bound ("at most"): the region's tiers
-    # also count detailed monitoring metrics (AWS/EC2 ..., not told apart from
-    # basic ones) and, with consolidated billing, the other accounts of an AWS
-    # Organization ("Volume discounts", https://docs.aws.amazon.com/
-    # awsaccountbilling/latest/aboutv2/useconsolidatedbilling-effective.html):
-    # more metrics only lower the price, so a count stopped early keeps it an
-    # upper bound. At the lowest price, a lower bound ("at least": deleting
-    # several can take some back to a higher tier).
-    # Near the Free Tier the findings must not add up to more than deleting them
-    # all saves (12 unused metrics of 12: $0.60, not 12 x $0.30): each is then
-    # priced at its share of that saving, rounded down. Neither bound: the
-    # account's other regions use free metrics too, which raises it, while
-    # detailed monitoring metrics and other accounts billed together count in the
-    # region's tiers, which lowers it ($0.10 or less beyond 10,000): "About".
-    cents, free_tier = _unused_price(custom, len(unused)) if unused else (0, False)
-    price = cents / 100
+    # region's last custom metric. An upper bound ("at most"): more metrics only
+    # lower the price (the region's tiers also count detailed monitoring metrics,
+    # AWS/EC2 ..., not told apart from basic ones, and, with consolidated billing,
+    # the other accounts of an AWS Organization: "Volume discounts", same page), so a
+    # count stopped early keeps it an upper bound, and so does the Free Tier: its 10
+    # metrics are shared by every region of the account and every account of the
+    # organization (audit 37: priced at each region's share of 10 free metrics per
+    # account, 20 accounts of 10 unused metrics were $0.00 for $57.00 billed). Once the
+    # Free Tier is used elsewhere, no j findings add up to more than deleting those j
+    # saves (across a tier boundary deleting more saves more); where it is not, the
+    # findings of a payer overstate by at most its 10 free metrics ($3.00/mo), which the
+    # risk text says. At the lowest price, a lower bound ("at least": deleting several
+    # can take some back to a higher tier).
+    price = _metric_price(custom) if unused else 0.0
     lowest = price == METRIC_TIERS[-1][1]
     tiers = (f"CloudWatch bills ${METRIC_TIERS[0][1]:.2f}/mo per metric for the first {METRIC_TIERS[0][0]:,}"
              f" custom and detailed monitoring metrics of a region, ${METRIC_TIERS[1][1]:.2f} for the next"
              f" {METRIC_TIERS[1][0] - METRIC_TIERS[0][0]:,}, ${METRIC_TIERS[2][1]:.2f} for the next"
              f" {METRIC_TIERS[2][0] - METRIC_TIERS[1][0]:,} and ${METRIC_TIERS[3][1]:.2f} beyond;"
-             f" the Free Tier's {FREE_METRICS} metrics are per account (all regions together);"
              f" this region lists {'' if complete else 'at least '}{custom:,} custom metrics"
              f"{'' if complete else ' (the listing was not read to the end)'}")
-    if free_tier:
-        shared = _bill_cents(custom) - _bill_cents(custom - len(unused))
-        tiers += (f": the account's free tier covers part of these metrics: each is priced at its share of"
-                  f" what deleting the {len(unused)} unused ones saves, ${shared / 100:.2f}/mo (metrics in the"
-                  f" account's other regions use free tier metrics, which raises it, up to"
-                  f" ${METRIC_TIERS[0][1]:.2f} each; detailed monitoring metrics and, with consolidated"
-                  f" billing, the other accounts of an AWS Organization count in the region's tiers, which"
-                  f" lowers it: beyond {METRIC_TIERS[0][0]:,} billed metrics it is ${METRIC_TIERS[1][1]:.2f}"
-                  f" or less)")
-    elif not lowest:
+    if not lowest:
         tiers += (": detailed monitoring metrics and, with consolidated billing, the other accounts of an"
                   " AWS Organization count in the region's tiers too, the saving may be lower")
-    bound = 'About' if free_tier else 'At least' if lowest else 'At most'
+    if price == METRIC_TIERS[0][1]:
+        tiers += (f"; the Free Tier's {FREE_METRICS} metrics are shared by every region of the account and,"
+                  f" with consolidated billing, every account of the AWS Organization: deleting metrics it"
+                  f" covers saves nothing")
+    bound = 'At least' if lowest else 'At most'
     risk = f"{bound} ${price:.2f}/mo — check dashboards before you stop publishing it. {tiers}"
     for metric in unused:
         dims = ','.join(f"{d['Name']}={d['Value']}" for d in metric.get('Dimensions', []))
@@ -146,28 +141,6 @@ def _metric_price(count: int) -> float:
     for limit, price in METRIC_TIERS:
         if limit is None or count <= limit:
             return price
-
-
-def _bill_cents(count: int) -> int:
-    """Cents a month for a region's count metrics, the Free Tier's 10 among them."""
-    cents, low = 0, 0
-    for limit, price in METRIC_TIERS:
-        high = count if limit is None else min(count, limit)
-        cents += round(price * 100) * max(0, high - max(low, FREE_METRICS))
-        low = limit
-    return cents
-
-
-def _unused_price(count: int, unused: int):
-    """(cents a month for each of the unused metrics among the region's count, whether
-    the Free Tier sets it): the "deleted alone" price, capped by their share of what
-    deleting all of them saves, rounded down. No j of them then add up to more than
-    deleting those j saves, whatever j, also when the account's other regions use free
-    metrics or the region has more metrics than counted within a tier (across a tier
-    boundary more metrics lower the "deleted alone" price: an upper bound, "at most")."""
-    alone = round(_metric_price(count) * 100)
-    share = (_bill_cents(count) - _bill_cents(count - unused)) // unused
-    return min(alone, share), share < alone
 
 
 def _metric_key(metric):

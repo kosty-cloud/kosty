@@ -183,9 +183,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     instances); its risk text no longer says "Up to 80% savings".
   - cloudwatch-003 prices an unused custom metric from the region's custom metric count
     (it was always $0.30): $0.10 beyond 10,000 metrics, $0.05 beyond 250,000, $0.02 beyond
-    1,000,000 ("at most"; "at least" at $0.02); near the 10 free metrics the findings add up
-    to what deleting them all saves ("about": 12 unused of 12 are $0.05 each, $0.60; 10 or
-    fewer are $0.00).
+    1,000,000 ("at most"; "at least" at $0.02); the Free Tier's 10 metrics are not taken off
+    a region's metrics: they are shared by every region of the account and every account of an
+    AWS Organization, the risk text says deleting the metrics they cover saves nothing.
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -253,8 +253,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     "Deny unless" pins the organization or requires a literal ExternalId (`Deny` ...
     `StringNotEquals aws:PrincipalOrgID o-...` / `sts:ExternalId ...`).
   - iam-012 reports (HIGH) a role whose ExternalId is a policy variable
-    (`${aws:PrincipalAccount}`), and `Principal "*"` pinned by `aws:userid` to another
-    account's root or federated user, on the Allow as in a Deny.
+    (`${aws:PrincipalAccount}`), on the Allow as in a Deny.
+  - iam-012 no longer reports (CRITICAL) `Principal "*"` pinned by `aws:userid` to
+    `<account>:*`: only that account's federated users pass, and neither they nor a root
+    user (`aws:userid` = the account id) can call AssumeRole.
   - iam-012 reports (HIGH) `Principal "*"` pinned by `aws:userid` to another account's unique
     role or user id (`AROA...:*`, `AIDA...`: no role / user of this account) without
     ExternalId; it may call `iam:ListUsers` (already in the documented policy).
@@ -1127,10 +1129,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   Denies combining into more than 64 ways in, are not read (the role stays reported).
   Two Allow-side rules, now read through Denies too, missed a reachable account: a policy
   variable (`sts:ExternalId` = `${aws:PrincipalAccount}`, replaced by the caller's own value)
-  counted as a literal ExternalId, and `aws:userid` naming another account's root user (its
-  account id) or federated user (`<account>:<name>`) was not that account: both are now HIGH.
-  A unique id (`AIDA...`, `AROA...:*`) still pins one principal of an unknown account (no
-  finding, unchanged).
+  counted as a literal ExternalId: it is now HIGH. `aws:userid` naming an account's root user
+  (its account id) or federated users (`<account>:<name>`, `<account>:*`) lets nobody in:
+  AssumeRole is called with "IAM user or IAM role" credentials (IAM User Guide, "Compare AWS
+  STS credentials") and GetFederationToken credentials "cannot call any AWS STS operations
+  except GetCallerIdentity ..." (STS API Reference), so such a way in gives no finding (a
+  first version of this change reported it HIGH; `<account>:*` was CRITICAL, as in 3.13.0).
+  A unique id (`AIDA...`, `AROA...:*`) of the account's own role or user pins one principal
+  (no finding); another account's is HIGH (lot 149, below).
 - **ec2-008 counts only web ports open to a public source:** an instance was "web", and not
   reported, when any rule of its public interface's groups covered 80 / 443 / 8080 / 8443,
   whatever the source: SSH open to the internet plus 443 from `10.0.0.0/8`, from another
@@ -1173,22 +1179,21 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   totals and the JSON / CSV reports still count every finding.
 - **cloudwatch-003 custom metric price tiers:** every unused custom metric was $0.30/mo.
   CloudWatch bills custom and detailed monitoring metrics $0.30 a month for the first 10,000
-  metrics of a region, $0.10 for the next 240,000, $0.05 for the next 750,000 and $0.02 beyond,
-  and the Free Tier covers 10 metrics per account, all regions together (AWS price list: tiers
-  per region, `CW:MetricMonitorUsage`; free metrics `Global-CW:MetricMonitorUsage`). Each
-  unused metric is now priced from the count of the region's custom metrics (those an alarm
-  uses too) at what deleting it alone saves, capped so that the findings of a region never
-  add up to more than deleting them all saves with the 10 free metrics (rounded down to the
-  cent): 12 unused metrics of 12 were $3.60/mo for $0.60 saved, they are now $0.05 each. The
-  price is "at most" (detailed monitoring metrics and, with consolidated billing, the other
-  accounts of an AWS Organization count in the region's tiers too), "about" where the free
-  tier caps it (metrics in other regions use free metrics, which raises the saving, up to
-  $0.30; detailed monitoring metrics and the other accounts billed together count in the
-  region's tiers, which lowers it, $0.10 or less beyond 10,000 billed metrics; 10 custom
-  metrics or fewer are $0.00) and "at least" at $0.02. The risk text gives the tiers and the count, "at
-  least N" when the listing was not read to the end (`max_metrics` findings reached with more
-  pages, or a listing error). After `max_metrics` findings the rest of the page is still
-  counted; no further page is read.
+  metrics of a region, $0.10 for the next 240,000, $0.05 for the next 750,000 and $0.02 beyond
+  (AWS price list: tiers per region, `CW:MetricMonitorUsage`). Each unused metric is now priced
+  from the count of the region's custom metrics (those an alarm uses too) at what deleting it
+  alone saves: "at most" (detailed monitoring metrics and, with consolidated billing, the other
+  accounts of an AWS Organization count in the region's tiers too), "at least" at $0.02. The
+  Free Tier's 10 metrics (`Global-CW:MetricMonitorUsage`) are not taken off: AWS applies them
+  once to all the regions of an account and, in an AWS Organization, "to the total usage across
+  all accounts" (AWS Billing guide, "AWS Free Tier for AWS Organizations"), so one region of one
+  account cannot tell whether its metrics are the free ones; the risk text says deleting the
+  metrics the Free Tier covers saves nothing. (Taking 10 free metrics off each region of each
+  account, as a first version of this change did, priced 20 member accounts of 10 unused
+  metrics at $0.00 for $57.00 billed, and a listing cut short got a share of free metrics it
+  did not count.) The risk text gives the tiers and the count, "at least N" when the listing
+  was not read to the end (`max_metrics` findings reached with more pages, or a listing error).
+  After `max_metrics` findings the rest of the page is still counted; no further page is read.
 - **Dashboard demo texts of computed risks:** the demo check that compares each demo text with
   its check's own text found no text for a risk built in a variable, a helper, a module dict or
   a parameter (cloudwatch-003, ebs-007, ec2-003 / 005 / 007, iam-009, rds-001, sagemaker-001)

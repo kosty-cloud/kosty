@@ -293,10 +293,11 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         # a region with 14 custom metrics, 13 of them used by an alarm
         risk=("At most $0.30/mo — check dashboards before you stop publishing it. CloudWatch bills $0.30/mo"
               " per metric for the first 10,000 custom and detailed monitoring metrics of a region, $0.10 for"
-              " the next 240,000, $0.05 for the next 750,000 and $0.02 beyond; the Free Tier's 10 metrics are"
-              " per account (all regions together); this region lists 14 custom metrics: detailed monitoring"
-              " metrics and, with consolidated billing, the other accounts of an AWS Organization count in the"
-              " region's tiers too, the saving may be lower"),
+              " the next 240,000, $0.05 for the next 750,000 and $0.02 beyond; this region lists 14 custom"
+              " metrics: detailed monitoring metrics and, with consolidated billing, the other accounts of an"
+              " AWS Organization count in the region's tiers too, the saving may be lower; the Free Tier's 10"
+              " metrics are shared by every region of the account and, with consolidated billing, every"
+              " account of the AWS Organization: deleting metrics it covers saves nothing"),
     ))
 
     # --- Bedrock ---
