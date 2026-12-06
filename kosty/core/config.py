@@ -79,9 +79,76 @@ def _invisible(char: str) -> bool:
     return any(low <= code <= high for low, high in _DEFAULT_IGNORABLE)
 
 
-# Part of the glyph before them at the end of a value (an emoji's variation selector, a flag's
-# tag characters): s3://bkt/❤️ is a valid key prefix, not an invisible character.
-_GLYPH_PARTS = ((0xFE00, 0xFE0F), (0xE0100, 0xE01EF), (0xE0020, 0xE007F))
+def _ranges(text: str) -> tuple:
+    """'A9 2194-2199' -> ((0xA9, 0xA9), (0x2194, 0x2199))."""
+    pairs = []
+    for item in text.split():
+        low, _, high = item.partition('-')
+        pairs.append((int(low, 16), int(high or low, 16)))
+    return tuple(pairs)
+
+
+def _within(char: str, ranges: tuple) -> bool:
+    return any(low <= ord(char) <= high for low, high in ranges)
+
+
+# Unicode Extended_Pictographic (emoji-data.txt 17.0, ranges merged; reserved code points
+# included, so later emoji count): the characters VS15 / VS16 select a text or emoji
+# presentation of (UTS #51, emoji-variation-sequences.txt; the keycap bases 0-9 # * take
+# them only before U+20E3, which ends the value visibly). A table, not unicodedata: Python
+# 3.10 knows Unicode 13 only.
+_EXTENDED_PICTOGRAPHIC = _ranges(
+    "A9 AE 203C 2049 2122 2139 2194-2199 21A9-21AA 231A-231B 2328 23CF 23E9-23F3 23F8-23FA 24C2 "
+    "25AA-25AB 25B6 25C0 25FB-25FE 2600-2604 260E 2611 2614-2615 2618 261D 2620 2622-2623 2626 262A "
+    "262E-262F 2638-263A 2640 2642 2648-2653 265F-2660 2663 2665-2666 2668 267B 267E-267F 2692-2697 "
+    "2699 269B-269C 26A0-26A1 26A7 26AA-26AB 26B0-26B1 26BD-26BE 26C4-26C5 26C8 26CE-26CF 26D1 "
+    "26D3-26D4 26E9-26EA 26F0-26F5 26F7-26FA 26FD 2702 2705 2708-270D 270F 2712 2714 2716 271D 2721 "
+    "2728 2733-2734 2744 2747 274C 274E 2753-2755 2757 2763-2764 2795-2797 27A1 27B0 27BF 2934-2935 "
+    "2B05-2B07 2B1B-2B1C 2B50 2B55 3030 303D 3297 3299 1F004 1F02C-1F02F 1F094-1F09F 1F0AF-1F0B0 "
+    "1F0C0 1F0CF-1F0D0 1F0F6-1F0FF 1F170-1F171 1F17E-1F17F 1F18E 1F191-1F19A 1F1AE-1F1E5 1F201-1F20F "
+    "1F21A 1F22F 1F232-1F23A 1F23C-1F23F 1F249-1F25F 1F266-1F321 1F324-1F393 1F396-1F397 1F399-1F39B "
+    "1F39E-1F3F0 1F3F3-1F3F5 1F3F7-1F3FA 1F400-1F4FD 1F4FF-1F53D 1F549-1F54E 1F550-1F567 1F56F-1F570 "
+    "1F573-1F57A 1F587 1F58A-1F58D 1F590 1F595-1F596 1F5A4-1F5A5 1F5A8 1F5B1-1F5B2 1F5BC 1F5C2-1F5C4 "
+    "1F5D1-1F5D3 1F5DC-1F5DE 1F5E1 1F5E3 1F5E8 1F5EF 1F5F3 1F5FA-1F64F 1F680-1F6C5 1F6CB-1F6D2 "
+    "1F6D5-1F6E5 1F6E9 1F6EB-1F6F0 1F6F3-1F6FF 1F7DA-1F7FF 1F80C-1F80F 1F848-1F84F 1F85A-1F85F "
+    "1F888-1F88F 1F8AE-1F8AF 1F8BC-1F8BF 1F8C2-1F8CF 1F8D9-1F8FF 1F90C-1F93A 1F93C-1F945 1F947-1F9FF "
+    "1FA58-1FA5F 1FA6E-1FAFF 1FC00-1FFFD")
+# Unicode Unified_Ideograph (PropList.txt 17.0): the only bases of an ideographic variation
+# sequence (UTS #37, 3.1) and of the CJK compatibility variation sequences (FE00..FE02,
+# StandardizedVariants.txt).
+_UNIFIED_IDEOGRAPH = _ranges(
+    "3400-4DBF 4E00-9FFF FA0E-FA0F FA11 FA13-FA14 FA1F FA21 FA23-FA24 FA27-FA29 20000-2A6DF "
+    "2A700-2B81D 2B820-2CEAD 2CEB0-2EBE0 2EBF0-2EE5D 30000-3134A 31350-33479")
+# Mongolian letters (Mongolian and Mongolian Extended blocks, Todo / Sibe / Manchu / Ali Gali
+# included): the bases of the free variation selectors FVS1..FVS4 (StandardizedVariants.txt).
+_MONGOLIAN_LETTERS = _ranges("1820-1878 1880-18AA")
+
+
+def _glyph_tail(value: str, end: int) -> bool:
+    """True when the invisible character value[end - 1] belongs to the glyph before it
+    (s3://bkt/❤️ is a valid key prefix): a selector after the character it selects a form
+    of, a flag's tags after the black flag. After anything else (a letter, `/`, another
+    invisible character) it is an invisible character around the value.
+
+    Called with a visible character before value[end - 1] (the first one kept): a
+    selector always has a character before it, and a run of tags stops on that one."""
+    last = ord(value[end - 1])
+    base = value[end - 2]
+    if last in (0xFE0E, 0xFE0F):            # VS15 / VS16: text / emoji presentation
+        return _within(base, _EXTENDED_PICTOGRAPHIC)
+    if 0xFE00 <= last <= 0xFE02 or 0xE0100 <= last <= 0xE01EF:
+        # the selectors of the CJK compatibility variation sequences (StandardizedVariants.txt
+        # uses FE00..FE02 only) and the ideographic variation selectors (IVD)
+        return _within(base, _UNIFIED_IDEOGRAPH)
+    if last in (0x180B, 0x180C, 0x180D, 0x180F):   # Mongolian free variation selectors
+        return _within(base, _MONGOLIAN_LETTERS)
+    if last == 0xE007F:
+        # emoji tag sequence (UTS #51 ED-14a): U+1F3F4, tag_spec E0020..E007E, cancel tag
+        tags = end - 1
+        while 0xE0020 <= ord(value[tags - 1]) <= 0xE007E:
+            tags -= 1
+        return tags < end - 1 and value[tags - 1] == '\U0001F3F4'
+    return False
 
 
 def _strip_invisible(value: str) -> str:
@@ -89,14 +156,16 @@ def _strip_invisible(value: str) -> str:
     start, end = 0, len(value)
     while start < end and _invisible(value[start]):
         start += 1
-    while end > start and _invisible(value[end - 1]):
-        glyph_end = end
-        while glyph_end > start and any(low <= ord(value[glyph_end - 1]) <= high for low, high in _GLYPH_PARTS):
-            glyph_end -= 1
-        if glyph_end < end and glyph_end > start and not _invisible(value[glyph_end - 1]):
-            break   # an emoji's selector / tags after a visible character: part of the key
+    while end > start and _invisible(value[end - 1]) and not _glyph_tail(value, end):
         end -= 1
     return value[start:end]
+
+
+def blank(value: str) -> bool:
+    """True when *value* shows nothing: '', spaces, or invisible characters only (a zero-width
+    space, a word joiner ...). `str.strip()` keeps the zero-width ones: `--save-to $'\\u200b'`
+    wrote the report to a `./<U+200B>/` directory and said "saved"."""
+    return not _strip_invisible(value)
 
 
 def mistyped_s3_url(value: Any) -> str:
@@ -509,9 +578,14 @@ class ConfigManager:
     halfway through a 20-region org scan.
     """
     
-    def __init__(self, config_file: Optional[str] = None, profile: str = "default"):
+    def __init__(self, config_file: Optional[str] = None, profile: str = "default",
+                 multi_profile: bool = False):
         self.config_file = config_file
         self.profile = profile
+        # A profile of `audit --profiles`: the profile block's `output` is ignored there
+        # (default: and the command line choose it), so it is not validated (a profile's
+        # output: xml failed the profile, which was not scanned, after "output ignored").
+        self.multi_profile = multi_profile
         self.config = {}
         self.raw_config = {}
         # Keys actually set in kosty.yaml (default block + selected profile),
@@ -852,14 +926,16 @@ class ConfigManager:
         save_to = self.config.get('save_to')
         if save_to is not None and not isinstance(save_to, str):
             errors.append("'save_to' must be a path or s3:// URL (quote it in kosty.yaml)")
-        elif isinstance(save_to, str) and not save_to.strip() \
+        elif isinstance(save_to, str) and blank(save_to) \
                 and 'save_to' not in (getattr(self, 'profile_block', {}) or {}):
             # (a profile's save_to is ignored by --profiles: it fails only where it is used)
             errors.append("'save_to' is empty: a path or s3:// URL (or remove the key)")
         elif mistyped_s3_url(save_to) and 'save_to' not in (getattr(self, 'profile_block', {}) or {}):
             errors.append(f"'save_to' {mistyped_s3_url(save_to)}")
         output = self.config.get('output')
-        if output is not None and output not in _OUTPUT_FORMATS:
+        if getattr(self, 'multi_profile', False) and 'output' in (getattr(self, 'profile_block', {}) or {}):
+            pass   # ignored by --profiles (the default block's output, used, is validated)
+        elif output is not None and output not in _OUTPUT_FORMATS:
             errors.append(f"'output' must be one of {', '.join(_OUTPUT_FORMATS)} (got {output!r})")
         for key in ('external_id', 'cross_account_role', 'role_arn', 'aws_profile', 'mfa_serial'):
             value = self.config.get(key)

@@ -10,7 +10,7 @@ import click
 import json
 import os
 from datetime import datetime, timezone
-from ..core.config import ConfigManager, DEFAULT_MAX_WORKERS, mistyped_s3_url, resolve_run_settings
+from ..core.config import ConfigManager, DEFAULT_MAX_WORKERS, blank, mistyped_s3_url, resolve_run_settings
 
 # Bounds shared by every --max-workers option (kosty.yaml enforces the same).
 MAX_WORKERS_RANGE = click.IntRange(1, 200)
@@ -262,8 +262,9 @@ def _resolve_scan_params(ctx, profile, organization, region, max_workers, region
 
 
 def nonempty_save_to(ctx, param, value):
-    """--save-to "" (an unset shell variable): a usage error, as --regions ""."""
-    if value is not None and not str(value).strip():
+    """--save-to "" (an unset shell variable): a usage error, as --regions "".
+    So is a value of invisible characters only (a zero-width space): it was a directory."""
+    if value is not None and blank(str(value)):
         raise click.BadParameter("is empty", param_hint="'--save-to'")
     if mistyped_s3_url(value):
         # S3://bkt/ or s3:/bkt/ was written to ./S3:/bkt/ and reported "saved"
@@ -300,8 +301,8 @@ def resolve_output(ctx, config_manager, output, save_to):
               file=sys.stderr)
         ctx.exit(1)
     save_to = save_to or (config_manager.get('save_to') if config_manager else None)
-    if isinstance(save_to, str) and not save_to.strip():
-        # a profile's empty save_to, used by this run (kosty.yaml): a config error
+    if isinstance(save_to, str) and blank(save_to):
+        # a profile's empty (or invisible) save_to, used by this run (kosty.yaml): a config error
         from ..core.exceptions import ConfigValidationError
         print_config_error(ConfigValidationError("'save_to' is empty: a path or s3:// URL (or remove the key)"))
         ctx.exit(1)
