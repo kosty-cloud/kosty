@@ -169,14 +169,16 @@ class MultiProfileRunner:
 
     def _warn_ignored_profile_keys(self) -> None:
         """--profiles writes every profile's reports in one format and place:
-        output / save_to of a profile block are not used (default: and the
-        command line are)."""
+        output / save_to / save_to_allow_outside of a profile block are not used
+        (default: and the command line are)."""
+        keys = ('output', 'save_to', 'save_to_allow_outside')
         for name, block in ((self.base_config.raw_config or {}).get('profiles') or {}).items():
             if name == 'default':
                 continue  # profiles: default: is the default block (applied)
-            ignored = [key for key in ('output', 'save_to') if isinstance(block, dict) and key in block]
+            ignored = [key for key in keys if isinstance(block, dict) and key in block]
             if ignored:
-                print(f"⚠️  profile '{name}': {' and '.join(ignored)} ignored by --profiles"
+                listed = f"{', '.join(ignored[:-1])} and {ignored[-1]}" if len(ignored) > 1 else ignored[0]
+                print(f"⚠️  profile '{name}': {listed} ignored by --profiles"
                       " (set them under default: or on the command line)", file=sys.stderr)
 
     def _run_profile_audit(self, profile: str, cli_args: Dict[str, Any], prepared=None) -> Dict[str, Any]:

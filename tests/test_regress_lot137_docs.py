@@ -264,6 +264,29 @@ CHANGES = [
     ('--profiles no longer validates a profile block\'s save_to (any type)',
      '`save_to: 123`, a list, `true`) failed the profile', 'Config',
      '`output: xml` or `save_to: 123` in a profile failed that profile'),
+    # lot 154 (audit 38)
+    ('save_to: ~ (YAML null) is a config error (exit 1)',
+     '`save_to: ~` is not "unset":', 'Config',
+     '`save_to: ~` (an unquoted `~`, `null` or nothing after the colon: YAML null) is a\n'
+     '    configuration error, exit 1'),
+    ('a profile\'s save_to replaced by --save-to is not validated, whatever its type',
+     'A profile\'s save_to replaced by `--save-to`', 'Config',
+     '`save_to: 123`\n    with `kosty audit --profile b --save-to ok/` runs (it exited 1)'),
+    ('--profiles no longer validates a profile\'s save_to_allow_outside',
+     '`--profiles` and a profile\'s `save_to_allow_outside:`', 'Config',
+     'no longer validates a profile\'s `save_to_allow_outside:`'),
+    ('kosty.yaml timeouts on the S3, startup STS and AssumeRole STS clients',
+     'kosty.yaml timeouts on every client', 'Config',
+     '`--save-to s3://` upload, the startup STS calls and the AssumeRole STS client'),
+    ('s3:// without a bucket exits 2 (1 in kosty.yaml)',
+     '`s3://` without a bucket', 'Exit codes',
+     '2: `--save-to s3://` or `s3:///x/` (no bucket name)'),
+    ('drawn characters accepted in a save_to segment, U+1D159 refused',
+     'Drawn characters in a save_to path segment', 'Exit codes',
+     'or a Hangul syllable block with a filler'),
+    ('a hung network mount times out (exit 1) instead of hanging',
+     'A hung network mount inside the timeout', 'Exit codes',
+     '1: a network `--save-to` path on a hung mount times out after 10 s'),
 ]
 
 
