@@ -68,19 +68,32 @@ _DEFAULT_IGNORABLE = (
     (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
     # not default-ignorable, but drawn as an empty cell by every font: U+2800 BRAILLE PATTERN
     # BLANK (a common "invisible character" trick, `--save-to $'\u2800'` made an empty-looking folder)
-    (0x2800, 0x2800),
+    # and U+1D159 MUSICAL SYMBOL NULL NOTEHEAD (a notehead of no shape: an empty advance)
+    (0x2800, 0x2800), (0x1D159, 0x1D159),
+)
+
+# Unicode Prepended_Concatenation_Mark (PropList.txt 17.0): format characters (Cf) that are
+# drawn, spanning the digits after them (Arabic number sign, year sign, end of ayah, Syriac
+# abbreviation mark, Kaithi number sign: The Unicode Standard 23.2, "Prepended Concatenation
+# Marks", "visible"); not default-ignorable. `out/\u0601\u0662\u0660\u0662\u0666/` was refused as invisible.
+_PREPENDED_CONCATENATION_MARK = (
+    (0x0600, 0x0605), (0x06DD, 0x06DD), (0x070F, 0x070F), (0x0890, 0x0891), (0x08E2, 0x08E2),
+    (0x110BD, 0x110BD), (0x110CD, 0x110CD),
 )
 
 
 def _invisible(char: str) -> bool:
     """A character one cannot see around a value: whitespace, the Unicode format / space /
     control characters (zero-width space and joiners, word joiner, BOM, soft hyphen, NBSP ...)
-    and every default-ignorable code point (variation selectors, Hangul fillers ...), and the
-    blank braille pattern."""
+    and every default-ignorable code point (variation selectors, Hangul fillers ...), the
+    blank braille pattern and the null notehead. Not the prepended concatenation marks
+    (format characters, but drawn)."""
     import unicodedata
+    code = ord(char)
+    if any(low <= code <= high for low, high in _PREPENDED_CONCATENATION_MARK):
+        return False
     if unicodedata.category(char) in ('Cf', 'Zs', 'Zl', 'Zp', 'Cc'):   # every whitespace is one of these
         return True
-    code = ord(char)
     return any(low <= code <= high for low, high in _DEFAULT_IGNORABLE)
 
 
@@ -127,6 +140,19 @@ _UNIFIED_IDEOGRAPH = _ranges(
 # Mongolian letters (Mongolian and Mongolian Extended blocks, Todo / Sibe / Manchu / Ali Gali
 # included): the bases of the free variation selectors FVS1..FVS4 (StandardizedVariants.txt).
 _MONGOLIAN_LETTERS = _ranges("1820-1878 1880-18AA")
+# Joining_Type Dual_Joining or Left_Joining (ArabicShaping.txt 17.0): the letters (Arabic,
+# Syriac, N'Ko, Mongolian, Phags-pa, Manichaean, Adlam ...) that join to the character after
+# them. A ZWJ after one is join-causing (The Unicode Standard 23.2, "Cursive Connection"): the
+# letter takes its initial / medial form (U+0647 U+200D, an abbreviation: visibly not U+0647).
+_JOINS_TO_NEXT = _ranges(
+    "620 626 628 62A-62E 633-63F 641-647 649-64A 66E-66F 678-687 69A-6BF 6C1-6C2 6CC 6CE 6D0-6D1 "
+    "6FA-6FC 6FF 712-714 71A-71D 71F-727 729 72B 72D-72E 74E-758 75C-76A 76D-770 772 775-777 "
+    "77A-77F 7CA-7EA 841-845 848 84A-853 855 860 862-865 868 886 889-88D 88F 8A0-8A9 8AF-8B0 "
+    "8B3-8B8 8BA-8C8 1807 1820-1878 1887-18A8 18AA A840-A872 10AC0-10AC4 10ACD 10AD3-10ADC "
+    "10ADE-10AE0 10AEB-10AEE 10B80 10B82 10B86-10B88 10B8A-10B8B 10B8D 10B90 10BAD-10BAE "
+    "10D00-10D21 10D23 10EC3-10EC4 10EC6-10EC7 10F30-10F32 10F34-10F44 10F51-10F53 10F70-10F73 "
+    "10F76-10F81 10FB0 10FB2-10FB3 10FB8 10FBB-10FBC 10FBE-10FBF 10FC1 10FC4 10FCA-10FCB "
+    "1E900-1E943")
 
 
 def _glyph_tail(value: str, end: int) -> bool:
@@ -147,6 +173,8 @@ def _glyph_tail(value: str, end: int) -> bool:
         return _within(base, _UNIFIED_IDEOGRAPH)
     if last in (0x180B, 0x180C, 0x180D, 0x180F):   # Mongolian free variation selectors
         return _within(base, _MONGOLIAN_LETTERS)
+    if last == 0x200D and _within(base, _JOINS_TO_NEXT):
+        return True   # the joining form of the letter before it (U+0647 U+200D)
     if last in (0x200C, 0x200D):
         # ZWNJ / ZWJ after a virama (canonical combining class 9) selects a half form or a
         # chillu (The Unicode Standard, 12.2 "Rendering Requirements": क्‌, ന്‍), a word-final
@@ -174,6 +202,24 @@ def _strip_invisible(value: str) -> str:
     return value[start:end]
 
 
+def _hidden(char: str) -> bool:
+    """An invisible or format (Cf) character, the prepended concatenation marks included:
+    before `s3:` and around an S3 bucket name (lowercase letters, digits, dots and hyphens
+    only: Amazon S3 User Guide, "General purpose bucket naming rules"), a drawn format
+    character is no text of the URL either."""
+    return _invisible(char) or unicodedata.category(char) == 'Cf'
+
+
+def _strip_format(text: str) -> str:
+    """*text* without the _hidden characters around it."""
+    start, end = 0, len(text)
+    while start < end and _hidden(text[start]):
+        start += 1
+    while end > start and _hidden(text[end - 1]):
+        end -= 1
+    return text[start:end]
+
+
 def blank(value: str) -> bool:
     """True when *value* shows nothing: '', spaces, or invisible characters only (a zero-width
     space, a word joiner ...). `str.strip()` keeps the zero-width ones: `--save-to $'\\u200b'`
@@ -187,7 +233,12 @@ def mistyped_s3_url(value: Any) -> str:
     wrote the report to a local directory (./S3:/bkt/) and said "saved", nothing reached S3."""
     if not isinstance(value, str):
         return ''
-    stripped = _strip_invisible(value)
+    # Before `s3:`, any format character too: a prepended concatenation mark is drawn (kept
+    # in a path segment), but `$'\u0600s3://bkt/'` is no S3 URL either (./<U+0600>s3:/bkt/).
+    lead = 0
+    while lead < len(value) and _hidden(value[lead]):
+        lead += 1
+    stripped = _strip_invisible(value[lead:])
     if stripped[:3].lower() == 's3:' and (stripped != value or not value.startswith('s3://')):
         return f"{value!r} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes, no spaces around)"
     return ''
@@ -202,11 +253,38 @@ def save_to_problem(value: Any) -> str:
     problem = mistyped_s3_url(value)
     if problem or not isinstance(value, str):
         return problem
+    bucket = value[5:].split('/', 1)[0] if value.startswith('s3://') else None
+    if bucket is not None and not _strip_format(bucket):
+        # s3:// or s3:///x/ (or a bucket of format characters only, s3://<U+0600>/x): refused by
+        # the S3 call after the credentials ("Parameter validation failed", exit 1 or 3);
+        # `s3://bkt//a/` (an empty key segment) is a valid key
+        return f"{value!r} has no bucket name: write s3://bucket/path"
+    if bucket is not None and _strip_format(bucket) != bucket:
+        return (f"{value!r} has invisible characters around its bucket name ({bucket!r}): "
+                "write s3://bucket/path")
     for segment in re.split(r'[/\\]', value):
         if _strip_invisible(segment) != segment:   # ('' between two slashes: unchanged)
             return (f"{value!r} has invisible characters around a path segment ({segment!r}): "
                     "a folder or S3 key that looks like another; remove them")
     return ''
+
+
+def config_save_to_problem(value: Any) -> str:
+    """Why a kosty.yaml `save_to:` *value* cannot be used, '' when it can (the whole message).
+
+    A null (an unquoted `~`, `null`, nothing after the colon) is not "unset" here: the docs
+    say `~` is the home directory, and `save_to: ~` wrote the report to the current
+    directory, "saved", without a word."""
+    if value is None:
+        return ("'save_to' is null: YAML reads an unquoted ~ (or null, or nothing after the colon) "
+                "as null, not as your home directory; write save_to: \"~\" (quoted) for your home, "
+                "\".\" for the current directory, or remove the key")
+    if not isinstance(value, str):
+        return "'save_to' must be a path or s3:// URL (quote it in kosty.yaml)"
+    if blank(value):
+        return "'save_to' is empty: a path or s3:// URL (or remove the key)"
+    problem = save_to_problem(value)
+    return f"'save_to' {problem}" if problem else ''
 
 
 def normalize_service_name(name: Any) -> str:
@@ -918,7 +996,10 @@ class ConfigManager:
         if 'strict_plugins' in self.config and not isinstance(self.config['strict_plugins'], bool):
             errors.append("'strict_plugins' must be boolean")
 
-        if 'save_to_allow_outside' in self.config and not isinstance(self.config['save_to_allow_outside'], bool):
+        profile_block = getattr(self, 'profile_block', {}) or {}
+        if getattr(self, 'multi_profile', False) and 'save_to_allow_outside' in profile_block:
+            pass   # ignored by --profiles, as the profile's save_to ("yes" failed the profile)
+        elif 'save_to_allow_outside' in self.config and not isinstance(self.config['save_to_allow_outside'], bool):
             errors.append("'save_to_allow_outside' must be boolean")
         
         if 'max_workers' in self.config:
@@ -953,16 +1034,17 @@ class ConfigManager:
                 errors.append(f"'max_accounts' must be an integer between 1 and {MAX_ACCOUNTS_LIMIT}")
         
         save_to = self.config.get('save_to')
-        if getattr(self, 'multi_profile', False) and 'save_to' in (getattr(self, 'profile_block', {}) or {}):
-            pass   # ignored by --profiles, whatever it is (`save_to: 123` failed the profile)
-        elif save_to is not None and not isinstance(save_to, str):
-            errors.append("'save_to' must be a path or s3:// URL (quote it in kosty.yaml)")
-        elif isinstance(save_to, str) and blank(save_to) \
-                and 'save_to' not in (getattr(self, 'profile_block', {}) or {}):
-            # (a profile's save_to is ignored by --profiles: it fails only where it is used)
-            errors.append("'save_to' is empty: a path or s3:// URL (or remove the key)")
-        elif save_to_problem(save_to) and 'save_to' not in (getattr(self, 'profile_block', {}) or {}):
-            errors.append(f"'save_to' {save_to_problem(save_to)}")
+        if 'save_to' in profile_block:
+            # A profile's save_to, whatever it is (null, 123, "", invisible ...), is checked
+            # where it is used (cli.utils.config_save_to_or_exit): not when --save-to replaces
+            # it (`save_to: 123` was refused then, `save_to: ""` was not), never by --profiles,
+            # which ignores it (`save_to: 123` failed the profile).
+            pass
+        elif save_to is not None or 'save_to' in (getattr(self, 'default_block', {}) or {}):
+            # the default block's (`save_to: ~`, YAML null, too), used or not
+            problem = config_save_to_problem(save_to)
+            if problem:
+                errors.append(problem)
         output = self.config.get('output')
         if getattr(self, 'multi_profile', False) and 'output' in (getattr(self, 'profile_block', {}) or {}):
             pass   # ignored by --profiles (the default block's output, used, is validated)
@@ -1175,6 +1257,27 @@ class ConfigManager:
             raise AuthenticationError(f"profile '{self.profile}': MFA code required for {mfa_serial} (none entered)")
         return token
 
+    def _apply_client_config(self, session: Any) -> Any:
+        """Make kosty.yaml's timeouts and retries (build_boto_config) the default client
+        config of a boto3 *session* (any other object is left as is) and return it.
+
+        The engine passes that Config to every check's client (boto_session.wrap_session)
+        and to the Organizations clients, but the clients made outside a check (the
+        `--save-to s3://` upload, the startup STS: account id, rejected credentials, and
+        role_arn's AssumeRole STS client) kept botocore's own defaults whatever kosty.yaml
+        said: an S3 that never answers took 180 s (3 attempts of 60 s) with `read_timeout: 2,
+        max_retries: 0`. Untuned, they now follow kosty's client defaults as the check clients
+        do (60 s timeouts, `standard` retries, 4 attempts; AWS_RETRY_MODE / AWS_MAX_ATTEMPTS
+        and the profile's retry_mode / max_attempts still win). An explicit Config, the
+        engine's, is merged over this one (botocore Session.create_client).
+        """
+        from boto3.session import Session   # the class itself: boto3.Session may be a test double
+        if isinstance(session, Session):
+            from kosty.providers.aws.boto_session import _aws_max_attempts_set, _profile_retry_mode
+            session._session.set_default_client_config(build_boto_config(
+                self, _profile_retry_mode(session), aws_max_attempts=_aws_max_attempts_set(session)))
+        return session
+
     def get_aws_session(self, region: Optional[str] = None) -> boto3.Session:
         """Build a boto3 Session from the profile's auth configuration.
 
@@ -1207,9 +1310,10 @@ class ConfigManager:
                 # credentials error (exit 3), not a traceback.
                 base = boto3.Session(profile_name=aws_profile) if aws_profile else boto3.Session()
                 session_refuses_html_pages(base)   # a proxy's page is no AWS answer (exit 5)
-                session = assumed_session(
+                self._apply_client_config(base)    # the AssumeRole STS client
+                session = self._apply_client_config(assumed_session(
                     base, role_arn, role_session_name(self.profile), region, duration,
-                    external_id=self.get('external_id'), serial_number=mfa_serial, token_code=mfa_token)
+                    external_id=self.get('external_id'), serial_number=mfa_serial, token_code=mfa_token))
                 config_file = self._find_config_file() or 'no config file'
                 print(f"🔑 Auth: AssumeRole → {role_arn}", file=sys.stderr)
                 print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
@@ -1240,6 +1344,7 @@ class ConfigManager:
                 session = boto3.Session(profile_name=aws_profile, region_name=region) if region \
                     else boto3.Session(profile_name=aws_profile)
                 session_refuses_html_pages(session)   # its ~/.aws/config role / SSO clients too
+                self._apply_client_config(session)
                 config_file = self._find_config_file() or 'no config file'
                 print(f"🔑 Auth: AWS profile '{aws_profile}'", file=sys.stderr)
                 print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
@@ -1262,7 +1367,8 @@ class ConfigManager:
             print(f"🔑 Auth: default credential chain", file=sys.stderr)
             print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
             try:
-                return session_refuses_html_pages(boto3.Session(region_name=region) if region else boto3.Session())
+                return self._apply_client_config(session_refuses_html_pages(
+                    boto3.Session(region_name=region) if region else boto3.Session()))
             except Exception as e:
                 # e.g. AWS_PROFILE names a profile missing from ~/.aws/config:
                 # a credentials error (exit 3), not a traceback.

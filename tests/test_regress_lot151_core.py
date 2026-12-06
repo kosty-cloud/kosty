@@ -421,9 +421,15 @@ def test_profile_non_string_save_to_is_not_validated_under_profiles(tmp_path, va
     from kosty.core.config import ConfigManager
     from kosty.core.exceptions import ConfigValidationError
     (tmp_path / 'k.yaml').write_text(f'profiles:\n  b:\n    save_to: {value}\n')
+    from kosty.core.config import config_save_to_problem
     ConfigManager(config_file=str(tmp_path / 'k.yaml'), profile='b', multi_profile=True)
+    # used alone: validated where it is used (lot 154: not by the loader, --save-to may replace
+    # it; tests/test_regress_lot154_core.py runs the commands)
+    manager = ConfigManager(config_file=str(tmp_path / 'k.yaml'), profile='b')
+    assert "'save_to' must be a path" in config_save_to_problem(manager.profile_block['save_to'])
     with pytest.raises(ConfigValidationError, match="'save_to' must be a path"):
-        ConfigManager(config_file=str(tmp_path / 'k.yaml'), profile='b')   # used alone: validated
+        (tmp_path / 'd.yaml').write_text(f'default:\n  save_to: {value}\n')   # the default block's: by the loader
+        ConfigManager(config_file=str(tmp_path / 'd.yaml'))
 
 
 def test_default_non_string_save_to_is_validated_under_profiles(tmp_path):
