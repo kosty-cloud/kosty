@@ -40,10 +40,9 @@ FREE_METRICS = 10   # per AWS Organization (or standalone account), all regions 
 def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, **kwargs) -> List[Finding]:
     """Flag billed custom metrics that no alarm uses.
 
-    ListMetrics only returns metrics that received data in the last two weeks,
-    so the previous "no datapoints in 30 days" test could never fire. A listed
-    custom metric is being published (and billed); the actionable question is
-    whether anything consumes it. Metrics referenced by an alarm are kept;
+    The metrics are listed with RecentlyActive=PT3H: those that received data in
+    the past three hours, being published (and billed) now; the actionable
+    question is whether anything consumes them. Metrics referenced by an alarm are kept;
     the rest are reported, capped at ``max_metrics`` findings, each priced
     from the region's custom metric count (CloudWatch's price tiers). Dashboards
     are not inspected, so the risk text asks to check them before deleting.
@@ -70,8 +69,23 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
                     alarmed.add(_metric_key(metric))
                     queried.update(_insights_metrics(query.get('Expression') or ''))
 
-        for page in cw.get_paginator('list_metrics').paginate():
-            for metric in page['Metrics']:
+        # ListMetrics without RecentlyActive returns every metric with data in the past
+        # two weeks ("doesn't return information about metrics if those metrics haven't
+        # reported data in the past two weeks",
+        # https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/API_ListMetrics.html),
+        # but CloudWatch bills a metric only in the hours it is sent ("charges are incurred
+        # only when metrics are sent to CloudWatch in a given hour",
+        # https://aws.amazon.com/cloudwatch/pricing/): a metric whose publisher stopped
+        # days ago was reported at $0.30 and counted in the region's tiers. PT3H (the only
+        # value) lists the metrics with data in the past three hours ("an approximation":
+        # metrics last published up to 50 minutes earlier may come back, same page); a
+        # metric sent less often (billed for the hours it is sent only) is listed only
+        # within about three hours of one of its datapoints, so it comes and goes between
+        # scans (the risk text says so). With it "a page of results can contain few or no metrics and
+        # still include a NextToken" (RecentlyActive, same page): the paginator reads on
+        # until no token is returned.
+        for page in cw.get_paginator('list_metrics').paginate(RecentlyActive='PT3H'):
+            for metric in page.get('Metrics', []):
                 if metric['Namespace'].startswith(_VENDED_PREFIXES):
                     continue  # published by an AWS service, not by you
                 custom += 1
@@ -110,7 +124,7 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
              f" {METRIC_TIERS[1][0] - METRIC_TIERS[0][0]:,}, ${METRIC_TIERS[2][1]:.2f} for the next"
              f" {METRIC_TIERS[2][0] - METRIC_TIERS[1][0]:,} and ${METRIC_TIERS[3][1]:.2f} beyond;"
              f" this region lists {'' if complete else 'at least '}{custom:,} custom metrics"
-             f"{'' if complete else ' (the listing was not read to the end)'}")
+             f" published in the past 3 hours{'' if complete else ' (the listing was not read to the end)'}")
     if not lowest:
         tiers += (": detailed monitoring metrics and, with consolidated billing, the other accounts of an"
                   " AWS Organization count in the region's tiers too, the saving may be lower")
@@ -119,7 +133,8 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
                   f" with consolidated billing, every account of the AWS Organization: deleting metrics it"
                   f" covers saves nothing")
     bound = 'At least' if lowest else 'At most'
-    risk = f"{bound} ${price:.2f}/mo — check dashboards before you stop publishing it. {tiers}"
+    risk = (f"{bound} ${price:.2f}/mo — check dashboards before you stop publishing it. {tiers}; a metric"
+            f" sent less often than every 3 hours is listed only within about 3 hours of one of its datapoints")
     for metric in unused:
         dims = ','.join(f"{d['Name']}={d['Value']}" for d in metric.get('Dimensions', []))
         findings.append(Finding(

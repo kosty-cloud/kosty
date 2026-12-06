@@ -78,13 +78,15 @@ def test_output_findings_console_does_not_write(capsys):
 # ---------------------------------------------------------------------------
 
 def test_serialize_findings_json_shape():
-    """JSON report keeps {scan_timestamp, service, total_issues, results}; summary
-    and errors are added (3.13.1: the dashboard banner reads errors)."""
+    """JSON report keeps {scan_timestamp, service, total_issues, results}; summary,
+    errors and pricing_basis are added (3.13.1: the dashboard banner reads errors, lot 153:
+    the price basis of the savings)."""
     import json
     items = [_finding().to_dict()]
     content = _serialize_findings_json(items, "EC2", len(items))
     data = json.loads(content)
-    assert set(data.keys()) == {"scan_timestamp", "service", "total_issues", "results", "summary", "errors"}
+    assert set(data.keys()) == {"scan_timestamp", "service", "total_issues", "results", "summary", "errors",
+                                 "pricing_basis"}
     assert data["service"] == "EC2"
     assert data["total_issues"] == 1
     assert data["results"][0]["ResourceId"] == "i-abc"
