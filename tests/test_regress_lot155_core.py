@@ -14,18 +14,30 @@ from tests.test_regress_lot154_core import credentials_asked  # noqa: F401 (fixt
 
 @pytest.mark.parametrize('value', ['s3://b؀kt/x', 's3://b​kt/', 's3://my bucket/x', 's3://bkt:1/x',
                                    's3://bkt\\x/', 's3://bé/x', 's3://bkt?x/', 's3://bkt#/', 's3://*/x',
-                                   's3://bkt❤/x'])
+                                   's3://bkt❤/x', 's3://' + 'a' * 256 + '/x', 's3://arn:aws:s3:us-east-1:1:accesspoint:ap/',
+                                   's3://arn:aws:iam::123456789012:role/x'])
 def test_impossible_bucket_name_is_refused(value):
     assert 'has a bucket name S3 cannot have' in save_to_problem(value)
 
 
 @pytest.mark.parametrize('value', ['s3://bkt', 's3://bkt/', 's3://my-bkt.v2/a/', 's3://123bucket/x',
                                    's3://Legacy_Bucket/x', 's3://ab', 's3://bkt//a/', 's3://bkt/؀٢/',
-                                   's3://bkt/❤️/', 's3://ap-alias-s3alias/x', 's3://name--usw2-az1--x-s3/x'])
+                                   's3://bkt/❤️/', 's3://ap-alias-s3alias/x', 's3://name--usw2-az1--x-s3/x',
+                                   's3://arn:aws:s3:us-east-1:123456789012:accesspoint:myap/reports/',
+                                   's3://arn:aws:s3-outposts:us-west-2:123456789012:outpost:op-01ac5d28a6a232904'
+                                   ':accesspoint:ap/r/',
+                                   's3://arn:aws:s3-object-lambda:us-east-1:123456789012:accesspoint:olap/',
+                                   's3://arn:aws:s3::123456789012:accesspoint:mfzwi23gnjvgw.mrap/x',
+                                   's3://' + 'a' * 255 + '/x'])
 def test_valid_bucket_names_still_accepted(value):
-    """Legacy names (upper case, '_'), access point aliases and directory buckets are not
-    refused: only characters no bucket name can have."""
+    """Legacy names (upper case, '_'), access point aliases, directory buckets and access point
+    ARNs (review of lot 155: `s3://arn:aws:s3:...:accesspoint:myap/reports/` uploads to the
+    access point today) are not refused: only what botocore refuses as a Bucket."""
     assert save_to_problem(value) == ''
+
+
+def test_message_names_what_a_bucket_may_be():
+    assert "ASCII letters, digits, '.', '-' or '_', or an access point ARN" in save_to_problem('s3://a b/x')
 
 
 def test_impossible_bucket_exits_2_and_1_before_credentials(cli, credentials_asked):
