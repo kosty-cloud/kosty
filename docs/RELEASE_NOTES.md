@@ -137,8 +137,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `s3://bkt/reports` followed by U+FE0F (uploaded under an invisible key) and also the other
     standardized variation sequences ending a segment (U+FE00 after a math symbol, a curly quote,
     a Myanmar letter or a hieroglyph, `0` + U+FE00 ...). The same `save_to:` in kosty.yaml exits
-    1. A Mongolian key ending in a free variation selector after a Mongolian letter is accepted
-    (it exited 2).
+    1.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -272,12 +271,19 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `StringNotEquals aws:PrincipalOrgID o-...` / `sts:ExternalId ...`).
   - iam-012 reports (HIGH) a role whose ExternalId is a policy variable
     (`${aws:PrincipalAccount}`), on the Allow as in a Deny.
-  - iam-012 no longer reports (CRITICAL) `Principal "*"` pinned by `aws:userid` to
-    `<account>:*`: only that account's federated users pass, and neither they nor a root
-    user (`aws:userid` = the account id) can call AssumeRole.
-  - iam-012 reports (HIGH) `Principal "*"` pinned by `aws:userid` to another account's unique
-    role or user id (`AROA...:*`, `AIDA...`: no role / user of this account) without
-    ExternalId; it may call `iam:ListUsers` (already in the documented policy).
+  - iam-012 and `Principal "*"` pinned by `aws:userid`, which 3.13.0 reported CRITICAL
+    whatever the value: no finding when it names a unique id of the account's own role or
+    user (`AROA...:*`, `AIDA...`); HIGH (was CRITICAL) when it names another account's unique
+    role or user id without ExternalId (it may call `iam:ListUsers`, already in the documented
+    policy); and no finding when every value begins with a digit, an account id (the root
+    user), `<account>:<name>` / `<account>:*` (federated users) or `<account>*`, written with
+    `StringEquals`, `StringLike`, `StringEqualsIgnoreCase` or `ForAnyValue:`: neither a root
+    user nor a federated user can call AssumeRole. A role trusting another account
+    (`arn:aws:iam::<other>:root`) only for that account's root user (`aws:userid` = its id) is
+    no longer HIGH either.
+  - iam-012 no longer reports a trust statement that allows only `sts:TagSession` /
+    `sts:SetSourceIdentity` (permissions-only actions): an AWS principal assumes a role with
+    `sts:AssumeRole`.
   - ec2-008 reports an instance whose web ports are open to no public IPv4 source (443 from
     private or other non-global ranges, another security group or `::/0` only): more findings.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
@@ -1152,7 +1158,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   AssumeRole is called with "IAM user or IAM role" credentials (IAM User Guide, "Compare AWS
   STS credentials") and GetFederationToken credentials "cannot call any AWS STS operations
   except GetCallerIdentity ..." (STS API Reference), so such a way in gives no finding (a
-  first version of this change reported it HIGH; `<account>:*` was CRITICAL, as in 3.13.0).
+  first version of this change reported it HIGH; 3.13.0 reported every `Principal "*"` pinned by
+  `aws:userid` CRITICAL).
   A unique id (`AIDA...`, `AROA...:*`) of the account's own role or user pins one principal
   (no finding); another account's is HIGH (lot 149, below).
 - **ec2-008 counts only web ports open to a public source:** an instance was "web", and not
@@ -1279,6 +1286,24 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   ZWJ / ZWNJ after a virama (a word-final half form or chillu: `ന്‍`), ending a segment are
   part of it (`out/❤️/` stays valid); `./reports/`, `~/x`, `C:\x\`, `\\server\share\`
   and `..` are unchanged.
+- **iam-012 reads the Action of a trust statement:** an Allow on an AWS principal (or `"*"`)
+  was judged whatever its actions, so a statement allowing only `sts:TagSession` (a
+  "permissions-only" action, allowed next to `sts:AssumeRole` to pass session tags: IAM User
+  Guide, "Passing session tags in AWS STS") was an open way in: the guide's own example trust
+  policy for session tags, with the trusted user in another account, was HIGH "Cross-account
+  role without ExternalId", and an organization-pinned AssumeRole for `"*"` next to an
+  unconditional `sts:TagSession` statement was CRITICAL. A statement now counts for an AWS
+  principal when it allows `sts:AssumeRole` (Action wildcards and `NotAction` read as before,
+  no Action element still counts), for `"*"` when it allows `sts:AssumeRole`,
+  `sts:AssumeRoleWithSAML` or `sts:AssumeRoleWithWebIdentity`.
+- **iam-012: every form of a root / federated-user `aws:userid`:** the rule that a way in
+  only a root user or federated users pass lets nobody in read `StringEquals` /
+  `StringLike` only: the same way in written with `StringEqualsIgnoreCase` (an account id has
+  no case), `ForAnyValue:StringEquals` / `StringLike` (`aws:userid` is single-valued and in
+  every request) or `StringLike` `<account>*` was still HIGH or CRITICAL. A way in whose
+  `aws:userid` values all begin with a digit now gives no finding: the callers that can call
+  AssumeRole, IAM users and roles, have an `aws:userid` beginning with their unique id
+  (`AIDA...`, `AROA...:session`). `ForAllValues:` is not read (the role stays reported).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
