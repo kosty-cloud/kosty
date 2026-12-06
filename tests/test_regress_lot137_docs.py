@@ -310,6 +310,10 @@ CHANGES = [
     ('a profile\'s save_to: null no longer unsets the default block\'s',
      'whatever its type (a number, a list, null', 'Config',
      '`save_to: null` in a profile no longer unsets the\n    `save_to` of `default:`'),
+    # lot 155
+    ('an S3 save_to bucket name with an impossible character exits 2 (1 in kosty.yaml)',
+     'S3 bucket names in save_to', 'Exit codes',
+     'an S3 `save_to` whose bucket name has a character no bucket name can\n    have'),
 ]
 
 
