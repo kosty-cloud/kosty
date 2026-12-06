@@ -280,8 +280,12 @@ def test_iam_012_userid_of_an_account_root_is_that_account():
     assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': f'{OTHER}:partner'}})) == []
     assert _iam012(dict(ALLOW_ANY, Condition={'StringEquals': {'aws:userid': OTHER}})) == []
     assert _iam012(dict(ALLOW_ANY, Condition={'StringLike': {'aws:userid': f'{OTHER}:partner'}})) == []
-    # with an ExternalId, or the role's own account: no finding
-    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': OTHER}}), _deny(NOT_EXTERNAL_ID)) == []
+    # the same account pinned by aws:PrincipalAccount (its roles and users pass): HIGH, and
+    # no finding with an ExternalId or for the role's own account
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:PrincipalAccount': OTHER}})) == ['high']
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:PrincipalAccount': OTHER}}),
+                   _deny(NOT_EXTERNAL_ID)) == []
+    assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:PrincipalAccount': ACCOUNT_ID}})) == []
     assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': ACCOUNT_ID}})) == []
     assert _iam012(ALLOW_ANY, _deny({'StringNotEquals': {'aws:userid': f'{ACCOUNT_ID}:ops'}})) == []
     # a unique id (AROA...:session) of the account's own role: a pin with no other account;

@@ -54,3 +54,18 @@ def test_cross_account_principal_limited_to_its_root_user_lets_nobody_in():
 ])
 def test_other_forms_unchanged(statements, expected):
     assert _iam012(*statements) == expected
+
+
+@pytest.mark.parametrize('condition', [['x'], 'x'])
+def test_malformed_condition_still_judged(condition):
+    """Review of lot 150: a non-dict Condition (IAM refuses it) raised AttributeError in the
+    new rule and the role was skipped; it is judged as before (no caller pinned)."""
+    assert _iam012(dict(ALLOW_ANY, Condition=condition)) == ['critical']
+
+
+def test_only_ascii_digits_are_an_account_id():
+    """Review of lot 150: twelve Arabic-Indic digits are no account id (no caller has them):
+    not read as a root user (the value pins a caller nobody has: no finding either way)."""
+    from kosty.providers.aws.services.iam.check_cross_account_no_external_id import _no_role_caller
+    assert not _no_role_caller([{'StringEquals': {'aws:userid': '\u0662' * 12}}])
+    assert _no_role_caller([{'StringEquals': {'aws:userid': '2' * 12}}])

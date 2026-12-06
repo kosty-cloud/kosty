@@ -97,10 +97,12 @@ def check_unused_custom_metrics(session: 'boto3.Session', region: str, days=30, 
     # count stopped early keeps it an upper bound, and so does the Free Tier: its 10
     # metrics are shared by every region of the account and every account of the
     # organization (audit 37: priced at each region's share of 10 free metrics per
-    # account, 20 accounts of 10 unused metrics were $0.00 for $57.00 billed). No j
-    # findings add up to more than deleting those j saves (across a tier boundary
-    # deleting more saves more). At the lowest price, a lower bound ("at least":
-    # deleting several can take some back to a higher tier).
+    # account, 20 accounts of 10 unused metrics were $0.00 for $57.00 billed). Once the
+    # Free Tier is used elsewhere, no j findings add up to more than deleting those j
+    # saves (across a tier boundary deleting more saves more); where it is not, the
+    # findings of a payer overstate by at most its 10 free metrics ($3.00/mo), which the
+    # risk text says. At the lowest price, a lower bound ("at least": deleting several
+    # can take some back to a higher tier).
     price = _metric_price(custom) if unused else 0.0
     lowest = price == METRIC_TIERS[-1][1]
     tiers = (f"CloudWatch bills ${METRIC_TIERS[0][1]:.2f}/mo per metric for the first {METRIC_TIERS[0][0]:,}"
