@@ -172,7 +172,8 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                         # aws:PrincipalAccount = the trusted account is a no-op.
                         variants = _variants(condition, _deny_alternatives(
                             denies, lambda named, trusted=p: _principal_covers(named, trusted)))
-                        if any(not _guarded(conditions) for conditions in variants):
+                        if any(not _guarded(conditions) and not _no_role_caller(conditions)
+                               for conditions in variants):
                             findings.append(Finding(
                                 check_id="aws-iam-012", service="IAM",
                                 resource_id=role['RoleName'], region=region, account_id=account_id,
@@ -280,11 +281,38 @@ def _guarded(conditions) -> bool:
     return any(_has_external_id(c) or _org_pinned(c) for c in conditions)
 
 
+_ROOT_OR_FEDERATED_USER = re.compile(r'\d{12}(:.*)?')
+
+
+def _no_role_caller(conditions) -> bool:
+    """True when ANDed *conditions* let in only callers that cannot call AssumeRole:
+    aws:userid tested (StringEquals / StringLike) against account ids (the root user) or
+    <account>:<name> (federated users) only. AssumeRole is called by "IAM user or IAM
+    role" credentials (IAM User Guide, "Compare AWS STS credentials"), and GetFederationToken
+    credentials "cannot call any AWS STS operations except GetCallerIdentity ..." (STS API
+    Reference): such a way in lets nobody in (audit 37: it was HIGH, CRITICAL with
+    "222222222222:*")."""
+    for condition in conditions:
+        for operator, pairs in (condition or {}).items():
+            if not isinstance(pairs, dict) or not re.fullmatch(r'string(equals|like)(ifexists)?',
+                                                               str(operator).lower()):
+                continue
+            for key, values in pairs.items():
+                values = values if isinstance(values, list) else [values]
+                if str(key).lower() == 'aws:userid' and values and all(
+                        _ROOT_OR_FEDERATED_USER.fullmatch(str(v)) for v in values):
+                    return True
+    return False
+
+
 def _wildcard_trust_severity(variants, account_id: str, own=None):
     """CRITICAL when one way in pins no caller, HIGH when one pins the caller to another
-    account without ExternalId nor organization (lot 138), else None."""
+    account without ExternalId nor organization (lot 138), else None. A way in only the
+    root user or federated users pass lets nobody assume the role."""
     severities = set()
     for conditions in variants:
+        if _no_role_caller(conditions):
+            continue
         if not any(restricts_caller(c) for c in conditions):
             severities.add(Severity.CRITICAL)
         elif any(a != account_id for c in conditions for a in _condition_accounts(c, own)) \
