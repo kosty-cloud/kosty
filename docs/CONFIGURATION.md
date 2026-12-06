@@ -220,7 +220,9 @@ but not exactly `s3://`; or an `s3:` value with spaces or invisible characters a
 `" s3://bkt/"`, a zero-width space or word joiner before `s3:`), which was written to a local
 `./S3:/bkt/` directory and reported "saved" (`--save-to` exits 2, `save_to:` in kosty.yaml
 exits 1), and so is an S3 URL without a bucket name (`s3://`, `s3:///x/`: it failed after the
-credentials; `s3://bkt//a/`, an empty key segment, is a valid key). At the end of the value,
+credentials; `s3://bkt//a/`, an empty key segment, is a valid key) or with a bucket name no
+bucket can have (a character other than ASCII letters, digits, `.`, `-` and `_`:
+`s3://my bucket/x`). At the end of the value,
 a variation selector or tag characters are part of the key
 only with the character they belong to: U+FE0E / U+FE0F after an emoji (`s3://bkt/❤️`), a
 flag's tag characters (digits and lowercase letters, then a cancel tag) after the black flag, an
