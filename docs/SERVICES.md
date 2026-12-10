@@ -339,6 +339,23 @@ the console prints this basis with the savings, and every JSON report carries it
 billed only for the hours it is sent, and is listed only within about three hours of one of
 its datapoints: it comes and goes between scans.
 
+`aws-lambda-001` reads each function's `Invocations` in its own region. A Lambda@Edge function
+publishes its metrics in the region where CloudFront ran it, so in us-east-1 the check skips the
+functions a CloudFront distribution of the account associates (one `ListDistributions` when a
+function there had no invocation); if the distributions cannot be read, the error is recorded and
+no us-east-1 function is reported.
+
+`aws-apigateway-001` names an unused REST API by its id (the name is in the issue) and carries its
+ARN. REST API metrics have no API id dimension: CloudWatch sums the REST APIs of one name under
+`ApiName`. No request under a name means none for each of its APIs (all are reported); traffic
+under it does not say which API served it, so an unused REST API named like a busy one is not
+reported.
+
+`aws-rds-003` skips a replica that has replicas of its own (deleting it would promote them), and
+`aws-rds-007` skips the instances where Performance Insights cannot be enabled (RDS for Db2;
+MySQL / MariaDB on db.t2 / db.t3 / db.t4g micro and small; Aurora MySQL on db.t2, db.t3,
+db.t4g micro and small).
+
 ---
 
 ## Public Exposure Audit (1 check)

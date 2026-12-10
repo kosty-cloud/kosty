@@ -77,8 +77,10 @@ def _string(name: str, shape) -> str:
 
 # Optional members whose presence makes the resource a different kind (an
 # asynchronous SageMaker endpoint publishes no Invocations metric): generated
-# resources are the common kind.
-_KIND_MEMBERS = frozenset({'AsyncInferenceConfig'})
+# resources are the common kind. An RDS instance with replicas of its own is a
+# relay, not the leaf replica rds-003 judges (lot 157).
+_KIND_MEMBERS = frozenset({'AsyncInferenceConfig', 'ReadReplicaDBInstanceIdentifiers',
+                           'ReadReplicaDBClusterIdentifiers'})
 
 
 def generate(shape, name: str = '', mode: str = 'one', depth: int = 0, n: int = 1) -> Any:
