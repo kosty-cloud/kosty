@@ -19,6 +19,9 @@
    unsigned and so carries no aws:PrincipalArn ("included in the request context for all signed
    requests"): Allow "*" pinned by aws:SourceIp + Deny {"AWS": "*"} unless another account's
    role was HIGH. sts:AssumeRole keeps its HIGH.
+Review of lot 162: the web identity rules did not read aws:PrincipalArn / aws:PrincipalOrgID /
+aws:PrincipalOrgPaths either (an Allow requiring them lets no token in, a Deny "*" unless them
+refuses every token); rds-014's Neptune risk text; rds-006 reads a DB cluster's retention.
 """
 # Offline: every AWS call is stubbed (tests/aws_stubs.py); a test fails on an unstubbed call.
 import pytest
@@ -109,6 +112,18 @@ def test_documentdb_performance_insights(region, docdb):
         (['docs-1', 'app'] if docdb else ['app'])
 
 
+def _retention_listing(*clusters, error=None):
+    """rds-006's DescribeDBClusters listing: (cluster id, BackupRetentionPeriod or None)."""
+    def setup(aws, rds):
+        if error:
+            rds.add_client_error('describe_db_clusters', error, 'boom', 500, expected_params={})
+        else:
+            rds.add_response('describe_db_clusters', {'DBClusters': [
+                dict({'DBClusterIdentifier': c}, **({} if days is None else {'BackupRetentionPeriod': days}))
+                for c, days in clusters]}, {})
+    return setup
+
+
 def test_long_retention_of_neptune_and_documentdb_clusters():
     """Bug (audit 41): retention is a cluster setting on Neptune / DocumentDB (1 to 35 days),
     as on Aurora: one finding per non-production cluster, under the cluster's ARN."""
@@ -118,7 +133,8 @@ def test_long_retention_of_neptune_and_documentdb_clusters():
            _db('docs-test-1', 'docdb', DBClusterIdentifier='docs-test', BackupRetentionPeriod=10),
            _db('docs-dev-1', 'docdb', DBClusterIdentifier='docs-dev', BackupRetentionPeriod=7),
            _db('app-dev', BackupRetentionPeriod=14)]
-    errors, findings = _check('check_long_backup_retention', 'check_long_backup_retention', dbs)
+    errors, findings = _check('check_long_backup_retention', 'check_long_backup_retention', dbs,
+                              setup=_retention_listing())   # (review: the clusters' values, none listed here)
     assert errors == []
     assert [(f.resource_id, f.arn) for f in findings] == [
         ('graph-dev', f'arn:aws:rds:us-east-1:{ACCOUNT_ID}:cluster:graph-dev'),
@@ -359,3 +375,120 @@ def test_condition_accounts_of_signed_and_unsigned_requests():
     condition = {'ArnEquals': {'aws:PrincipalArn': OTHER_ROLE}, 'StringEquals': {'aws:PrincipalAccount': OTHER}}
     assert _condition_accounts(condition) == [OTHER, OTHER]
     assert _condition_accounts(condition, signed=False) == [OTHER]   # aws:PrincipalAccount: stripped by the caller
+
+
+
+# --- review of lot 162 --------------------------------------------------------------------
+GH_WI = 'sts:AssumeRoleWithWebIdentity'
+ORG_EQ = {'StringEquals': {'aws:PrincipalOrgID': 'o-abc123def4'}}
+OTHER_ARN_EQ = {'ArnEquals': {'aws:PrincipalArn': OTHER_ROLE}}
+
+
+@pytest.mark.parametrize('principal,action,condition,denies,expected', [
+    # R: the Allow requires aws:PrincipalOrgID, which no token carries
+    ({'AWS': '*', 'Federated': GITHUB}, BOTH, ORG_EQ, (), []),
+    ({'Federated': GITHUB}, GH_WI, ORG_EQ, (), []),
+    # M3 / M2: Deny "*" unless the organization refuses every token
+    ({'AWS': '*', 'Federated': GITHUB}, BOTH, None, (('*', BOTH, ORG_NOT),), []),
+    ({'Federated': GITHUB}, GH_WI, None, (('*', GH_WI, ORG_NOT),), []),
+    ({'Federated': GITHUB}, GH_WI, None, (({'Federated': GITHUB}, GH_WI, ORG_NOT),), []),
+    # M4: unless aws:PrincipalArn (absent too)
+    ({'Federated': GITHUB}, GH_WI, None,
+     (('*', GH_WI, {'ArnNotLike': {'aws:PrincipalArn': f'arn:aws:iam::{ACCOUNT_ID}:role/*'}}),), []),
+    # A / A2: the AWS part keeps its HIGH (AssumeRole is signed), the GitHub part lets no token in
+    ({'AWS': '*', 'Federated': GITHUB}, BOTH, OTHER_ARN_EQ, (), ['high']),
+    ({'Federated': GITHUB}, GH_WI, OTHER_ARN_EQ, (), []),
+    ({'Federated': GITHUB}, GH_WI, {'StringEquals': {'aws:PrincipalOrgPaths': 'o-abc123def4/r-ab12/ou-ab12-11111111/'}},
+     (), []),
+    ({'Federated': GITHUB}, GH_WI, {'ForAnyValue:StringLike': {'aws:PrincipalOrgPaths': 'o-abc123def4/*'}}, (), []),
+    ({'Federated': GITHUB}, GH_WI, {'StringEquals': {'aws:SourceAccount': OTHER, 'aws:PrincipalOrgID': 'o-1'}}, (), []),
+    ({'Federated': GITHUB}, GH_WI, None, (('*', GH_WI, {'StringNotEqualsIfExists': {'aws:PrincipalOrgID': 'o-1'}}),), []),
+    ({'Federated': GITHUB}, GH_WI, None,
+     (('*', GH_WI, {'StringNotEqualsIgnoreCase': {'aws:PrincipalOrgPaths': 'o-1/*'},
+                    'ArnNotEquals': {'aws:PrincipalArn': OTHER_ROLE}}),), []),
+])
+def test_keys_absent_from_a_token_request(principal, action, condition, denies, expected):
+    """Review of lot 162 (MEDIUM): ['critical'] — a condition on aws:PrincipalArn /
+    aws:PrincipalOrgID / aws:PrincipalOrgPaths, which an unsigned AssumeRoleWithWebIdentity
+    request does not carry (false when required, true when negated), was not read for the
+    provider: the GitHub way in stayed "open"."""
+    statements = [_allow(principal, action, condition)] + [_deny(*d) for d in denies]
+    assert _iam012(*statements) == expected
+
+
+@pytest.mark.parametrize('condition', [
+    {'StringEqualsIfExists': {'aws:PrincipalOrgID': 'o-abc123def4'}},          # true without the key
+    {'ForAllValues:StringEquals': {'aws:PrincipalOrgID': 'o-abc123def4'}},     # true without values
+    {'StringNotEquals': {'aws:PrincipalOrgID': 'o-abc123def4'}},               # true without the key
+    {'StringEquals': {'aws:PrincipalAccount': OTHER}},                         # present in every request
+    {'StringEquals': {'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com'}},   # pins no repository
+    {'Null': {'aws:PrincipalOrgID': 'false'}},                                 # not read
+])
+def test_allow_conditions_that_are_no_pin(condition):
+    assert _iam012(_allow({'Federated': GITHUB}, GH_WI, condition)) == ['critical']
+
+
+@pytest.mark.parametrize('deny', [
+    _deny({'AWS': '*'}, GH_WI, ORG_NOT),                                        # does not name the provider
+    _deny({'Federated': EKS}, GH_WI, ORG_NOT),                                  # another provider
+    _deny('*', 'sts:AssumeRole', ORG_NOT),                                      # another action
+    {'Effect': 'Deny', 'Principal': '*', 'NotAction': GH_WI, 'Condition': ORG_NOT},
+    _deny('*', GH_WI, {'ForAnyValue:StringNotEquals': {'aws:PrincipalOrgID': 'o-1'}}),   # not read
+    _deny('*', GH_WI, {'StringNotEquals': {'aws:PrincipalOrgID': 'o-1', 'aws:PrincipalAccount': OTHER}}),
+    _deny('*', GH_WI, dict(ORG_NOT, StringNotLike={'token.actions.githubusercontent.com:sub': 'repo:octo/*'})),
+    _deny('*', GH_WI, {'StringNotEquals': {}}),
+    _deny('*', GH_WI, {}),
+    _deny('*', GH_WI, {'Null': {'aws:PrincipalOrgID': 'true'}}),
+    _deny('*', GH_WI, {'Bool': {'aws:PrincipalIsAWSService': 'false'}}),
+    _deny('*', GH_WI, ORG_NOT, Resource='*'),
+    {'Effect': 'Deny', 'Principal': '*', 'Action': GH_WI, 'condition': ORG_NOT},
+    {'Effect': 'Deny', 'Principal': '*', 'Action': GH_WI, 'Condition': ORG_NOT, 'condition': {}},
+])
+def test_denies_that_do_not_refuse_every_token(deny):
+    assert _iam012(_allow({'Federated': GITHUB}, GH_WI), deny) == ['critical']
+
+
+def test_aws_part_unchanged_by_the_absent_keys():
+    # the AWS part of a mixed Allow is judged as before (signed AssumeRole requests carry the keys)
+    assert _iam012(_allow({'AWS': '*', 'Federated': GITHUB}, 'sts:AssumeRole', OTHER_ARN_EQ)) == ['high']
+    assert _iam012(_allow({'AWS': '*', 'Federated': GITHUB}, 'sts:AssumeRole'), _deny('*', 'sts:AssumeRole', ORG_NOT)) \
+        == []
+    # B: a Deny on {"AWS": "*"} still does not close the provider (lot 159)
+    assert _iam012(_allow({'AWS': '*', 'Federated': GITHUB}, GH_WI), _deny({'AWS': '*'}, GH_WI, ORG_NOT)) == ['critical']
+
+
+def test_neptune_risk_text():
+    """Review of lot 162 (LOW): Neptune installs patch releases whatever the setting."""
+    dbs = [_neptune('graph-w'), _db('app', AutoMinorVersionUpgrade=False)]
+    errors, findings = _check('check_no_auto_minor_upgrade', 'check_no_auto_minor_upgrade', dbs,
+                              setup=_clusters(('graph', _cluster('graph', 'graph-w'))))
+    assert errors == [] and [(f.resource_id, f.risk) for f in findings] == [
+        ('graph-w', 'New minor engine versions are not applied automatically (patch releases still are)'),
+        ('app', 'Missing security patches')]
+
+
+def test_retention_read_on_the_cluster():
+    """Review of lot 162: a cluster's retention is its own ("managed by the DB cluster"), read
+    once per region; an instance without a listed value keeps its own."""
+    dbs = [_db('graph-dev-1', 'neptune', DBClusterIdentifier='graph-dev', BackupRetentionPeriod=1),
+           _db('aurora-dev-1', 'aurora-mysql', DBClusterIdentifier='aurora-dev', BackupRetentionPeriod=30),
+           _db('docs-dev-1', 'docdb', DBClusterIdentifier='docs-dev', BackupRetentionPeriod=14),
+           _db('maz-dev-1', 'postgres', DBClusterIdentifier='maz-dev', BackupRetentionPeriod=10),
+           _db('app-dev', BackupRetentionPeriod=14)]
+    errors, findings = _check('check_long_backup_retention', 'check_long_backup_retention', dbs, setup=_retention_listing(
+        ('graph-dev', 21), ('aurora-dev', 3), ('maz-dev', None)))
+    assert errors == []
+    assert [(f.resource_id, f.issue) for f in findings] == [
+        ('graph-dev', 'Backup retention 21 days on dev/test'), ('docs-dev', 'Backup retention 14 days on dev/test'),
+        ('maz-dev', 'Backup retention 10 days on dev/test'), ('app-dev', 'Backup retention 14 days on dev/test')]
+
+
+def test_retention_listing_error_keeps_the_instance_values():
+    dbs = [_db('graph-dev-1', 'neptune', DBClusterIdentifier='graph-dev', BackupRetentionPeriod=14)]
+    errors, findings = _check('check_long_backup_retention', 'check_long_backup_retention', dbs,
+                              setup=_retention_listing(error='InternalFailure'))
+    assert len(errors) == 1 and 'InternalFailure' in errors[0]
+    assert [f.issue for f in findings] == ['Backup retention 14 days on dev/test']
+    # no cluster member: no listing (the stub refuses an unqueued call)
+    assert _ids('check_long_backup_retention', 'check_long_backup_retention',
+                [_db('app-dev', BackupRetentionPeriod=14)]) == ['app-dev']

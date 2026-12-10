@@ -366,7 +366,8 @@ where the setting it reads applies to them as to RDS: `aws-rds-008` judges Neptu
 endpoints are a Neptune instance setting; DocumentDB has none), `aws-rds-011` both (security
 groups), `aws-rds-009` DocumentDB (a Neptune instance's encryption is its cluster's),
 `aws-rds-007` DocumentDB outside the GovCloud Regions (Neptune has no Performance Insights),
-`aws-rds-006` both, once per cluster, and `aws-rds-014` the writer of a Neptune cluster on engine
+`aws-rds-006` both, once per cluster (it reads a cluster member's retention on its DB cluster,
+DescribeDBClusters), and `aws-rds-014` the writer of a Neptune cluster on engine
 release 1.3.0.0 or later outside a global database (the only instance whose setting Neptune
 reads; DocumentDB applies no minor version upgrade). The other RDS checks skip both (RDS prices
 and `AWS/RDS` metrics, or a setting they do not have).

@@ -382,6 +382,13 @@ CHANGES = [
     ('iam-012: aws:PrincipalArn names no other account in a web identity / SAML request',
      'iam-012: no "another account" from `aws:PrincipalArn` for web identity / SAML', 'Security',
      'for `sts:AssumeRole` only (a web identity / SAML\n    request is unsigned'),
+    # lot 162 review
+    ('iam-012: aws:PrincipalArn / PrincipalOrgID / PrincipalOrgPaths conditions close a web identity provider',
+     'iam-012: keys a web identity request does not carry close the provider', 'Security',
+     'iam-012 no longer reports a web identity provider that a condition on `aws:PrincipalArn`'),
+    ('rds-006 reads the retention of a DB cluster on the cluster',
+     'rds-014 on Neptune, rds-006 on a DB cluster', 'Findings that change',
+     "rds-006 reads a\n  cluster member's retention on its DB cluster"),
 ]
 
 
