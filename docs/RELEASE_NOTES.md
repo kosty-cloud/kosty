@@ -176,6 +176,18 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - 0: a save_to path segment ending with a ZWJ after an Arabic letter that joins and its
     combining marks (U+0647 U+064E U+200D: heh, fatha, ZWJ) is accepted (it exited 2, 1 in
     kosty.yaml).
+  - The same save_to answer on every Python: a path segment ending with a ZWJ after a virama
+    of Unicode 14 to 16 (a Kawi conjoiner, a Tagalog pamudpod, Tulu-Tigalari, Gurung Khema) is
+    accepted, one ending with an Egyptian hieroglyph format control (U+13439–1343F) refused
+    (exit 2, 1 in kosty.yaml); it depended on the Python's Unicode version.
+  - 2 (1 in kosty.yaml): a save_to that is not UTF-8 text (bytes that are not UTF-8 in
+    `--save-to`, a `"\udcff"` escape in kosty.yaml), before the credentials: `kosty audit`
+    crashed with a traceback after them (exit 1).
+  - 1: `save_to: "~/reports"` with HOME on a network share that does not answer times out as
+    any network path ("Network path access timeout"); it hung forever.
+  - 1: kosty.yaml (`--config-file`, `./kosty.yaml`, `~/.kosty/config.yaml`) on a network share
+    that does not answer: a configuration error after 10 s ("not read, the network share does
+    not answer"); it hung forever.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -189,6 +201,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - The "Pricing basis:" line is printed under a dollar figure the console shows: per-service
     findings whose savings are hidden (no `--verbose`) no longer print it; `kosty ai` prints it
     under an issue text naming an amount without `--verbose` too.
+  - A single run's "❌ JSON report not saved: operation timed out after 30s" (a network share
+    that stops answering during the write) adds "; a report being written may be incomplete
+    or lack its .sha256", as `audit --profiles`; a path whose bytes are not UTF-8 prints as
+    `\udcff` on a UTF-8 console (it raised a traceback).
 - **`audit --profiles` with MFA:** each profile asks its code (kosty.yaml `mfa_serial` or a
   `~/.aws/config` role) in the main thread when it starts, one prompt at a time.
 - **Severity and scope:**
@@ -1680,6 +1696,43 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   "($0.40/mo)") shown without it. Both now print it when a finding with a saving shows a dollar
   figure (its "Savings:" line, or a risk or issue text naming the amount); the `kosty audit` and
   `--profiles` summaries are unchanged (they print it with their dollar totals).
+- **save_to rules the same on every Python:** the path-segment rule asked Python's
+  `unicodedata` whether a character is a format control (General_Category Cf) and whether the
+  character before a ZWJ / ZWNJ is a virama (canonical combining class 9): Unicode 13 on Python
+  3.10, 15.1 on 3.13, while its other tables are Unicode 17.0. A Kawi conjoiner or a Tagalog
+  pamudpod followed by a ZWJ was refused on 3.10 (exit 2, 1 in kosty.yaml) and accepted on 3.13;
+  an Egyptian hieroglyph format control ending a segment (U+13439 INSERT AT MIDDLE, U+1343D END
+  ENCLOSURE) was accepted on 3.10 and refused on 3.13; the Unicode 16.0 viramas (Tulu-Tigalari
+  U+113CE–113D0, Gurung Khema U+1612F) followed by a ZWJ were refused on both. Both questions use
+  Unicode 17.0 tables now (DerivedGeneralCategory.txt, DerivedCombiningClass.txt): the whole
+  save_to rule answers the same on every Python.
+- **A save_to that is not UTF-8:** bytes that are not UTF-8 in `--save-to` (`$'out\xff/'`,
+  which Python reads as a lone surrogate) passed the argument checks, and `kosty audit` crashed
+  after the credentials printing "Validating save location" (UnicodeEncodeError, a traceback,
+  exit 1); on Linux, where such a name is legal, the "report saved" lines would have raised
+  after the write. A `"\udcff"` escape in kosty.yaml's `save_to` did the same. Such a save_to is
+  refused now, as the other save_to rules: "is not UTF-8 text", exit 2 for `--save-to`, 1 in
+  kosty.yaml, before the credentials. A UTF-8 console also prints a path with such bytes (a
+  Linux directory name, HOME, the current directory) as `\udcff` instead of raising.
+- **`~` on a network share:** `save_to: "~/reports"` (or a quoted `--save-to "~/reports"`)
+  with HOME on a network share (`/Volumes/...`, `/mnt/...`, `//server/...`) was taken for a
+  local path: the save location check and the writes, of a single run and of `audit
+  --profiles`, ran without the 10 s / 30 s network timeouts, and a share that stopped answering
+  hung kosty. `~` is expanded before the network share is recognised.
+- **kosty.yaml on a network share:** kosty.yaml (`--config-file`, `./kosty.yaml` in a directory
+  on a share, `~/.kosty/config.yaml` with HOME on a share) was looked for and read with plain
+  blocking calls: a share that stopped answering hung kosty before it printed anything (Ctrl-C
+  included on a hard NFS / SMB mount), and `audit --profiles` read it again for each profile
+  (MFA check, session, scan). On a network share it is looked for and read under a 10 s
+  timeout now: "Config file <path>: not read, the network share does not answer (operation
+  timed out after 10s)", a configuration error, exit 1. `audit --profiles` reads it once. A
+  local config is read as before.
+- **"Report not saved" after a timeout, single run:** `kosty audit`, the per-service commands
+  and `kosty ai` said "❌ JSON report not saved: operation timed out after 30s" when a network
+  share stopped answering during the write, without the hint of `audit --profiles` that the
+  abandoned write may have left the report cut short or without its .sha256. They add "; a
+  report being written may be incomplete or lack its .sha256" now; other write errors keep their
+  message.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
