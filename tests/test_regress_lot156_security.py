@@ -72,3 +72,35 @@ def test_worst_way_in_is_reported():
     assert _iam012(_allow('sts:AssumeRole'), _deny_action('sts:AssumeRole', other)) == ['high']
     assert _iam012(_allow(['sts:AssumeRole', 'sts:AssumeRoleWithSAML']),
                    _deny_action('sts:AssumeRole', other)) == ['critical']
+
+
+ORG_DENY_AWS_STAR = {'Effect': 'Deny', 'Principal': {'AWS': '*'}, 'Condition': ORG_DENY}
+
+
+@pytest.mark.parametrize('action', ['sts:AssumeRoleWithWebIdentity', 'sts:AssumeRoleWithSAML'])
+def test_aws_star_deny_does_not_close_a_federated_way_in(action):
+    """Review of lot 156: whether {"AWS": "*"} matches a web identity / SAML caller is not
+    documented (IAM User Guide: "*" and {"AWS": "*"} are equivalent for anonymous users only);
+    the 3.13.0 rule reads only a Deny naming "*" there."""
+    assert _iam012(_allow(action), dict(ORG_DENY_AWS_STAR, Action=action)) == ['critical']
+    assert _iam012(_allow(action), _deny_action(action)) == []          # a Deny naming "*": read
+
+
+def test_aws_star_deny_still_closes_assume_role():
+    assert _iam012(_allow('sts:AssumeRole'), dict(ORG_DENY_AWS_STAR, Action='sts:AssumeRole')) == []
+    # sts:* to "*", the Deny on {"AWS": "*"}: the federated ways in stay open (new, conservative)
+    assert _iam012(_allow('sts:*'), dict(ORG_DENY_AWS_STAR, Action='sts:*')) == ['critical']
+
+
+@pytest.mark.parametrize('key,value', [('aws:PrincipalAccount', '123456789012'), ('aws:userid', 'AROAEXAMPLE000000001:x'),
+                                       ('AWS:UserId', 'AROAEXAMPLE000000001:*')])
+def test_undocumented_keys_pin_no_federated_caller(key, value):
+    """Review of lot 156: what aws:userid / aws:PrincipalAccount hold while a web identity /
+    SAML request is judged is not documented: they pin no such caller (Allow or Deny)."""
+    for action in ('sts:AssumeRoleWithWebIdentity', 'sts:AssumeRoleWithSAML'):
+        assert _iam012(_allow(action, {'StringLike': {key: value}})) == ['critical']
+        assert _iam012(_allow(action), _deny_action(action, {'StringNotLike': {key: value}})) == ['critical']
+    # the organization still pins a federated request, and both keys still pin AssumeRole
+    assert _iam012(_allow('sts:AssumeRoleWithSAML', {'StringEquals': {'aws:PrincipalOrgID': 'o-abc123def4',
+                                                                      key: value}})) == []
+    assert _iam012(_allow('sts:AssumeRole', {'StringLike': {key: value}})) != ['critical']
