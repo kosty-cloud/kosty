@@ -104,10 +104,15 @@ def _idle(dbs, judged=(), **kw):
 def _oversized(dbs, judged=(), **kw):
     """rds-002; the *judged* instances are measured at 2% CPU."""
     from kosty.providers.aws.services.rds.check_oversized_instances import check_oversized_instances
-    aws, _rds = _aws(dbs, orderable=True, **kw)
+    aws, rds = _aws(dbs, orderable=True, **kw)
     if judged:
         stub_metric_data(aws.stub("cloudwatch"), [("AWS/RDS", "CPUUtilization", _dims(n)) for n in judged],
                          [[2.0]] * len(judged), 3600, "Average")
+        # a database outside a Multi-AZ DB cluster to downsize: its Blue/Green
+        # deployments are read (lot 163)
+        if any(db["DBInstanceIdentifier"] in judged and (not db.get("DBClusterIdentifier")
+                                                        or db["Engine"].lower().startswith("aurora")) for db in dbs):
+            rds.add_response("describe_blue_green_deployments", {"BlueGreenDeployments": []}, {})
     return _run(check_oversized_instances, aws)
 
 

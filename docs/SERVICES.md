@@ -366,17 +366,29 @@ In an Aurora cluster, the reader a failover would promote (the lowest promotion 
 largest class, per DescribeDBClusters `DBClusterMembers`) is the writer's standby: with it,
 failover "typically" restores service "in less than 60 seconds", without it the writer is
 recovered in place in up to 10 minutes (Aurora User Guide, "High availability for Amazon
-Aurora"). While the writer is in use, `aws-rds-001` does not call that reader idle, and
-`aws-rds-002` downsizes it only to a class at least the size of the writer's (the class it
-suggests for the writer, if any; never when a size cannot be compared, such as
-`db.serverless`). The other idle readers are reported, their risk text naming the kept target;
-a cluster whose writer is idle too is reported whole. `aws-rds-001` and `aws-rds-003` skip the
-databases of an RDS Blue/Green deployment not switched over yet (its green copy serves no client
-until switchover, and deleting a green DB instance breaks the deployment; delete the deployment
-with `--delete-target` instead), read with `DescribeBlueGreenDeployments` once per region when a
-database may be idle or unused; if the deployments cannot be read, the error is recorded and no
-database is reported idle or unused. After switchover, the old blue (`-old1`) is judged as any
-database.
+Aurora"). Sizes are compared within one instance family only (`db.x2g` has twice `db.r6g`'s
+memory per size): the largest reader of each family of the best tier may be the target, and so
+may a reader of unknown size (bare metal, a Serverless v2 reader in tiers 2-15); a Serverless v2
+reader in tier 0 or 1 is sized as the writer ("at least as large as the writer"). While the writer
+is in use, `aws-rds-001` does not call those readers idle, and `aws-rds-002` downsizes them only
+to a class of the writer's family at least the size of the writer's (or of the class it suggests
+for the writer); never when the sizes cannot be compared (`db.serverless`, another family). The
+other idle readers are reported, their risk text naming the kept target(s); a cluster whose writer
+is idle too is reported whole, and an idle writer whose failover target is not idle says that
+deleting it fails the cluster over to that reader.
+
+RDS Blue/Green deployments (RDS for MySQL, MariaDB and PostgreSQL, Aurora MySQL and PostgreSQL;
+not Oracle, SQL Server, Db2, RDS Custom nor Multi-AZ DB clusters) are read with
+`DescribeBlueGreenDeployments`, once per region, only when a database of those engines may be
+idle, unused or downsized. Until switchover, `aws-rds-001` and `aws-rds-003` skip the blue and
+green databases (the green copy serves no client until switchover, and deleting a green DB
+instance breaks the deployment; delete the deployment with `--delete-target` instead), and
+`aws-rds-002` skips the green ones (their CPU is replication, not the production load they take
+after switchover) but judges the blue ones. A deployment in `INVALID_CONFIGURATION` cannot switch
+over: its idle green copy is reported, with the action "delete the deployment with
+DeleteBlueGreenDeployment --delete-target". After switchover, the old blue (`-old1`) is judged as
+any database. If the deployments cannot be read, the error is recorded and no database of those
+engines is reported idle, unused or oversized; the others are judged as usual.
 
 ---
 

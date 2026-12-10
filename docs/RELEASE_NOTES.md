@@ -271,8 +271,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     reader an Aurora failover would promote while the writer is in use (fewer findings; the
     other idle readers are reported). rds-001 / rds-003 skip the databases of an RDS Blue/Green
     deployment not switched over (`rds:DescribeBlueGreenDeployments`, under the documented
-    `rds:Describe*`); when the deployments cannot be read, the error is recorded and no
-    database is reported idle or unused.
+    `rds:Describe*`), rds-002 its green copies; an idle green copy of a deployment in
+    `INVALID_CONFIGURATION` is reported, with the action. When the deployments cannot be read,
+    the error is recorded and no MySQL, MariaDB, PostgreSQL or Aurora database is reported idle,
+    unused or oversized (Oracle, SQL Server and Db2 still are).
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -1693,29 +1695,39 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   ordinary cluster, which a failover promotes ("typically restored in less than 60 seconds";
   without a replica the writer is recovered in place, "typically ... less than 10 minutes",
   Aurora User Guide, "High availability for Amazon Aurora"), was "Idle database: its whole cost
-  is the saving" when no client used it, and "downsize" below its busy writer. The failover
-  target of each Aurora cluster (DescribeDBClusters `DBClusterMembers`, already read: the lowest
-  promotion tier, then the largest class, then the first identifier; a `db.serverless` reader
-  ranks below a provisioned one of its tier) is no longer reported idle while the writer is in
-  use (a writer with connections or CPU, or one rds-001 does not judge, such as a Serverless v2
-  writer), and rds-002 downsizes it only to a class at least the size of the writer's, or of the
-  class it suggests for the writer (never when a size cannot be compared). The other idle
-  readers are still reported ("Aurora reader: <target> stays the cluster's failover target"),
-  and a cluster whose writer is idle too is reported whole. Multi-AZ DB clusters (not Aurora) are
-  judged as before.
+  is the saving" when no client used it, and "downsize" below its busy writer. The possible
+  failover targets of each Aurora cluster (DescribeDBClusters `DBClusterMembers`, already read:
+  the lowest promotion tier, then the largest class of each instance family, sizes comparing
+  within one family only; a reader of unknown size, such as a Serverless v2 reader in tiers
+  2-15, may be one; a Serverless v2 reader in tier 0 or 1 is "at least as large as the writer"
+  and sized as it; same family and size: the first identifier) are no longer reported idle while
+  the writer is in use (a writer with connections or CPU, or one rds-001 does not judge, such as
+  a Serverless v2 writer), and rds-002 downsizes them only to a class of the writer's family at
+  least the size of the writer's, or of the class it suggests for the writer (never when the
+  sizes cannot be compared). The other idle readers are still reported ("Aurora reader: <target>
+  stays the cluster's failover target"), a cluster whose writer is idle too is reported whole,
+  and an idle writer whose failover target is not idle says "deleting it fails the cluster over
+  to <target>". Multi-AZ DB clusters (not Aurora) are judged as before.
 - **RDS Blue/Green deployments:** the green copy of a deployment (no client until switchover)
   was reported by rds-001 ("Idle database") and, as a replica of its blue source, by rds-003
   ("Unused read replica"), whose texts say to delete it, while "you can't create a new DB
   instance to replace it in the blue/green deployment" (RDS User Guide, "Limitations and
-  considerations for Amazon RDS blue/green deployments"); a deployment and its green copy go
-  with DeleteBlueGreenDeployment `--delete-target`. rds-001 and rds-003 now read
-  DescribeBlueGreenDeployments (every page, once per region, only when a database may be idle or
-  a replica unused; covered by the documented `rds:Describe*`, no new IAM action) and skip the
-  blue and green members (`Source`, `Target`, `SwitchoverDetails`) of every deployment not
-  switched over: the blue one is paired with its green copy until then. After
-  `SWITCHOVER_COMPLETED` the old blue (`-old1`, billed until deleted) is judged as any database.
-  When the deployments cannot be read (AccessDenied), the error is recorded and no database is
-  reported idle or unused, as lambda-001 does when CloudFront cannot be read.
+  considerations for Amazon RDS blue/green deployments"); rds-002 said "downsize" it from its
+  replication CPU, though it takes the production load at switchover. A deployment and its green
+  copy go with DeleteBlueGreenDeployment `--delete-target`. rds-001, rds-002 and rds-003 now read
+  DescribeBlueGreenDeployments (every page, once per region, only when a database of an engine
+  Blue/Green supports — RDS for MySQL, MariaDB, PostgreSQL, Aurora — may be idle, unused or
+  downsized; covered by the documented `rds:Describe*`, no new IAM action). Until switchover,
+  rds-001 / rds-003 skip the blue and green members (`Source`, `Target`, `SwitchoverDetails`):
+  the blue one is paired with its green copy; rds-002 skips the green ones and judges the blue
+  ones (the production load). A deployment in `INVALID_CONFIGURATION` cannot switch over
+  ("Resources in the green environment are invalid"): its idle green copy is reported with
+  "delete the deployment with DeleteBlueGreenDeployment --delete-target"; a failed switchover is
+  rolled back and may be retried (still skipped). After `SWITCHOVER_COMPLETED` the old blue
+  (`-old1`, billed until deleted) is judged as any database. When the deployments cannot be read
+  (AccessDenied), the error is recorded and no database of those engines is reported idle, unused
+  or oversized, as lambda-001 does when CloudFront cannot be read; Oracle, SQL Server, Db2, RDS
+  Custom and Multi-AZ DB clusters, which have no Blue/Green deployment, are judged as usual.
 - **`audit --profiles` names the pricing basis in every output:** each profile's "[p] ✓
   Completed: N issues, $X/month" line (stderr) is printed in every output mode, while only the
   console summary printed the "Pricing basis:" line: with `--output json` or `csv` the dollar
