@@ -240,8 +240,9 @@ invisible there: a prepended concatenation mark (Unicode Prepended_Concatenation
 Arabic number, year or page signs U+0600–0605, the end of ayah U+06DD, the Syriac abbreviation
 mark, the Kaithi number signs) starting a segment (`out/؁٢٠٢٦/`), a ZWJ ending a segment after
 a letter that joins to the next one (Joining_Type dual or left joining, ArabicShaping.txt:
-the initial form `ه‍`; after an alef, a digit or a Latin letter it shows nothing and is
-refused). The Hangul fillers stay invisible, even with the jamo of their syllable (`ᄀᅠ`
+the initial form `ه‍`, also with combining marks of the letter's script between them, `هَ‍`
+with a fatha; after an alef, a digit or a Latin letter, or after a mark of another script, it
+shows nothing and is refused). The Hangul fillers stay invisible, even with the jamo of their syllable (`ᄀᅠ`
 displays as `ᄀ`). Before `s3:` and around an S3 bucket name any format character counts as
 invisible, a prepended concatenation mark included (`$'\u0600s3://bkt/'` is a mistyped S3 URL;
 `s3://\u0600/x` has no bucket name).
