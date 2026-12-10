@@ -331,7 +331,7 @@ def _rds001_two(relay, leaf):
 
 @pytest.mark.parametrize("replicas,text", [
     ({"ReadReplicaDBInstanceIdentifiers": ["r1"]},
-     "(source of 1 read replica: deleting it promotes it to standalone instances;"),
+     "(source of 1 read replica: deleting it promotes it to a standalone instance"),
     ({"ReadReplicaDBInstanceIdentifiers": ["r1", f"arn:aws:rds:eu-west-1:{ACCOUNT_ID}:db:dr"],
       "ReadReplicaDBClusterIdentifiers": ["aurora-rr"]},
      "(source of 3 read replicas: deleting it promotes them to standalone instances;"),
@@ -340,7 +340,7 @@ def test_rds001_primary_with_replicas_names_them(replicas, text):
     """A primary with no connection stays reported with its cost, and the risk
     text says its replicas would be promoted (RDS User Guide, "Considerations
     when deleting replicas")."""
-    [finding] = _rds001([_db("primary", **replicas)])
+    [finding] = _rds001([_db("primary", Engine="postgres", **replicas)])
     assert finding.monthly_savings > 0 and finding.severity.value == "high"
     assert text in finding.risk and "cross-Region PostgreSQL replica stops replicating" in finding.risk
 
@@ -424,3 +424,9 @@ def test_apigw001_names_sharing_an_ascii_name_share_one_query():
 def test_apigw001_metric_name(name, metric):
     from kosty.providers.aws.services.apigateway.check_unused_apis import _metric_name
     assert _metric_name({"id": "id1", "name": name}) == metric
+
+
+def test_rds001_replica_note_names_postgres_only_for_postgres():
+    """Review 2 of lot 157: the cross-Region PostgreSQL clause only for a PostgreSQL source."""
+    [mysql] = _rds001([_db("primary", Engine="mysql", ReadReplicaDBInstanceIdentifiers=["r1"])])
+    assert "promotes it to a standalone instance)" in mysql.risk and "PostgreSQL" not in mysql.risk

@@ -1498,12 +1498,12 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   comes with no saving, so no console printed the "Pricing basis" line with it (printed only
   when a finding has a saving). The text now reads "(ml.t3.medium ≈ $36.50/mo at the us-east-1
   On-Demand list price)"; every other dollar amount in a risk text comes with a saving.
-- **Lot 157 review: rds-001 and relay replicas:** rds-001 reported HIGH "Idle database: its
+- **rds-001 and relay replicas:** rds-001 reported HIGH "Idle database: its
   whole cost is the saving" for a replica with no connection that is the source of a cross-Region
   DR copy or of a cascaded replica, which rds-003 now skips. It skips it too. An idle primary with
   read replicas stays reported with its cost, and its risk text adds "source of N read
-  replica(s): deleting it promotes them to standalone instances; a cross-Region PostgreSQL
-  replica stops replicating instead" (RDS User Guide, "Considerations when deleting replicas",
+  replica(s): deleting it promotes them to standalone instances" (with, for a PostgreSQL
+  source, "a cross-Region PostgreSQL replica stops replicating instead") (RDS User Guide, "Considerations when deleting replicas",
   "Cross-Region replication considerations"). rds-002 is unchanged: downsizing a relay replica
   does not affect its replicas.
 - **apigateway-001 and non-ASCII API names:** API Gateway removes non-ASCII characters from the

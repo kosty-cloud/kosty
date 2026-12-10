@@ -38,9 +38,10 @@ def replica_note(db) -> str:
     count = len(read_replicas(db))
     if not count:
         return ""
+    postgres = 'postgres' in str(db.get('Engine', '')).lower()
     return (f" (source of {count} read replica{'s' if count > 1 else ''}: deleting it promotes"
-            f" {'them' if count > 1 else 'it'} to standalone instances; a cross-Region PostgreSQL"
-            f" replica stops replicating instead)")
+            f" {'them to standalone instances' if count > 1 else 'it to a standalone instance'}"
+            f"{'; a cross-Region PostgreSQL replica stops replicating instead' if postgres else ''})")
 
 
 def multi_az_cluster_member(db) -> bool:

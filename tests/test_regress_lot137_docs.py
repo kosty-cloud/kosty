@@ -329,7 +329,7 @@ CHANGES = [
      'apigateway-001 names an unused REST API by its id'),
     # lot 157 review
     ('rds-001 skips relay replicas; an idle primary names its read replicas',
-     'Lot 157 review: rds-001 and relay replicas', 'Severity and scope',
+     'rds-001 and relay replicas:**', 'Severity and scope',
      'rds-001 also skips a replica that has replicas of its own'),
     ('apigateway-001 reads the ASCII ApiName (or the id)',
      'apigateway-001 and non-ASCII API names', 'Severity and scope',
