@@ -20,12 +20,17 @@ def check_long_backup_retention(session: 'boto3.Session', region: str, **kwargs)
     findings = []
     clusters = set()   # retention is a cluster setting on Aurora: one finding per cluster
     try:
-        for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')):
+        # Neptune and DocumentDB clusters too: their retention (1 to 35 days) is a cluster
+        # setting, as on Aurora, and backup storage past the free allowance is billed
+        # (Neptune User Guide, "Backing up and restoring"; DocumentDB Developer Guide; their pricing pages)
+        listed = list(rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances'), judged=('neptune', 'docdb')))
+        retention_of = _cluster_retention(rds, listed)
+        for db in listed:
             # a member excluded by ARN, as one excluded by tags: a cluster whose
             # members are all excluded (`...:db:*`) is not reported
             if excluded_by_tags(db, kwargs) or excluded_cluster_member(db, kwargs, engines='any'):
                 continue
-            retention = db.get('BackupRetentionPeriod', 0)
+            retention = retention_of.get(db.get('DBClusterIdentifier'), db.get('BackupRetentionPeriod', 0))
             if retention <= 7:
                 continue
             cluster = db.get('DBClusterIdentifier')
@@ -48,3 +53,20 @@ def check_long_backup_retention(session: 'boto3.Session', region: str, **kwargs)
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _cluster_retention(rds, instances) -> dict:
+    """{cluster id: BackupRetentionPeriod} of the DB clusters (DescribeDBClusters, one listing
+    per region, only when an instance belongs to a cluster): the cluster's value is the one
+    that counts ("The retention period for automated backups is managed by the DB cluster",
+    Neptune API reference, ModifyDBInstance; a cluster setting on Aurora too). An error is
+    recorded and the instances' own values are read, as before (review of lot 162)."""
+    if not any(db.get('DBClusterIdentifier') for db in instances):
+        return {}
+    try:
+        return {cluster['DBClusterIdentifier']: cluster['BackupRetentionPeriod']
+                for cluster in iter_items(rds, 'describe_db_clusters', 'DBClusters')
+                if cluster.get('BackupRetentionPeriod') is not None}
+    except Exception as _exc:
+        handle_check_error(_exc)
+        return {}

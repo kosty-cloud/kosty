@@ -18,7 +18,10 @@ def check_unencrypted_storage(session: 'boto3.Session', region: str, **kwargs) -
     account_id = get_account_id(session)
     findings = []
     try:
-        for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')):
+        # DocumentDB instances carry StorageEncrypted ("Specifies whether or not the instance
+        # is encrypted", DocumentDB API reference, DBInstance); on a Neptune instance it is
+        # "Not supported: The encryption for DB instances is managed by the DB cluster"
+        for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances'), judged=('docdb',)):
             if excluded_by_tags(db, kwargs):
                 continue
             if not db.get('StorageEncrypted', False):

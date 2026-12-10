@@ -179,9 +179,9 @@ CHANGES = [
     # lot 145 (audit 35): changes of earlier lots the upgrade notes did not name
     ('save_to: ~/reports is the home directory (refused outside the cwd, exit 1)',
      '`save_to: ~/reports` expands', 'Config', '`save_to: "~/reports"` is the `reports` directory of your home'),
-    ('every RDS check skips Neptune and DocumentDB instances',
+    ('the RDS checks skip Neptune and DocumentDB instances where their setting does not apply (lot 162)',
      'Neptune and DocumentDB instances (returned by the RDS API) are skipped', 'Findings that change',
-     'every RDS check skips Neptune and DocumentDB instances'),
+     'DocumentDB instances the RDS API returns where the setting they read does not apply to them'),
     ('eip-001 skips service-managed addresses',
      'eip-001 skips service-managed addresses', 'Findings that change', 'eip-001 skips service-managed addresses'),
     ('bedrock-003 new MEDIUM finding: guardrail enforced for some models only',
@@ -372,6 +372,23 @@ CHANGES = [
     ('the Pricing basis line goes with a dollar figure shown',
      'The "Pricing basis" line goes with a dollar figure shown', 'Messages',
      'The "Pricing basis:" line is printed under a dollar figure the console shows'),
+    # lot 162 (audit 41)
+    ('the RDS checks judge Neptune / DocumentDB where the setting applies (public Neptune: rds-008)',
+     'The RDS checks judge Neptune and DocumentDB where the setting applies', 'Findings that change',
+     'rds-007 /\n  rds-009 judge DocumentDB, rds-008 / rds-014 Neptune, rds-006 / rds-011 both'),
+    ('iam-012: a Deny on {"AWS": "*"} covers the AWS part of an Allow with other keys',
+     'iam-012 and an Allow to `{"AWS": "*"}` with other keys', 'Security',
+     'iam-012 and an Allow to `{"AWS": "*"}` with other keys (`"Service"`, `"Federated"`)'),
+    ('iam-012: aws:PrincipalArn names no other account in a web identity / SAML request',
+     'iam-012: no "another account" from `aws:PrincipalArn` for web identity / SAML', 'Security',
+     'for `sts:AssumeRole` only (a web identity / SAML\n    request is unsigned'),
+    # lot 162 review
+    ('iam-012: aws:PrincipalArn / PrincipalOrgID / PrincipalOrgPaths conditions close a web identity provider',
+     'iam-012: keys a web identity request does not carry close the provider', 'Security',
+     'iam-012 no longer reports a web identity provider that a condition on `aws:PrincipalArn`'),
+    ('rds-006 reads the retention of a DB cluster on the cluster',
+     'rds-014 on Neptune, rds-006 on a DB cluster', 'Findings that change',
+     "rds-006 reads a\n  cluster member's retention on its DB cluster"),
 ]
 
 
