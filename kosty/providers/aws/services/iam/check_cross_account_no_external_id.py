@@ -112,13 +112,24 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                             continue   # sts:TagSession / SetSourceIdentity only: lets nobody in
                         # Anyone in any AWS account can assume this role
                         # unless a condition, or a "Deny unless", pins the caller down.
+                        # Each assume action the Allow covers is its own way in, judged with the
+                        # Denies covering that action only: a Deny of sts:AssumeRole does not
+                        # refuse an AssumeRoleWithWebIdentity / SAML request (audit 39: such a
+                        # Deny, "unless the organization", hid an Allow of web identity to "*").
                         # The root / federated-user rule is about sts:AssumeRole callers: what
                         # aws:userid holds while a SAML / web identity request is judged is not
                         # documented (review of lot 152).
-                        severity = _wildcard_trust_severity(
-                            _variants(condition, _deny_alternatives(denies, is_wildcard_principal)),
-                            account_id, own, root_rule=not any(
-                                _covers_action(stmt, action) for action in _ASSUME_ACTIONS[1:]))
+                        # For a web identity / SAML request (unsigned, no AWS credentials) a Deny
+                        # counts only when it names "*" (whether {"AWS": "*"} matches a federated
+                        # caller is not documented: 3.13.0 rule), and aws:userid / PrincipalAccount
+                        # pin nothing (what they hold then is not documented): review of lot 156.
+                        severity = _worst([
+                            _wildcard_trust_severity(
+                                _variants(*_federated_view(action, condition, _deny_alternatives(
+                                    denies, is_wildcard_principal if action == 'sts:assumerole'
+                                    else (lambda named: named == '*'), action))),
+                                account_id, own, root_rule=action == 'sts:assumerole')
+                            for action in _ASSUME_ACTIONS if _covers_action(stmt, action)])
                         if severity == Severity.CRITICAL:
                             findings.append(Finding(
                                 check_id="aws-iam-012", service="IAM",
@@ -254,23 +265,52 @@ def _has_external_id(condition) -> bool:
 _MAX_VARIANTS = 64
 
 
-def _denies_assume_role(stmt) -> bool:
-    """True when a Deny covers sts:AssumeRole. A Deny without Action / NotAction is not read."""
-    return ('Action' in stmt or 'NotAction' in stmt) and _covers_action(stmt, 'sts:assumerole')
+def _denies_assume_role(stmt, action: str = 'sts:assumerole') -> bool:
+    """True when a Deny covers *action* (sts:AssumeRole by default). A Deny without Action /
+    NotAction is not read."""
+    return ('Action' in stmt or 'NotAction' in stmt) and _covers_action(stmt, action)
 
 
-def _deny_alternatives(denies, covers) -> list:
-    """For each "Deny unless" of *denies* refusing sts:AssumeRole to every principal the
-    Allow trusts (*covers* its Principal): the conditions that get a caller past it
-    (policy_utils.deny_unless_alternatives)."""
+def _deny_alternatives(denies, covers, action: str = 'sts:assumerole') -> list:
+    """For each "Deny unless" of *denies* refusing *action* (an assume action, lower case) to
+    every principal the Allow trusts (*covers* its Principal): the conditions that get a caller
+    past it (policy_utils.deny_unless_alternatives)."""
     found = []
     for stmt in denies:
-        if not covers(stmt.get('Principal')) or not _denies_assume_role(stmt):
+        if not covers(stmt.get('Principal')) or not _denies_assume_role(stmt, action):
             continue
         alternatives = deny_unless_alternatives(stmt)
         if alternatives is not None:
             found.append(alternatives)
     return found
+
+
+# Caller keys whose value in a web identity / SAML request AWS does not document.
+_UNDOCUMENTED_FOR_FEDERATED = ('aws:userid', 'aws:principalaccount')
+
+
+def _without_keys(condition, keys):
+    """*condition* without the condition keys *keys* (lower case); a non-dict as it is."""
+    if not isinstance(condition, dict):
+        return condition
+    kept = {}
+    for operator, pairs in condition.items():
+        if isinstance(pairs, dict):
+            pairs = {k: v for k, v in pairs.items() if str(k).lower() not in keys}
+            if not pairs:
+                continue
+        kept[operator] = pairs
+    return kept
+
+
+def _federated_view(action, condition, deny_alternatives):
+    """(condition, deny_alternatives) as they pin an *action* request: for a web identity /
+    SAML request, without the keys whose value is not documented there."""
+    if action == 'sts:assumerole':
+        return condition, deny_alternatives
+    keys = _UNDOCUMENTED_FOR_FEDERATED
+    return (_without_keys(condition, keys),
+            [[_without_keys(c, keys) for c in alternatives] for alternatives in deny_alternatives])
 
 
 def _variants(condition, deny_alternatives) -> list:
@@ -315,6 +355,14 @@ def _no_role_caller(conditions) -> bool:
                         re.match(r'[0-9]', str(v)) for v in values):
                     return True
     return False
+
+
+def _worst(severities):
+    """CRITICAL, else HIGH, else None, of *severities* (None among them: no finding)."""
+    for severity in (Severity.CRITICAL, Severity.HIGH):
+        if severity in severities:
+            return severity
+    return None
 
 
 def _wildcard_trust_severity(variants, account_id: str, own=None, root_rule: bool = True):
