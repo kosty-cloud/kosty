@@ -142,7 +142,9 @@ def test_lambda001_cloudfront_unreadable_calls_nothing_dead():
     function is called dead (it may be a Lambda@Edge function)."""
     findings, errors = _lambda001([_function("maybe-edge")], [[]], cloudfront_error="AccessDenied")
     assert findings == []
-    assert any("AccessDenied" in m for m in errors)
+    # exactly the CloudFront error: a crash in the function loop (audit 40: `in None`
+    # raised a TypeError, recorded, and also skipped the function) must not pass
+    assert len(errors) == 1 and "AccessDenied" in errors[0] and "ListDistributions" in errors[0], errors
 
 
 def test_lambda001_other_regions_do_not_read_cloudfront():
