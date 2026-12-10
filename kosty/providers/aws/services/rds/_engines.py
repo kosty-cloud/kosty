@@ -81,7 +81,7 @@ def cluster_arn(db) -> str:
     return db['DBInstanceArn'].rsplit(':db:', 1)[0] + f":cluster:{db['DBClusterIdentifier']}"
 
 
-def aurora_dr_clusters(rds, instances) -> set:
+def aurora_dr_clusters(rds, instances, members=None) -> set:
     """Ids of the Aurora clusters of *instances* kept for disaster recovery:
     the secondary cluster of a global database (a DescribeGlobalClusters
     member with IsWriter false; IsWriter: "the primary cluster (that is, has
@@ -90,7 +90,9 @@ def aurora_dr_clusters(rds, instances) -> set:
     connection by design, as a cross-region read replica. DescribeGlobalClusters
     lists the global databases of every Region: a member is matched by its
     cluster ARN. No call when no Aurora instance is listed; an error is
-    recorded and skips nothing (the cluster is still judged)."""
+    recorded and skips nothing (the cluster is still judged). *members*, a
+    dict, receives {cluster id: DBClusterMembers} of the other Aurora clusters
+    of *instances* (aurora_failover_readers), from the same listing."""
     from kosty.providers.aws.error_utils import handle_check_error
     from kosty.providers.aws.pagination import iter_items
     aurora = [db for db in instances
@@ -108,9 +110,93 @@ def aurora_dr_clusters(rds, instances) -> set:
         handle_check_error(_exc)
     try:
         ids = {db['DBClusterIdentifier'] for db in aurora}
-        dr.update(cluster['DBClusterIdentifier']
-                  for cluster in iter_items(rds, 'describe_db_clusters', 'DBClusters')
-                  if cluster.get('DBClusterIdentifier') in ids and cluster.get('ReplicationSourceIdentifier'))
+        for cluster in iter_items(rds, 'describe_db_clusters', 'DBClusters'):
+            if cluster.get('DBClusterIdentifier') not in ids:
+                continue
+            if cluster.get('ReplicationSourceIdentifier'):
+                dr.add(cluster['DBClusterIdentifier'])
+            elif members is not None:
+                members[cluster['DBClusterIdentifier']] = cluster.get('DBClusterMembers') or []
     except Exception as _exc:
         handle_check_error(_exc)
     return dr
+
+
+def aurora_failover_readers(members, instances) -> dict:
+    """{cluster id: (reader id, writer id)}: the reader of each Aurora cluster that a failover
+    would promote. "If the primary instance fails, Amazon RDS promotes the
+    Aurora Replica with the highest priority" (promotion tier 0 the highest, 15
+    the lowest), and among replicas of one tier "the replica that is largest in
+    size", an arbitrary one when they are the same size (Aurora User Guide,
+    "High availability for Amazon Aurora", "Fault tolerance for an Aurora DB
+    cluster"). With a replica, service "is typically restored in less than 60
+    seconds"; without one the writer is recovered in place, "typically ... less
+    than 10 minutes": that reader is the cluster's standby, as the standby of a
+    Multi-AZ DB instance, not an idle database. *members*: {cluster id:
+    DBClusterMembers} (aurora_dr_clusters); *instances*: the DescribeDBInstances
+    listing (classes). A size kosty cannot read (Serverless v2's
+    db.serverless) ranks below the others: the provisioned reader of its tier is
+    kept (it may be the target). Same tier and size: the first identifier."""
+    by_id = {db.get('DBInstanceIdentifier'): db for db in instances}
+    readers = {}
+    for cluster, cluster_members in members.items():
+        writer = next((m.get('DBInstanceIdentifier') for m in cluster_members if m.get('IsClusterWriter')), None)
+        candidates = [m for m in cluster_members if not m.get('IsClusterWriter') and m.get('DBInstanceIdentifier')]
+        if not writer or not candidates:
+            continue
+
+        def rank(member):
+            db = by_id.get(member['DBInstanceIdentifier']) or {}
+            tier = member.get('PromotionTier', db.get('PromotionTier', 1))
+            size = size_units(db.get('DBInstanceClass'))
+            return (tier if isinstance(tier, int) else 1, -(size or 0), member['DBInstanceIdentifier'])
+        readers[cluster] = (min(candidates, key=rank)['DBInstanceIdentifier'], writer)
+    return readers
+
+
+def size_units(instance_class):
+    """The size of a DB instance class in 'large' units (db.r6g.2xlarge: 4), or
+    None (db.serverless, bare metal ...)."""
+    from kosty.providers.aws.services._pricing import _size_units
+    return _size_units(str(instance_class or '').rpartition('.')[2])
+
+
+def blue_green_members(rds):
+    """The ARNs of the DB instances and clusters of the RDS Blue/Green
+    deployments not switched over yet (DescribeBlueGreenDeployments, every
+    page), or None when they cannot be read (error recorded).
+
+    Green: "When you delete a DB instance in the green environment of a
+    blue/green deployment, you can't create a new DB instance to replace it in
+    the blue/green deployment" (RDS User Guide, "Limitations and considerations
+    for Amazon RDS blue/green deployments"); the green copy serves no client
+    until switchover by design, and goes with DeleteBlueGreenDeployment
+    `--delete-target` ("Deleting a blue/green deployment"). Blue: the
+    production database the green replicates from; its switchover pairs it
+    with its green member (SwitchoverDetails): deleting or downsizing it alone
+    is no action the deployment takes. After SWITCHOVER_COMPLETED the
+    deployment no longer holds them ("--delete-target" is refused): the new
+    production and the old blue (`-old1`, "still incurs charges ... until you
+    delete it") are judged as any database."""
+    from kosty.providers.aws.error_utils import handle_check_error
+    from kosty.providers.aws.pagination import iter_items
+    try:
+        arns = set()
+        for deployment in iter_items(rds, 'describe_blue_green_deployments', 'BlueGreenDeployments'):
+            if deployment.get('Status') == 'SWITCHOVER_COMPLETED':
+                continue
+            arns.update(filter(None, (deployment.get('Source'), deployment.get('Target'))))
+            for detail in deployment.get('SwitchoverDetails') or []:
+                arns.update(filter(None, (detail.get('SourceMember'), detail.get('TargetMember'))))
+        return arns
+    except Exception as _exc:
+        handle_check_error(_exc)
+        return None
+
+
+def in_blue_green(db, arns) -> bool:
+    """*db* (or its DB cluster) is a member of a deployment of *arns*
+    (blue_green_members); None (unreadable): every database may be one."""
+    if arns is None:
+        return True
+    return db.get('DBInstanceArn') in arns or bool(db.get('DBClusterIdentifier') and cluster_arn(db) in arns)

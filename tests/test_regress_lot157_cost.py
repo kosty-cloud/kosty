@@ -32,10 +32,14 @@ def _db(name, **kw):
 def _rds003(dbs, *values):
     from kosty.providers.aws.services.rds.check_unused_read_replicas import check_unused_read_replicas
     aws = StubbedAWS()
-    aws.stub("rds").add_response("describe_db_instances", {"DBInstances": dbs})
+    rds = aws.stub("rds")
+    rds.add_response("describe_db_instances", {"DBInstances": dbs})
     cloudwatch = aws.stub("cloudwatch")
     if values:
         cloudwatch.add_response("get_metric_data", _metrics(*values))
+    if any(not max(v, default=0) for v in values):
+        # read when a replica is unused (lot 163: Blue/Green deployments)
+        rds.add_response("describe_blue_green_deployments", {"BlueGreenDeployments": []}, {})
     with aws:
         with collect_contained_errors("aws-rds-003", "us-east-1") as errors:
             findings = check_unused_read_replicas(session=aws.session, region=aws.region)
@@ -205,7 +209,7 @@ def _apigw001(apis, *values, names=None):
     aws.stub("apigateway").add_response("get_rest_apis", {"items": [
         {"id": i, "name": n, "createdDate": OLD} for i, n in apis]})
     expected = None if names is None else {"StartTime": ANY, "EndTime": ANY, "MetricDataQueries": [
-        {"Id": f"q{i}", "ReturnData": True, "MetricStat": {"Period": 86400, "Stat": "Sum", "Metric": {
+        {"Id": f"q{i}", "ReturnData": True, "MetricStat": {"Period": 86400, "Stat": "SampleCount", "Metric": {
             "Namespace": "AWS/ApiGateway", "MetricName": "Count",
             "Dimensions": [{"Name": "ApiName", "Value": n}]}}} for i, n in enumerate(names)]}
     aws.stub("cloudwatch").add_response("get_metric_data", _metrics(*values), expected)
@@ -290,11 +294,13 @@ def _rds001(dbs):
     """rds-001 on *dbs*, each at 1% CPU and no connection."""
     from kosty.providers.aws.services.rds.check_idle_instances import check_idle_instances
     aws = StubbedAWS()
-    aws.stub("rds").add_response("describe_db_instances", {"DBInstances": dbs})
+    rds = aws.stub("rds")
+    rds.add_response("describe_db_instances", {"DBInstances": dbs})
     cloudwatch = aws.stub("cloudwatch")
     if dbs:
         cloudwatch.add_response("get_metric_data", _metrics(*[[1.0, 1.0]] * len(dbs)))   # CPU
         cloudwatch.add_response("get_metric_data", _metrics(*[[0.0]] * len(dbs)))        # connections
+        rds.add_response("describe_blue_green_deployments", {"BlueGreenDeployments": []}, {})   # lot 163
     with aws:
         with collect_contained_errors("aws-rds-001", "us-east-1") as errors:
             findings = check_idle_instances(session=aws.session, region=aws.region)
@@ -320,10 +326,12 @@ def test_rds001_relay_replica_is_not_idle(source):
 def _rds001_two(relay, leaf):
     from kosty.providers.aws.services.rds.check_idle_instances import check_idle_instances
     aws = StubbedAWS()
-    aws.stub("rds").add_response("describe_db_instances", {"DBInstances": [relay, leaf]})
+    rds = aws.stub("rds")
+    rds.add_response("describe_db_instances", {"DBInstances": [relay, leaf]})
     cloudwatch = aws.stub("cloudwatch")
     cloudwatch.add_response("get_metric_data", _metrics([1.0, 1.0]))
     cloudwatch.add_response("get_metric_data", _metrics([0.0]))
+    rds.add_response("describe_blue_green_deployments", {"BlueGreenDeployments": []}, {})   # lot 163
     with aws:
         with collect_contained_errors("aws-rds-001", "us-east-1") as errors:
             findings = check_idle_instances(session=aws.session, region=aws.region)

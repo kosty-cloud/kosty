@@ -33,8 +33,9 @@ def check_unused_apis(session: 'boto3.Session', region: str, days=30, **kwargs) 
         named = {}
         for api in apis:
             named.setdefault(_metric_name(api), []).append(api)
+        # "The SampleCount statistic represents this metric" (Count, same page)
         counts = metric_values(cw, [(name, 'AWS/ApiGateway', 'Count', [{'Name': 'ApiName', 'Value': name}])
-                                    for name in named], start, end, 86400, 'Sum') if apis else {}
+                                    for name in named], start, end, 86400, 'SampleCount') if apis else {}
         for api in apis:
             try:
                 metric = _metric_name(api)

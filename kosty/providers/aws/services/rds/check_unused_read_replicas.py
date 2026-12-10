@@ -5,7 +5,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services.rds._engines import rds_only, relay_replica
+from kosty.providers.aws.services.rds._engines import blue_green_members, in_blue_green, rds_only, relay_replica
 from kosty.providers.aws.services._pricing import engine_price_note, rds_monthly
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
@@ -44,12 +44,16 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
         connections = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'DatabaseConnections',
                                           [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
                                          for db in replicas], start, end, 86400, 'Maximum') if replicas else {}
-        for db in replicas:
+        # metric unknown (error recorded): not unused
+        unused = [db for db in replicas if db['DBInstanceIdentifier'] in connections
+                  and max(connections[db['DBInstanceIdentifier']], default=0) == 0]
+        # the green copy of a Blue/Green deployment replicates from its blue
+        # source and serves no client before switchover
+        # (_engines.blue_green_members): read once when a replica is unused
+        blue_green = blue_green_members(rds) if unused else set()
+        for db in unused:
             try:
-                if db['DBInstanceIdentifier'] not in connections:
-                    continue  # metric unknown (error recorded), not unused
-                peak = max(connections[db['DBInstanceIdentifier']], default=0)
-                if peak == 0:
+                if not in_blue_green(db, blue_green):
                     monthly = rds_monthly(db.get('DBInstanceClass', '')) * (2 if db.get('MultiAZ') else 1)
                     findings.append(Finding(
                         check_id="aws-rds-003", service="RDS",

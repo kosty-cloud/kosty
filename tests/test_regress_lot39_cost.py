@@ -101,11 +101,14 @@ def _rds_001(connections, multi_az=False):
           "DBInstanceStatus": "available", "InstanceCreateTime": OLD, "MultiAZ": multi_az,
           "DBInstanceArn": f"arn:aws:rds:us-east-1:{ACCOUNT_ID}:db:orders"}
     aws = StubbedAWS()
-    aws.stub("rds").add_response("describe_db_instances", {"DBInstances": [db]}, {})
+    rds = aws.stub("rds")
+    rds.add_response("describe_db_instances", {"DBInstances": [db]}, {})
     cw = aws.stub("cloudwatch")
     dims = [{"Name": "DBInstanceIdentifier", "Value": "orders"}]
     stub_metric_data(cw, [("AWS/RDS", "CPUUtilization", dims)], [[3.0, 4.0]], 3600, "Average")
     stub_metric_data(cw, [("AWS/RDS", "DatabaseConnections", dims)], [connections], 3600, "Maximum")
+    if not max(connections):   # idle: its Blue/Green deployments are read (lot 163)
+        rds.add_response("describe_blue_green_deployments", {"BlueGreenDeployments": []}, {})
     with aws:
         return [(f.monthly_savings, f.risk) for f in _clean(lambda: check_idle_instances(session=aws.session, region=aws.region))]
 
