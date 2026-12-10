@@ -201,7 +201,62 @@ def test_cli_profiles_hung_share_not_saved_exit_1(timeouts, released, tmp_path, 
     assert time.monotonic() - start < 6
     assert outcome.exit_code == 1, outcome.output
     assert f'Report not saved to {HUNG}/r/: operation timed out after' in outcome.output
+    # nothing listed, and a report being written may be cut short (review of lot 161)
+    assert 'may be incomplete or lack its .sha256' in outcome.output
+    assert 'listed above' not in outcome.output
     assert not isinstance(outcome.exception, OSError)
+
+
+def _profiles_cli(tmp_path, monkeypatch, save_to):
+    from click.testing import CliRunner
+    from kosty.cli import cli
+
+    def run_parallel(self, *args, **kwargs):
+        self.results = _runner().results
+        return {}
+
+    async def validated(self, save_to, allow_outside_cwd=False):
+        return True
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'kosty.yaml').write_text('profiles:\n  a: {}\n', encoding='utf-8')
+    with patch.object(MultiProfileRunner, 'run_parallel', run_parallel), \
+            patch.object(StorageManager, 'validate_save_location', validated):
+        return CliRunner().invoke(cli, ['--config-file', 'kosty.yaml', 'audit', '--profiles', '--output', 'json',
+                                        '--save-to', save_to, '--allow-outside-cwd'])
+
+
+def test_cli_hung_sidecar_says_the_report_may_lack_it(timeouts, released, share, tmp_path, monkeypatch):
+    """The report is written, its .sha256 hangs: the message does not claim the listed reports are all."""
+    import builtins
+    real = builtins.open
+
+    def opening(file, *args, **kwargs):
+        if str(file).startswith(share) and str(file).endswith('.json.sha256'):
+            released.wait(8)
+        return real(file, *args, **kwargs)
+    monkeypatch.setattr(builtins, 'open', opening)
+    outcome = _profiles_cli(tmp_path, monkeypatch, share + '/rep/')
+    assert outcome.exit_code == 1, outcome.output
+    assert 'operation timed out after 0.3s; a report being written may be incomplete or lack its .sha256' \
+        in outcome.output
+    [report] = [n for n in os.listdir(share + '/rep') if n.endswith('.json')]
+    assert 'JSON report' not in outcome.output   # written, not listed: the message must not say otherwise
+    assert not os.path.exists(os.path.join(share, 'rep', report + '.sha256'))
+
+
+def test_cli_local_write_error_keeps_the_3130_message(tmp_path, monkeypatch, timeouts):
+    """Unchanged from 3.13.0: a write error that is no timeout (local directory)."""
+    from kosty.core import multi_profile_runner
+
+    def full(content, filename):
+        raise OSError(28, 'No space left on device')
+    monkeypatch.setattr(multi_profile_runner, '_write_with_hash', full)
+    outcome = _profiles_cli(tmp_path, monkeypatch, 'rep/')
+    assert outcome.exit_code == 1, outcome.output
+    assert f'Could not write the reports to rep/: [Errno 28] No space left on device' in outcome.output
+    assert 'Report not saved' not in outcome.output and 'may be incomplete' not in outcome.output
+    assert timeouts == []
 
 
 _HUNG_SCRIPT = r'''
@@ -275,7 +330,14 @@ def test_hung_profiles_write_times_out_and_exits(tmp_path):
     'out/\u0712\u0730\u200d/',          # Syriac beth + pthaha + ZWJ
     'out/x\u0647\u064b\u200d/',         # a segment ending so
     'out/x\u0647\u064e\u0651\u0650\u200d/',   # three marks
-    'out/\u0647\u20dd\u200d/',          # an enclosing mark (Me: transparent too)
+    # marks newer than Python 3.10's Unicode 13 (the table is Unicode 17.0, as the module's)
+    'out/\u0647\u0897\u200d/',          # Arabic pepet (Unicode 16)
+    'out/\u0647\u0898\u200d/',          # Arabic small high word al-juz (Unicode 14)
+    'out/\u0647\u08ca\u200d/',          # Arabic small high farsi yeh (Unicode 14)
+    'out/\u0712\u0308\u200d/',          # Syriac beth + diaeresis (Script_Extensions Syriac)
+    'out/\U0001e900\U0001e944\u200d/',  # Adlam letter + alif lengthener
+    'out/\U0001e900\U0001e94b\u200d/',  # Adlam letter + nasalization mark (Lm, Joining_Type T)
+    'out/\u1820\u18a9\u200d/',          # Mongolian a + dagalga
     # lot 154, unchanged
     'out/\u0647\u200d/', 'out/\u0928\u094d\u200d/x',
 ])
@@ -293,12 +355,36 @@ def test_zwj_after_a_marked_joining_letter_accepted(value):
     'out/\u0647\u180b\u200d/',          # heh + a free variation selector (invisible) + ZWJ
     'out/\u0647\u064e\u200b\u200d/',    # heh + fatha + zero-width space + ZWJ
     'out/\u0647\u0600\u200d/',          # heh + Arabic number sign (drawn format character) + ZWJ
+    # marks of no Arabic-family script, among them marks that draw nothing (review of lot 161)
+    'out/\u0647\U00016fe4\u200d/',      # Khitan small script filler
+    'out/\u0647\U0001bc9d\u200d/',      # Duployan thick letter selector
+    'out/\u0647\u17b4\u200d/',          # Khmer vowel inherent aq
+    'out/\u0647\u20dd\u200d/',          # an enclosing circle
+    'out/\u0647\u0951\u200d/',          # a Devanagari stress sign
+    'out/\u0647\U000e0041\u200d/',      # a tag
     'out/\u0647\u064e\u200d\u200d/',    # heh + fatha + two ZWJ
     'out/\u0647\u0661\u200d/',          # heh + Arabic digit (not a mark) + ZWJ
     'out/\u0928\u093f\u200d/',          # Devanagari vowel sign (a spacing mark, Mc) + ZWJ
 ])
 def test_other_zwj_still_refused(value):
     assert 'invisible characters around a path segment' in save_to_problem(value), value
+
+
+def test_transparent_marks_table_is_marks_that_draw():
+    """Every entry the running Python knows is a combining mark (or U+1E94B, Lm, listed T in
+    ArabicShaping.txt) and none is an invisible character (a variation selector, a filler)."""
+    import unicodedata
+    from kosty.core.config import _JOINING_TRANSPARENT, _invisible
+    count = 0
+    for low, high in _JOINING_TRANSPARENT:
+        for code in range(low, high + 1):
+            char = chr(code)
+            assert not _invisible(char), hex(code)
+            if unicodedata.category(char) != 'Cn':
+                count += 1
+                assert unicodedata.category(char) in ('Mn', 'Me') or code == 0x1E94B, hex(code)
+    assert count > 150
+    assert sum(high - low + 1 for low, high in _JOINING_TRANSPARENT) == 208   # Unicode 17.0
 
 
 def test_long_run_of_marks_is_judged_quickly():
@@ -399,3 +485,11 @@ def test_docs_say_the_new_rules():
     assert 'Pricing basis' in current and 'dollar figure' in current
     guide = pathlib.Path(ROOT, 'docs', 'DOCUMENTATION.md').read_text(encoding='utf-8')
     assert 'per-profile reports and summary of `audit --profiles`' in guide
+    # review of lot 161
+    flat = ' '.join(current.split())
+    assert 'a report being written may be incomplete or lack its .sha256' in flat
+    assert 'listed above were written' not in flat
+    assert "3 / 4 / 5 still win when a profile's errors say more" in flat
+    marked = '`\u0647\u064e\u200d`'
+    for name in ('CONFIGURATION.md', 'CLI_REFERENCE.md'):
+        assert marked in pathlib.Path(ROOT, 'docs', name).read_text(encoding='utf-8'), name
