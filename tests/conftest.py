@@ -30,6 +30,45 @@ import kosty.core.multi_profile_runner  # noqa: E402,F401
 import kosty.providers.aws.services.public_exposure.service  # noqa: E402,F401  (binds get_account_id)
 
 
+def _configure_magic_methods_before_publishing() -> None:
+    """Make MagicMock's lazy magic methods safe to first use from several threads.
+
+    A MagicMock creates ``__iter__`` / ``__len__`` / ``__bool__`` ... on first use
+    (unittest.mock.MagicProxy.create_mock, the same in Python 3.10 to 3.13) and
+    sets it on the class BEFORE giving it its return value or side effect. The
+    engine runs checks in a thread pool, and every check of a test given a
+    MagicMock session shares one mock (``session.client(...)`` is one object for
+    every service, ``client.describe_x()['Key']`` one for every key): a thread
+    using the method in that window got a bare MagicMock instead. For ``__iter__``
+    that is an iterator whose ``__next__`` never raises StopIteration, so the check
+    looped forever, recording each step in mock_calls: the 3.10 suite hung (55 GB,
+    the GC walking the heap; lot 158). Here the method is configured first and only
+    then published, so another thread sees either the lazy proxy (and creates its
+    own) or a ready method. Only the known shape is replaced: a Python whose
+    create_mock differs keeps its own (tests/test_regress_lot158_tests.py then
+    shows whether the race is still there).
+    """
+    from unittest import mock
+    proxy = getattr(mock, 'MagicProxy', None)
+    create_mock = getattr(proxy, 'create_mock', None)
+    if getattr(create_mock, '__code__', None) is None or create_mock.__code__.co_names != (
+            'name', 'parent', '_get_child_mock', 'setattr', '_set_return_value'):
+        return
+
+    def configured_create_mock(self):
+        entry = self.name
+        parent = self.parent
+        m = parent._get_child_mock(name=entry, _new_name=entry, _new_parent=parent)
+        mock._set_return_value(parent, m, entry)   # first: another thread may call it once published
+        setattr(parent, entry, m)
+        return m
+
+    proxy.create_mock = configured_create_mock
+
+
+_configure_magic_methods_before_publishing()
+
+
 # Module-namespace prefix the native check files import under. Evicting these
 # from sys.modules lets a subsequent load_directory re-execute them, which
 # re-runs their @register_check against the (freshly cleared) registry.

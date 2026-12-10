@@ -1442,6 +1442,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   of legacy us-east-1 buckets, 255 characters at most: "Bucket naming rules", Amazon S3 User
   Guide; or an access point ARN), so access point aliases, directory buckets and access point
   ARNs (`s3://arn:aws:s3:<region>:<account>:accesspoint:<name>/reports/`) stay valid.
+- **Test suite hang (tests only, kosty unchanged):** the suite could hang for good (once under
+  Python 3.10: 45 minutes, 55 GB, the garbage collector walking the heap) in a test running the
+  real engine over a `MagicMock` session. `MagicMock` creates a magic method (`__iter__`,
+  `__len__` ...) on first use and makes it visible before giving it its return value: an engine
+  thread iterating the shared mock at that moment got an iterator that never ends.
+  `tests/conftest.py` now sets the return value first; the refused-plugins `audit --profiles`
+  test runs no check whatever earlier tests registered; `faulthandler_timeout = 120`
+  (pyproject.toml) prints every thread's stack when a test is still running after 120 s.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
