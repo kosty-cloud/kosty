@@ -112,13 +112,18 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                             continue   # sts:TagSession / SetSourceIdentity only: lets nobody in
                         # Anyone in any AWS account can assume this role
                         # unless a condition, or a "Deny unless", pins the caller down.
+                        # Each assume action the Allow covers is its own way in, judged with the
+                        # Denies covering that action only: a Deny of sts:AssumeRole does not
+                        # refuse an AssumeRoleWithWebIdentity / SAML request (audit 39: such a
+                        # Deny, "unless the organization", hid an Allow of web identity to "*").
                         # The root / federated-user rule is about sts:AssumeRole callers: what
                         # aws:userid holds while a SAML / web identity request is judged is not
                         # documented (review of lot 152).
-                        severity = _wildcard_trust_severity(
-                            _variants(condition, _deny_alternatives(denies, is_wildcard_principal)),
-                            account_id, own, root_rule=not any(
-                                _covers_action(stmt, action) for action in _ASSUME_ACTIONS[1:]))
+                        severity = _worst([
+                            _wildcard_trust_severity(
+                                _variants(condition, _deny_alternatives(denies, is_wildcard_principal, action)),
+                                account_id, own, root_rule=action == 'sts:assumerole')
+                            for action in _ASSUME_ACTIONS if _covers_action(stmt, action)])
                         if severity == Severity.CRITICAL:
                             findings.append(Finding(
                                 check_id="aws-iam-012", service="IAM",
@@ -254,18 +259,19 @@ def _has_external_id(condition) -> bool:
 _MAX_VARIANTS = 64
 
 
-def _denies_assume_role(stmt) -> bool:
-    """True when a Deny covers sts:AssumeRole. A Deny without Action / NotAction is not read."""
-    return ('Action' in stmt or 'NotAction' in stmt) and _covers_action(stmt, 'sts:assumerole')
+def _denies_assume_role(stmt, action: str = 'sts:assumerole') -> bool:
+    """True when a Deny covers *action* (sts:AssumeRole by default). A Deny without Action /
+    NotAction is not read."""
+    return ('Action' in stmt or 'NotAction' in stmt) and _covers_action(stmt, action)
 
 
-def _deny_alternatives(denies, covers) -> list:
-    """For each "Deny unless" of *denies* refusing sts:AssumeRole to every principal the
-    Allow trusts (*covers* its Principal): the conditions that get a caller past it
-    (policy_utils.deny_unless_alternatives)."""
+def _deny_alternatives(denies, covers, action: str = 'sts:assumerole') -> list:
+    """For each "Deny unless" of *denies* refusing *action* (an assume action, lower case) to
+    every principal the Allow trusts (*covers* its Principal): the conditions that get a caller
+    past it (policy_utils.deny_unless_alternatives)."""
     found = []
     for stmt in denies:
-        if not covers(stmt.get('Principal')) or not _denies_assume_role(stmt):
+        if not covers(stmt.get('Principal')) or not _denies_assume_role(stmt, action):
             continue
         alternatives = deny_unless_alternatives(stmt)
         if alternatives is not None:
@@ -315,6 +321,14 @@ def _no_role_caller(conditions) -> bool:
                         re.match(r'[0-9]', str(v)) for v in values):
                     return True
     return False
+
+
+def _worst(severities):
+    """CRITICAL, else HIGH, else None, of *severities* (None among them: no finding)."""
+    for severity in (Severity.CRITICAL, Severity.HIGH):
+        if severity in severities:
+            return severity
+    return None
 
 
 def _wildcard_trust_severity(variants, account_id: str, own=None, root_rule: bool = True):
