@@ -260,7 +260,7 @@ class PublicExposureService:
         if not listener.get('ListenerArn'):
             return False
         try:
-            marker = None
+            marker, seen = None, set()
             while True:
                 page = elb.describe_rules(ListenerArn=listener['ListenerArn'], **({'Marker': marker} if marker else {}))
                 if any(_serves(rule.get('Actions') or []) for rule in page.get('Rules', [])):
@@ -268,6 +268,11 @@ class PublicExposureService:
                 marker = page.get('NextMarker')
                 if not marker:
                     return False
+                if marker in seen:
+                    # a marker given twice would loop forever (iter_pages and
+                    # botocore's paginators stop the same way): rules unknown
+                    raise RuntimeError(f"DescribeRules returned the marker {marker!r} twice")
+                seen.add(marker)
         except Exception as _exc:
             handle_check_error(_exc)
             if is_absent_resource_error(_exc):

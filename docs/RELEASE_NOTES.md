@@ -1451,6 +1451,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   test runs no check whatever earlier tests registered; `faulthandler_timeout = 120`
   (pyproject.toml) prints every thread's stack when a test is still running after 120 s.
 
+- **Public exposure and a repeated ELB rules marker:** the listener rules of an HTTP load
+  balancer listener were read page by page with no guard against a `NextMarker` given twice
+  (kosty's other listings and botocore's paginators stop then): such an answer looped forever.
+  The rules are now "unknown" (`HTTPS unknown`) and the error is recorded.
+
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
 Minor release fixing the medium and low findings of a sixth audit. No check ID or option

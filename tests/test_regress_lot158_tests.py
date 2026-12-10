@@ -89,3 +89,26 @@ def test_a_stuck_test_dumps_the_stacks():
     section = text.split("[tool.pytest.ini_options]", 1)[1].split("\n[", 1)[0]
     found = re.search(r"^faulthandler_timeout\s*=\s*(\d+)\s*$", section, re.M)
     assert found and 60 <= int(found.group(1)) <= 600, section
+
+
+def test_elb_rules_marker_given_twice_does_not_loop_forever():
+    """Review of lot 158: public exposure followed DescribeRules' NextMarker with no
+    repeated-marker guard (iter_pages and botocore's paginators have one): a page
+    repeating its marker looped forever. Now the rules are "unknown" and the error
+    is recorded."""
+    from unittest.mock import MagicMock
+    from kosty.providers.aws.error_utils import collect_contained_errors
+    from kosty.providers.aws.services.public_exposure.service import PublicExposureService
+    elb = MagicMock()
+    elb.describe_rules.side_effect = [{"Rules": [], "NextMarker": "same"}] * 3 + [AssertionError("looped")]
+    listener = {"Protocol": "HTTP", "ListenerArn": "l",
+                "DefaultActions": [{"Type": "redirect", "RedirectConfig": {"Protocol": "HTTPS"}}]}
+    with collect_contained_errors("t", "us-east-1") as errors:
+        assert PublicExposureService._serves_in_clear(elb, listener) is None
+    assert elb.describe_rules.call_count == 2
+    assert len(errors.messages) == 1 and "marker 'same' twice" in errors.messages[0]
+    # distinct markers are still followed to the end
+    elb = MagicMock()
+    elb.describe_rules.side_effect = [{"Rules": [], "NextMarker": "a"}, {"Rules": [], "NextMarker": "b"},
+                                      {"Rules": [{"Actions": [{"Type": "forward"}]}]}]
+    assert PublicExposureService._serves_in_clear(elb, listener) is True

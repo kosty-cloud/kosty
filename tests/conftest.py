@@ -34,7 +34,7 @@ def _configure_magic_methods_before_publishing() -> None:
     """Make MagicMock's lazy magic methods safe to first use from several threads.
 
     A MagicMock creates ``__iter__`` / ``__len__`` / ``__bool__`` ... on first use
-    (unittest.mock.MagicProxy.create_mock, the same in Python 3.10 to 3.13) and
+    (unittest.mock.MagicProxy.create_mock, the same in Python 3.10 to 3.15) and
     sets it on the class BEFORE giving it its return value or side effect. The
     engine runs checks in a thread pool, and every check of a test given a
     MagicMock session shares one mock (``session.client(...)`` is one object for
@@ -52,7 +52,8 @@ def _configure_magic_methods_before_publishing() -> None:
     proxy = getattr(mock, 'MagicProxy', None)
     create_mock = getattr(proxy, 'create_mock', None)
     if getattr(create_mock, '__code__', None) is None or create_mock.__code__.co_names != (
-            'name', 'parent', '_get_child_mock', 'setattr', '_set_return_value'):
+            'name', 'parent', '_get_child_mock', 'setattr', '_set_return_value') or \
+            ('name', '_new_name', '_new_parent') not in create_mock.__code__.co_consts:
         return
 
     def configured_create_mock(self):
