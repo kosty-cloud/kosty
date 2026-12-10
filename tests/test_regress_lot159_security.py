@@ -252,8 +252,9 @@ def test_worst_provider_of_a_federated_list():
 ])
 def test_aws_star_deny_does_not_pin_an_allow_to_star(deny):
     """Review (LOW, conservative): AWS documents "*" and {"AWS": "*"} as equivalent "for
-    anonymous users" only; for an Allow to "*" only a Deny naming "*" pins sts:AssumeRole too.
-    Was [] (in 3.13.0 too for the "Deny unless" form)."""
+    anonymous users" only; for an Allow to "*" a Deny on {"AWS": "*"} is judged both ways, the
+    worst kept: here not reading it leaves the role open. Was [] since an earlier 3.13.1 fix
+    (3.13.0 read no Deny: CRITICAL)."""
     assert _iam012(_allow('*', 'sts:AssumeRole'), deny) == ['critical']
     assert _iam012(_allow({'AWS': '*'}, 'sts:AssumeRole'), deny) == []
     assert _iam012(_allow({'AWS': ['*']}, 'sts:AssumeRole'), deny) == []
@@ -282,3 +283,54 @@ def test_deny_with_odd_keys_is_not_read_as_unconditional(extra):
     assert _iam012(GH_AUD_ONLY, dict(_deny('*', 'sts:AssumeRoleWithWebIdentity'), **extra)) == ['critical']
     # the same Deny without that key closes them
     assert _iam012(_allow('*', 'sts:AssumeRole'), _deny('*', 'sts:AssumeRole')) == []
+
+
+# --- review 2 of lot 159: a Deny on {"AWS": "*"} for an Allow to "*", judged both ways --------
+IP = {'IpAddress': {'aws:SourceIp': '203.0.113.0/24'}}
+TO_OTHER = [{'StringNotEquals': {'aws:PrincipalAccount': OTHER}},
+            {'ArnNotEquals': {'aws:PrincipalArn': f'arn:aws:iam::{OTHER}:role/x'}}]
+
+
+@pytest.mark.parametrize('deny_condition', TO_OTHER)
+@pytest.mark.parametrize('deny_p', [{'AWS': '*'}, {'AWS': ['*']}, '*'])
+@pytest.mark.parametrize('allow_p', ['*', {'AWS': '*'}])
+def test_deny_pinning_another_account_raises_a_source_ip_pin(deny_condition, deny_p, allow_p):
+    """Review 2 (MEDIUM): Allow "*" pinned by aws:SourceIp (no finding alone) + Deny {"AWS": "*"}
+    unless another account: if the Deny matches the callers, only that account's principals
+    (from that IP) get in, without ExternalId: HIGH (cadf4b0 and 0a44d69: HIGH; f2fbed5: [])."""
+    allow = _allow(allow_p, 'sts:AssumeRole', IP)
+    assert _iam012(allow) == []
+    assert _iam012(allow, _deny(deny_p, 'sts:AssumeRole', deny_condition)) == ['high']
+    # with an ExternalId the pin is no deputy
+    assert _iam012(_allow(allow_p, 'sts:AssumeRole', dict(IP, StringEquals={'sts:ExternalId': 'x1'})),
+                   _deny(deny_p, 'sts:AssumeRole', deny_condition)) == []
+
+
+@pytest.mark.parametrize('deny_p', [{'AWS': '*'}, '*'])
+def test_web_identity_deny_pinning_another_account_raises_a_source_ip_pin(deny_p):
+    """Review 2: the web identity analogue (aws:PrincipalArn still pins there; aws:PrincipalAccount
+    does not, lot 156)."""
+    allow = _allow('*', 'sts:AssumeRoleWithWebIdentity', IP)
+    assert _iam012(allow) == []
+    assert _iam012(allow, _deny(deny_p, 'sts:AssumeRoleWithWebIdentity', TO_OTHER[1])) == ['high']
+    assert _iam012(allow, _deny(deny_p, 'sts:AssumeRoleWithWebIdentity', TO_OTHER[0])) == []
+
+
+def test_both_readings_keep_the_worst():
+    # the reading where {"AWS": "*"} does not match "*"'s callers still decides an open role
+    org = _deny({'AWS': '*'}, 'sts:AssumeRole', ORG_NOT)
+    assert _iam012(_allow('*', 'sts:AssumeRole'), org) == ['critical']
+    assert _iam012(_allow('*', 'sts:AssumeRole', IP), org) == []           # pinned either way
+    # without condition: the reading where it does not match leaves the SourceIp pin only
+    assert _iam012(_allow('*', 'sts:AssumeRole', IP), _deny({'AWS': '*'}, 'sts:AssumeRole')) == []
+    assert _iam012(_allow('*', 'sts:AssumeRole', {'StringEquals': {'aws:PrincipalAccount': OTHER}}),
+                   _deny({'AWS': '*'}, 'sts:AssumeRole')) == ['high']
+
+
+@pytest.mark.parametrize('allow_p', ['*', {'AWS': '*'}])
+def test_deny_on_one_account_is_read_for_no_reading(allow_p):
+    # a Deny naming one account covers neither "*" nor {"AWS": "*"}'s callers, in either
+    # reading: its pin to that account does not raise a SourceIp-pinned Allow
+    deny = _deny({'AWS': OTHER_ROOT}, 'sts:AssumeRole', TO_OTHER[0])
+    assert _iam012(_allow(allow_p, 'sts:AssumeRole', IP), deny) == []
+    assert _iam012(_allow(allow_p, 'sts:AssumeRole'), deny) == ['critical']

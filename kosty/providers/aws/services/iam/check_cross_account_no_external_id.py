@@ -158,13 +158,17 @@ def _statement_way_in(stmt, denies, account_id: str, own):
         # whether {"AWS": "*"} matches every caller "*" does is not documented), and for
         # a web identity / SAML request (unsigned, no AWS credentials) aws:userid /
         # PrincipalAccount pin nothing (what they hold then is not documented): review of
-        # lot 156.
+        # lot 156. A Deny on {"AWS": "*"} for an Allow to "*" is judged both ways, the
+        # worst kept: not read (it could leave the caller in), and read (its pin to another
+        # account can make a HIGH of an Allow that aws:SourceIp alone pins): review 2 of
+        # lot 159.
         severity = _worst([
             _wildcard_trust_severity(
                 _variants(*_federated_view(action, condition, _deny_alternatives(
-                    denies, lambda named: _covers_callers(named, principal), action))),
+                    denies, covers, action))),
                 account_id, own, root_rule=action == 'sts:assumerole')
-            for action in _ASSUME_ACTIONS if _covers_action(stmt, action)])
+            for action in _ASSUME_ACTIONS if _covers_action(stmt, action)
+            for covers in (lambda named: _covers_callers(named, principal), is_wildcard_principal)])
         if severity == Severity.CRITICAL:
             return (Severity.CRITICAL, "Role trust policy allows any AWS principal (Principal: *)",
                     "Any AWS account can assume this role")
@@ -409,8 +413,9 @@ def _covers_callers(named, allowed) -> bool:
     SAML requests ("not signed with, and do not require AWS credentials"), made by OIDC / SAML
     federated principals the guide does not call anonymous. Read either way, an Allow and a
     Deny both on {"AWS": "*"} agree: if it matches the caller the Deny refuses it, if not the
-    Allow lets it in neither (audit 40). Allow "*" with a Deny on {"AWS": "*"} stays a way in,
-    for sts:AssumeRole too (conservative; review of lot 159)."""
+    Allow lets it in neither (audit 40). For an Allow to "*" a Deny on {"AWS": "*"} is not
+    counted here; the caller also judges the reading where it is (is_wildcard_principal) and
+    keeps the worst (reviews of lot 159)."""
     if named == '*':
         return True
     return isinstance(allowed, dict) and set(allowed) == {'AWS'} and is_wildcard_principal(named)
@@ -574,7 +579,8 @@ def _web_identity_claims(provider: str):
 
 def _open_web_identity(principal, condition, denies=()):
     """(provider, its pinning claims, shared?) of the worst provider of *principal* (a shared
-    one first) that is a web identity provider and whose tokens are open: *condition* pins none of the claims naming whose token it is, nor a Deny statement
+    one first) that is a web identity provider and whose tokens are open: *condition* pins
+    none of the claims naming whose token it is, nor a Deny statement
     of *denies* refusing every other token (see _denied_unless_pinned) or every token
     (_denied_outright); None otherwise.
 

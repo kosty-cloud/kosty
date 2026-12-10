@@ -352,12 +352,16 @@ CHANGES = [
      'iam-012 reads a Deny without condition', 'Security',
      'iam-012 reads a Deny on `{"AWS": "*"}` for a web identity / SAML Allow on `{"AWS": "*"}`'),
     # lot 159 review
-    ('iam-012: a Deny on {"AWS": "*"} no longer pins or closes an Allow to Principal "*"',
+    ('iam-012: a Deny on {"AWS": "*"} is judged both ways for an Allow to Principal "*"',
      'iam-012 and `Principal "*"` with a Deny on `{"AWS": "*"}`', 'Security',
-     'for a role trusting\n    `Principal "*"` only a Deny naming `"*"` counts'),
+     'a Deny on `{"AWS": "*"}` is judged both ways (read and not read), the\n    worst reported'),
     ('iam-012 reports the worst provider of a Federated list',
      'iam-012 judges every provider of a `Federated` list', 'Security',
      'Every provider of a `Federated` list is judged too'),
+    # lot 159 review 2
+    ('iam-012: Principal "*" pinned by aws:SourceIp is HIGH when a Deny on {"AWS": "*"} pins another account',
+     'its pin to another\n  account without ExternalId makes a HIGH', 'Security',
+     'iam-012 reports (HIGH) `Principal "*"` pinned by `aws:SourceIp`'),
 ]
 
 
