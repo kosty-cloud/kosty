@@ -71,9 +71,11 @@ def test_per_service_org_scan_marks_unscanned_accounts(tmp_path):
     assert outcome.exit_code == 1, outcome.output
 
 
-def test_profiles_with_refused_plugins_exit_1(tmp_path, monkeypatch):
+def test_profiles_with_refused_plugins_exit_1(tmp_path, monkeypatch, clean_registry):
     """Bug: strict_plugins refusing plugins made `kosty audit` exit 1 but
-    `kosty audit --profiles` exit 0."""
+    `kosty audit --profiles` exit 0. (clean_registry: every plugin refused, no
+    check runs, whatever earlier tests registered; lot 158: the ~150 checks
+    left by them ran over the MagicMock session and once hung the suite.)"""
     from kosty.cli import cli
     monkeypatch.chdir(tmp_path)
     config = tmp_path / "kosty.yaml"
@@ -82,6 +84,7 @@ def test_profiles_with_refused_plugins_exit_1(tmp_path, monkeypatch):
             patch("kosty.core.config.ConfigManager.get_aws_session", return_value=MagicMock()):
         outcome = CliRunner().invoke(cli, ["--config-file", str(config), "audit", "--profiles"])
     assert outcome.exit_code == 1, outcome.output
+    assert clean_registry.count == 0   # every plugin refused: no check ran
 
 
 # --------------------------------------------------------------------------
