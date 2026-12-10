@@ -189,6 +189,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - The "Pricing basis:" line is printed under a dollar figure the console shows: per-service
     findings whose savings are hidden (no `--verbose`) no longer print it; `kosty ai` prints it
     under an issue text naming an amount without `--verbose` too.
+  - `audit --profiles --output json|csv` prints the "Pricing basis:" line once on stderr after
+    the "✓ Completed: ..., $X/month" lines when one shows a saving.
 - **`audit --profiles` with MFA:** each profile asks its code (kosty.yaml `mfa_serial` or a
   `~/.aws/config` role) in the main thread when it starts, one prompt at a time.
 - **Severity and scope:**
@@ -265,6 +267,12 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - cloudwatch-003 lists only the custom metrics published in the past three hours
     (`RecentlyActive=PT3H`): a metric no longer published is no longer reported nor counted in
     the region's price tiers (fewer findings; the others may move to a higher tier price).
+  - rds-001 no longer calls idle, and rds-002 no longer downsizes below its writer's class, the
+    reader an Aurora failover would promote while the writer is in use (fewer findings; the
+    other idle readers are reported). rds-001 / rds-003 skip the databases of an RDS Blue/Green
+    deployment not switched over (`rds:DescribeBlueGreenDeployments`, under the documented
+    `rds:Describe*`); when the deployments cannot be read, the error is recorded and no
+    database is reported idle or unused.
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -1680,6 +1688,44 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   "($0.40/mo)") shown without it. Both now print it when a finding with a saving shows a dollar
   figure (its "Savings:" line, or a risk or issue text naming the amount); the `kosty audit` and
   `--profiles` summaries are unchanged (they print it with their dollar totals).
+- **The Aurora failover reader is no idle or oversized database:** rds-001 and rds-002 judged
+  each Aurora instance alone (only the readers of a DR cluster were skipped): the reader of an
+  ordinary cluster, which a failover promotes ("typically restored in less than 60 seconds";
+  without a replica the writer is recovered in place, "typically ... less than 10 minutes",
+  Aurora User Guide, "High availability for Amazon Aurora"), was "Idle database: its whole cost
+  is the saving" when no client used it, and "downsize" below its busy writer. The failover
+  target of each Aurora cluster (DescribeDBClusters `DBClusterMembers`, already read: the lowest
+  promotion tier, then the largest class, then the first identifier; a `db.serverless` reader
+  ranks below a provisioned one of its tier) is no longer reported idle while the writer is in
+  use (a writer with connections or CPU, or one rds-001 does not judge, such as a Serverless v2
+  writer), and rds-002 downsizes it only to a class at least the size of the writer's, or of the
+  class it suggests for the writer (never when a size cannot be compared). The other idle
+  readers are still reported ("Aurora reader: <target> stays the cluster's failover target"),
+  and a cluster whose writer is idle too is reported whole. Multi-AZ DB clusters (not Aurora) are
+  judged as before.
+- **RDS Blue/Green deployments:** the green copy of a deployment (no client until switchover)
+  was reported by rds-001 ("Idle database") and, as a replica of its blue source, by rds-003
+  ("Unused read replica"), whose texts say to delete it, while "you can't create a new DB
+  instance to replace it in the blue/green deployment" (RDS User Guide, "Limitations and
+  considerations for Amazon RDS blue/green deployments"); a deployment and its green copy go
+  with DeleteBlueGreenDeployment `--delete-target`. rds-001 and rds-003 now read
+  DescribeBlueGreenDeployments (every page, once per region, only when a database may be idle or
+  a replica unused; covered by the documented `rds:Describe*`, no new IAM action) and skip the
+  blue and green members (`Source`, `Target`, `SwitchoverDetails`) of every deployment not
+  switched over: the blue one is paired with its green copy until then. After
+  `SWITCHOVER_COMPLETED` the old blue (`-old1`, billed until deleted) is judged as any database.
+  When the deployments cannot be read (AccessDenied), the error is recorded and no database is
+  reported idle or unused, as lambda-001 does when CloudFront cannot be read.
+- **`audit --profiles` names the pricing basis in every output:** each profile's "[p] ✓
+  Completed: N issues, $X/month" line (stderr) is printed in every output mode, while only the
+  console summary printed the "Pricing basis:" line: with `--output json` or `csv` the dollar
+  figures came without it. It is now printed once on stderr, after the completion lines, when
+  one of them shows a saving and no console summary follows (stdout unchanged); the console
+  summary still prints it once.
+- **apigateway-001 reads `Count` with `SampleCount`:** it asked CloudWatch for the `Count`
+  metric's `Sum`, while the API Gateway docs say "The SampleCount statistic represents this
+  metric" ("Amazon API Gateway dimensions and metrics"). It now reads `SampleCount`; an API
+  without datapoint is still unused, one with requests is not.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

@@ -192,6 +192,12 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             output_dir = expand_home(save_to)   # ~/reports, as single runs (lot 94)
         runner.run_parallel(dict(cli_args, debug=debug, deep=deep), max_parallel=max_parallel_profiles,
                             group_args=group_args(ctx))
+        if output not in ['console', 'all'] and any(round(result.get('total_savings') or 0, 2) > 0
+                                                    for result in runner.results.values()):
+            # a "[profile] ✓ Completed: ... $X/month" line (stderr) showed a dollar
+            # figure and no summary follows: its basis, once (stdout stays clean)
+            from ..core.models import PRICING_BASIS_LINE
+            print(PRICING_BASIS_LINE, file=sys.stderr)
         if output in ['console', 'all']:
             runner.print_summary()
             if verbose:

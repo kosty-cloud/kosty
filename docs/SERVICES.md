@@ -352,7 +352,8 @@ API id dimension: CloudWatch sums the REST APIs of one `ApiName`, the API name w
 non-ASCII characters, or the API id when none is left (`commandes-été` publishes under
 `commandes-t`, and `café` and `caf` share `caf`). No request under an `ApiName` means none for
 each of its APIs (all are reported); traffic under it does not say which API served it, so an
-unused REST API whose `ApiName` is also a busy one's is not reported.
+unused REST API whose `ApiName` is also a busy one's is not reported. Requests are the `Count`
+metric's `SampleCount` ("The SampleCount statistic represents this metric").
 
 `aws-rds-003` skips a replica that has replicas of its own (deleting it would promote them), and
 so does `aws-rds-001`; an idle primary with read replicas is reported with a note that deleting it
@@ -360,6 +361,22 @@ promotes them to standalone instances (a cross-Region PostgreSQL replica stops r
 instead). `aws-rds-007` skips the instances where Performance Insights cannot be enabled (RDS for
 Db2; RDS Custom; MySQL / MariaDB on db.t2 / db.t3 / db.t4g micro and small; Aurora MySQL on
 db.t2, db.t3, db.t4g micro and small).
+
+In an Aurora cluster, the reader a failover would promote (the lowest promotion tier, then the
+largest class, per DescribeDBClusters `DBClusterMembers`) is the writer's standby: with it,
+failover "typically" restores service "in less than 60 seconds", without it the writer is
+recovered in place in up to 10 minutes (Aurora User Guide, "High availability for Amazon
+Aurora"). While the writer is in use, `aws-rds-001` does not call that reader idle, and
+`aws-rds-002` downsizes it only to a class at least the size of the writer's (the class it
+suggests for the writer, if any; never when a size cannot be compared, such as
+`db.serverless`). The other idle readers are reported, their risk text naming the kept target;
+a cluster whose writer is idle too is reported whole. `aws-rds-001` and `aws-rds-003` skip the
+databases of an RDS Blue/Green deployment not switched over yet (its green copy serves no client
+until switchover, and deleting a green DB instance breaks the deployment; delete the deployment
+with `--delete-target` instead), read with `DescribeBlueGreenDeployments` once per region when a
+database may be idle or unused; if the deployments cannot be read, the error is recorded and no
+database is reported idle or unused. After switchover, the old blue (`-old1`) is judged as any
+database.
 
 ---
 

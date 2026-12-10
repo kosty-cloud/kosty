@@ -372,6 +372,16 @@ CHANGES = [
     ('the Pricing basis line goes with a dollar figure shown',
      'The "Pricing basis" line goes with a dollar figure shown', 'Messages',
      'The "Pricing basis:" line is printed under a dollar figure the console shows'),
+    # lot 163 (audit 41)
+    ('rds-001 / rds-002 keep the Aurora failover reader',
+     'The Aurora failover reader is no idle or oversized database', 'Costs',
+     'the reader an Aurora failover would promote while the writer is in use'),
+    ('rds-001 / rds-003 skip RDS Blue/Green deployments',
+     '**RDS Blue/Green deployments:**', 'Costs',
+     'rds-001 / rds-003 skip the databases of an RDS Blue/Green deployment not switched over'),
+    ('audit --profiles json / csv prints the pricing basis',
+     '`audit --profiles` names the pricing basis in every output', 'Messages',
+     '`audit --profiles --output json|csv` prints the "Pricing basis:" line once on stderr'),
 ]
 
 
