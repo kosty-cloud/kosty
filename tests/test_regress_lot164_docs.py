@@ -131,17 +131,36 @@ def _sentences(text):
     return [s for b in _bullets(text) for s in re.split(r'(?<=\.)\s+(?=[A-Z`(*"])', b)]
 
 
+def _clause_end(bullet, start):
+    """End of the clause starting at *start* in *bullet*. Outside parentheses a clause ends at a
+    sentence end or a semicolon; a case named inside parentheses ("(`A` ...: no finding;
+    CRITICAL in 3.13.0)") keeps its clause to the closing parenthesis, semicolons included."""
+    enclosed = bullet.count('(', 0, start) > bullet.count(')', 0, start)
+    depth = 0
+    for i in range(start, len(bullet)):
+        char = bullet[i]
+        if char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+            if depth < 0:
+                return i + 1
+        elif depth == 0 and char == ';' and not enclosed:
+            return i + 1
+        elif depth == 0 and char == '.' and re.match(r'\.\s+[A-Z`(*"]', bullet[i:i + 3]):
+            return i + 1
+    return len(bullet)
+
+
 def _clauses_from(marker, text):
     """For each place *marker* names a case in *text*: the text from it to the end of its clause
-    (a sentence end, a semicolon or the end of the bullet), where its result is said."""
+    (_clause_end), where its result is said."""
     marker = _flat(marker)
     found = []
     for bullet in _bullets(text):
         start = bullet.find(marker)
         while start >= 0:
-            rest = bullet[start:]
-            end = re.search(r'\.\s+(?=[A-Z`(*"])|;\s', rest)
-            found.append(rest[:end.start() + 1] if end else rest)
+            found.append(bullet[start:_clause_end(bullet, start)])
             start = bullet.find(marker, start + 1)
     return found
 
@@ -181,6 +200,10 @@ def test_clause_keeps_a_claim_with_its_case():
     assert _SAYS_NONE.search(first) and not _SAYS_REPORTED.search(first)
     assert _SAYS_REPORTED.search(second) and _SAYS_NONE.search(third)
     assert _SAYS_REPORTED.search('stays CRITICAL, as in 3.13.0, which read no Deny')
+    nested = '- (`C` + `D`: no finding; no finding in 3.13.0), then `C` (x; y). `C` ends; here'
+    assert _clauses_from('`C`', nested) == ['`C` + `D`: no finding; no finding in 3.13.0)',
+                                            '`C` (x; y).', '`C` ends;']
+    assert _SAYS_NONE.search(_clauses_from('`C`', nested)[0])
     assert _sentences(text)[:2] == ['**x:** `A` was CRITICAL (no finding in 3.13.0).',
                                     '`B` is HIGH (it was HIGH), and `A` (CRITICAL in 3.13.0); `B` stays.']
 
@@ -226,16 +249,17 @@ print(json.dumps(out))
 
 @pytest.fixture(scope='module')
 def tree_3130(tmp_path_factory):
-    git = shutil.which('git')
-    if not git or not os.path.isdir(os.path.join(ROOT, '.git')) and not os.path.isfile(os.path.join(ROOT, '.git')):
-        pytest.skip('not a git checkout')
+    git, tar = shutil.which('git'), shutil.which('tar')
+    if not git or not tar or not os.path.exists(os.path.join(ROOT, '.git')):
+        pytest.skip('not a git checkout, or no git / tar')
     if subprocess.run([git, '-C', ROOT, 'rev-parse', '-q', '--verify', 'refs/tags/v3.13.0'],
                       capture_output=True).returncode != 0:
         pytest.skip('no v3.13.0 tag in this checkout')
     target = tmp_path_factory.mktemp('v3130')
-    archive = subprocess.run([git, '-C', ROOT, 'archive', '--format=tar', 'v3.13.0', 'kosty'],
-                             capture_output=True, check=True).stdout
-    subprocess.run(['tar', '-x', '-C', str(target)], input=archive, check=True)
+    archive = subprocess.run([git, '-C', ROOT, 'archive', '--format=tar', 'v3.13.0', 'kosty'], capture_output=True)
+    if archive.returncode != 0 or not archive.stdout:     # the tag without its objects (a partial clone)
+        pytest.skip('the v3.13.0 tree cannot be read: ' + archive.stderr.decode(errors='replace')[-200:])
+    subprocess.run([tar, '-x', '-C', str(target)], input=archive.stdout, check=True)
     return str(target)
 
 

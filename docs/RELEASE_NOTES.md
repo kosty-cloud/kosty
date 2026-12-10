@@ -68,8 +68,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **Config:** a tag exclusion with a field other than `key` / `value` (e.g. `Value:`) is a
   configuration error (exit 1): it excluded every value of the key. An empty `save_to` is
   refused: `--save-to ""` exits 2 and `save_to: ""` in kosty.yaml exits 1 (3.13.0 wrote the
-  report to the current directory); this and the other save_to rules below are applied before
-  the credentials in every command (a profile's save_to where it is used). A tag rule's `key`
+  report to the current directory); the save_to value rules below (empty, null, mistyped S3
+  URL, invisible characters, not UTF-8, bucket name) are checked before the credentials in
+  every command (a profile's save_to where it is used), while the save location check
+  (outside the current directory, network timeouts, S3 access) still runs after them. A tag
+  rule's `key`
   and `value` must each be one text (a list or an empty key, which never matched, is an
   error).
   - `role_arn: ""`, `aws_profile: ""`, `cross_account_role: ""`, `external_id: ""` and
@@ -191,8 +194,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     that does not answer: a configuration error after 10 s ("not read, the network share does
     not answer"); it hung forever.
   - 1: a check calling `sys.exit()` or raising `GeneratorExit`, `asyncio.CancelledError`, its
-    own `KeyboardInterrupt` or another `BaseException` fails alone ("the check raised ...", the
-    report is written): it ended the scan, with no report. A real Ctrl-C / SIGTERM still stops
+    own `KeyboardInterrupt` or another `BaseException` fails alone ("the check called
+    sys.exit(<code>)", "the check raised <exception>"; the report is written): it ended the scan, with no report. A real Ctrl-C / SIGTERM still stops
     the scan (1 / 143).
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
@@ -1622,7 +1625,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **iam-012 judges each assume action with its own Denies:** for an Allow to `"*"`, a "Deny
   unless" covering `sts:AssumeRole` was read for every assume action the Allow covers, so `Allow
   "*" sts:AssumeRoleWithWebIdentity` (CRITICAL on its own) plus `Deny "*" sts:AssumeRole` unless
-  `aws:PrincipalOrgID` gave no finding, though a Deny applies only to the actions it covers (IAM
+  `aws:PrincipalOrgID` gave no finding (since the fix reading a "Deny unless" for AWS
+  principals; CRITICAL in 3.13.0, which read no Deny), though a Deny applies only to the actions it covers (IAM
   User Guide, "Policy evaluation logic") and the web identity / SAML request stays open. Each
   assume action the Allow covers (`sts:AssumeRole`, `AssumeRoleWithSAML`,
   `AssumeRoleWithWebIdentity`) is now its own way in, judged with the Denies covering that
@@ -1894,9 +1898,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   Arabic letter and its combining marks or after a virama included), wrote `save_to:
   "~/reports"` to `./~/reports/` (no network share could hang it) and printed no "Pricing
   basis" line. Those notes now compare with 3.13.0, lines that net to no change are folded
-  into the new behaviour they qualify, and the notes name three changes they missed: iam-012
-  judging the statements after one it fails on, ebs-007's and sagemaker-002's new risk texts,
-  and a check raising `GeneratorExit` or another `BaseException` failing alone. Bullets
+  into the new behaviour they qualify, and the notes name the changes they missed: iam-012
+  judging the statements after one it fails on, `Allow "*"` on web identity / SAML pinned by
+  `aws:PrincipalAccount` alone now CRITICAL (no finding in 3.13.0), ebs-007's and
+  sagemaker-002's new risk texts, and a check calling `sys.exit()` or raising `GeneratorExit` or
+  another `BaseException` failing alone. Bullets
   superseded by later fixes say so. DOCUMENTATION.md no longer says the Snapshots service finds
   public snapshots (ebs-005 does; snapshots-001 reports old ones).
 

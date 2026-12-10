@@ -229,7 +229,7 @@ CHANGES = [
      'Exit codes', 'with spaces or\n    invisible characters around it'),
     ('per-service / ai: save_to config errors exit 1 before the credentials',
      'check the report settings first', 'Config',
-     'the other save_to rules below are applied before\n  the credentials in every command'),
+     'are checked before the credentials in\n  every command (a profile\'s save_to where it is used), while the save location check'),
     # lot 147 (audit 36)
     ('TOP COST SAVINGS lines count their cost findings', '"TOP COST SAVINGS" counted security findings',
      'Reports', 'Each "TOP COST SAVINGS" line counts its cost findings'),
