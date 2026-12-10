@@ -25,16 +25,20 @@ def _run(module, function, dbs, **kwargs):
 # 1. Neptune / DocumentDB instances are not RDS
 # --------------------------------------------------------------------------
 
-@pytest.mark.parametrize("module,function,extra", [
-    ("check_no_performance_insights", "check_no_performance_insights", {"PerformanceInsightsEnabled": False}),
-    ("check_long_backup_retention", "check_long_backup_retention", {"BackupRetentionPeriod": 14}),
-    ("check_gp2_storage", "check_gp2_storage", {"StorageType": "gp2", "AllocatedStorage": 100}),
+@pytest.mark.parametrize("module,function,extra,judged", [
+    # lot 162: each check judges them where its setting applies to them (rds-007 DocumentDB,
+    # rds-006 both: tests/test_regress_lot162_security.py)
+    ("check_no_performance_insights", "check_no_performance_insights", {"PerformanceInsightsEnabled": False},
+     ["docs-dev"]),
+    ("check_long_backup_retention", "check_long_backup_retention", {"BackupRetentionPeriod": 14},
+     ["graph-dev", "docs-dev"]),
+    ("check_gp2_storage", "check_gp2_storage", {"StorageType": "gp2", "AllocatedStorage": 100}, []),
 ])
-def test_neptune_and_docdb_are_skipped(module, function, extra):
+def test_neptune_and_docdb_are_skipped(module, function, extra, judged):
     """Bug: DescribeDBInstances also returns Neptune / DocumentDB instances:
     they were reported as RDS databases."""
     dbs = [_db("graph-dev", "neptune", **extra), _db("docs-dev", "docdb", **extra), _db("app-dev", **extra)]
-    assert [f.resource_id for f in _run(module, function, dbs)] == ["app-dev"]
+    assert [f.resource_id for f in _run(module, function, dbs)] == judged + ["app-dev"]
 
 
 def test_every_rds_check_filters_other_engines():

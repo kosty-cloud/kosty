@@ -308,11 +308,12 @@ def test_deny_pinning_another_account_raises_a_source_ip_pin(deny_condition, den
 
 @pytest.mark.parametrize('deny_p', [{'AWS': '*'}, '*'])
 def test_web_identity_deny_pinning_another_account_raises_a_source_ip_pin(deny_p):
-    """Review 2: the web identity analogue (aws:PrincipalArn still pins there; aws:PrincipalAccount
-    does not, lot 156)."""
+    """Review 2: the web identity analogue (aws:PrincipalAccount pins nothing there, lot 156;
+    lot 162: aws:PrincipalArn, absent from an unsigned request, names no other account: the
+    Deny lets no such caller past, or does not match it and the SourceIp pin remains)."""
     allow = _allow('*', 'sts:AssumeRoleWithWebIdentity', IP)
     assert _iam012(allow) == []
-    assert _iam012(allow, _deny(deny_p, 'sts:AssumeRoleWithWebIdentity', TO_OTHER[1])) == ['high']
+    assert _iam012(allow, _deny(deny_p, 'sts:AssumeRoleWithWebIdentity', TO_OTHER[1])) == []
     assert _iam012(allow, _deny(deny_p, 'sts:AssumeRoleWithWebIdentity', TO_OTHER[0])) == []
 
 

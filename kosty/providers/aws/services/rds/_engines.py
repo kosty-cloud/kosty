@@ -3,14 +3,21 @@
 # Neptune and DocumentDB instances come back from the RDS API too (Neptune API
 # reference, DescribeDBInstances: "can also return information for Amazon RDS
 # instances and Amazon DocDB instances"): they are not RDS and are priced and
-# configured differently.
+# configured differently. A check judges them only where the setting it reads
+# applies to them as to RDS (lot 162: skipping them all lost a public Neptune
+# instance, "Neptune Public Endpoints"). Judged: rds-006 and rds-011 (both),
+# rds-008 / rds-014 (Neptune), rds-007 / rds-009 (DocumentDB); the checks'
+# comments give the reasons, and why the others skip them.
 _NOT_RDS = ('neptune', 'docdb')
 
 
-def rds_only(instances):
-    """The RDS database instances of a DescribeDBInstances listing."""
+def rds_only(instances, judged=()):
+    """The DB instances of a DescribeDBInstances listing a check judges: the RDS
+    ones, and the Neptune / DocumentDB ones whose engine starts with one of
+    *judged* (a tuple of 'neptune' / 'docdb')."""
     for db in instances:
-        if not str(db.get('Engine', '')).lower().startswith(_NOT_RDS):
+        engine = str(db.get('Engine', '')).lower()
+        if not engine.startswith(_NOT_RDS) or engine.startswith(judged):
             yield db
 
 

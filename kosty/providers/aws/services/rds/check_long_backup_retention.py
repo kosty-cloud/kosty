@@ -20,7 +20,10 @@ def check_long_backup_retention(session: 'boto3.Session', region: str, **kwargs)
     findings = []
     clusters = set()   # retention is a cluster setting on Aurora: one finding per cluster
     try:
-        for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')):
+        # Neptune and DocumentDB clusters too: their retention (1 to 35 days) is a cluster
+        # setting, as on Aurora, and backup storage past the free allowance is billed
+        # (Neptune User Guide, "Backing up and restoring"; DocumentDB Developer Guide; their pricing pages)
+        for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances'), judged=('neptune', 'docdb')):
             # a member excluded by ARN, as one excluded by tags: a cluster whose
             # members are all excluded (`...:db:*`) is not reported
             if excluded_by_tags(db, kwargs) or excluded_cluster_member(db, kwargs, engines='any'):
