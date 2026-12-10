@@ -450,11 +450,25 @@ class MultiProfileRunner:
         always written regardless of output_format — it's lightweight and
         useful for CI pipelines that just want the totals. Every file gets a
         .sha256 sidecar (reporter._write_with_hash).
+
+        On a network share every filesystem call (resolve, mkdir, each file with
+        its sidecar) runs under the timeouts of a single run's save_file (30 s,
+        10 s for the mkdir): a share that stops answering after the validation
+        blocked kosty forever after the scan, Ctrl-C included on a hard NFS / SMB
+        mount. TimeoutError (an OSError) on expiry.
         """
-        Path(output_dir).resolve().mkdir(parents=True, exist_ok=True)
+        from .storage import StorageManager
+        storage = StorageManager()
+        root = output_dir
+
+        def blocking(call, timeout=30):
+            return storage.run_blocking(call, root, timeout)
+
+        resolved = blocking(lambda: Path(root).resolve())
+        blocking(lambda: resolved.mkdir(parents=True, exist_ok=True), 10)
         saved_files = []
         timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-        output_dir = str(Path(output_dir).resolve())
+        output_dir = str(resolved)
 
         for profile, result in self.results.items():
             if result['status'] != 'success':
@@ -485,19 +499,21 @@ class MultiProfileRunner:
                     'errors': list(getattr(reporter, 'scan_errors', []) or []),
                     'pricing_basis': PRICING_BASIS,   # what the savings figures are
                 }
-                _write_with_hash(json.dumps(report_data, indent=2, default=str), filename)
+                content = json.dumps(report_data, indent=2, default=str)
+                blocking(lambda: _write_with_hash(content, filename))
                 saved_files.append(filename)
                 print(f"📄 [{profile}] JSON report: {filename}", file=sys.stderr)
 
             if output_format in ('csv', 'all'):
                 filename = f"{output_dir}/kosty_audit_{safe_profile}_{timestamp}.csv"
                 csv_content = self._generate_csv_for_profile(reporter, profile)
-                _write_with_hash(csv_content, filename)
+                blocking(lambda: _write_with_hash(csv_content, filename))
                 saved_files.append(filename)
                 print(f"📊 [{profile}] CSV report: {filename}", file=sys.stderr)
 
         summary_file = f"{output_dir}/kosty_summary_{timestamp}.json"
-        _write_with_hash(json.dumps(self._generate_summary(), indent=2, default=str), summary_file)
+        summary = json.dumps(self._generate_summary(), indent=2, default=str)
+        blocking(lambda: _write_with_hash(summary, summary_file))
         saved_files.append(summary_file)
         print(f"\n📋 Summary report: {summary_file}", file=sys.stderr)
 
