@@ -205,7 +205,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     the error is recorded and no us-east-1 function is reported.
   - rds-007 skips instances where Performance Insights cannot be enabled: RDS for Db2, RDS for
     MySQL / MariaDB on db.t2 / db.t3 / db.t4g micro and small, Aurora MySQL on db.t2, db.t3,
-    db.t4g micro and small.
+    db.t4g micro and small, and RDS Custom (`custom-*` engines).
+  - rds-001 also skips a replica that has replicas of its own; an idle primary with read
+    replicas is still reported, its risk text says "source of N read replica(s): deleting it
+    promotes them to standalone instances".
+  - lambda-001 reports a container image function in us-east-1 even when the CloudFront
+    distributions cannot be read (it is never Lambda@Edge).
+  - apigateway-001 reads each REST API's traffic under its CloudWatch `ApiName` (the name
+    without non-ASCII characters, or the API id when none is left): an API named with
+    non-ASCII characters is no longer reported unused while it serves requests.
 - **Costs:**
   - `.metal` / `metal-NNxl` instances are priced as their real size (an m6a.metal was $63/mo
     instead of $6,055); an unknown size is "price unknown".
@@ -345,7 +353,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     "Pricing basis:" line with the savings. The dollar figures are unchanged.
   - apigateway-001 names an unused REST API by its id (`resource_id`; the name is in the
     issue, "API orders unused ...") and carries its ARN (`arn:aws:apigateway:<region>::/restapis/<id>`),
-    so `exclude.arns` matches it; it was named by the API name, which REST APIs may share.
+    so `exclude.arns` matches it; it was named by the API name, which REST APIs may share. The
+    name is its `ResourceName`.
 - **CLI:** `AWS_PROFILE` naming a missing profile exits 3 (it crashed, exit 1); `audit
   --profiles --region <invalid>` exits 2; `--verbose` with a file-only output says it only
   changes the console.
@@ -1489,6 +1498,31 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   comes with no saving, so no console printed the "Pricing basis" line with it (printed only
   when a finding has a saving). The text now reads "(ml.t3.medium ≈ $36.50/mo at the us-east-1
   On-Demand list price)"; every other dollar amount in a risk text comes with a saving.
+- **Lot 157 review: rds-001 and relay replicas:** rds-001 reported HIGH "Idle database: its
+  whole cost is the saving" for a replica with no connection that is the source of a cross-Region
+  DR copy or of a cascaded replica, which rds-003 now skips. It skips it too. An idle primary with
+  read replicas stays reported with its cost, and its risk text adds "source of N read
+  replica(s): deleting it promotes them to standalone instances; a cross-Region PostgreSQL
+  replica stops replicating instead" (RDS User Guide, "Considerations when deleting replicas",
+  "Cross-Region replication considerations"). rds-002 is unchanged: downsizing a relay replica
+  does not affect its replicas.
+- **apigateway-001 and non-ASCII API names:** API Gateway removes non-ASCII characters from the
+  `ApiName` dimension, and uses the API id when none is left (API Gateway Developer Guide,
+  "Amazon API Gateway dimensions and metrics"); the check queried the raw name, so
+  `commandes-été` (traffic under `commandes-t`) and `注文` (under its id) were reported unused
+  while serving requests. It now queries that `ApiName` and groups the REST APIs sharing it
+  (`café` and `caf`); the risk text names the shared `ApiName`. The finding's `resource_name` is
+  the API name. The check description and CLI help say "REST APIs" (it never read HTTP or
+  WebSocket APIs).
+- **rds-007 and RDS Custom:** RDS Custom for Oracle and for SQL Server cannot turn Performance
+  Insights on ("Unsupported settings for create and modify workflows", "Limitations for RDS
+  Custom for SQL Server"); their instances (`custom-*` engines) are skipped.
+- **lambda-001 when CloudFront cannot be read:** every idle us-east-1 function was skipped. A
+  container image function (`PackageType` `Image`) can never be Lambda@Edge, and a function's
+  package type cannot change: it is reported, and ListDistributions is not called when only such
+  functions are idle. The other Lambda@Edge restrictions (arm64, VPC, layers, environment
+  variables) are not used: ListFunctions shows them for `$LATEST`, not for the version CloudFront
+  runs.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

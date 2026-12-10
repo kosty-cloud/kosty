@@ -45,15 +45,21 @@ def check_unused_functions(session: 'boto3.Session', region: str, days=30, **kwa
         idle = [f for f in functions
                 if f['FunctionName'] in invocations   # else unknown (error recorded), not unused
                 and sum(invocations[f['FunctionName']]) == 0]
-        edge = _edge_functions(session) if region == 'us-east-1' and idle else set()
+        # A container image function is never Lambda@Edge ("Restrictions on
+        # Lambda@Edge"), and a function's package type cannot change (Lambda
+        # Developer Guide, "Deploying ... as .zip file archives"). The other
+        # restrictions (arm64, VPC, layers, environment variables) are read on
+        # $LATEST, not on the version CloudFront runs: they prove nothing.
+        maybe_edge = [f for f in idle if region == 'us-east-1' and f.get('PackageType') != 'Image']
+        edge = _edge_functions(session) if maybe_edge else set()
         for func in idle:
             try:
                 # A Lambda@Edge function publishes its metrics in the Region
                 # closest to where it ran, not under its own name in us-east-1
                 # (CloudFront Developer Guide, "Test and debug Lambda@Edge
                 # functions"): 0 here says nothing. None: CloudFront unreadable
-                # (error recorded), any us-east-1 function may be one.
-                if edge is None or func['FunctionArn'] in edge:
+                # (error recorded), any function that may be one is skipped.
+                if func in maybe_edge and (edge is None or func['FunctionArn'] in edge):
                     continue
                 findings.append(Finding(
                     check_id="aws-lambda-001", service="Lambda",

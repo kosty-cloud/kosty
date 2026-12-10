@@ -14,6 +14,35 @@ def rds_only(instances):
             yield db
 
 
+def read_replicas(db) -> list:
+    """The read replicas *db* is the source of: DB instances (an ARN for a
+    cross-Region one) and Aurora read replica clusters."""
+    return list(db.get('ReadReplicaDBInstanceIdentifiers') or []) + list(db.get('ReadReplicaDBClusterIdentifiers') or [])
+
+
+def relay_replica(db) -> bool:
+    """A read replica that has read replicas of its own (the relay of a
+    cascade, the source of a cross-Region DR copy or of an Aurora read replica
+    cluster): it feeds them, and deleting it promotes them to standalone
+    instances (RDS User Guide, "Considerations when deleting replicas")."""
+    return bool((db.get('ReadReplicaSourceDBInstanceIdentifier') or db.get('ReadReplicaSourceDBClusterIdentifier'))
+                and read_replicas(db))
+
+
+def replica_note(db) -> str:
+    """Risk-text note for a source DB instance that has read replicas: deleting
+    it "promotes each replica in the same AWS Region to a standalone DB
+    instance" (RDS User Guide, "Considerations when deleting replicas"); a
+    cross-Region PostgreSQL replica is not promoted, its replication is
+    terminated ("Cross-Region replication considerations")."""
+    count = len(read_replicas(db))
+    if not count:
+        return ""
+    return (f" (source of {count} read replica{'s' if count > 1 else ''}: deleting it promotes"
+            f" {'them' if count > 1 else 'it'} to standalone instances; a cross-Region PostgreSQL"
+            f" replica stops replicating instead)")
+
+
 def multi_az_cluster_member(db) -> bool:
     """A DB instance of a Multi-AZ DB cluster (not Aurora): it cannot be
     modified or deleted alone, only rebooted ("All modifications must be done

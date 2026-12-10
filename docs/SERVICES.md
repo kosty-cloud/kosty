@@ -21,7 +21,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
-| `aws-apigateway-001` | `kosty apigateway check-zero-requests` | cost | regional | Find APIs with zero requests |
+| `aws-apigateway-001` | `kosty apigateway check-zero-requests` | cost | regional | Find REST APIs with zero requests |
 | `aws-apigateway-002` | `kosty apigateway check-no-waf` | security | regional | Find stages not protected by WAF |
 | `aws-apigateway-003` | `kosty apigateway check-no-auth` | security | regional | Find endpoints with no authorization |
 | `aws-apigateway-004` | `kosty apigateway check-no-logging` | security | regional | Find stages with logging disabled |
@@ -341,20 +341,25 @@ its datapoints: it comes and goes between scans.
 
 `aws-lambda-001` reads each function's `Invocations` in its own region. A Lambda@Edge function
 publishes its metrics in the region where CloudFront ran it, so in us-east-1 the check skips the
-functions a CloudFront distribution of the account associates (one `ListDistributions` when a
-function there had no invocation); if the distributions cannot be read, the error is recorded and
-no us-east-1 function is reported.
+functions a CloudFront distribution of the account associates (`ListDistributions`, every page,
+read when a function there had no invocation); if the distributions cannot be read, the error is
+recorded and no us-east-1 function that may be Lambda@Edge is reported. A container image function
+(`PackageType` `Image`, which cannot change) is never Lambda@Edge: it is judged as in other regions.
 
-`aws-apigateway-001` names an unused REST API by its id (the name is in the issue) and carries its
-ARN. REST API metrics have no API id dimension: CloudWatch sums the REST APIs of one name under
-`ApiName`. No request under a name means none for each of its APIs (all are reported); traffic
-under it does not say which API served it, so an unused REST API named like a busy one is not
-reported.
+`aws-apigateway-001` covers REST (v1) APIs. It names an unused REST API by its id (`resource_id`;
+the name is the `resource_name` and in the issue) and carries its ARN. REST API metrics have no
+API id dimension: CloudWatch sums the REST APIs of one `ApiName`, the API name without its
+non-ASCII characters, or the API id when none is left (`commandes-été` publishes under
+`commandes-t`, and `café` and `caf` share `caf`). No request under an `ApiName` means none for
+each of its APIs (all are reported); traffic under it does not say which API served it, so an
+unused REST API whose `ApiName` is also a busy one's is not reported.
 
 `aws-rds-003` skips a replica that has replicas of its own (deleting it would promote them), and
-`aws-rds-007` skips the instances where Performance Insights cannot be enabled (RDS for Db2;
-MySQL / MariaDB on db.t2 / db.t3 / db.t4g micro and small; Aurora MySQL on db.t2, db.t3,
-db.t4g micro and small).
+so does `aws-rds-001`; an idle primary with read replicas is reported with a note that deleting it
+promotes them to standalone instances (a cross-Region PostgreSQL replica stops replicating
+instead). `aws-rds-007` skips the instances where Performance Insights cannot be enabled (RDS for
+Db2; RDS Custom; MySQL / MariaDB on db.t2 / db.t3 / db.t4g micro and small; Aurora MySQL on
+db.t2, db.t3, db.t4g micro and small).
 
 ---
 

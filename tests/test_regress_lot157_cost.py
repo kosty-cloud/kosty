@@ -225,7 +225,7 @@ def test_apigw001_same_named_unused_apis_are_told_apart():
         ("ccc333", "arn:aws:apigateway:us-east-1::/restapis/ccc333")]
     assert all("orders" in f.issue for f in findings[:2]) and "billing" in findings[2].issue
     # the shared metric is named: zero for the name is zero for each API
-    assert all("2 REST APIs named orders" in f.risk for f in findings[:2])
+    assert all("2 REST APIs whose CloudWatch ApiName is orders" in f.risk for f in findings[:2])
     assert "named" not in findings[2].risk
 
 
@@ -280,3 +280,147 @@ def test_every_dollar_risk_without_savings_names_its_basis():
             if "monthly_savings" not in window and "us-east-1 On-Demand" not in match.group(1):
                 offenders.append(f"{path.name}: {match.group(1)}")
     assert offenders == []
+
+
+# --- lot 157 review ----------------------------------------------------------
+
+def _rds001(dbs):
+    """rds-001 on *dbs*, each at 1% CPU and no connection."""
+    from kosty.providers.aws.services.rds.check_idle_instances import check_idle_instances
+    aws = StubbedAWS()
+    aws.stub("rds").add_response("describe_db_instances", {"DBInstances": dbs})
+    cloudwatch = aws.stub("cloudwatch")
+    if dbs:
+        cloudwatch.add_response("get_metric_data", _metrics(*[[1.0, 1.0]] * len(dbs)))   # CPU
+        cloudwatch.add_response("get_metric_data", _metrics(*[[0.0]] * len(dbs)))        # connections
+    with aws:
+        with collect_contained_errors("aws-rds-001", "us-east-1") as errors:
+            findings = check_idle_instances(session=aws.session, region=aws.region)
+    assert errors.messages == []
+    return findings
+
+
+@pytest.mark.parametrize("source", [{"ReadReplicaSourceDBInstanceIdentifier": "primary"},
+                                    {"ReadReplicaSourceDBClusterIdentifier": "mazcluster"}])
+def test_rds001_relay_replica_is_not_idle(source):
+    """Bug (review): rds-001 reported HIGH "Idle database: its whole cost is
+    the saving" for a replica that is the source of a cross-Region DR copy,
+    which rds-003 skips: deleting it promotes the copy."""
+    relay = _db("relay", Engine="postgres", ReadReplicaDBInstanceIdentifiers=[
+        f"arn:aws:rds:eu-west-1:{ACCOUNT_ID}:db:dr-copy"], **source)
+    # only the CPU query of the leaf runs: the relay is not judged
+    leaf = _db("leaf", Engine="postgres", ReadReplicaSourceDBInstanceIdentifier="relay")
+    findings = _rds001_two(relay, leaf)
+    assert [f.resource_id for f in findings] == ["leaf"]
+    assert "read replica" not in findings[0].risk
+
+
+def _rds001_two(relay, leaf):
+    from kosty.providers.aws.services.rds.check_idle_instances import check_idle_instances
+    aws = StubbedAWS()
+    aws.stub("rds").add_response("describe_db_instances", {"DBInstances": [relay, leaf]})
+    cloudwatch = aws.stub("cloudwatch")
+    cloudwatch.add_response("get_metric_data", _metrics([1.0, 1.0]))
+    cloudwatch.add_response("get_metric_data", _metrics([0.0]))
+    with aws:
+        with collect_contained_errors("aws-rds-001", "us-east-1") as errors:
+            findings = check_idle_instances(session=aws.session, region=aws.region)
+    assert errors.messages == []
+    return findings
+
+
+@pytest.mark.parametrize("replicas,text", [
+    ({"ReadReplicaDBInstanceIdentifiers": ["r1"]},
+     "(source of 1 read replica: deleting it promotes it to standalone instances;"),
+    ({"ReadReplicaDBInstanceIdentifiers": ["r1", f"arn:aws:rds:eu-west-1:{ACCOUNT_ID}:db:dr"],
+      "ReadReplicaDBClusterIdentifiers": ["aurora-rr"]},
+     "(source of 3 read replicas: deleting it promotes them to standalone instances;"),
+])
+def test_rds001_primary_with_replicas_names_them(replicas, text):
+    """A primary with no connection stays reported with its cost, and the risk
+    text says its replicas would be promoted (RDS User Guide, "Considerations
+    when deleting replicas")."""
+    [finding] = _rds001([_db("primary", **replicas)])
+    assert finding.monthly_savings > 0 and finding.severity.value == "high"
+    assert text in finding.risk and "cross-Region PostgreSQL replica stops replicating" in finding.risk
+
+
+def test_rds001_primary_without_replicas_has_no_note():
+    [finding] = _rds001([_db("solo", ReadReplicaDBInstanceIdentifiers=[], ReadReplicaDBClusterIdentifiers=[])])
+    assert "read replica" not in finding.risk
+
+
+@pytest.mark.parametrize("engine", ["custom-oracle-ee", "custom-oracle-ee-cdb", "custom-sqlserver-se",
+                                    "custom-sqlserver-web"])
+def test_rds007_skips_rds_custom(engine):
+    """Bug (review): RDS Custom cannot turn Performance Insights on (RDS Custom
+    for Oracle "Unsupported settings", RDS Custom for SQL Server limitations)."""
+    assert _rds007([("db", "db.m5.xlarge", engine)]) == []
+
+
+def _image(name):
+    return dict(_function(name), PackageType="Image")
+
+
+def test_lambda001_container_image_reported_when_cloudfront_is_unreadable():
+    """Review: a container image function can never be Lambda@Edge (and its
+    package type cannot change): it is reported even when CloudFront cannot
+    be read; a .zip function is not."""
+    findings, errors = _lambda001([_image("img"), dict(_function("zip"), PackageType="Zip")], [[], []],
+                                  cloudfront_error="AccessDenied")
+    assert [f.resource_id for f in findings] == ["img"]
+    assert any("AccessDenied" in m for m in errors)
+
+
+def test_lambda001_no_cloudfront_call_when_only_images_are_idle():
+    findings, errors = _lambda001([_image("img")], [[]])
+    assert errors == [] and [f.resource_id for f in findings] == ["img"]
+
+
+def test_lambda001_reads_every_page_of_distributions():
+    """The association may be on a later ListDistributions page."""
+    from kosty.providers.aws.services.lambda_func.check_functions import check_unused_functions
+    aws = StubbedAWS()
+    aws.stub("lambda").add_response("list_functions", {"Functions": [_function("edge"), _function("dead")]})
+    aws.stub("cloudwatch").add_response("get_metric_data", _metrics([], []))
+    cloudfront = aws.stub("cloudfront")
+    cloudfront.add_response("list_distributions", {"DistributionList": {
+        "Marker": "", "NextMarker": "M2", "MaxItems": 1, "IsTruncated": True, "Quantity": 1, "Items": [_dist()]}})
+    cloudfront.add_response("list_distributions", {"DistributionList": {
+        "Marker": "M2", "MaxItems": 1, "IsTruncated": False, "Quantity": 1,
+        "Items": [_dist(default=[LAMBDA_ARN + "edge:7"])]}}, {"Marker": "M2"})
+    with aws:
+        with collect_contained_errors("aws-lambda-001", "us-east-1") as errors:
+            findings = check_unused_functions(session=aws.session, region="us-east-1")
+    assert errors.messages == [] and [f.resource_id for f in findings] == ["dead"]
+
+
+def test_apigw001_queries_the_ascii_api_name():
+    """Bug (review): API Gateway removes non-ASCII characters from the ApiName
+    dimension, and uses the API id when none is left (API Gateway Developer
+    Guide, "Amazon API Gateway dimensions and metrics"): `commandes-été`'s
+    traffic is under `commandes-t`, `注文`'s under its id; the raw names were
+    queried and found nothing."""
+    findings = _apigw001([("aaa111", "commandes-été"), ("bbb222", "注文")], [3.0], [8.0],
+                         names=["commandes-t", "bbb222"])
+    assert findings == []
+
+
+def test_apigw001_names_sharing_an_ascii_name_share_one_query():
+    """`café` and `caf` publish under one ApiName `caf`: one query, both
+    reported when it is zero, the risk names the shared ApiName; the name
+    and id stay visible."""
+    findings = _apigw001([("aaa111", "café"), ("bbb222", "caf")], [], names=["caf"])
+    assert [(f.resource_id, f.resource_name) for f in findings] == [("aaa111", "café"), ("bbb222", "caf")]
+    assert all("2 REST APIs whose CloudWatch ApiName is caf share" in f.risk for f in findings)
+    assert "API café unused" in findings[0].issue
+    assert findings[0].to_dict()["ResourceName"] == "café"
+
+
+@pytest.mark.parametrize("name,metric", [
+    ("orders~v2", "orders~v2"), ("a\x7fb", "a\x7fb"),   # every ASCII character is kept (DEL included)
+    ("commandes-été", "commandes-t"), ("注文", "id1"), ("", "id1"),
+])
+def test_apigw001_metric_name(name, metric):
+    from kosty.providers.aws.services.apigateway.check_unused_apis import _metric_name
+    assert _metric_name({"id": "id1", "name": name}) == metric

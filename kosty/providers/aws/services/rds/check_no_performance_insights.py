@@ -41,6 +41,9 @@ def check_no_performance_insights(session: 'boto3.Session', region: str, **kwarg
 # not on db.t2/db.t3/db.t4g micro and small; "available for all RDS DB engines,
 # except RDS for Db2". Aurora User Guide, same page: Aurora MySQL not on db.t2,
 # db.t3, db.t4g.micro and db.t4g.small.
+# RDS Custom (engines custom-oracle-*, custom-sqlserver-*) does not support it
+# (RDS Custom for Oracle "Unsupported settings", RDS Custom for SQL Server
+# requirements and limitations).
 _SMALL = ('db.t2.micro', 'db.t2.small', 'db.t3.micro', 'db.t3.small', 'db.t4g.micro', 'db.t4g.small')
 
 
@@ -48,7 +51,7 @@ def _supported(db) -> bool:
     """Whether Performance Insights can be enabled on DB instance *db*."""
     engine = str(db.get('Engine', '')).lower()
     cls = str(db.get('DBInstanceClass', '')).lower()
-    if engine.startswith('db2'):
+    if engine.startswith(('db2', 'custom-')):
         return False
     if engine in ('mysql', 'mariadb'):
         return cls not in _SMALL

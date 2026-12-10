@@ -7,7 +7,8 @@ from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, cluster_arn, cluster_members,
-                                                        excluded_cluster_member, multi_az_cluster_member, rds_only)
+                                                        excluded_cluster_member, multi_az_cluster_member, rds_only,
+                                                        relay_replica, replica_note)
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from kosty.providers.aws.services._pricing import rds_cluster_monthly, rds_monthly, engine_price_note
@@ -39,6 +40,9 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                # a cross-region replica (source given as an ARN) is kept for
                # disaster recovery: unused by design, as rds-003 also assumes
                and not str(db.get('ReadReplicaSourceDBInstanceIdentifier', '')).startswith('arn:')
+               # a replica feeding replicas of its own is in use as their
+               # source (as rds-003); a primary with replicas stays judged
+               and not relay_replica(db)
                and not created_after(db.get('InstanceCreateTime'), start)]  # too new to judge  # Serverless v2 scales itself
         # the readers of an Aurora global database's secondary cluster or of an
         # Aurora replica cluster: disaster recovery too
@@ -76,6 +80,7 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                     severity=Severity.HIGH, finding_type=FindingType.COST,
                     risk=("Idle database: its whole cost is the saving"
                           + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
+                          + replica_note(db)
                           + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
                           + ("" if monthly else f" (price unknown for {db['DBInstanceClass']})")),
                     arn=db['DBInstanceArn'],
