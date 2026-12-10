@@ -314,6 +314,19 @@ CHANGES = [
     ('an S3 save_to bucket name with an impossible character exits 2 (1 in kosty.yaml)',
      'S3 bucket names in save_to', 'Exit codes',
      'an S3 `save_to` whose bucket name has a character no bucket name can\n    have'),
+    # lot 157 (audit 39)
+    ('rds-003 skips a replica that has replicas of its own',
+     'rds-003 and replicas that feed other replicas', 'Severity and scope',
+     'rds-003 skips a replica that has replicas of its own'),
+    ('lambda-001 skips us-east-1 functions CloudFront runs as Lambda@Edge',
+     'lambda-001 and Lambda@Edge', 'Severity and scope',
+     'lambda-001 skips a us-east-1 function a CloudFront distribution of the account runs as\n    Lambda@Edge'),
+    ('rds-007 skips instances where Performance Insights cannot be enabled',
+     'rds-007 where Performance Insights cannot be enabled', 'Severity and scope',
+     'rds-007 skips instances where Performance Insights cannot be enabled'),
+    ('apigateway-001 names a REST API by its id and carries its ARN',
+     'apigateway-001 and REST APIs sharing a name', 'Reports',
+     'apigateway-001 names an unused REST API by its id'),
 ]
 
 

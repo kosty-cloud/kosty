@@ -196,6 +196,16 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - sg-006 counts one rule per CIDR / prefix list / group reference, so more groups reach
     its threshold; public exposure S3 no longer rates a public bucket behind CloudFront
     "protected".
+  - rds-003 skips a replica that has replicas of its own (`ReadReplicaDBInstanceIdentifiers`
+    / `ReadReplicaDBClusterIdentifiers`: a relay of a cascade, the source of a cross-Region
+    DR copy): fewer findings, its leaves are judged instead.
+  - lambda-001 skips a us-east-1 function a CloudFront distribution of the account runs as
+    Lambda@Edge (`cloudfront:ListDistributions`, already in the policy, read once in
+    us-east-1 when a function there had no invocation); when the distributions cannot be read,
+    the error is recorded and no us-east-1 function is reported.
+  - rds-007 skips instances where Performance Insights cannot be enabled: RDS for Db2, RDS for
+    MySQL / MariaDB on db.t2 / db.t3 / db.t4g micro and small, Aurora MySQL on db.t2, db.t3,
+    db.t4g micro and small.
 - **Costs:**
   - `.metal` / `metal-NNxl` instances are priced as their real size (an m6a.metal was $63/mo
     instead of $6,055); an unknown size is "price unknown".
@@ -333,6 +343,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - Every JSON report has a top-level `pricing_basis`: the savings are estimates at us-east-1
     On-Demand list prices, in USD, whatever the region; the console prints it as a
     "Pricing basis:" line with the savings. The dollar figures are unchanged.
+  - apigateway-001 names an unused REST API by its id (`resource_id`; the name is in the
+    issue, "API orders unused ...") and carries its ARN (`arn:aws:apigateway:<region>::/restapis/<id>`),
+    so `exclude.arns` matches it; it was named by the API name, which REST APIs may share.
 - **CLI:** `AWS_PROFILE` naming a missing profile exits 3 (it crashed, exit 1); `audit
   --profiles --region <invalid>` exits 2; `--verbose` with a file-only output says it only
   changes the console.
@@ -1442,6 +1455,40 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   of legacy us-east-1 buckets, 255 characters at most: "Bucket naming rules", Amazon S3 User
   Guide; or an access point ARN), so access point aliases, directory buckets and access point
   ARNs (`s3://arn:aws:s3:<region>:<account>:accesspoint:<name>/reports/`) stay valid.
+- **rds-003 and replicas that feed other replicas:** a replica with no connection was reported
+  HIGH "A replica nobody reads from: its whole instance cost is the saving" without reading its
+  own replicas: the relay of a cascade, or the source of a cross-Region disaster recovery copy
+  (which kosty itself skips), was reported, and deleting it promotes its replicas to standalone
+  instances (RDS User Guide, "Working with DB instance read replicas"). A replica whose
+  `ReadReplicaDBInstanceIdentifiers` or `ReadReplicaDBClusterIdentifiers` is not empty is no
+  longer reported; the last replica of the chain is judged as before.
+- **lambda-001 and Lambda@Edge:** the check reads `AWS/Lambda Invocations` by function name in
+  the function's own region; a Lambda@Edge function (in us-east-1, run by CloudFront) publishes
+  its metrics in the region where it ran, so a live edge function was "0 invocations in 30 days —
+  Dead code". In us-east-1, when a function had no invocation, the check lists the account's
+  CloudFront distributions (ListDistributions, once; `cloudfront:ListDistributions` is already in
+  the documented policy) and skips the functions a cache behavior associates (any version: a
+  Lambda@Edge function and its distribution are in the same account). If the distributions cannot
+  be read, the error is recorded and no us-east-1 function is called dead. Other regions are
+  unchanged (Lambda@Edge functions are in us-east-1 only).
+- **rds-007 where Performance Insights cannot be enabled:** "Performance Insights disabled" was
+  reported on RDS for Db2 (not supported) and on RDS for MySQL / MariaDB db.t2 / db.t3 / db.t4g
+  micro and small instances (not supported on those classes, RDS User Guide "Amazon RDS DB
+  engine, Region, and instance class support for Database Insights"). They are skipped, and so
+  are Aurora MySQL instances on db.t2, db.t3, db.t4g.micro and db.t4g.small (Aurora User Guide,
+  same page).
+- **apigateway-001 and REST APIs sharing a name:** the finding's `resource_id` was the API name,
+  so two unused REST APIs named alike were two findings with one name and no ARN. It is now the
+  API id, with the name in the issue ("API orders unused (0 requests in 30 days)") and the ARN
+  `arn:aws:apigateway:<region>::/restapis/<id>` (`exclude.arns`). CloudWatch has no API id
+  dimension for REST APIs and sums same-named APIs under `ApiName`: the check queries each name
+  once; no request under the name means none for each of its APIs (the risk text says the
+  metrics are shared), and traffic under it says nothing of which API served it, so none of them
+  is reported (an unused API named like a busy one is still not found; SERVICES.md says so).
+- **sagemaker-002's dollar figure names its basis:** its risk text "(ml.t3.medium ≈ $36.50/mo)"
+  comes with no saving, so no console printed the "Pricing basis" line with it (printed only
+  when a finding has a saving). The text now reads "(ml.t3.medium ≈ $36.50/mo at the us-east-1
+  On-Demand list price)"; every other dollar amount in a risk text comes with a saving.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

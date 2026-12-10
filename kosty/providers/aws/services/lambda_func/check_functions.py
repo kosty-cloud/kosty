@@ -6,7 +6,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import public_statements, restricts_caller, statements
 from kosty.providers.aws.cloudwatch_utils import metric_values
-from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.pagination import iter_items, iter_pages
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -42,19 +42,27 @@ def check_unused_functions(session: 'boto3.Session', region: str, days=30, **kwa
         invocations = metric_values(cw, [(f['FunctionName'], 'AWS/Lambda', 'Invocations',
                                           [{'Name': 'FunctionName', 'Value': f['FunctionName']}]) for f in functions],
                                     start, end, 86400, 'Sum') if functions else {}
-        for func in functions:
+        idle = [f for f in functions
+                if f['FunctionName'] in invocations   # else unknown (error recorded), not unused
+                and sum(invocations[f['FunctionName']]) == 0]
+        edge = _edge_functions(session) if region == 'us-east-1' and idle else set()
+        for func in idle:
             try:
-                if func['FunctionName'] not in invocations:
-                    continue  # metric unknown (error recorded), not unused
-                if sum(invocations[func['FunctionName']]) == 0:
-                    findings.append(Finding(
-                        check_id="aws-lambda-001", service="Lambda",
-                        resource_id=func['FunctionName'], region=region, account_id=account_id,
-                        issue=f"0 invocations in {days} days",
-                        severity=Severity.LOW, finding_type=FindingType.COST,
-                        risk="Dead code — potential security surface with no business value",
-                        arn=func['FunctionArn'],
-                    ))
+                # A Lambda@Edge function publishes its metrics in the Region
+                # closest to where it ran, not under its own name in us-east-1
+                # (CloudFront Developer Guide, "Test and debug Lambda@Edge
+                # functions"): 0 here says nothing. None: CloudFront unreadable
+                # (error recorded), any us-east-1 function may be one.
+                if edge is None or func['FunctionArn'] in edge:
+                    continue
+                findings.append(Finding(
+                    check_id="aws-lambda-001", service="Lambda",
+                    resource_id=func['FunctionName'], region=region, account_id=account_id,
+                    issue=f"0 invocations in {days} days",
+                    severity=Severity.LOW, finding_type=FindingType.COST,
+                    risk="Dead code — potential security surface with no business value",
+                    arn=func['FunctionArn'],
+                ))
             except Exception as _exc:
                 handle_check_error(_exc)
                 continue
@@ -175,6 +183,29 @@ def check_outdated_runtime(session: 'boto3.Session', region: str, **kwargs) -> L
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _edge_functions(session):
+    """The (unqualified) ARNs of the functions a CloudFront distribution of the
+    account runs as Lambda@Edge, or None when the distributions cannot be read
+    (error recorded). A Lambda@Edge function is in us-east-1, owned by the
+    distribution's account, and associated by a numbered version ARN
+    (CloudFront Developer Guide, "Restrictions on edge functions"), in the
+    default cache behavior or another one."""
+    try:
+        arns = set()
+        for page in iter_pages(session.client('cloudfront'), 'list_distributions'):
+            for dist in (page.get('DistributionList') or {}).get('Items') or []:
+                behaviors = [dist.get('DefaultCacheBehavior') or {}] + list(
+                    (dist.get('CacheBehaviors') or {}).get('Items') or [])
+                for behavior in behaviors:
+                    for assoc in (behavior.get('LambdaFunctionAssociations') or {}).get('Items') or []:
+                        # arn:aws:lambda:us-east-1:123456789012:function:name:3
+                        arns.add(':'.join(str(assoc.get('LambdaFunctionARN', '')).split(':')[:7]))
+        return arns
+    except Exception as _exc:
+        handle_check_error(_exc)
+        return None
 
 
 def _changed_since(last_modified, start):
