@@ -362,6 +362,16 @@ CHANGES = [
     ('iam-012: Principal "*" pinned by aws:SourceIp is HIGH when a Deny on {"AWS": "*"} pins another account',
      'its pin to another\n  account without ExternalId makes a HIGH', 'Security',
      'iam-012 reports (HIGH) `Principal "*"` (or `{"AWS": "*"}`) pinned by `aws:SourceIp`'),
+    # lot 161 (audit 40)
+    ('audit --profiles times out (exit 1) on a hung network share instead of hanging',
+     '`audit --profiles` reports on a hung network share', 'Exit codes',
+     '1: `audit --profiles` writing its reports to a network share that stops answering'),
+    ('a ZWJ after an Arabic letter and its combining marks is accepted in save_to',
+     'A ZWJ after an Arabic letter carrying a combining mark', 'Exit codes',
+     'ending with a ZWJ after an Arabic letter that joins and its\n    combining marks'),
+    ('the Pricing basis line goes with a dollar figure shown',
+     'The "Pricing basis" line goes with a dollar figure shown', 'Messages',
+     'The "Pricing basis:" line is printed under a dollar figure the console shows'),
 ]
 
 

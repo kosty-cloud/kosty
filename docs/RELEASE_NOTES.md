@@ -169,6 +169,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     stays accepted.
   - 1: a network `--save-to` path on a hung mount times out after 10 s ("Network path access
     timeout"); it hung forever, Ctrl-C included, when resolving the path.
+  - 1: `audit --profiles` writing its reports to a network share that stops answering after
+    the validation: "Report not saved to <dir>: operation timed out after 30s", as a single
+    run (it hung forever after the scan, Ctrl-C included); 3 / 4 / 5 still win when a
+    profile's errors say more.
+  - 0: a save_to path segment ending with a ZWJ after an Arabic letter that joins and its
+    combining marks (U+0647 U+064E U+200D: heh, fatha, ZWJ) is accepted (it exited 2, 1 in
+    kosty.yaml).
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -179,6 +186,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   says nothing is written; with `--profiles` a failed role is one "✗ Failed" line per profile.
   - bedrock-011 / bedrock-012 (`--deep`) warn when their CloudWatch Logs Insights query does
     not complete (the exit code is unchanged).
+  - The "Pricing basis:" line is printed under a dollar figure the console shows: per-service
+    findings whose savings are hidden (no `--verbose`) no longer print it; `kosty ai` prints it
+    under an issue text naming an amount without `--verbose` too.
 - **`audit --profiles` with MFA:** each profile asks its code (kosty.yaml `mfa_serial` or a
   `~/.aws/config` role) in the main thread when it starts, one prompt at a time.
 - **Severity and scope:**
@@ -1640,6 +1650,36 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **iam-012 and an error in one trust statement:** an error while judging one statement ended
   the role (the ways in found before it were still reported): a later CRITICAL statement was
   lost. The error is recorded and the next statements are judged.
+- **`audit --profiles` reports on a hung network share:** a single run writes its reports to a
+  network share (`//server/...`, `/mnt/`, `/media/`, `/net/`, `/Volumes/`) under the documented
+  30 s timeout, resolving the path included; `--profiles` validated the share with the 10 s
+  timeout, then wrote the per-profile reports, their `.sha256` sidecars and the summary with
+  plain blocking calls: a share that stopped answering after the validation hung kosty forever
+  after the scan (Ctrl-C included on a hard NFS / SMB mount). Those writes now go through the
+  same timeouts (30 s for the path and each file, 10 s for the directory): "Report not saved to
+  <dir>: operation timed out after 30s; a report being written may be incomplete or lack its
+  .sha256", exit 1 (3 / 4 / 5 when a profile's errors say more), as a single run's "report not
+  saved"; Ctrl-C stops the run while a write blocks. Local directories are written as before,
+  and a write error that is no timeout keeps its message ("Could not write the reports to
+  <dir>: ..."). The other report writers (`kosty audit`, `--organization`,
+  per-service commands, `public-exposure`, `kosty ai`) already went through it.
+- **A ZWJ after an Arabic letter carrying a combining mark:** a save_to path segment ending with
+  a ZWJ after an Arabic letter that joins (its joining form) was accepted only with the ZWJ right
+  after the letter; with a combining mark between them (a fatha or a shadda: U+0647 U+064E
+  U+200D, U+0628 U+0651 U+200D), which is transparent to joining (Joining_Type T,
+  ArabicShaping.txt), it was refused as "invisible characters around a path segment" (exit 2, 1
+  in kosty.yaml). The combining marks of the joining scripts (Arabic, Syriac, N'Ko, Mongolian,
+  Adlam ...: Unicode 17.0 tables, the same on every Python) between the letter and the ZWJ are
+  now skipped; a mark of another script (an acute, an enclosing circle, a mark that draws
+  nothing such as U+16FE4 KHITAN SMALL SCRIPT FILLER), an invisible one (a combining grapheme
+  joiner, a variation selector) and every other ZWJ are still refused.
+- **The "Pricing basis" line goes with a dollar figure shown:** the per-service console printed
+  it under any finding with a saving, while the saving itself is shown with `--verbose` only, so
+  without `--verbose` it often named the basis of no dollar figure printed; `kosty ai` printed it
+  with `--verbose` only, also under an issue text naming an amount (secretsmanager-001's
+  "($0.40/mo)") shown without it. Both now print it when a finding with a saving shows a dollar
+  figure (its "Savings:" line, or a risk or issue text naming the amount); the `kosty audit` and
+  `--profiles` summaries are unchanged (they print it with their dollar totals).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
