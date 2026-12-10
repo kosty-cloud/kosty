@@ -84,7 +84,9 @@ def test_iam_012_principal_star_with_a_deny_unless_pinned_caller(deny):
     evaluation logic"), yet it was CRITICAL: the Deny was not read."""
     assert _iam012(ALLOW_ANY, deny) == []                                     # observed: ['critical']
     assert _iam012(deny, ALLOW_ANY) == []                                     # order does not matter
-    assert _iam012(dict(ALLOW_ANY, Principal='*'), deny) == []
+    # Allow "*": only a Deny naming "*" pins it ({"AWS": "*"} is documented as "*" for anonymous
+    # users only: review of lot 159, conservative)
+    assert _iam012(dict(ALLOW_ANY, Principal='*'), deny) == ([] if deny['Principal'] == '*' else ['critical'])
     # the same pin written on the Allow: no finding either
     assert _iam012(dict(ALLOW_ANY, Condition={'StringEquals': {'aws:PrincipalOrgID': ORG}})) == []
 
@@ -232,7 +234,9 @@ def test_iam_012_cross_account_with_a_deny_unless_external_id(deny):
     dict(_deny(NOT_EXTERNAL_ID), Effect='Allow'),
 ])
 def test_iam_012_cross_account_with_a_deny_that_does_not_require_external_id_stays_high(deny):
-    assert _iam012(ALLOW_OTHER, deny) == ['high']
+    # lot 159: every Allow is judged, the worst reported: Allow "*" unless an ExternalId lets
+    # any caller in (no ExternalId, or another one): CRITICAL
+    assert _iam012(ALLOW_OTHER, deny) == (['critical'] if deny['Effect'] == 'Allow' else ['high'])
 
 
 def test_iam_012_cross_account_deny_per_trusted_principal():
