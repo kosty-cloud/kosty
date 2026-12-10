@@ -553,7 +553,7 @@ CI log or a signed message) and compare against that copy.
 10. **CloudWatch** — log groups without retention, unused alarms
 11. **Backup** — empty vaults
 12. **NAT Gateway** — unused, redundant
-13. **Snapshots** — old, public
+13. **Snapshots** — old snapshots (public ones: EBS)
 14. **API Gateway** — no WAF, no auth, no throttling, CloudFront bypass
 15. **DynamoDB** — idle tables
 16. **Route53** — unused hosted zones
