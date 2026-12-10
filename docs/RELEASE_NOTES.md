@@ -322,8 +322,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `sts:AssumeRoleWithSAML` when a Deny of `sts:AssumeRole` only pins the caller: a Deny applies
     to the actions it covers, so it does not refuse those requests. For those two actions a Deny
     counts only when it names `"*"` (not `{"AWS": "*"}`), and `aws:userid` /
-    `aws:PrincipalAccount` pin no caller (more findings); a Deny of those actions naming `"*"`
-    now counts for them (fewer findings).
+    `aws:PrincipalAccount` pin no caller (more findings; a HIGH pinned by them next to another
+    pin, such as `aws:SourceIp`, goes); a Deny of those actions naming `"*"` now counts for them
+    (fewer findings).
   - ec2-008 reports an instance whose web ports are open to no public IPv4 source (443 from
     private or other non-global ranges, another security group or `::/0` only): more findings.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
