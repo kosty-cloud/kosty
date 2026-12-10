@@ -314,6 +314,10 @@ CHANGES = [
     ('an S3 save_to bucket name with an impossible character exits 2 (1 in kosty.yaml)',
      'S3 bucket names in save_to', 'Exit codes',
      'an S3 `save_to` whose bucket name has a character no bucket name can\n    have'),
+    # lot 156 (audit 39)
+    ('iam-012: a Deny of sts:AssumeRole no longer hides a "*" web identity / SAML Allow',
+     'iam-012 judges each assume action with its own Denies', 'Security',
+     'iam-012 reports (CRITICAL) `Principal "*"` allowed `sts:AssumeRoleWithWebIdentity`'),
 ]
 
 
