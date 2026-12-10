@@ -61,11 +61,17 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     one finding per check, resource and issue (bedrock-010 reports a bucket once, with its ARN,
     not once per region); sagemaker-001 counts shadow variants; sagemaker-003 does not suggest
     Spot for warm-pool jobs; cloudwatch-003 keeps metrics read by Metrics Insights alarms.
+  - ebs-007's risk text says how to shrink the volume (an EBS volume only grows: copy the data
+    to a new, smaller volume; sc1 / st1 only from 125 GiB and not for a boot volume), not
+    "Oversized — consider smaller volume or downgrade type"; sagemaker-002's names the price
+    basis of its "≈ $36.50/mo".
 - **Config:** a tag exclusion with a field other than `key` / `value` (e.g. `Value:`) is a
   configuration error (exit 1): it excluded every value of the key. An empty `save_to` is
   refused: `--save-to ""` exits 2 and `save_to: ""` in kosty.yaml exits 1 (3.13.0 wrote the
-  report to the current directory). A tag rule's `key` and `value` must each be one text
-  (a list or an empty key, which never matched, is an error).
+  report to the current directory); this and the other save_to rules below are applied before
+  the credentials in every command (a profile's save_to where it is used). A tag rule's `key`
+  and `value` must each be one text (a list or an empty key, which never matched, is an
+  error).
   - `role_arn: ""`, `aws_profile: ""`, `cross_account_role: ""`, `external_id: ""` and
     `mfa_serial: ""` are a configuration error, exit 1 (a profile's empty `role_arn` scanned
     the ambient account); `null` still unsets a key.
@@ -75,7 +81,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - `save_to: "~/reports"` is the `reports` directory of your home (3.13.0 wrote to a
     `./~/reports/` directory and the scan went on): outside the current directory, the save
     location is refused before the scan, exit 1, unless `--allow-outside-cwd` or
-    `save_to_allow_outside: true`.
+    `save_to_allow_outside: true`. A quoted `--save-to "~/reports"` too. With HOME on a network
+    share, the network path timeouts apply (10 s for the save location check: "Network path
+    access timeout", exit 1; 30 s for each write).
   - `save_to: "S3://bkt/"` or `"s3:/bkt/"` (starting with `s3:`, in any case, but not exactly
     `s3://`) is a configuration error, exit 1: the report was written to a local `./S3:/bkt/`
     directory and said "saved". So is an S3 URL with spaces around it (`" s3://bkt/"`): it
@@ -112,9 +120,6 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `--regions` / `--region` (it scanned the configured regions), with `--profiles` too.
   - 1: `regions: []` in kosty.yaml when no profile or `--regions` gives the regions (it
     scanned us-east-1).
-  - 1: a profile's mistyped or empty `save_to` in a per-service or `kosty ai` command, before
-    the credentials (it was checked after them: an MFA code was asked first, and it exited 3
-    when the credentials failed).
   - 5: `kosty public-exposure` when AWS cannot be reached, times out or throttles (it
     reported "no issues", exit 0); with one region down and the others answering, 0 and
     warnings.
@@ -151,12 +156,17 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     the report was written to a `./<U+200B>/` directory), and a `--save-to` with a path segment,
     local or S3, made of invisible characters or with one around it, spaces included
     (`$'\u200b/'`, `out/\u200b/`, `$'reports\u200b/'`, `" reports/"`, `s3://bkt/\u200b/`: a folder or
-    key that looks like another, exit 0). A variation selector or tag characters ending a
-    segment are part of it only after the character they belong to: U+FE0E / U+FE0F after an
-    emoji, U+FE00–FE02 or an ideographic variation selector after a CJK unified ideograph, a
-    Mongolian free variation selector after a Mongolian letter, tag digits and lowercase tag
-    letters closed by a cancel tag after the black flag, a ZWJ / ZWNJ after a virama (a
-    half form or a chillu: `क्‌`). Anything else is refused:
+    key that looks like another, exit 0); U+1D159 MUSICAL SYMBOL NULL NOTEHEAD (drawn blank) and
+    the Egyptian hieroglyph format controls (U+13439–1343F) around a segment count as invisible.
+    A variation selector or tag characters ending a segment are part of it only after the
+    character they belong to: U+FE0E / U+FE0F after an emoji, U+FE00–FE02 or an ideographic
+    variation selector after a CJK unified ideograph, a Mongolian free variation selector after a
+    Mongolian letter, tag digits and lowercase tag letters closed by a cancel tag after the black
+    flag. A ZWJ / ZWNJ ending a segment is part of it after a virama (a half form or a chillu:
+    `क्‌`, the viramas of Unicode 14 to 16 too), a ZWJ also after an Arabic letter that joins,
+    with or without combining marks between them (`ه‍`, `هَ‍`); a prepended concatenation mark (an
+    Arabic number or year sign, an end of ayah) is part of a segment it starts (`out/؁٢٠٢٦/`).
+    These stay accepted, as in 3.13.0. Anything else is refused:
     `s3://bkt/reports` followed by U+FE0F (uploaded under an invisible key) and also the other
     standardized variation sequences ending a segment (U+FE00 after a math symbol, a curly quote,
     a Myanmar letter or a hieroglyph, `0` + U+FE00 ...). The same `save_to:` in kosty.yaml exits
@@ -167,31 +177,23 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     have (`s3://my bucket/x`, `s3://bkt:1/x`, a non-ASCII or invisible character inside it):
     it failed the save location check after the credentials, exit 1 (3 when they were
     refused).
-  - 2 (1 in kosty.yaml) for a save_to path segment of U+1D159 MUSICAL SYMBOL NULL NOTEHEAD,
-    drawn blank (it was accepted); a segment starting with an Arabic number or year sign or an
-    end of ayah (`out/؁٢٠٢٦/`), or ending with a ZWJ after an Arabic letter that joins (`ه‍`),
-    stays accepted.
   - 1: a network `--save-to` path on a hung mount times out after 10 s ("Network path access
     timeout"); it hung forever, Ctrl-C included, when resolving the path.
   - 1: `audit --profiles` writing its reports to a network share that stops answering after
     the validation: "Report not saved to <dir>: operation timed out after 30s", as a single
     run (it hung forever after the scan, Ctrl-C included); 3 / 4 / 5 still win when a
     profile's errors say more.
-  - 0: a save_to path segment ending with a ZWJ after an Arabic letter that joins and its
-    combining marks (U+0647 U+064E U+200D: heh, fatha, ZWJ) is accepted (it exited 2, 1 in
-    kosty.yaml).
-  - The same save_to answer on every Python: a path segment ending with a ZWJ after a virama
-    of Unicode 14 to 16 (a Kawi conjoiner, a Tagalog pamudpod, Tulu-Tigalari, Gurung Khema) is
-    accepted, one ending with an Egyptian hieroglyph format control (U+13439–1343F) refused
-    (exit 2, 1 in kosty.yaml); it depended on the Python's Unicode version.
   - 2 (1 in kosty.yaml): a save_to that is not UTF-8 text (bytes that are not UTF-8 in
-    `--save-to`, a `"\udcff"` escape in kosty.yaml), before the credentials: `kosty audit`
-    crashed with a traceback after them (exit 1).
-  - 1: `save_to: "~/reports"` with HOME on a network share that does not answer times out as
-    any network path ("Network path access timeout"); it hung forever.
+    `--save-to`, a `"\udcff"` escape in kosty.yaml), before the credentials: it failed after
+    them, exit 1 (the save location check, or a UnicodeEncodeError traceback from `kosty audit`
+    on a UTF-8 console).
   - 1: kosty.yaml (`--config-file`, `./kosty.yaml`, `~/.kosty/config.yaml`) on a network share
     that does not answer: a configuration error after 10 s ("not read, the network share does
     not answer"); it hung forever.
+  - 1: a check calling `sys.exit()` or raising `GeneratorExit`, `asyncio.CancelledError`, its
+    own `KeyboardInterrupt` or another `BaseException` fails alone ("the check raised ...", the
+    report is written): it ended the scan, with no report. A real Ctrl-C / SIGTERM still stops
+    the scan (1 / 143).
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -202,9 +204,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   says nothing is written; with `--profiles` a failed role is one "✗ Failed" line per profile.
   - bedrock-011 / bedrock-012 (`--deep`) warn when their CloudWatch Logs Insights query does
     not complete (the exit code is unchanged).
-  - The "Pricing basis:" line is printed under a dollar figure the console shows: per-service
-    findings whose savings are hidden (no `--verbose`) no longer print it; `kosty ai` prints it
-    under an issue text naming an amount without `--verbose` too.
+  - The "Pricing basis:" line is printed under a dollar figure the console shows (a new line,
+    with the reports' `pricing_basis`: **Reports** below): per-service and `kosty ai` findings
+    print it when a finding with a saving shows an amount (its "Savings:" line, with
+    `--verbose`, or an issue or risk text naming it), the `kosty audit` and `--profiles`
+    summaries with their dollar totals.
   - `audit --profiles --output json|csv` prints the "Pricing basis:" line once on stderr after
     the "✓ Completed: ..., $X/month" lines when one shows a saving.
   - A single run's "❌ JSON report not saved: operation timed out after 30s" (a network share
@@ -346,7 +350,12 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     that account directly).
   - iam-012 reports a role trusting a web identity (OIDC) provider when no condition pins whose
     token it is (`sub` `repo:*`, `aud` only, Cognito without the pool's `aud`): CRITICAL for a
-    shared issuer (GitHub, GitLab.com, Google ...), HIGH for an EKS, CircleCI or Cognito one; public
+    shared issuer (GitHub, GitLab.com, Google ...), HIGH for an EKS, CircleCI or Cognito one
+    (3.13.0 read no `Federated` principal); not when it is pinned by a "Deny unless" on the
+    subject (`Deny` ... `StringNotLike sub repo:octo-org/*`), nor when a condition on
+    `aws:PrincipalArn`, `aws:PrincipalOrgID` or `aws:PrincipalOrgPaths` closes the provider
+    (required by the Allow, no token gets in; a Deny naming `"*"` or the provider "unless" them
+    refuses every token: those keys are absent from a web identity request). Public
     exposure calls EKS `publicAccessCidrs` covering the internet together open; public
     exposure, ec2-005 to 008 and eip-003 read a public IP on a secondary interface or private
     IP, with that interface's security groups.
@@ -356,8 +365,6 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - The internet opened by several rules or groups together (`0.0.0.0/1` + `128.0.0.0/1` on
     one port) is open: sg-001 / 002 / 004 per group, ec2-005 / 006 / 007, eip-003 and public
     exposure over every group of the public interface.
-  - iam-012 no longer reports a web identity role pinned by a "Deny unless" on the subject
-    (`Deny` ... `StringNotLike sub repo:octo-org/*`).
   - iam-012 no longer reports a role trusting `{"AWS": "*"}` or another account when a
     "Deny unless" pins the organization or requires a literal ExternalId (`Deny` ...
     `StringNotEquals aws:PrincipalOrgID o-...` / `sts:ExternalId ...`); for a role trusting
@@ -374,10 +381,6 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     Deny unless the organization, no finding; it was CRITICAL); its `Federated` part is judged
     as a `Federated` trust is (an open GitHub provider: CRITICAL "Web identity role open ..."),
     its `Service` part is not rated.
-  - iam-012 no longer reports a web identity provider that a condition on `aws:PrincipalArn`,
-    `aws:PrincipalOrgID` or `aws:PrincipalOrgPaths` closes: required by the Allow
-    (`StringEquals aws:PrincipalOrgID`), no token gets in; a Deny naming `"*"` or the provider
-    "unless" them refuses every token (those keys are absent from a web identity request).
   - iam-012 reports (HIGH) a role whose ExternalId is a policy variable
     (`${aws:PrincipalAccount}`), on the Allow as in a Deny.
   - iam-012 and `Principal "*"` pinned by `aws:userid`, which 3.13.0 reported CRITICAL
@@ -393,22 +396,26 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - iam-012 no longer reports a trust statement that allows only `sts:TagSession` /
     `sts:SetSourceIdentity` (permissions-only actions): an AWS principal assumes a role with
     `sts:AssumeRole`.
-  - iam-012 reports (CRITICAL) `Principal "*"` allowed `sts:AssumeRoleWithWebIdentity` or
-    `sts:AssumeRoleWithSAML` when a Deny of `sts:AssumeRole` only pins the caller: a Deny applies
-    to the actions it covers, so it does not refuse those requests. For those two actions a Deny
-    counts when it names `"*"` (a Deny on `{"AWS": "*"}` counts for an Allow on
-    `{"AWS": "*"}`, and is judged both ways for an Allow to `"*"`), and `aws:userid` /
-    `aws:PrincipalAccount` pin no caller (more findings; a HIGH pinned by them next to another
-    pin, such as `aws:SourceIp`, goes); a Deny of those actions naming `"*"` now counts for them
-    (fewer findings).
+  - iam-012 judges each assume action an Allow to `Principal "*"` covers (`sts:AssumeRole`,
+    `sts:AssumeRoleWithWebIdentity`, `sts:AssumeRoleWithSAML`) with the Denies covering that
+    action: a Deny of `sts:AssumeRoleWithWebIdentity` / `sts:AssumeRoleWithSAML` naming `"*"`
+    now closes those requests (fewer findings), while a Deny of `sts:AssumeRole` only leaves
+    them open (`Allow "*" sts:AssumeRoleWithWebIdentity` + `Deny "*" sts:AssumeRole` unless the
+    organization stays CRITICAL, as in 3.13.0, which read no Deny). For those two actions a
+    Deny on `{"AWS": "*"}` counts for an Allow on `{"AWS": "*"}` and is judged both ways for an
+    Allow to `"*"`, and `aws:userid` / `aws:PrincipalAccount` pin no caller: `Allow "*"` on
+    `sts:AssumeRoleWithWebIdentity`, `sts:AssumeRole*` or `sts:*` pinned by
+    `aws:PrincipalAccount` alone is CRITICAL (no finding in 3.13.0: more findings).
   - iam-012 judges every Allow statement of a trust policy and reports the worst: a role
     trusting another account without ExternalId (HIGH) and, in another statement, `"*"` or an
     open GitHub / GitLab.com provider (CRITICAL) is CRITICAL (it was HIGH); still one finding
     per role. Every provider of a `Federated` list is judged too: an open EKS provider listed
-    before an open GitHub one is CRITICAL with the GitHub text (it was HIGH).
+    before an open GitHub one is CRITICAL with the GitHub text. An error judging one statement
+    is recorded and the role's next statements are still judged (3.13.0 left the rest of the
+    role unread).
   - iam-012 reads a Deny on `{"AWS": "*"}` for a web identity / SAML Allow on `{"AWS": "*"}`
     (`Allow {"AWS": "*"} sts:*` + `Deny {"AWS": "*"} sts:*` unless the organization: no
-    finding, CRITICAL since an earlier 3.13.1 fix), and a Deny without condition: it closes
+    finding; CRITICAL in 3.13.0, which read no Deny), and a Deny without condition: it closes
     the actions it covers to the principals it names (`"*"`, the trusted account, the web
     identity provider), so `Allow "*" sts:AssumeRole` + `Deny "*" sts:AssumeRole` (no
     condition) is no longer CRITICAL (`Allow "*" sts:*` stays CRITICAL: the web identity /
@@ -1255,7 +1262,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **iam-012 reads a "Deny unless" on the subject:** a GitHub Actions role allowed on `aud`
   only, with a Deny of the same provider (or `Principal "*"`) refusing
   `sts:AssumeRoleWithWebIdentity` unless `sub` matches (`StringNotLike sub repo:octo-org/*`)
-  lets only that organization in, but was reported CRITICAL: Deny statements were not read.
+  lets only that organization in, but was reported CRITICAL (since the fix reading web identity
+  trust, above; 3.13.0 read no `Federated` principal): Deny statements were not read.
   A Deny whose whole condition is one `StringNotEquals` / `StringNotEqualsIgnoreCase` /
   `StringNotLike` (`...IfExists` too: it also refuses a token without the claim) on one claim,
   with values that would pin the role in an Allow, now pins it. A Deny with a second key or
@@ -1366,7 +1374,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   text, ec2-005, ec2-007, ebs-007, iam-009): the demo now shows the checks' texts.
 - **iam-012 tells another account's unique ids:** `{"AWS": "*"}` pinned, on the Allow or
   through a "Deny unless", to `aws:userid` = `AROA<id>:*` (a role's sessions) or `AIDA<id>`
-  (a user) gave no finding: a unique id does not say its account. Yet when it is a role of
+  (a user) gave no finding (since an earlier fix of this version; 3.13.0 reported it CRITICAL):
+  a unique id does not say its account. Yet when it is a role of
   another account, that role assumes without ExternalId, the deputy `Principal
   arn:aws:iam::<other>:role/R` is reported HIGH for. iam-012 now lists every role before
   judging any (their `RoleId`s, from the ListRoles pages it already reads) and, only when a
@@ -1399,7 +1408,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   refused, exit 2; it is valid now). Anything else at the end is an invisible character around
   the URL: `--save-to` exits 2, `save_to:` in kosty.yaml 1 (the other standardized variation
   sequences, U+FE00 after a math symbol, a curly quote, a Myanmar letter or a hieroglyph, or
-  `0` + U+FE00, are refused too at the end of an S3 URL).
+  `0` + U+FE00, are refused too at the end of an S3 URL). The path-segment rule below, and
+  later fixes of this version, also keep a ZWJ / ZWNJ after a virama and a ZWJ after an Arabic
+  letter that joins at the end of an S3 URL.
 - **A save_to of invisible characters only is empty:** the emptiness test used `str.strip()`,
   which keeps the zero-width characters: `--save-to $'\u200b'` wrote the report to a
   `./<U+200B>/` directory and said "saved". A value of invisible characters only (U+2800, the
@@ -1424,7 +1435,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   emoji's selector, a flag's tags, a CJK ideograph's or a Mongolian letter's selector, or a
   ZWJ / ZWNJ after a virama (a word-final half form or chillu: `ന്‍`), ending a segment are
   part of it (`out/❤️/` stays valid); `./reports/`, `~/x`, `C:\x\`, `\\server\share\`
-  and `..` are unchanged.
+  and `..` are unchanged. Later fixes of this version (below) also accept a ZWJ after an
+  Arabic letter that joins and a prepended concatenation mark starting a segment, and refuse
+  U+1D159 and the Egyptian hieroglyph format controls around one.
 - **iam-012 reads the Action of a trust statement:** an Allow on an AWS principal (or `"*"`)
   was judged whatever its actions, so a statement allowing only `sts:TagSession` (a
   "permissions-only" action, allowed next to `sts:AssumeRole` to pass session tags: IAM User
@@ -1462,9 +1475,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   was reported at $16.43/mo with nothing naming the basis, and China regions bill in CNY. The
   figures are unchanged; the console prints "Pricing basis: estimates at us-east-1 On-Demand list
   prices, in USD; other regions are priced differently, and China regions bill in CNY" with the
-  savings (`kosty audit` summary, per-service commands, `kosty ai --verbose`, the `--profiles`
-  summary), every JSON report (`kosty audit`, per-service, `kosty ai`, `--profiles` reports and
-  summary) has a top-level `pricing_basis` with that text, the dashboard shows it under the
+  savings (`kosty audit` summary, per-service commands, `kosty ai`, the `--profiles` summary;
+  when exactly: "The "Pricing basis" line goes with a dollar figure shown" and "`audit
+  --profiles` names the pricing basis in every output", below), every JSON report (`kosty
+  audit`, per-service, `kosty ai`, `--profiles` reports and summary) has a top-level `pricing_basis` with that text, the dashboard shows it under the
   savings (and in a `--profiles` summary's notice), and the README, SERVICES.md,
   CLI_REFERENCE.md, MULTI_PROFILE_GUIDE.md, ARCHITECTURE_V3.md and the dashboard README say so;
   the plugin authors' note in `_pricing.py` asks for these prices. CSV reports are unchanged.
@@ -1575,8 +1589,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   metrics are shared), and traffic under it says nothing of which API served it, so none of them
   is reported (an unused API named like a busy one is still not found; SERVICES.md says so).
 - **sagemaker-002's dollar figure names its basis:** its risk text "(ml.t3.medium ≈ $36.50/mo)"
-  comes with no saving, so no console printed the "Pricing basis" line with it (printed only
-  when a finding has a saving). The text now reads "(ml.t3.medium ≈ $36.50/mo at the us-east-1
+  comes with no saving, so no console prints the "Pricing basis" line with it (the line goes
+  only with a finding that has a saving: "The "Pricing basis" line goes with a dollar figure
+  shown", below). The text now reads "(ml.t3.medium ≈ $36.50/mo at the us-east-1
   On-Demand list price)"; every other dollar amount in a risk text comes with a saving.
 - **rds-001 and relay replicas:** rds-001 reported HIGH "Idle database: its
   whole cost is the saving" for a replica with no connection that is the source of a cross-Region
@@ -1614,13 +1629,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   action, and the worst is reported; reversed, a Deny of `sts:AssumeRoleWithWebIdentity` / SAML
   now counts for those actions (it was not read: a conservative CRITICAL). For a web identity /
   SAML request (unsigned) and an Allow to `"*"`, only a Deny naming `"*"` counted (a later
-  3.13.1 fix judges one on `{"AWS": "*"}` both ways), as for the Federated principals in
-  3.13.0 (whether `{"AWS": "*"}` matches such a caller is not
+  3.13.1 fix judges one on `{"AWS": "*"}` both ways), as for the `Federated` principals read
+  since the fix reading web identity trust (3.13.0 read neither Deny statements nor `Federated`
+  principals; whether `{"AWS": "*"}` matches such a caller is not
   documented: IAM User Guide, "*" and `{"AWS": "*"}` are equivalent "for anonymous users"),
   and `aws:userid` /
   `aws:PrincipalAccount`, whose value in such a request is not documented, pin nothing there,
   on the Allow as in a Deny: `Allow "*" sts:*` with a Deny on `{"AWS": "*"}` unless the
-  organization is now CRITICAL (no finding before).
+  organization is CRITICAL again (no finding since the fix reading a "Deny unless" for AWS
+  principals; CRITICAL in 3.13.0, which read no Deny).
 - **Test suite hang (tests only, kosty unchanged):** the suite could hang for good (once under
   Python 3.10: 45 minutes, 55 GB, the garbage collector walking the heap) in a test running the
   real engine over a `MagicMock` session. `MagicMock` creates a magic method (`__iter__`,
@@ -1644,7 +1661,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   are not read (nothing is worse).
 - **iam-012 and a Deny on `{"AWS": "*"}` for web identity / SAML:** since the fix judging
   each assume action with its own Denies, `Allow {"AWS": "*"} sts:*` + `Deny {"AWS": "*"}
-  sts:*` unless `aws:PrincipalOrgID` was CRITICAL (no finding in 3.13.0): for a web identity
+  sts:*` unless `aws:PrincipalOrgID` was CRITICAL again (no finding after the fix reading a
+  "Deny unless" for AWS principals; CRITICAL in 3.13.0, which read no Deny): for a web identity
   / SAML request only a Deny naming `"*"` counted. Whether `{"AWS": "*"}` matches such a
   caller is still not documented (the IAM User Guide makes `"*"` and `{"AWS": "*"}`
   equivalent "for anonymous users"; it calls the unsigned AssumeRoleWithWebIdentity /
@@ -1659,8 +1677,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   "Deny unless" statements were): `Allow "*"` + `Deny "*" sts:AssumeRole` was CRITICAL, and
   `Allow "*" sts:AssumeRole*` with a `Deny "*"` of AssumeRoleWithSAML /
   AssumeRoleWithWebIdentity and a `Deny "*" sts:AssumeRole` unless the organization was
-  CRITICAL since the fix judging each assume action with its own Denies (no finding in
-  3.13.0). Such a Deny now closes the assume
+  CRITICAL again since the fix judging each assume action with its own Denies (no finding
+  after the fix reading a "Deny unless" for AWS principals; CRITICAL in 3.13.0, which read no
+  Deny). Such a Deny now closes the assume
   actions it covers (an `Action` / `NotAction` element is required) to the principals it
   names: for an Allow to `"*"` a Deny naming `"*"` (one on `{"AWS": "*"}` is judged both
   ways, the worst kept: below), for an Allow to `{"AWS": "*"}` one naming `"*"` or
@@ -1681,13 +1700,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   organization, CRITICAL, as in 3.13.0, which read no Deny), and read (its pin to another
   account without ExternalId makes a HIGH of an Allow that `aws:SourceIp` alone pins: `Allow
   "*"` + `IpAddress aws:SourceIp` + `Deny {"AWS": "*"}` unless `aws:PrincipalAccount` of
-  another account is HIGH, as it was before this lot; the web identity analogue, unless
+  another account is HIGH, as it was before this lot (no finding in 3.13.0); the web identity
+  analogue, unless
   `aws:PrincipalArn` of another account's role, is not: a later fix of this version,
   `aws:PrincipalArn` is absent from those unsigned requests). An Allow to `{"AWS": "*"}` is
   still pinned or closed by a Deny on `{"AWS": "*"}`.
 - **iam-012 judges every provider of a `Federated` list:** the first open provider was
   reported: `{"Federated": [<EKS provider>, <GitHub provider>]}` with nothing pinned was HIGH
-  with the EKS text, though the GitHub way in alone is CRITICAL. The worst provider is now
+  with the EKS text (since the fix reading web identity trust; 3.13.0 read no `Federated`
+  principal), though the GitHub way in alone is CRITICAL. The worst provider is now
   reported (the first shared one, else the first).
 - **iam-012 and an error in one trust statement:** an error while judging one statement ended
   the role (the ways in found before it were still reported): a later CRITICAL statement was
@@ -1710,8 +1731,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   after the letter; with a combining mark between them (a fatha or a shadda: U+0647 U+064E
   U+200D, U+0628 U+0651 U+200D), which is transparent to joining (Joining_Type T,
   ArabicShaping.txt), it was refused as "invisible characters around a path segment" (exit 2, 1
-  in kosty.yaml). The combining marks of the joining scripts (Arabic, Syriac, N'Ko, Mongolian,
-  Adlam ...: Unicode 17.0 tables, the same on every Python) between the letter and the ZWJ are
+  in kosty.yaml) since lot 151's segment rule (3.13.0 accepted it, as any segment). The
+  combining marks of the joining scripts (Arabic, Syriac, N'Ko, Mongolian, Adlam ...: Unicode 17.0 tables, the same on every Python) between the letter and the ZWJ are
   now skipped; a mark of another script (an acute, an enclosing circle, a mark that draws
   nothing such as U+16FE4 KHITAN SMALL SCRIPT FILLER), an invisible one (a combining grapheme
   joiner, a variation selector) and every other ZWJ are still refused.
@@ -1750,7 +1771,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **iam-012: no "another account" from `aws:PrincipalArn` for web identity / SAML:** `Allow "*"`
   pinned by `aws:SourceIp` on `sts:AssumeRoleWithWebIdentity` (or SAML) + `Deny {"AWS": "*"}`
   unless `aws:PrincipalArn` is another account's role was HIGH (as was an Allow on those
-  actions requiring such an `aws:PrincipalArn`). `aws:PrincipalArn` "is included in the request
+  actions requiring such an `aws:PrincipalArn`), since a fix of this version (no finding in
+  3.13.0). `aws:PrincipalArn` "is included in the request
   context for all signed requests" (IAM User Guide, global condition keys) and those calls are
   unsigned ("does not require the use of AWS security credentials", STS API Reference): the key
   is absent, a negated condition on it is true and a positive one false, so the Deny lets no
@@ -1759,7 +1781,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **iam-012: keys a web identity request does not carry close the provider:** the web identity
   rules read only the provider's claims: `Allow {"Federated": <GitHub>}` (or next to
   `{"AWS": "*"}`) requiring `aws:PrincipalOrgID`, or with `Deny "*"` unless
-  `aws:PrincipalOrgID`, was CRITICAL "Web identity role open ...", though such a request
+  `aws:PrincipalOrgID`, was CRITICAL "Web identity role open ..." (since the fix reading web
+  identity trust; no finding in 3.13.0, which read no `Federated` principal), though such a
+  request
   carries no `aws:PrincipalArn` ("included ... for all signed requests"), `aws:PrincipalOrgID`
   nor `aws:PrincipalOrgPaths` ("Anonymous requests do not include this key"): a positive test
   of them is false, so the Allow lets no token in, and a negated one true, so a Deny naming
@@ -1767,7 +1791,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   token. `...IfExists`, `ForAllValues:`, `Null` and negated tests on the Allow, a Deny on
   `{"AWS": "*"}` only, or a Deny with another test, are not read that way (the provider stays
   open). An Allow to `{"AWS": "*", "Federated": <GitHub>}` requiring another account's
-  `aws:PrincipalArn` is HIGH (its AWS part), no longer CRITICAL.
+  `aws:PrincipalArn` is HIGH (its AWS part), no longer CRITICAL (no finding in 3.13.0).
 - **rds-014 on Neptune, rds-006 on a DB cluster:** rds-014's risk for a Neptune writer said
   "Missing security patches", but Neptune installs patch releases whatever the setting: it
   now says "New minor engine versions are not applied automatically (patch releases still
@@ -1860,6 +1884,21 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   abandoned write may have left the report cut short or without its .sha256. They add "; a
   report being written may be incomplete or lack its .sha256" now; other write errors keep their
   message.
+- **Release notes measured against 3.13.0:** several upgrade notes and bullets gave a state of
+  this version's own earlier fixes as the old behaviour. 3.13.0's iam-012 read no Deny
+  statement and no `Federated` principal: `Allow {"AWS": "*"} sts:*` + `Deny {"AWS": "*"}
+  sts:*` unless the organization, and `Allow "*" sts:AssumeRole*` with those Denies, were
+  CRITICAL in 3.13.0, not "no finding"; a `Federated` list with an open provider gave no
+  finding (not HIGH); a `"*"` web identity Allow with a Deny of `sts:AssumeRole` unless the
+  organization was already CRITICAL. 3.13.0 accepted every save_to path segment (a ZWJ after an
+  Arabic letter and its combining marks or after a virama included), wrote `save_to:
+  "~/reports"` to `./~/reports/` (no network share could hang it) and printed no "Pricing
+  basis" line. Those notes now compare with 3.13.0, lines that net to no change are folded
+  into the new behaviour they qualify, and the notes name three changes they missed: iam-012
+  judging the statements after one it fails on, ebs-007's and sagemaker-002's new risk texts,
+  and a check raising `GeneratorExit` or another `BaseException` failing alone. Bullets
+  superseded by later fixes say so. DOCUMENTATION.md no longer says the Snapshots service finds
+  public snapshots (ebs-005 does; snapshots-001 reports old ones).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
