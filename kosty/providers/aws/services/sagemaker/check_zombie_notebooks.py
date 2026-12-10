@@ -22,7 +22,7 @@ def check_zombie_notebooks(session: 'boto3.Session', region: str, **kwargs) -> L
                 resource_id=nb['NotebookInstanceName'], region=region, account_id=account_id,
                 issue=f"Running notebook ({nb.get('InstanceType', 'unknown')})",
                 severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                risk="Billed every hour while running, even idle (ml.t3.medium ≈ $36.50/mo)",
+                risk="Billed every hour while running, even idle (ml.t3.medium ≈ $36.50/mo at the us-east-1 On-Demand list price)",
                 arn=nb.get('NotebookInstanceArn', ''),
             ))
     except Exception as _exc:
