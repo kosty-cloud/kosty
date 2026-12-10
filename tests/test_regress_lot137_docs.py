@@ -327,6 +327,18 @@ CHANGES = [
     ('apigateway-001 names a REST API by its id and carries its ARN',
      'apigateway-001 and REST APIs sharing a name', 'Reports',
      'apigateway-001 names an unused REST API by its id'),
+    # lot 157 review
+    ('rds-001 skips relay replicas; an idle primary names its read replicas',
+     'Lot 157 review: rds-001 and relay replicas', 'Severity and scope',
+     'rds-001 also skips a replica that has replicas of its own'),
+    ('apigateway-001 reads the ASCII ApiName (or the id)',
+     'apigateway-001 and non-ASCII API names', 'Severity and scope',
+     'apigateway-001 reads each REST API\'s traffic under its CloudWatch `ApiName`'),
+    ('rds-007 skips RDS Custom',
+     'rds-007 and RDS Custom', 'Severity and scope', 'and RDS Custom (`custom-*` engines)'),
+    ('lambda-001 reports container image functions when CloudFront is unreadable',
+     'lambda-001 when CloudFront cannot be read', 'Severity and scope',
+     'lambda-001 reports a container image function in us-east-1'),
 ]
 
 
