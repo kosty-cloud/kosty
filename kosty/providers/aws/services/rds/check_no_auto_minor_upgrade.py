@@ -1,3 +1,4 @@
+import re
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
@@ -18,10 +19,14 @@ def check_no_auto_minor_upgrade(session: 'boto3.Session', region: str, **kwargs)
     account_id = get_account_id(session)
     findings = []
     try:
-        for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')):
+        # DocumentDB: "Does not apply ... does not perform minor version upgrades regardless of
+        # the value set" (DocumentDB API reference, DBInstance). Neptune: its writer's setting
+        # (_neptune_judged).
+        writers = {}   # Neptune cluster id -> the writer whose setting counts, or None
+        for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances'), judged=('neptune',)):
             if excluded_by_tags(db, kwargs):
                 continue
-            if not db.get('AutoMinorVersionUpgrade', True):
+            if not db.get('AutoMinorVersionUpgrade', True) and _neptune_judged(rds, db, writers):
                 findings.append(Finding(
                     check_id="aws-rds-014", service="RDS",
                     resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
@@ -31,3 +36,36 @@ def check_no_auto_minor_upgrade(session: 'boto3.Session', region: str, **kwargs)
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+# Neptune User Guide, "Managing engine updates to your Neptune DB cluster":
+# "AutoMinorVersionUpgrade is only effective for minor version upgrades above engine
+# release 1.3.0.0"; "Automatic minor version upgrades don't apply to Neptune clusters that
+# are part of a global database"; the setting read is the writer's ("If you have the
+# AutoMinorVersionUpgrade field set to false in the writer instance of your DB cluster, they
+# are applied only if you explicitly install them").
+_NEPTUNE_FROM = (1, 3)
+
+
+def _neptune_judged(rds, db, writers) -> bool:
+    """False for a Neptune instance whose setting has no effect: not the writer of its
+    cluster, a cluster of a global database or on an engine release before 1.3.0.0. Each
+    cluster is read once (*writers*); an error is recorded and skips its instances."""
+    if not str(db.get('Engine', '')).lower().startswith('neptune'):
+        return True
+    version = re.match(r'(\d+)\.(\d+)(\.|$)', str(db.get('EngineVersion', '')))   # 1.4.6.0, 1.2.1.0.R7
+    if not version or (int(version[1]), int(version[2])) < _NEPTUNE_FROM:
+        return False
+    cluster = db.get('DBClusterIdentifier')
+    if not cluster:
+        return False   # (every Neptune instance belongs to a cluster)
+    if cluster not in writers:
+        writers[cluster] = None
+        try:
+            for found in rds.describe_db_clusters(DBClusterIdentifier=cluster)['DBClusters']:
+                if not found.get('GlobalClusterIdentifier'):
+                    writers[cluster] = next((m.get('DBInstanceIdentifier') for m in found.get('DBClusterMembers') or []
+                                             if m.get('IsClusterWriter')), None)
+        except Exception as _exc:
+            handle_check_error(_exc)
+    return writers[cluster] == db.get('DBInstanceIdentifier')

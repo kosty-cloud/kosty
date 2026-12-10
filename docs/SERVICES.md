@@ -361,6 +361,16 @@ instead). `aws-rds-007` skips the instances where Performance Insights cannot be
 Db2; RDS Custom; MySQL / MariaDB on db.t2 / db.t3 / db.t4g micro and small; Aurora MySQL on
 db.t2, db.t3, db.t4g micro and small).
 
+DescribeDBInstances also returns Neptune and DocumentDB instances. An RDS check judges them only
+where the setting it reads applies to them as to RDS: `aws-rds-008` judges Neptune (public
+endpoints are a Neptune instance setting; DocumentDB has none), `aws-rds-011` both (security
+groups), `aws-rds-009` DocumentDB (a Neptune instance's encryption is its cluster's),
+`aws-rds-007` DocumentDB outside the GovCloud Regions (Neptune has no Performance Insights),
+`aws-rds-006` both, once per cluster, and `aws-rds-014` the writer of a Neptune cluster on engine
+release 1.3.0.0 or later outside a global database (the only instance whose setting Neptune
+reads; DocumentDB applies no minor version upgrade). The other RDS checks skip both (RDS prices
+and `AWS/RDS` metrics, or a setting they do not have).
+
 ---
 
 ## Public Exposure Audit (1 check)

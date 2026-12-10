@@ -18,10 +18,13 @@ def check_no_performance_insights(session: 'boto3.Session', region: str, **kwarg
     account_id = get_account_id(session)
     findings = []
     try:
-        for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')):
+        # DocumentDB instance-based clusters support Performance Insights (DocumentDB
+        # Developer Guide, "Monitoring with Performance Insights"); Neptune does not
+        # (PerformanceInsightsEnabled "(Not supported by Neptune)", Neptune API reference)
+        for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances'), judged=('docdb',)):
             if excluded_by_tags(db, kwargs):
                 continue
-            if not _supported(db):
+            if not _supported(db, region):
                 continue   # it cannot be enabled there: nothing to fix
             if not db.get('PerformanceInsightsEnabled', False):
                 findings.append(Finding(
@@ -47,10 +50,14 @@ def check_no_performance_insights(session: 'boto3.Session', region: str, **kwarg
 _SMALL = ('db.t2.micro', 'db.t2.small', 'db.t3.micro', 'db.t3.small', 'db.t4g.micro', 'db.t4g.small')
 
 
-def _supported(db) -> bool:
-    """Whether Performance Insights can be enabled on DB instance *db*."""
+def _supported(db, region: str) -> bool:
+    """Whether Performance Insights can be enabled on DB instance *db* in *region*."""
     engine = str(db.get('Engine', '')).lower()
     cls = str(db.get('DBInstanceClass', '')).lower()
+    if engine.startswith('docdb'):
+        # "Performance Insights in the AWS GovCloud (US-East) and AWS GovCloud (US-West)
+        # Regions are not available" (DocumentDB Developer Guide, same page)
+        return not str(region).startswith('us-gov-')
     if engine.startswith(('db2', 'custom-')):
         return False
     if engine in ('mysql', 'mariadb'):
