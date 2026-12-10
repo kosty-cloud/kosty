@@ -371,9 +371,11 @@ def test_rds_unknown_class_says_the_price_is_unknown():
     guessed: the finding says the price is unknown instead of showing $0."""
     from kosty.providers.aws.services.rds.check_idle_instances import check_idle_instances
     aws = StubbedAWS()
-    aws.stub("rds").add_response("describe_db_instances", {"DBInstances": [{
+    rds = aws.stub("rds")
+    rds.add_response("describe_db_instances", {"DBInstances": [{
         "DBInstanceIdentifier": "db1", "DBInstanceClass": "db.r8g.large", "DBInstanceStatus": "available",
         "Engine": "mysql", "InstanceCreateTime": OLD, "DBInstanceArn": "arn:aws:rds:us-east-1:1:db:db1"}]})
+    rds.add_response("describe_blue_green_deployments", {"BlueGreenDeployments": []}, {})   # lot 163
     stub_metric_data(aws.stub("cloudwatch"), [("AWS/RDS", "CPUUtilization",
                                                [{"Name": "DBInstanceIdentifier", "Value": "db1"}])],
                      [[0.5]], 3600, "Average")

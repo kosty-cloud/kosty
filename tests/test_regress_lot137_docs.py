@@ -389,6 +389,26 @@ CHANGES = [
     ('rds-006 reads the retention of a DB cluster on the cluster',
      'rds-014 on Neptune, rds-006 on a DB cluster', 'Findings that change',
      "rds-006 reads a\n  cluster member's retention on its DB cluster"),
+    # lot 163 (audit 41)
+    ('rds-001 / rds-002 keep the Aurora failover reader',
+     'The Aurora failover reader is no idle or oversized database', 'Costs',
+     'the reader an Aurora failover would promote while the writer is in use'),
+    ('rds-001 / rds-003 skip RDS Blue/Green deployments',
+     '**RDS Blue/Green deployments:**', 'Costs',
+     'rds-001 / rds-003 skip the databases of an RDS Blue/Green deployment not switched over'),
+    ('audit --profiles json / csv prints the pricing basis',
+     '`audit --profiles` names the pricing basis in every output', 'Messages',
+     '`audit --profiles --output json|csv` prints the "Pricing basis:" line once on stderr'),
+    # lot 163 review (audit 41)
+    ('rds-002 skips the green copies of Blue/Green deployments',
+     'rds-002 skips the green ones and judges the blue ones', 'Costs',
+     'rds-002 its green copies'),
+    ('an idle green copy of an INVALID_CONFIGURATION deployment is reported',
+     'its idle green copy is reported with', 'Costs',
+     'an idle green copy of a deployment in `INVALID_CONFIGURATION` is reported, with the action'),
+    ('Blue/Green unreadable: engines without Blue/Green still judged',
+     'Oracle, SQL Server, Db2, RDS Custom and Multi-AZ DB clusters, which have no Blue/Green deployment',
+     'Costs', '(Oracle, SQL Server and Db2 still are)'),
 ]
 
 

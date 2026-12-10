@@ -5,7 +5,8 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services.rds._engines import rds_only, relay_replica
+from kosty.providers.aws.services.rds._engines import (blue_green_capable, blue_green_members, blue_green_role,
+                                                        invalid_green_note, rds_only, relay_replica)
 from kosty.providers.aws.services._pricing import engine_price_note, rds_monthly
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
@@ -44,12 +45,18 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
         connections = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'DatabaseConnections',
                                           [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
                                          for db in replicas], start, end, 86400, 'Maximum') if replicas else {}
-        for db in replicas:
+        # metric unknown (error recorded): not unused
+        unused = [db for db in replicas if db['DBInstanceIdentifier'] in connections
+                  and max(connections[db['DBInstanceIdentifier']], default=0) == 0]
+        # the green copy of a Blue/Green deployment replicates from its blue
+        # source and serves no client before switchover
+        # (_engines.blue_green_members): read once when a replica that can be
+        # in a deployment is unused
+        blue_green = blue_green_members(rds) if any(blue_green_capable(db) for db in unused) else {}
+        for db in unused:
             try:
-                if db['DBInstanceIdentifier'] not in connections:
-                    continue  # metric unknown (error recorded), not unused
-                peak = max(connections[db['DBInstanceIdentifier']], default=0)
-                if peak == 0:
+                role, deployment = blue_green_role(db, blue_green)
+                if role not in ('source', 'target', 'unknown'):
                     monthly = rds_monthly(db.get('DBInstanceClass', '')) * (2 if db.get('MultiAZ') else 1)
                     findings.append(Finding(
                         check_id="aws-rds-003", service="RDS",
@@ -58,6 +65,7 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
                         severity=Severity.HIGH, finding_type=FindingType.COST,
                         risk="A replica nobody reads from: its whole instance cost is the saving"
                              + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
+                             + (invalid_green_note(deployment) if role == 'invalid' else "")
                              + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
                              + ("" if monthly else f" (price unknown for {db.get('DBInstanceClass')})"),
                         arn=db['DBInstanceArn'], monthly_savings=monthly,

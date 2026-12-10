@@ -2,6 +2,9 @@
 
 from datetime import datetime, timedelta, timezone
 
+import sys
+from unittest.mock import patch
+
 import pytest
 
 from kosty.providers.aws.error_utils import collect_contained_errors
@@ -93,7 +96,9 @@ def _rds_002(klass, engine, orderable):
     stub_metric_data(cw, [("AWS/RDS", "CPUUtilization", [{"Name": "DBInstanceIdentifier", "Value": "orders"}])],
                      [[3.0]], 3600, "Average")
     cw.assert_no_pending_responses = lambda: None
-    with aws:
+    # no Blue/Green deployment (lot 163: read when a database would be downsized)
+    module = sys.modules[check_oversized_instances.__module__]
+    with aws, patch.object(module, "blue_green_members", lambda rds: {}):
         return [(f.monthly_savings, f.risk) for f in _clean(lambda: check_oversized_instances(session=aws.session,
                                                                                                region=aws.region))]
 

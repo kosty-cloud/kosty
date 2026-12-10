@@ -19,6 +19,9 @@ Offline: botocore Stubber (StubbedAWS).
 
 from datetime import datetime, timedelta, timezone
 
+import sys
+from unittest.mock import patch
+
 import pytest
 
 from kosty.providers.aws.error_utils import collect_contained_errors
@@ -171,7 +174,10 @@ def _rds(instance_class, cpu, multi_az=False):
     stub_metric_data(aws.stub('cloudwatch'), [('AWS/RDS', 'CPUUtilization',
                                                [{'Name': 'DBInstanceIdentifier', 'Value': 'app-db'}])],
                      [[cpu] * 4], 3600, 'Average')
-    with aws, collect_contained_errors('t', 'us-east-1') as errors:
+    # no Blue/Green deployment (lot 163: read when a database would be downsized)
+    module = sys.modules[check_oversized_instances.__module__]
+    with aws, collect_contained_errors('t', 'us-east-1') as errors, \
+            patch.object(module, 'blue_green_members', lambda rds: {}):
         findings = check_oversized_instances(session=aws.session, region=aws.region)
     assert errors.messages == []
     return findings

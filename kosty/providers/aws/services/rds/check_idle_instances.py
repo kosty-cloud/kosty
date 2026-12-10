@@ -6,8 +6,10 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, cluster_arn, cluster_members,
-                                                        excluded_cluster_member, multi_az_cluster_member, rds_only,
+from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, aurora_failover_readers,
+                                                        blue_green_capable, blue_green_members, blue_green_role,
+                                                        cluster_arn, cluster_members, excluded_cluster_member,
+                                                        invalid_green_note, multi_az_cluster_member, rds_only,
                                                         relay_replica, replica_note)
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
@@ -46,8 +48,12 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                and not created_after(db.get('InstanceCreateTime'), start)]  # too new to judge  # Serverless v2 scales itself
         # the readers of an Aurora global database's secondary cluster or of an
         # Aurora replica cluster: disaster recovery too
-        dr = aurora_dr_clusters(rds, dbs)
+        aurora = {}
+        dr = aurora_dr_clusters(rds, dbs, members=aurora)
         dbs = [db for db in dbs if db.get('DBClusterIdentifier') not in dr]
+        # the reader a failover promotes is the standby of its writer
+        # (_engines.aurora_failover_readers): not idle while the writer is used
+        failover = aurora_failover_readers(aurora, listed)
         cpu = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'CPUUtilization',
                                   [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
                                  for db in dbs], start, end, 3600, 'Average') if dbs else {}
@@ -58,12 +64,27 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
         connections = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'DatabaseConnections',
                                           [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
                                          for db in low_cpu], start, end, 3600, 'Maximum') if low_cpu else {}
-        for db in low_cpu:
+        # unknown (None), or connections seen: not idle
+        idle_ids = {db['DBInstanceIdentifier'] for db in low_cpu
+                    if connections.get(db['DBInstanceIdentifier']) is not None
+                    and max(connections[db['DBInstanceIdentifier']] or [0]) == 0}
+
+        def failover_target(db):
+            """A possible failover target of a writer in use (or not judged)."""
+            kept, writer = failover.get(db.get('DBClusterIdentifier'), ((), None))
+            return db['DBInstanceIdentifier'] in kept and writer not in idle_ids
+        judged = [db for db in low_cpu if db['DBInstanceIdentifier'] in idle_ids and not failover_target(db)]
+        # the databases of a Blue/Green deployment (_engines.blue_green_members),
+        # read once when one that can be in a deployment may be idle
+        blue_green = blue_green_members(rds) if any(blue_green_capable(db) for db in judged) else {}
+        for db in judged:
             try:
                 values = cpu[db['DBInstanceIdentifier']]
-                peak = connections.get(db['DBInstanceIdentifier'])
-                if peak is None or max(peak or [0]) > 0:
-                    continue  # unknown, or connections seen: not idle
+                role, deployment = blue_green_role(db, blue_green)
+                if role in ('source', 'target', 'unknown'):
+                    continue  # part of a Blue/Green deployment (or unreadable: error recorded)
+                kept, writer = failover.get(db.get('DBClusterIdentifier'), ((), None))
+                names = ', '.join(sorted(kept))
                 avg = sum(values) / len(values)
                 monthly = rds_monthly(db['DBInstanceClass']) * (2 if db.get('MultiAZ') else 1)
                 if multi_az_cluster_member(db):
@@ -81,6 +102,16 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                     risk=("Idle database: its whole cost is the saving"
                           + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
                           + replica_note(db)
+                          + (invalid_green_note(deployment) if role == 'invalid' else "")
+                          # the targets themselves are kept while the writer is in use
+                          + (f" (Aurora reader: {names} {'stays' if len(kept) == 1 else 'stay'} the cluster's"
+                             f" {'' if len(kept) == 1 else 'possible '}failover"
+                             f" target{'' if len(kept) == 1 else 's'})"
+                             if kept and writer not in idle_ids else "")
+                          # deleting a writer promotes a reader (failover): the cluster stays
+                          + (f" (Aurora writer: deleting it fails the cluster over to"
+                             f" {', '.join(sorted(set(kept) - idle_ids))}, not idle)"
+                             if writer == db['DBInstanceIdentifier'] and set(kept) - idle_ids else "")
                           + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
                           + ("" if monthly else f" (price unknown for {db['DBInstanceClass']})")),
                     arn=db['DBInstanceArn'],
