@@ -318,6 +318,31 @@ CHANGES = [
     ('iam-012: a Deny of sts:AssumeRole no longer hides a "*" web identity / SAML Allow',
      'iam-012 judges each assume action with its own Denies', 'Security',
      'iam-012 reports (CRITICAL) `Principal "*"` allowed `sts:AssumeRoleWithWebIdentity`'),
+    # lot 157 (audit 39)
+    ('rds-003 skips a replica that has replicas of its own',
+     'rds-003 and replicas that feed other replicas', 'Severity and scope',
+     'rds-003 skips a replica that has replicas of its own'),
+    ('lambda-001 skips us-east-1 functions CloudFront runs as Lambda@Edge',
+     'lambda-001 and Lambda@Edge', 'Severity and scope',
+     'lambda-001 skips a us-east-1 function a CloudFront distribution of the account runs as\n    Lambda@Edge'),
+    ('rds-007 skips instances where Performance Insights cannot be enabled',
+     'rds-007 where Performance Insights cannot be enabled', 'Severity and scope',
+     'rds-007 skips instances where Performance Insights cannot be enabled'),
+    ('apigateway-001 names a REST API by its id and carries its ARN',
+     'apigateway-001 and REST APIs sharing a name', 'Reports',
+     'apigateway-001 names an unused REST API by its id'),
+    # lot 157 review
+    ('rds-001 skips relay replicas; an idle primary names its read replicas',
+     'rds-001 and relay replicas:**', 'Severity and scope',
+     'rds-001 also skips a replica that has replicas of its own'),
+    ('apigateway-001 reads the ASCII ApiName (or the id)',
+     'apigateway-001 and non-ASCII API names', 'Severity and scope',
+     'apigateway-001 reads each REST API\'s traffic under its CloudWatch `ApiName`'),
+    ('rds-007 skips RDS Custom',
+     'rds-007 and RDS Custom', 'Severity and scope', 'and RDS Custom (`custom-*` engines)'),
+    ('lambda-001 reports container image functions when CloudFront is unreadable',
+     'lambda-001 when CloudFront cannot be read', 'Severity and scope',
+     'lambda-001 reports a container image function in us-east-1'),
 ]
 
 

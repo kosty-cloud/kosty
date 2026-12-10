@@ -203,7 +203,7 @@ kosty apigateway check-no-resource-policy     # Find private APIs without resour
 kosty apigateway check-no-throttling          # Find stages without custom throttling
 kosty apigateway check-no-tls12               # Find domains not enforcing TLS 1.2
 kosty apigateway check-no-waf                 # Find stages not protected by WAF
-kosty apigateway check-zero-requests          # Find APIs with zero requests
+kosty apigateway check-zero-requests          # Find REST APIs with zero requests
 ```
 
 ### AWS Config — `kosty awsconfig` (4 commands)

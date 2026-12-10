@@ -5,7 +5,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services.rds._engines import rds_only
+from kosty.providers.aws.services.rds._engines import rds_only, relay_replica
 from kosty.providers.aws.services._pricing import engine_price_note, rds_monthly
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
@@ -35,7 +35,10 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
                     and not created_after(db.get('InstanceCreateTime'), start)
                     and not source(db).startswith('arn:')
                     # an Oracle mounted replica accepts no connection by design (DR standby)
-                    and db.get('ReplicaMode') != 'mounted']
+                    and db.get('ReplicaMode') != 'mounted'
+                    # a replica that feeds replicas of its own: deleting it
+                    # promotes them (_engines.relay_replica). Its leaves are judged.
+                    and not relay_replica(db)]
         # ReadIOPS is disk I/O (a replica served from cache looks idle);
         # connections say whether any client uses the replica.
         connections = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'DatabaseConnections',

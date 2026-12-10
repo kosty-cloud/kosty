@@ -32,7 +32,7 @@ def apigateway_security_audit(ctx, profile, organization, region, max_workers, r
 @common_options
 @click.pass_context
 def apigateway_check_zero_requests(ctx, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
-    """Find APIs with zero requests"""
+    """Find REST APIs with zero requests"""
     execute_engine_command(ctx, 'APIGateway', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-apigateway-001')
 
 @apigateway.command('check-no-waf')
