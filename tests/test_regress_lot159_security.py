@@ -160,7 +160,9 @@ def test_unconditional_deny_closes_assume_role(allow_p):
     extra = {}
     """Bug (audit 40): ['critical']."""
     assert _iam012(_allow(allow_p, 'sts:AssumeRole'), _deny('*', 'sts:AssumeRole', **extra)) == []
-    assert _iam012(_allow(allow_p, 'sts:AssumeRole'), _deny({'AWS': '*'}, 'sts:AssumeRole', **extra)) == []
+    # a Deny on {"AWS": "*"} closes an Allow to {"AWS": "*"} only (review of lot 159)
+    assert _iam012(_allow(allow_p, 'sts:AssumeRole'), _deny({'AWS': '*'}, 'sts:AssumeRole', **extra)) == \
+        ([] if allow_p == {'AWS': '*'} else ['critical'])
     assert _iam012(_allow(allow_p, 'sts:*'), _deny('*', 'sts:*', **extra)) == []
     # the actions it does not cover stay open
     assert _iam012(_allow(allow_p, 'sts:*'), _deny('*', 'sts:AssumeRole', **extra)) == ['critical']
@@ -222,3 +224,61 @@ def test_unconditional_deny_of_another_provider_or_without_action():
     both = dict(GH_AUD_ONLY, Principal={'Federated': [GITHUB, GITLAB]})
     assert _iam012(both, _deny({'Federated': GITHUB}, 'sts:AssumeRoleWithWebIdentity')) == ['critical']
     assert _iam012(both, _deny('*', 'sts:AssumeRoleWithWebIdentity')) == []
+
+
+# --- review of lot 159 ------------------------------------------------------------------------
+def test_worst_provider_of_a_federated_list():
+    """Review (LOW): the first open provider of the list was reported: [EKS, GitHub] open was
+    HIGH with the EKS text, though the GitHub way in alone is CRITICAL."""
+    for providers in ([EKS, GITHUB], [GITHUB, EKS]):
+        errors, found = _findings(dict(EKS_OPEN, Principal={'Federated': providers}))
+        assert errors == [] and [f[:2] for f in found] == [
+            ('critical', 'Web identity role open to every identity of token.actions.githubusercontent.com '
+                         '(no condition pins sub / job_workflow_ref / repository / repository_id / '
+                         'repository_owner_id / enterprise_id)')]
+    # two shared providers: the first; a closed one does not count
+    assert 'gitlab.com' in _findings(dict(EKS_OPEN, Principal={'Federated': [GITLAB, GITHUB]}))[1][0][1]
+    assert _iam012(dict(EKS_OPEN, Principal={'Federated': [EKS, GITHUB]}),
+                   _deny({'Federated': GITHUB}, 'sts:AssumeRoleWithWebIdentity')) == ['high']
+    assert _iam012(dict(EKS_OPEN, Principal={'Federated': [EKS, GITHUB]}),
+                   _deny('*', 'sts:AssumeRoleWithWebIdentity')) == []
+
+
+@pytest.mark.parametrize('deny', [
+    _deny({'AWS': '*'}, 'sts:AssumeRole'),
+    _deny({'AWS': ['*']}, 'sts:AssumeRole'),
+    _deny({'AWS': '*'}, 'sts:AssumeRole', ORG_NOT),
+    _deny({'AWS': '*'}, 'sts:*', ORG_NOT),
+])
+def test_aws_star_deny_does_not_pin_an_allow_to_star(deny):
+    """Review (LOW, conservative): AWS documents "*" and {"AWS": "*"} as equivalent "for
+    anonymous users" only; for an Allow to "*" only a Deny naming "*" pins sts:AssumeRole too.
+    Was [] (in 3.13.0 too for the "Deny unless" form)."""
+    assert _iam012(_allow('*', 'sts:AssumeRole'), deny) == ['critical']
+    assert _iam012(_allow({'AWS': '*'}, 'sts:AssumeRole'), deny) == []
+    assert _iam012(_allow({'AWS': ['*']}, 'sts:AssumeRole'), deny) == []
+    assert _iam012(_allow('*', 'sts:AssumeRole'), dict(deny, Principal='*')) == []
+
+
+def test_error_in_one_statement_does_not_stop_the_others():
+    """Review (nit): an error in a statement ended the role: a later CRITICAL one was lost."""
+    with patch.object(iam012, '_open_web_identity', side_effect=RuntimeError('boom')):
+        errors, found = _run(GH_AUD_ONLY, WORLD)
+    assert len(errors) == 1 and found == [('trust', 'critical')]
+    with patch.object(iam012, '_open_web_identity', side_effect=RuntimeError('boom')):
+        errors, found = _run(GH_AUD_ONLY, EKS_OPEN, CROSS)
+    assert errors and found == [('trust', 'high')]
+
+
+@pytest.mark.parametrize('extra', [{'condition': ORG_NOT}, {'CONDITION': ORG_NOT}, {'condition': {}},
+                                   {'Resource': f'arn:aws:iam::{ACCOUNT_ID}:role/other'},
+                                   {'NotResource': f'arn:aws:iam::{ACCOUNT_ID}:role/trust'},
+                                   {'resource': '*'}])
+def test_deny_with_odd_keys_is_not_read_as_unconditional(extra):
+    """Review (nit): a Deny with a "condition" key in another case, or with Resource /
+    NotResource (IAM refuses them in a trust policy), was read as a Deny without condition."""
+    assert _iam012(_allow('*', 'sts:AssumeRole'), dict(_deny('*', 'sts:AssumeRole'), **extra)) == ['critical']
+    assert _iam012(CROSS, dict(_deny('*', 'sts:AssumeRole'), **extra)) == ['high']
+    assert _iam012(GH_AUD_ONLY, dict(_deny('*', 'sts:AssumeRoleWithWebIdentity'), **extra)) == ['critical']
+    # the same Deny without that key closes them
+    assert _iam012(_allow('*', 'sts:AssumeRole'), _deny('*', 'sts:AssumeRole')) == []
