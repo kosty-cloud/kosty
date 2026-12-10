@@ -320,7 +320,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `sts:AssumeRole`.
   - iam-012 reports (CRITICAL) `Principal "*"` allowed `sts:AssumeRoleWithWebIdentity` or
     `sts:AssumeRoleWithSAML` when a Deny of `sts:AssumeRole` only pins the caller: a Deny applies
-    to the actions it covers, so it does not refuse those requests.
+    to the actions it covers, so it does not refuse those requests. For those two actions a Deny
+    counts only when it names `"*"` (not `{"AWS": "*"}`), and `aws:userid` /
+    `aws:PrincipalAccount` pin no caller (more findings); a Deny of those actions naming `"*"`
+    now counts for them (fewer findings).
   - ec2-008 reports an instance whose web ports are open to no public IPv4 source (443 from
     private or other non-global ranges, another security group or `::/0` only): more findings.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
@@ -1454,7 +1457,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   assume action the Allow covers (`sts:AssumeRole`, `AssumeRoleWithSAML`,
   `AssumeRoleWithWebIdentity`) is now its own way in, judged with the Denies covering that
   action, and the worst is reported; reversed, a Deny of `sts:AssumeRoleWithWebIdentity` / SAML
-  now counts for those actions (it was not read: a conservative CRITICAL).
+  now counts for those actions (it was not read: a conservative CRITICAL). For a web identity /
+  SAML request (unsigned) only a Deny naming `"*"` counts, as for the Federated principals in
+  3.13.0 (whether `{"AWS": "*"}` matches such a caller is not documented: IAM User Guide, "*"
+  and `{"AWS": "*"}` are equivalent "for anonymous users"), and `aws:userid` /
+  `aws:PrincipalAccount`, whose value in such a request is not documented, pin nothing there,
+  on the Allow as in a Deny: `Allow "*" sts:*` with a Deny on `{"AWS": "*"}` unless the
+  organization is now CRITICAL (no finding before).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

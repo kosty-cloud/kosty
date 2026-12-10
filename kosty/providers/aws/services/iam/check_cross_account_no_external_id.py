@@ -119,9 +119,15 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                         # The root / federated-user rule is about sts:AssumeRole callers: what
                         # aws:userid holds while a SAML / web identity request is judged is not
                         # documented (review of lot 152).
+                        # For a web identity / SAML request (unsigned, no AWS credentials) a Deny
+                        # counts only when it names "*" (whether {"AWS": "*"} matches a federated
+                        # caller is not documented: 3.13.0 rule), and aws:userid / PrincipalAccount
+                        # pin nothing (what they hold then is not documented): review of lot 156.
                         severity = _worst([
                             _wildcard_trust_severity(
-                                _variants(condition, _deny_alternatives(denies, is_wildcard_principal, action)),
+                                _variants(*_federated_view(action, condition, _deny_alternatives(
+                                    denies, is_wildcard_principal if action == 'sts:assumerole'
+                                    else (lambda named: named == '*'), action))),
                                 account_id, own, root_rule=action == 'sts:assumerole')
                             for action in _ASSUME_ACTIONS if _covers_action(stmt, action)])
                         if severity == Severity.CRITICAL:
@@ -277,6 +283,34 @@ def _deny_alternatives(denies, covers, action: str = 'sts:assumerole') -> list:
         if alternatives is not None:
             found.append(alternatives)
     return found
+
+
+# Caller keys whose value in a web identity / SAML request AWS does not document.
+_UNDOCUMENTED_FOR_FEDERATED = ('aws:userid', 'aws:principalaccount')
+
+
+def _without_keys(condition, keys):
+    """*condition* without the condition keys *keys* (lower case); a non-dict as it is."""
+    if not isinstance(condition, dict):
+        return condition
+    kept = {}
+    for operator, pairs in condition.items():
+        if isinstance(pairs, dict):
+            pairs = {k: v for k, v in pairs.items() if str(k).lower() not in keys}
+            if not pairs:
+                continue
+        kept[operator] = pairs
+    return kept
+
+
+def _federated_view(action, condition, deny_alternatives):
+    """(condition, deny_alternatives) as they pin an *action* request: for a web identity /
+    SAML request, without the keys whose value is not documented there."""
+    if action == 'sts:assumerole':
+        return condition, deny_alternatives
+    keys = _UNDOCUMENTED_FOR_FEDERATED
+    return (_without_keys(condition, keys),
+            [[_without_keys(c, keys) for c in alternatives] for alternatives in deny_alternatives])
 
 
 def _variants(condition, deny_alternatives) -> list:
