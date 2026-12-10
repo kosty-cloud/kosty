@@ -87,7 +87,11 @@ def test_aws_star_deny_does_not_close_a_federated_way_in(action):
 
 
 def test_aws_star_deny_still_closes_assume_role():
-    assert _iam012(_allow('sts:AssumeRole'), dict(ORG_DENY_AWS_STAR, Action='sts:AssumeRole')) == []
+    # lot 159 review: for an Allow to "*" a Deny on {"AWS": "*"} no longer pins sts:AssumeRole
+    # either (conservative); it still does for an Allow to {"AWS": "*"}
+    assert _iam012(_allow('sts:AssumeRole'), dict(ORG_DENY_AWS_STAR, Action='sts:AssumeRole')) == ['critical']
+    assert _iam012(dict(_allow('sts:AssumeRole'), Principal={'AWS': '*'}),
+                   dict(ORG_DENY_AWS_STAR, Action='sts:AssumeRole')) == []
     # sts:* to "*", the Deny on {"AWS": "*"}: the federated ways in stay open (new, conservative)
     assert _iam012(_allow('sts:*'), dict(ORG_DENY_AWS_STAR, Action='sts:*')) == ['critical']
 
