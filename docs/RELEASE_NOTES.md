@@ -1546,6 +1546,19 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `aws:PrincipalAccount`, whose value in such a request is not documented, pin nothing there,
   on the Allow as in a Deny: `Allow "*" sts:*` with a Deny on `{"AWS": "*"}` unless the
   organization is now CRITICAL (no finding before).
+- **Test suite hang (tests only, kosty unchanged):** the suite could hang for good (once under
+  Python 3.10: 45 minutes, 55 GB, the garbage collector walking the heap) in a test running the
+  real engine over a `MagicMock` session. `MagicMock` creates a magic method (`__iter__`,
+  `__len__` ...) on first use and makes it visible before giving it its return value: an engine
+  thread iterating the shared mock at that moment got an iterator that never ends.
+  `tests/conftest.py` now sets the return value first; the refused-plugins `audit --profiles`
+  test runs no check whatever earlier tests registered; `faulthandler_timeout = 120`
+  (pyproject.toml) prints every thread's stack when a test is still running after 120 s.
+
+- **Public exposure and a repeated ELB rules marker:** the listener rules of an HTTP load
+  balancer listener were read page by page with no guard against a `NextMarker` given twice
+  (kosty's other listings and botocore's paginators stop then): such an answer looped forever.
+  The rules are now "unknown" (`HTTPS unknown`) and the error is recorded.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
