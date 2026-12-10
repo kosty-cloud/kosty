@@ -9,7 +9,7 @@ from ..core.config import DEFAULT_MAX_WORKERS
 from .utils import (MAX_WORKERS_RANGE, account_id_option, config_save_to_or_exit, exit_with_status, implied_output,
                     explicit_option, group_args, load_config_or_exit, print_config_error, scanned_regions_or_exit,
                     save_to_notice, session_or_exit, settings_or_exit, verbose_notice, nonempty_save_to,
-                    nonempty_option)
+                    nonempty_option, not_saved_line)
 
 from .ec2_commands import ec2
 from .s3_commands import s3
@@ -49,11 +49,17 @@ def _tolerate_narrow_encodings():
     On Windows, stdout redirected to a file uses the locale code page
     (cp1252): the first emoji raised UnicodeEncodeError and the scan died.
     Unencodable characters are replaced instead.
+
+    A UTF-8 console cannot encode a lone surrogate either: the bytes that are not UTF-8 of
+    a path (a Linux directory name, HOME, the current directory: PEP 383) printed in a
+    "report saved" line raised UnicodeEncodeError, a traceback. They print as \\udcff.
     """
     for stream in (sys.stdout, sys.stderr):
         try:
             if (getattr(stream, 'encoding', '') or '').lower().replace('-', '') != 'utf8':
                 stream.reconfigure(errors='replace')
+            elif stream.errors == 'strict':   # (surrogateescape writes the bytes back: kept)
+                stream.reconfigure(errors='backslashreplace')
         except (AttributeError, ValueError, OSError):
             pass  # not a TextIOWrapper (test runners, pipes wrapped by tools)
 
@@ -304,7 +310,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             )
             print(f"\n📄 Detailed JSON report saved: {json_file}")
         except _save_errors() as e:
-            print(f"\n❌ JSON report not saved: {e}", file=sys.stderr)
+            print(not_saved_line('JSON', e), file=sys.stderr)
             saved = False
     if output in ['csv', 'all']:
         try:
@@ -317,7 +323,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             )
             print(f"📊 CSV report saved: {csv_file}")
         except _save_errors() as e:
-            print(f"\n❌ CSV report not saved: {e}", file=sys.stderr)
+            print(not_saved_line('CSV', e), file=sys.stderr)
             saved = False
     if output == 'all':
         total = sum(sum(cmd['count'] for cmd in svc.values()) for acc in reporter.results.values() for svc in acc.values())

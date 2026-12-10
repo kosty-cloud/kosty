@@ -192,7 +192,8 @@ class MultiProfileRunner:
         try:
             print(f"\n[{profile}] Starting audit...", file=sys.stderr)
 
-            config_manager = ConfigManager(config_file=self.config_file, profile=profile, multi_profile=True)
+            config_manager = ConfigManager(config_file=self.config_file, profile=profile, multi_profile=True,
+                                           loaded=self.base_config.loaded)   # read once
             config_manager.quiet_auth_errors = True   # the "[profile] ✗ Failed" line says it
             if isinstance(prepared, BaseException):
                 raise prepared   # the session could not be built (main thread)
@@ -303,7 +304,8 @@ class MultiProfileRunner:
     def _may_ask_mfa(self, profile: str, cli_args: Dict[str, Any]) -> bool:
         """True when the profile's credentials may ask an MFA code (no AWS call)."""
         try:
-            manager = ConfigManager(config_file=self.config_file, profile=profile, multi_profile=True)
+            manager = ConfigManager(config_file=self.config_file, profile=profile, multi_profile=True,
+                                    loaded=self.base_config.loaded)
             return bool(manager.needs_mfa_token() or _chain_asks_mfa(manager))
         except (Exception, SystemExit):  # noqa: BLE001 - reported by the worker
             return False
@@ -322,7 +324,8 @@ class MultiProfileRunner:
         """
         from .exceptions import AuthenticationError, AWSUnavailableError
         try:
-            manager = ConfigManager(config_file=self.config_file, profile=profile, multi_profile=True)
+            manager = ConfigManager(config_file=self.config_file, profile=profile, multi_profile=True,
+                                    loaded=self.base_config.loaded)
             manager.quiet_auth_errors = True
             settings = resolve_run_settings(manager, cli_args, self._group_args)
             regions = [r for r in settings['regions'] if not manager.should_exclude_region(r)]

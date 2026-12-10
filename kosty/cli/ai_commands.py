@@ -19,6 +19,7 @@ from .utils import (
     validate_save_or_exit,
     scanned_regions_or_exit,
     _save_errors,
+    not_saved_line,
     _report_account,
     shows_an_estimate,
     report_scan_errors,
@@ -174,7 +175,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
             print(f"\n📄 AI audit JSON report saved: {dest}")
         except _save_errors() as e:
-            print(f"\n❌ JSON report not saved: {e}", file=sys.stderr)
+            print(not_saved_line('JSON', e), file=sys.stderr)
             saved = False
 
     if output in ['csv', 'all']:
@@ -184,7 +185,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd, session=session)
             print(f"📊 AI audit CSV report saved: {dest}")
         except _save_errors() as e:
-            print(f"\n❌ CSV report not saved: {e}", file=sys.stderr)
+            print(not_saved_line('CSV', e), file=sys.stderr)
             saved = False
 
     print(f"\n🎯 AI Audit Total: {total} issues (Bedrock + SageMaker)"

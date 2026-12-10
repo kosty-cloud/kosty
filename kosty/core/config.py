@@ -15,11 +15,11 @@ AWS session creation lives here too (get_aws_session) because the session
 configuration — role ARN, MFA serial, profile name — is part of the config.
 """
 
+import io
 import os
 import re
 import sys
 import threading
-import unicodedata
 import yaml
 import boto3
 import fnmatch
@@ -88,11 +88,10 @@ def _invisible(char: str) -> bool:
     and every default-ignorable code point (variation selectors, Hangul fillers ...), the
     blank braille pattern and the null notehead. Not the prepended concatenation marks
     (format characters, but drawn)."""
-    import unicodedata
     code = ord(char)
     if any(low <= code <= high for low, high in _PREPENDED_CONCATENATION_MARK):
         return False
-    if unicodedata.category(char) in ('Cf', 'Zs', 'Zl', 'Zp', 'Cc'):   # every whitespace is one of these
+    if _within(char, _FORMAT) or _within(char, _SPACE_CONTROL):   # every whitespace is one of these
         return True
     return any(low <= code <= high for low, high in _DEFAULT_IGNORABLE)
 
@@ -108,6 +107,27 @@ def _ranges(text: str) -> tuple:
 
 def _within(char: str, ranges: tuple) -> bool:
     return any(low <= ord(char) <= high for low, high in ranges)
+
+
+# The save_to rule judges a value the same way on every Python: Unicode 17.0 tables generated
+# from the UCD 17.0 files, as the others of this module, not unicodedata (Unicode 13 on Python
+# 3.10, 15.1 on 3.13: a Kawi conjoiner + ZWJ was refused on 3.10 and accepted on 3.13, an
+# Egyptian hieroglyph format control the other way round).
+# General_Category Cf (DerivedGeneralCategory.txt 17.0; UnicodeData.txt agrees).
+_FORMAT = _ranges(
+    "AD 600-605 61C 6DD 70F 890-891 8E2 180E 200B-200F 202A-202E 2060-2064 2066-206F FEFF "
+    "FFF9-FFFB 110BD 110CD 13430-1343F 1BCA0-1BCA3 1D173-1D17A E0001 E0020-E007F")
+# General_Category Zs, Zl, Zp and Cc (DerivedGeneralCategory.txt 17.0): spaces, line and
+# paragraph separators, controls.
+_SPACE_CONTROL = _ranges("0-20 7F-A0 1680 2000-200A 2028-2029 202F 205F 3000")
+# Canonical_Combining_Class 9, Virama (DerivedCombiningClass.txt 17.0; UnicodeData.txt agrees):
+# the viramas, killers and conjoiners a ZWNJ / ZWJ after selects a half form or a chillu of
+# (Tulu-Tigalari U+113CE..113D0 and Gurung Khema U+1612F are Unicode 16.0).
+_VIRAMA = _ranges(
+    "94D 9CD A4D ACD B4D BCD C4D CCD D3B-D3C D4D DCA E3A EBA F84 1039-103A 1714-1715 1734 17D2 "
+    "1A60 1B44 1BAA-1BAB 1BF2-1BF3 2D7F A806 A82C A8C4 A953 A9C0 AAF6 ABED 10A3F 11046 11070 "
+    "1107F 110B9 11133-11134 111C0 11235 112EA 1134D 113CE-113D0 11442 114C2 115BF 1163F 116B6 "
+    "1172B 11839 1193D-1193E 119E0 11A34 11A47 11A99 11C3F 11D44-11D45 11D97 11F41-11F42 1612F")
 
 
 # Unicode Extended_Pictographic (emoji-data.txt 17.0, ranges merged; reserved code points
@@ -201,7 +221,7 @@ def _glyph_tail(value: str, end: int) -> bool:
         # ZWNJ / ZWJ after a virama (canonical combining class 9) selects a half form or a
         # chillu (The Unicode Standard, 12.2 "Rendering Requirements": क्‌, ന്‍), a word-final
         # form; after anything else (an emoji ZWJ sequence cut short) it shows nothing.
-        return unicodedata.combining(base) == 9
+        return _within(base, _VIRAMA)
     if last == 0xE007F:
         # emoji tag sequence (UTS #51 ED-14a): U+1F3F4, tag_spec, cancel tag. The flags it
         # makes name a CLDR subdivision (UTS #51 Annex C, valid tag sequences: gbsct, usca):
@@ -229,7 +249,7 @@ def _hidden(char: str) -> bool:
     before `s3:` and around an S3 bucket name (lowercase letters, digits, dots and hyphens
     only: Amazon S3 User Guide, "General purpose bucket naming rules"), a drawn format
     character is no text of the URL either."""
-    return _invisible(char) or unicodedata.category(char) == 'Cf'
+    return _invisible(char) or _within(char, _FORMAT)
 
 
 def _strip_format(text: str) -> str:
@@ -279,6 +299,13 @@ def save_to_problem(value: Any) -> str:
     characters or with one around it (`\\u200b/`, `reports\\u200b/`, `s3://bkt/\\u2060r/`): the
     report went to a folder or key that looks like another (`./reports/`) and was said "saved".
     An emoji's selector or a flag's tags ending a segment are part of it (`out/❤️/`)."""
+    if isinstance(value, str) and any('\ud800' <= char <= '\udfff' for char in value):
+        # Bytes that are not UTF-8 (`--save-to $'out\xff/'`) reach Python as lone surrogates
+        # (PEP 383), as a "\udcff" escape in kosty.yaml does: no text a console or the report can
+        # show, and `kosty audit` crashed printing the location (UnicodeEncodeError, a traceback,
+        # after the credentials).
+        return (f"{value!r} is not UTF-8 text (a byte that is not UTF-8, shown as \\udcXX, or a lone "
+                "surrogate): write the path or S3 URL in UTF-8")
     problem = mistyped_s3_url(value)
     if problem or not isinstance(value, str):
         return problem
@@ -563,6 +590,33 @@ def _load_yaml_warning_duplicates(stream, config_path):
     return data
 
 
+# kosty.yaml on a network share: the timeout of the save location's validation (10 s).
+CONFIG_READ_TIMEOUT = 10
+
+
+def _config_io(call, path: str):
+    """call() (os.path.exists / the read of the config file *path*). On a network share (UNC,
+    /Volumes, /mnt ...: StorageManager's rule, `~` and the current directory included) under
+    the 10 s timeout, in a daemon thread: a kosty.yaml on a share that stopped answering hung
+    kosty before it printed anything (Ctrl-C included on a hard NFS / SMB mount). A config
+    error (exit 1) then. A local path: call(), as before."""
+    from .storage import StorageManager   # (storage does not import this module)
+    try:
+        where = os.path.abspath(path)   # ./kosty.yaml in a directory on a share
+    except OSError:
+        where = path   # the current directory was removed: nothing there to wait for
+    try:
+        return StorageManager().run_blocking(call, where, CONFIG_READ_TIMEOUT)
+    except TimeoutError as exc:
+        raise ConfigValidationError(
+            f"Config file {path}: not read, the network share does not answer ({exc})") from None
+
+
+def _read_config_text(path: str) -> str:
+    with open(path, 'r', encoding='utf-8') as handle:
+        return handle.read()
+
+
 def _split_regions(value: Any) -> List[str]:
     """Turn 'a, b' or ['a', 'b'] into a clean list of region names."""
     if value is None:
@@ -723,8 +777,12 @@ class ConfigManager:
     """
     
     def __init__(self, config_file: Optional[str] = None, profile: str = "default",
-                 multi_profile: bool = False):
+                 multi_profile: bool = False, loaded: Optional[tuple] = None):
         self.config_file = config_file
+        # (path, text) of the config file read, None without one. `audit --profiles` passes the
+        # base config's to each profile's ConfigManager: the file is read once (it was read
+        # again per profile, in the main thread too, without a timeout on a network share).
+        self.loaded = loaded
         self.profile = profile
         # A profile of `audit --profiles`: the profile block's `output` is ignored there
         # (default: and the command line choose it), so it is not validated (a profile's
@@ -756,23 +814,23 @@ class ConfigManager:
             if not str(self.config_file).strip():
                 # config_file="" (an unset variable) read ./kosty.yaml instead
                 raise ConfigValidationError("config_file is empty: a path to kosty.yaml (or None)")
-            if os.path.exists(self.config_file):
+            if _config_io(lambda: os.path.exists(self.config_file), self.config_file):
                 return self.config_file
             raise ConfigNotFoundError(f"Config file not found: {self.config_file}")
         
         for filename in ['kosty.yaml', 'kosty.yml', '.kosty.yaml', '.kosty.yml']:
-            if os.path.exists(filename):
+            if _config_io(lambda: os.path.exists(filename), filename):
                 return filename
 
         home_config = Path.home() / '.kosty' / 'config.yaml'
-        if home_config.exists():
+        if _config_io(home_config.exists, str(home_config)):
             return str(home_config)
         
         return None
     
     def _load_config(self) -> None:
         """Load and merge config layers: defaults → global → profile."""
-        config_path = self._find_config_file()
+        config_path = self.loaded[0] if self.loaded else self._find_config_file()
         
         if not config_path:
             self.raw_config = {'default': {}}
@@ -782,8 +840,13 @@ class ConfigManager:
             return
         
         try:
-            with open(config_path, 'r', encoding='utf-8') as f:
-                self.raw_config = _load_yaml_warning_duplicates(f, config_path) or {}
+            if not self.loaded:
+                self.loaded = (config_path, _config_io(lambda: _read_config_text(config_path), config_path))
+            stream = io.StringIO(self.loaded[1])
+            stream.name = config_path   # YAML errors name the file: in "kosty.yaml", line 3
+            self.raw_config = _load_yaml_warning_duplicates(stream, config_path) or {}
+        except ConfigValidationError:
+            raise   # the share did not answer
         except yaml.YAMLError as e:
             raise ConfigValidationError(f"Invalid YAML syntax in {config_path}: {e}")
         except Exception as e:
