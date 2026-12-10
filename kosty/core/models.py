@@ -113,9 +113,10 @@ class CheckMetadata:
 # What every monthly_savings figure is: the checks price a resource at its us-east-1
 # On-Demand list price (services/_pricing.py and the figures written in the checks),
 # whatever its region; prices vary by region (an ALB is $0.0225/h in us-east-1,
-# $0.034/h in sa-east-1) and China regions bill in CNY. Printed with the savings on
-# the console and written in every JSON report ("pricing_basis"); the figures are
-# not converted.
+# $0.034/h in sa-east-1) and China regions bill in CNY. Printed on the console where
+# a dollar estimate is shown (a total, a finding's savings or its risk text naming the
+# amount: cli.utils.shows_an_estimate) and written in every JSON report
+# ("pricing_basis"); the figures are not converted.
 PRICING_BASIS = ("estimates at us-east-1 On-Demand list prices, in USD; other regions are"
                  " priced differently, and China regions bill in CNY")
 PRICING_BASIS_LINE = f"Pricing basis: {PRICING_BASIS}"

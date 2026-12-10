@@ -153,6 +153,20 @@ _JOINS_TO_NEXT = _ranges(
     "10D00-10D21 10D23 10EC3-10EC4 10EC6-10EC7 10F30-10F32 10F34-10F44 10F51-10F53 10F70-10F73 "
     "10F76-10F81 10FB0 10FB2-10FB3 10FB8 10FBB-10FBC 10FBE-10FBF 10FC1 10FC4 10FCA-10FCB "
     "1E900-1E943")
+# The combining marks of those scripts, transparent to joining (Joining_Type T: General_Category
+# Mn / Me, ArabicShaping.txt 17.0, plus U+1E94B ADLAM NASALIZATION MARK, listed T): a fatha or
+# a shadda between a letter and its ZWJ keeps the join (U+0647 U+064E U+200D). Unicode 17.0
+# (UnicodeData.txt, Scripts.txt, ScriptExtensions.txt): the marks whose Script or
+# Script_Extensions is one of the scripts of _JOINS_TO_NEXT (Arabic, Syriac, N'Ko, Mongolian,
+# Mandaic, Adlam ...: U+0308 counts, it is Syriac too). Not every Joining_Type T mark: those of
+# other scripts (an acute, an enclosing circle) do not belong to the letter, and some draw
+# nothing (U+16FE4 KHITAN SMALL SCRIPT FILLER, U+1BC9D DUPLOYAN THICK LETTER SELECTOR); the
+# default-ignorable ones (Mongolian free variation selectors) are left out. A table, not
+# unicodedata: Python 3.10 knows Unicode 13 only.
+_JOINING_TRANSPARENT = _ranges(
+    "303-304 307-308 30A 323-325 32D-32E 330-331 610-61A 64B-65F 670 6D6-6DC 6DF-6E4 6E7-6E8 "
+    "6EA-6ED 711 730-74A 7EB-7F3 7FD 859-85B 897-89F 8CA-8E1 8E3-8FF 1885-1886 18A9 1DF8 1DFA "
+    "102E0 10AE5-10AE6 10D24-10D27 10EFA-10EFF 10F46-10F50 10F82-10F85 1E944-1E94B")
 
 
 def _glyph_tail(value: str, end: int) -> bool:
@@ -173,8 +187,16 @@ def _glyph_tail(value: str, end: int) -> bool:
         return _within(base, _UNIFIED_IDEOGRAPH)
     if last in (0x180B, 0x180C, 0x180D, 0x180F):   # Mongolian free variation selectors
         return _within(base, _MONGOLIAN_LETTERS)
-    if last == 0x200D and _within(base, _JOINS_TO_NEXT):
-        return True   # the joining form of the letter before it (U+0647 U+200D)
+    if last == 0x200D:
+        # The combining marks between the letter and the ZWJ (fatha, shadda: Joining_Type T,
+        # transparent, ArabicShaping.txt) do not break the join: U+0647 U+064E U+200D is the
+        # joining form of the heh, as U+0647 U+200D. Only the drawn marks of the joining
+        # scripts (_JOINING_TRANSPARENT); any other one stays a character around the value.
+        letter = end - 2
+        while letter > 0 and _within(value[letter], _JOINING_TRANSPARENT):
+            letter -= 1
+        if _within(value[letter], _JOINS_TO_NEXT):
+            return True   # the joining form of the letter before it (U+0647 U+200D)
     if last in (0x200C, 0x200D):
         # ZWNJ / ZWJ after a virama (canonical combining class 9) selects a half form or a
         # chillu (The Unicode Standard, 12.2 "Rendering Requirements": क्‌, ന്‍), a word-final

@@ -267,6 +267,16 @@ class StorageManager:
         except asyncio.TimeoutError as exc:
             raise TimeoutError(f"operation timed out after {timeout}s") from exc
 
+    def run_blocking(self, call, path: str, timeout: float):
+        """call() (a filesystem operation on *path*) for a write outside save_file: the reports
+        of `audit --profiles`. On a network path, under *timeout* seconds in a daemon thread, as
+        save_file's own writes (TimeoutError on expiry; Ctrl-C reaches the main thread while the
+        call blocks); a local path is written directly, as before."""
+        if not self._is_network_path(path):
+            return call()
+        from .interrupts import run_async
+        return run_async(self._run_with_timeout(call, timeout))
+
     async def _locate(self, file_path: str, allow_outside_cwd: bool, is_network: bool, timeout: float):
         """(confined resolved path, whether it names a directory) of a local --save-to value.
 
