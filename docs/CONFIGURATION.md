@@ -124,7 +124,7 @@ not the numbers or booleans YAML would read. A key written twice in kosty.yaml (
 | `regions` | list | AWS regions to scan (a comma-separated string, `"us-east-1,eu-west-1"`, is read as `--regions` reads it) | `['us-east-1']` |
 | `max_workers` | integer | Concurrent workers, 1–200 | `5` |
 | `output` | string | Output format (console/json/csv/all) | `console` |
-| `save_to` | string | S3 (`s3://bucket/path`) or local path for reports; a value starting with `s3:` but not exactly `s3://` (`S3://bkt/`, `s3:/bkt/`), or an `s3:` value with spaces or invisible characters around it (`" s3://bkt/"`), is a configuration error, and so is a value of invisible characters only (as an empty one) or a path segment made of invisible characters or with one around it (`"reports\u200b/"`), an S3 URL without a bucket name (`s3://`, `s3:///x/`), and a null value (an unquoted `save_to: ~`, `save_to: null`, nothing after the colon: quote `"~"` for your home) | unset |
+| `save_to` | string | S3 (`s3://bucket/path`) or local path for reports; a value starting with `s3:` but not exactly `s3://` (`S3://bkt/`, `s3:/bkt/`), or an `s3:` value with spaces or invisible characters around it (`" s3://bkt/"`), is a configuration error, and so is a value of invisible characters only (as an empty one) or a path segment made of invisible characters or with one around it (`"reports\u200b/"`), an S3 URL without a bucket name (`s3://`, `s3:///x/`), a value that is not UTF-8 text (a `"\udcff"` escape), and a null value (an unquoted `save_to: ~`, `save_to: null`, nothing after the colon: quote `"~"` for your home) | unset |
 | `cross_account_role` | string | Role name for cross-account | `OrganizationAccountAccessRole` |
 | `org_admin_account_id` | string | Org admin account ID | `null` |
 | `role_arn` | string | Role ARN to assume (the identity running Kosty needs `sts:AssumeRole` on it; the role needs the audit policy of docs/DOCUMENTATION.md) | `null` |
@@ -245,7 +245,18 @@ with a fatha; after an alef, a digit or a Latin letter, or after a mark of anoth
 shows nothing and is refused). The Hangul fillers stay invisible, even with the jamo of their syllable (`ᄀᅠ`
 displays as `ᄀ`). Before `s3:` and around an S3 bucket name any format character counts as
 invisible, a prepended concatenation mark included (`$'\u0600s3://bkt/'` is a mistyped S3 URL;
-`s3://\u0600/x` has no bucket name).
+`s3://\u0600/x` has no bucket name). These rules use Unicode 17.0 tables (format characters,
+viramas, joining letters ...), the same on every Python: a ZWJ after a Kawi conjoiner is kept,
+an Egyptian hieroglyph format control (U+13439–1343F) ending a segment is refused, whatever the
+Python's own Unicode version. A save_to that is not UTF-8 text (a `"\udcff"` escape; on the
+command line, bytes that are not UTF-8) is a configuration error too (`--save-to` exits 2).
+
+`~` is expanded before kosty recognises a network share (UNC `\\server\share` or `//server`,
+`/mnt/`, `/media/`, `/net/`, `/Volumes/`): `save_to: "~/reports"` with HOME on a share gets the
+network timeouts (10 s check, 30 s writes). A kosty.yaml on a network share (`--config-file`,
+`./kosty.yaml`, `~/.kosty/config.yaml`) is read under a 10 s timeout: a share that does not
+answer is a configuration error (exit 1), "not read, the network share does not answer";
+`audit --profiles` reads it once.
 
 ## Exclusions
 

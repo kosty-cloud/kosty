@@ -356,11 +356,14 @@ kosty audit --save-to /Volumes/SharedDrive/aws-audits/ --allow-outside-cwd
 ```
 
 #### Network Share Features
-- **Automatic Detection**: Detects network paths automatically
+- **Automatic Detection**: Detects network paths automatically, after expanding `~`
+  (`--save-to "~/reports"` with HOME on a share is a network path)
 - **Connectivity Validation**: Tests network connectivity with timeouts
 - **Timeout Management**: 10s validation, 30s write timeouts, resolving the path and testing
   whether it is a directory included (a hung NFS / SMB mount blocks those too); the same for the
-  per-profile reports and summary of `audit --profiles`
+  per-profile reports and summary of `audit --profiles`; a write that times out says "a report
+  being written may be incomplete or lack its .sha256"; a kosty.yaml on a share is read under
+  a 10 s timeout (a configuration error, exit 1, when the share does not answer)
 - **Cross-Platform**: Windows UNC, Linux/macOS mounts
 - **Error Handling**: Clear messages for network connectivity issues
 

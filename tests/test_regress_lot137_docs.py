@@ -372,6 +372,20 @@ CHANGES = [
     ('the Pricing basis line goes with a dollar figure shown',
      'The "Pricing basis" line goes with a dollar figure shown', 'Messages',
      'The "Pricing basis:" line is printed under a dollar figure the console shows'),
+    # lot 165 (audit 41)
+    ('save_to: the same answer on every Python (Unicode 17.0 Cf and virama tables)',
+     'save_to rules the same on every Python', 'Exit codes',
+     'The same save_to answer on every Python'),
+    ('a save_to that is not UTF-8 exits 2 (1 in kosty.yaml) before the credentials, not a traceback',
+     'A save_to that is not UTF-8', 'Exit codes', '2 (1 in kosty.yaml): a save_to that is not UTF-8 text'),
+    ('save_to "~/reports" with HOME on a hung share times out',
+     '`~` on a network share', 'Exit codes', '1: `save_to: "~/reports"` with HOME on a network share'),
+    ('kosty.yaml on a hung network share: a configuration error after 10 s',
+     'kosty.yaml on a network share', 'Exit codes',
+     '1: kosty.yaml (`--config-file`, `./kosty.yaml`, `~/.kosty/config.yaml`) on a network share'),
+    ('a single run\'s report not saved after a timeout says it may be incomplete',
+     '"Report not saved" after a timeout, single run', 'Messages',
+     "adds \"; a report being written may be incomplete\n    or lack its .sha256\", as `audit --profiles`"),
 ]
 
 
