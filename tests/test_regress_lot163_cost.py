@@ -84,7 +84,7 @@ def test_rds001_idle_writer_and_reader_are_both_reported():
         _cluster(_member("orders-1", True, 1), _member("orders-2", False, 1)),
         {"orders-1": 2.0, "orders-2": 2.0}, {"orders-1": 0.0, "orders-2": 0.0}, blue_green=_no_bg())
     assert errors == [] and [f.resource_id for f in findings] == ["orders-1", "orders-2"]
-    assert not any("failover" in f.risk for f in findings)
+    assert not any("failover" in f.risk or "Aurora writer" in f.risk or "Aurora reader" in f.risk for f in findings)
 
 
 def test_rds001_second_idle_reader_is_reported_with_the_kept_target():
@@ -233,11 +233,17 @@ def test_rds001_other_cluster_reader_is_not_kept():
     assert errors == [] and [f.resource_id for f in findings] == ["billing-2"]
 
 
-def _oversized_run(dbs, clusters, cpu):
+def _oversized_run(dbs, clusters, cpu, blue_green=None, bg_error=None, global_clusters=NO_GLOBAL):
+    """rds-002; *blue_green*: the DescribeBlueGreenDeployments answer when asked
+    (a database that can be in a deployment would be downsized)."""
     from kosty.providers.aws.services.rds.check_oversized_instances import check_oversized_instances
-    aws, _rds = _aws(dbs, global_clusters=NO_GLOBAL, clusters=clusters, orderable=True)
+    aws, rds = _aws(dbs, global_clusters=global_clusters, clusters=clusters, orderable=True)
     stub_metric_data(aws.stub("cloudwatch"), [("AWS/RDS", "CPUUtilization", _dims(n)) for n in cpu],
                      [[v] for v in cpu.values()], 3600, "Average")
+    if bg_error:
+        rds.add_client_error("describe_blue_green_deployments", bg_error, expected_params={})
+    elif blue_green is not None:
+        rds.add_response("describe_blue_green_deployments", blue_green, {})
     return _run(check_oversized_instances, aws)
 
 
@@ -256,7 +262,8 @@ def test_rds002_failover_reader_larger_than_the_writer_downsizes_to_it():
     findings, errors = _oversized_run(
         [_db("orders-1", cluster="orders"), _db("orders-2", cluster="orders", DBInstanceClass="db.r6g.4xlarge")],
         _cluster(_member("orders-1", True, 1), _member("orders-2", False, 1)),
-        {"orders-1": 35.0, "orders-2": 2.0})
+        {"orders-1": 35.0, "orders-2": 2.0},
+        blue_green=_no_bg())
     assert errors == [] and [f.resource_id for f in findings] == ["orders-2"]
     assert "downsize to db.r6g.2xlarge" in findings[0].risk
     assert "(Aurora failover target: not below writer orders-1's db.r6g.2xlarge)" in findings[0].risk
@@ -268,7 +275,8 @@ def test_rds002_failover_reader_follows_the_writer_downsizing():
     findings, errors = _oversized_run(
         [_db("orders-2", cluster="orders"), _db("orders-1", cluster="orders")],
         _cluster(_member("orders-1", True, 1), _member("orders-2", False, 1)),
-        {"orders-2": 2.0, "orders-1": 2.0})
+        {"orders-2": 2.0, "orders-1": 2.0},
+        blue_green=_no_bg())
     assert errors == [] and [f.resource_id for f in findings] == ["orders-1", "orders-2"]
     assert "downsize to db.r6g.xlarge" in findings[1].risk
     assert "not below writer orders-1's db.r6g.xlarge" in findings[1].risk
@@ -279,7 +287,8 @@ def test_rds002_further_reader_still_downsized():
     findings, errors = _oversized_run(
         [_db("orders-1", cluster="orders"), _db("orders-2", cluster="orders"), _db("orders-3", cluster="orders")],
         _cluster(_member("orders-1", True, 1), _member("orders-2", False, 0), _member("orders-3", False, 1)),
-        {"orders-1": 35.0, "orders-2": 2.0, "orders-3": 2.0})
+        {"orders-1": 35.0, "orders-2": 2.0, "orders-3": 2.0},
+        blue_green=_no_bg())
     assert errors == [] and [f.resource_id for f in findings] == ["orders-3"]
     assert "failover" not in findings[0].risk
 
@@ -309,7 +318,8 @@ def test_rds002_writer_not_judged_is_still_the_floor():
     findings, errors = _oversized_run(
         [_db("orders-1", cluster="orders", DBInstanceClass="db.r6g.large"), _db("orders-2", cluster="orders")],
         _cluster(_member("orders-1", True, 1), _member("orders-2", False, 1)),
-        {"orders-2": 2.0})
+        {"orders-2": 2.0},
+        blue_green=_no_bg())
     assert errors == [] and [f.resource_id for f in findings] == ["orders-2"]
     assert "not below writer orders-1's db.r6g.large" in findings[0].risk
 
@@ -325,17 +335,22 @@ def test_rds002_failover_reader_with_unknown_target_is_not_downsized():
 
 def test_aurora_failover_readers_ignores_other_shapes():
     from kosty.providers.aws.services.rds._engines import aurora_failover_readers
-    dbs = [_db("w"), _db("r")]
-    assert aurora_failover_readers({"c": [_member("w", True, 1), _member("r", False, 1)]}, dbs) == {"c": ("r", "w")}
+    dbs = [_db("w"), _db("r"), _db("a"), _db("b")]
+    assert aurora_failover_readers({"c": [_member("w", True, 1), _member("r", False, 1)]}, dbs) == {
+        "c": (frozenset({"r"}), "w")}
     assert aurora_failover_readers({"c": [_member("w", True, 1)]}, dbs) == {}
     assert aurora_failover_readers({"c": [_member("r", False, 1)]}, dbs) == {}
-    # a member without identifier is no candidate; an unlisted reader still ranks (tier, then id)
-    assert aurora_failover_readers({"c": [_member("w", True), {"IsClusterWriter": False},
-                                          _member("x", False, 0)]}, dbs) == {"c": ("x", "w")}
-    # a tier that is no number counts as tier 1 (no crash comparing it)
+    # a member without identifier is no candidate; an unlisted reader still ranks by tier
+    assert aurora_failover_readers({"c": [_member("w", True), {"IsClusterWriter": False}, _member("r", False, 1),
+                                          _member("x", False, 0)]}, dbs) == {"c": (frozenset({"x"}), "w")}
+    # a tier that is no number counts as tier 1 (no crash comparing it); same size: the first id
     odd = {"DBInstanceIdentifier": "a", "IsClusterWriter": False, "PromotionTier": None}
-    assert aurora_failover_readers({"c": [_member("w", True), odd, _member("b", False, 1)]}, dbs) == {"c": ("a", "w")}
-    assert aurora_failover_readers({"c": [_member("w", True), odd, _member("b", False, 0)]}, dbs) == {"c": ("b", "w")}
+    assert aurora_failover_readers({"c": [_member("w", True), odd, _member("b", False, 1)]}, dbs) == {
+        "c": (frozenset({"a"}), "w")}
+    assert aurora_failover_readers({"c": [_member("w", True), odd, _member("b", False, 0)]}, dbs) == {
+        "c": (frozenset({"b"}), "w")}
+    assert aurora_failover_readers({"c": [_member("w", True), odd, _member("b", False, 2)]}, dbs) == {
+        "c": (frozenset({"a"}), "w")}
 
 
 # --------------------------------------------------------------------------
@@ -425,8 +440,8 @@ def test_rds001_blue_source_named_by_the_deployment_only():
     assert errors == [] and [f.resource_id for f in findings] == ["other"]
 
 
-@pytest.mark.parametrize("status", ["PROVISIONING", "SWITCHOVER_IN_PROGRESS", "SWITCHOVER_FAILED",
-                                    "INVALID_CONFIGURATION", "DELETING"])
+@pytest.mark.parametrize("status", ["PROVISIONING", "AVAILABLE", "SWITCHOVER_IN_PROGRESS", "SWITCHOVER_FAILED",
+                                    "DELETING"])
 def test_rds001_deployment_not_switched_over_is_skipped(status):
     findings, errors = _rds001([_plain("mydb-green-abc")],
                                {"BlueGreenDeployments": [_deployment("mydb", "mydb-green-abc", status=status)]})
@@ -634,3 +649,270 @@ def test_apigw001_reads_count_sample_count():
     """Bug (audit 41): Count was read with Sum; the docs name SampleCount."""
     assert [f.resource_id for f in _apigw001([])] == ["aaa111"]    # no datapoint: unused, as before
     assert _apigw001([3.0]) == []
+
+
+# --------------------------------------------------------------------------
+# Review of lot 163
+# --------------------------------------------------------------------------
+
+def test_rds001_serverless_tier1_reader_is_sized_as_the_writer():
+    """Review (repro A): a Serverless v2 reader in tier 0-1 is "at least as large as
+    the writer" (Aurora docs): it is the target; the smaller idle r6g.large of the
+    same tier is a real saving."""
+    findings, errors = _idle_run(
+        [_db("o-1", cluster="orders"), _db("o-sv", cluster="orders", DBInstanceClass="db.serverless"),
+         _db("o-2", cluster="orders", DBInstanceClass="db.r6g.large")],
+        _cluster(_member("o-1", True, 1), _member("o-sv", False, 1), _member("o-2", False, 1)),
+        {"o-1": 35.0, "o-2": 2.0}, {"o-2": 0.0}, blue_green=_no_bg())
+    assert errors == [] and [f.resource_id for f in findings] == ["o-2"]
+    assert "(Aurora reader: o-sv stays the cluster's failover target)" in findings[0].risk
+
+
+@pytest.mark.parametrize("tier", [0, 1])
+def test_rds001_serverless_low_tier_takes_a_provisioned_writer_size(tier):
+    """Tier 0 too; with a writer of another family, the reader is not comparable: kept."""
+    findings, errors = _idle_run(
+        [_db("o-1", cluster="orders", DBInstanceClass="db.x2g.xlarge"),
+         _db("o-sv", cluster="orders", DBInstanceClass="db.serverless"),
+         _db("o-2", cluster="orders", DBInstanceClass="db.r6g.large")],
+        _cluster(_member("o-1", True, 1), _member("o-sv", False, tier), _member("o-2", False, tier)),
+        {"o-1": 35.0, "o-2": 2.0}, {"o-2": 0.0})
+    assert (findings, errors) == ([], [])
+
+
+def test_rds001_serverless_tier2_reader_is_of_unknown_size():
+    """Tiers 2-15 "scale independently from the writer": its size is unknown, the
+    provisioned reader of that tier may be the target, it is kept."""
+    findings, errors = _idle_run(
+        [_db("o-1", cluster="orders"), _db("o-sv", cluster="orders", DBInstanceClass="db.serverless"),
+         _db("o-2", cluster="orders", DBInstanceClass="db.r6g.large")],
+        _cluster(_member("o-1", True, 1), _member("o-sv", False, 2), _member("o-2", False, 2)),
+        {"o-1": 35.0, "o-2": 2.0}, {"o-2": 0.0})
+    assert (findings, errors) == ([], [])
+
+
+def test_rds001_readers_of_two_families_are_both_possible_targets():
+    """Sizes compare within one family only: the largest r6g and the x2g of the best
+    tier may both be promoted; the smaller r6g is reported, the note names both."""
+    findings, errors = _idle_run(
+        [_db("o-1", cluster="orders"), _db("o-2", cluster="orders"),
+         _db("o-3", cluster="orders", DBInstanceClass="db.x2g.xlarge"),
+         _db("o-4", cluster="orders", DBInstanceClass="db.r6g.large")],
+        _cluster(_member("o-1", True, 1), _member("o-2", False, 1), _member("o-3", False, 1),
+                 _member("o-4", False, 1)),
+        {"o-1": 35.0, "o-2": 2.0, "o-3": 2.0, "o-4": 2.0}, {"o-2": 0.0, "o-3": 0.0, "o-4": 0.0},
+        blue_green=_no_bg())
+    assert errors == [] and [f.resource_id for f in findings] == ["o-4"]
+    assert "(Aurora reader: o-2, o-3 stay the cluster's possible failover targets)" in findings[0].risk
+
+
+def test_rds001_idle_writer_with_a_busy_target_names_the_failover():
+    """Review (repro F): the idle writer of a cluster whose failover target serves
+    clients: deleting it fails the cluster over, the risk says so."""
+    findings, errors = _idle_run(
+        [_db("o-1", cluster="orders"), _db("o-2", cluster="orders"), _db("o-3", cluster="orders")],
+        _cluster(_member("o-1", True, 1), _member("o-2", False, 0), _member("o-3", False, 1)),
+        {"o-1": 2.0, "o-2": 2.0, "o-3": 2.0}, {"o-1": 0.0, "o-2": 9.0, "o-3": 0.0}, blue_green=_no_bg())
+    assert errors == [] and [f.resource_id for f in findings] == ["o-1", "o-3"]
+    assert "(Aurora writer: deleting it fails the cluster over to o-2, not idle)" in findings[0].risk
+    assert "Aurora" not in findings[1].risk.replace("Aurora price", "")   # writer idle: no target kept
+
+
+def test_rds001_bare_metal_reader_is_of_unknown_size():
+    """A bare-metal reader's size is unknown (not compared with its family): both it
+    and the largest sized reader of the tier may be promoted, both kept."""
+    findings, errors = _idle_run(
+        [_db("o-1", cluster="orders"), _db("o-2", cluster="orders", DBInstanceClass="db.r6g.metal"),
+         _db("o-3", cluster="orders", DBInstanceClass="db.r6g.large")],
+        _cluster(_member("o-1", True, 1), _member("o-2", False, 1), _member("o-3", False, 1)),
+        {"o-1": 35.0, "o-2": 2.0, "o-3": 2.0}, {"o-2": 0.0, "o-3": 0.0})
+    assert (findings, errors) == ([], [])
+
+
+def test_rds001_idle_writer_names_only_the_busy_targets():
+    findings, errors = _idle_run(
+        [_db("o-1", cluster="orders"), _db("o-2", cluster="orders"),
+         _db("o-3", cluster="orders", DBInstanceClass="db.x2g.xlarge")],
+        _cluster(_member("o-1", True, 1), _member("o-2", False, 1), _member("o-3", False, 1)),
+        {"o-1": 2.0, "o-2": 2.0, "o-3": 2.0}, {"o-1": 0.0, "o-2": 9.0, "o-3": 0.0}, blue_green=_no_bg())
+    assert errors == [] and [f.resource_id for f in findings] == ["o-1", "o-3"]
+    assert "(Aurora writer: deleting it fails the cluster over to o-2, not idle)" in findings[0].risk
+
+
+def test_rds002_cross_family_floor_is_not_claimed():
+    """Review (repro E): an x2g writer and an r6g failover reader: db.r6g.2xlarge is
+    not "not below" a db.x2g.2xlarge (half its memory): not downsized."""
+    findings, errors = _oversized_run(
+        [_db("o-1", cluster="orders", DBInstanceClass="db.x2g.2xlarge"),
+         _db("o-2", cluster="orders", DBInstanceClass="db.r6g.4xlarge")],
+        _cluster(_member("o-1", True, 1), _member("o-2", False, 1)), {"o-1": 35.0, "o-2": 2.0})
+    assert (findings, errors) == ([], [])
+
+
+def test_rds002_every_possible_target_keeps_the_floor():
+    """Two families in the best tier: each may be promoted, neither goes below the writer."""
+    findings, errors = _oversized_run(
+        [_db("o-1", cluster="orders"), _db("o-2", cluster="orders"),
+         _db("o-3", cluster="orders", DBInstanceClass="db.x2g.2xlarge")],
+        _cluster(_member("o-1", True, 1), _member("o-2", False, 1), _member("o-3", False, 1)),
+        {"o-1": 35.0, "o-2": 2.0, "o-3": 2.0})
+    assert (findings, errors) == ([], [])
+
+
+def _rds002_plain(dbs, cpu, blue_green=None, bg_error=None):
+    return _oversized_run(dbs, None, cpu, blue_green=blue_green, bg_error=bg_error, global_clusters=None)
+
+
+def test_rds002_green_copy_is_not_downsized():
+    """Review (repro B): the green copy (no client before switchover, CPU of
+    replication only) was "downsize to db.r6g.xlarge"; it takes the production load
+    after switchover."""
+    findings, errors = _rds002_plain(
+        [_plain("mydb"), _plain("mydb-green-abc")], {"mydb": 35.0, "mydb-green-abc": 2.0},
+        {"BlueGreenDeployments": [_deployment("mydb", "mydb-green-abc")]})
+    assert (findings, errors) == ([], [])
+
+
+@pytest.mark.parametrize("status", ["AVAILABLE", "INVALID_CONFIGURATION", "SWITCHOVER_FAILED"])
+def test_rds002_blue_is_still_judged(status):
+    """The blue carries the production load: judged; its green (member too) is not."""
+    findings, errors = _rds002_plain(
+        [_plain("mydb"), _plain("mydb-r"), _plain("mydb-green-abc"), _plain("mydb-r-green-def")],
+        {"mydb": 2.0, "mydb-r": 2.0, "mydb-green-abc": 2.0, "mydb-r-green-def": 2.0},
+        {"BlueGreenDeployments": [_deployment("mydb", "mydb-green-abc", status=status,
+                                              members=[("mydb", "mydb-green-abc"), ("mydb-r", "mydb-r-green-def")])]})
+    assert errors == [] and [f.resource_id for f in findings] == ["mydb", "mydb-r"]
+
+
+def test_rds002_switched_over_green_is_judged():
+    findings, errors = _rds002_plain(
+        [_plain("mydb")], {"mydb": 2.0},
+        {"BlueGreenDeployments": [_deployment("mydb-old1", "mydb", status="SWITCHOVER_COMPLETED")]})
+    assert errors == [] and [f.resource_id for f in findings] == ["mydb"]
+
+
+def test_rds002_blue_green_unreadable_skips_only_engines_that_can_be_in_one():
+    findings, errors = _rds002_plain(
+        [_plain("mydb"), _plain("ora", Engine="oracle-ee", LicenseModel="bring-your-own-license")],
+        {"mydb": 2.0, "ora": 2.0}, bg_error="AccessDenied")
+    assert [f.resource_id for f in findings] == ["ora"]
+    assert len(errors) == 1 and "DescribeBlueGreenDeployments" in errors[0]
+
+
+def test_rds002_no_blue_green_call_without_a_downsized_candidate():
+    """No database to downsize (busy, or only engines without Blue/Green): no call."""
+    assert _rds002_plain([_plain("mydb")], {"mydb": 35.0}) == ([], [])
+    findings, errors = _rds002_plain([_plain("ora", Engine="oracle-ee", LicenseModel="bring-your-own-license")],
+                                     {"ora": 2.0})
+    assert errors == [] and [f.resource_id for f in findings] == ["ora"]
+
+
+def test_rds002_blue_green_read_once():
+    """Two candidates: one call (the stub answers one)."""
+    findings, errors = _rds002_plain([_plain("a"), _plain("b")], {"a": 2.0, "b": 2.0}, _no_bg())
+    assert errors == [] and [f.resource_id for f in findings] == ["a", "b"]
+
+
+@pytest.mark.parametrize("engine", ["oracle-ee", "sqlserver-se", "db2-se", "custom-oracle-ee"])
+def test_rds001_blue_green_unreadable_still_reports_engines_without_it(engine):
+    """Review (repro C): Blue/Green supports RDS for MariaDB / MySQL / PostgreSQL and
+    Aurora only: an idle Oracle / SQL Server / Db2 database is reported when the
+    deployments cannot be read; the MySQL one is not."""
+    findings, errors = _rds001([_plain("db", Engine=engine, LicenseModel="bring-your-own-license"),
+                                _plain("my")], bg_error="AccessDenied")
+    assert [f.resource_id for f in findings] == ["db"]
+    assert len(errors) == 1 and "DescribeBlueGreenDeployments" in errors[0]
+
+
+@pytest.mark.parametrize("engine", ["mariadb", "postgres", "aurora-mysql", "aurora"])
+def test_rds001_blue_green_unreadable_hides_engines_with_it(engine):
+    findings, errors = _rds001([_plain("db", Engine=engine)], bg_error="AccessDenied")
+    assert findings == [] and len(errors) == 1
+
+
+def test_rds001_no_blue_green_call_for_engines_without_it():
+    findings, errors = _rds001([_plain("ora", Engine="oracle-ee", LicenseModel="bring-your-own-license")])
+    assert errors == [] and [f.resource_id for f in findings] == ["ora"]
+
+
+def test_rds001_invalid_configuration_green_is_reported_with_the_action():
+    """Review (repro D): a deployment in INVALID_CONFIGURATION cannot switch over
+    ("Resources in the green environment are invalid"): its idle green copy is a cost,
+    reported with the action; its blue stays skipped."""
+    findings, errors = _rds001([_plain("mydb"), _plain("mydb-green-abc")], {"BlueGreenDeployments": [
+        _deployment("mydb", "mydb-green-abc", status="INVALID_CONFIGURATION")]})
+    assert errors == [] and [f.resource_id for f in findings] == ["mydb-green-abc"]
+    assert ("(green copy of Blue/Green deployment bgd-1, INVALID_CONFIGURATION: switchover isn't possible;"
+            " delete the deployment with DeleteBlueGreenDeployment --delete-target)") in findings[0].risk
+    assert findings[0].monthly_savings > 0
+
+
+def test_rds001_invalid_configuration_member_green_is_reported():
+    findings, errors = _rds001([_plain("mydb-r"), _plain("mydb-r-green-def")], {"BlueGreenDeployments": [
+        _deployment("mydb", "mydb-green-abc", status="INVALID_CONFIGURATION",
+                    members=[("mydb-r", "mydb-r-green-def")])]})
+    assert errors == [] and [f.resource_id for f in findings] == ["mydb-r-green-def"]
+
+
+def test_rds003_invalid_configuration_green_replica_is_reported_with_the_action():
+    green = _plain("mydb-green-abc123", ReadReplicaSourceDBInstanceIdentifier="mydb")
+    findings, errors = _rds003([_plain("mydb"), green], {"BlueGreenDeployments": [_deployment(
+        "mydb", "mydb-green-abc123", status="INVALID_CONFIGURATION")]})
+    assert errors == [] and [f.resource_id for f in findings] == ["mydb-green-abc123"]
+    assert "DeleteBlueGreenDeployment --delete-target" in findings[0].risk
+
+
+def test_rds003_blue_replica_is_skipped():
+    """A blue replica (SwitchoverDetails SourceMember) is paired with its green one: skipped."""
+    blue = _plain("mydb-r", ReadReplicaSourceDBInstanceIdentifier="mydb")
+    other = _plain("other-r", ReadReplicaSourceDBInstanceIdentifier="mydb")
+    findings, errors = _rds003([_plain("mydb"), blue, other], {"BlueGreenDeployments": [_deployment(
+        "mydb", "mydb-green-abc", members=[("mydb", "mydb-green-abc"), ("mydb-r", "mydb-r-green-def")])]})
+    assert errors == [] and [f.resource_id for f in findings] == ["other-r"]
+
+
+def test_rds003_blue_green_unreadable_reports_engines_without_it():
+    ora = _plain("ora-r", Engine="oracle-ee", LicenseModel="bring-your-own-license",
+                 ReadReplicaSourceDBInstanceIdentifier="ora")
+    findings, errors = _rds003([_plain("ora", Engine="oracle-ee"), ora,
+                                _plain("my-r", ReadReplicaSourceDBInstanceIdentifier="my")], bg_error="AccessDenied")
+    assert [f.resource_id for f in findings] == ["ora-r"] and len(errors) == 1
+
+
+def test_rds003_no_blue_green_call_for_engines_without_it():
+    ora = _plain("ora-r", Engine="oracle-ee", LicenseModel="bring-your-own-license",
+                 ReadReplicaSourceDBInstanceIdentifier="ora")
+    findings, errors = _rds003([_plain("ora", Engine="oracle-ee"), ora])
+    assert errors == [] and [f.resource_id for f in findings] == ["ora-r"]
+
+
+def test_blue_green_role_matches_the_cluster_arn_and_ignores_non_capable():
+    from kosty.providers.aws.services.rds._engines import blue_green_role
+    roles = {f"arn:aws:rds:us-east-1:{ACCOUNT_ID}:cluster:orders": ("target", "bgd-9")}
+    assert blue_green_role(_db("o-1", cluster="orders"), roles) == ("target", "bgd-9")
+    assert blue_green_role(_db("o-1", cluster="other"), roles) == (None, None)
+    assert blue_green_role(_plain("solo"), roles) == (None, None)
+    assert blue_green_role(_plain("solo"), None) == ("unknown", None)
+    assert blue_green_role(_db("m-1", engine="postgres", cluster="maz"), None) == (None, None)   # Multi-AZ DB cluster
+    # the instance's own ARN first, its cluster's when it has none
+    own = {f"arn:aws:rds:us-east-1:{ACCOUNT_ID}:db:o-1": ("source", "bgd-8")}
+    assert blue_green_role(_db("o-1", cluster="orders"), own) == ("source", "bgd-8")
+
+
+@pytest.mark.parametrize("first, second, role", [
+    (("a", "x", "INVALID_CONFIGURATION"), ("x", "b", "AVAILABLE"), "source"),
+    (("x", "b", "AVAILABLE"), ("a", "x", "INVALID_CONFIGURATION"), "source"),
+    (("x", "b", "AVAILABLE"), ("a", "x", "AVAILABLE"), "target"),
+    (("a", "x", "AVAILABLE"), ("x", "b", "AVAILABLE"), "target"),
+])
+def test_blue_green_strongest_role_wins_whatever_the_order(first, second, role):
+    """A database in two deployments keeps the role that holds it most: green >
+    blue > green of an invalid deployment."""
+    from kosty.providers.aws.services.rds._engines import blue_green_members, blue_green_role
+    aws = StubbedAWS()
+    rds = aws.stub("rds")
+    rds.add_response("describe_blue_green_deployments", {"BlueGreenDeployments": [
+        _deployment(*first[:2], status=first[2]), _deployment(*second[:2], status=second[2])]}, {})
+    with aws:
+        roles = blue_green_members(aws.session.client("rds"))
+    assert blue_green_role(_plain("x"), roles)[0] == role

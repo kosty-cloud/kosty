@@ -7,9 +7,10 @@ from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, aurora_failover_readers,
-                                                        blue_green_members, cluster_arn, cluster_members,
-                                                        excluded_cluster_member, in_blue_green,
-                                                        multi_az_cluster_member, rds_only, relay_replica, replica_note)
+                                                        blue_green_capable, blue_green_members, blue_green_role,
+                                                        cluster_arn, cluster_members, excluded_cluster_member,
+                                                        invalid_green_note, multi_az_cluster_member, rds_only,
+                                                        relay_replica, replica_note)
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from kosty.providers.aws.services._pricing import rds_cluster_monthly, rds_monthly, engine_price_note
@@ -69,21 +70,21 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                     and max(connections[db['DBInstanceIdentifier']] or [0]) == 0}
 
         def failover_target(db):
-            """The failover target of a writer in use (or not judged)."""
-            kept, writer = failover.get(db.get('DBClusterIdentifier'), (None, None))
-            return kept == db['DBInstanceIdentifier'] and writer not in idle_ids
+            """A possible failover target of a writer in use (or not judged)."""
+            kept, writer = failover.get(db.get('DBClusterIdentifier'), ((), None))
+            return db['DBInstanceIdentifier'] in kept and writer not in idle_ids
         judged = [db for db in low_cpu if db['DBInstanceIdentifier'] in idle_ids and not failover_target(db)]
         # the databases of a Blue/Green deployment (_engines.blue_green_members),
-        # read once when one may be idle; Multi-AZ DB clusters have none
-        # ("Blue/green deployments aren't supported for ... Multi-AZ DB cluster
-        # deployments")
-        blue_green = blue_green_members(rds) if any(not multi_az_cluster_member(db) for db in judged) else set()
+        # read once when one that can be in a deployment may be idle
+        blue_green = blue_green_members(rds) if any(blue_green_capable(db) for db in judged) else {}
         for db in judged:
             try:
                 values = cpu[db['DBInstanceIdentifier']]
-                if not multi_az_cluster_member(db) and in_blue_green(db, blue_green):
+                role, deployment = blue_green_role(db, blue_green)
+                if role in ('source', 'target', 'unknown'):
                     continue  # part of a Blue/Green deployment (or unreadable: error recorded)
-                kept, writer = failover.get(db.get('DBClusterIdentifier'), (None, None))
+                kept, writer = failover.get(db.get('DBClusterIdentifier'), ((), None))
+                names = ', '.join(sorted(kept))
                 avg = sum(values) / len(values)
                 monthly = rds_monthly(db['DBInstanceClass']) * (2 if db.get('MultiAZ') else 1)
                 if multi_az_cluster_member(db):
@@ -101,8 +102,16 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                     risk=("Idle database: its whole cost is the saving"
                           + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
                           + replica_note(db)
-                          + (f" (Aurora reader: {kept} stays the cluster's failover target)"
-                             if kept and writer not in idle_ids else "")   # the target itself is kept
+                          + (invalid_green_note(deployment) if role == 'invalid' else "")
+                          # the targets themselves are kept while the writer is in use
+                          + (f" (Aurora reader: {names} {'stays' if len(kept) == 1 else 'stay'} the cluster's"
+                             f" {'' if len(kept) == 1 else 'possible '}failover"
+                             f" target{'' if len(kept) == 1 else 's'})"
+                             if kept and writer not in idle_ids else "")
+                          # deleting a writer promotes a reader (failover): the cluster stays
+                          + (f" (Aurora writer: deleting it fails the cluster over to"
+                             f" {', '.join(sorted(set(kept) - idle_ids))}, not idle)"
+                             if writer == db['DBInstanceIdentifier'] and set(kept) - idle_ids else "")
                           + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
                           + ("" if monthly else f" (price unknown for {db['DBInstanceClass']})")),
                     arn=db['DBInstanceArn'],

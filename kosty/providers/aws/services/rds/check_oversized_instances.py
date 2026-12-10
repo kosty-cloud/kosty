@@ -8,9 +8,11 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, aurora_failover_readers, cluster_arn,
-                                                        cluster_members, excluded_cluster_member,
-                                                        multi_az_cluster_member, rds_only, size_units)
+from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, aurora_failover_readers,
+                                                        blue_green_capable, blue_green_members, blue_green_role,
+                                                        cluster_arn, cluster_members, excluded_cluster_member,
+                                                        instance_family, multi_az_cluster_member, rds_only,
+                                                        size_units)
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from typing import List, TYPE_CHECKING
@@ -83,9 +85,16 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
         # The reader a failover promotes takes the writer's load
         # (_engines.aurora_failover_readers): never sized below the writer's
         # class, the one rds-002 suggests for the writer when it does (the
-        # failover readers are judged last for that).
-        failover = {reader: writer for reader, writer in aurora_failover_readers(aurora, listed).values()}
+        # failover readers are judged last for that); sizes compare within one
+        # family only (db.x2g has twice db.r6g's memory per size).
+        failover = {reader: writer for readers, writer in aurora_failover_readers(aurora, listed).values()
+                    for reader in readers}
         classes = {db['DBInstanceIdentifier']: db.get('DBInstanceClass') for db in listed}
+        # RDS Blue/Green deployments (_engines.blue_green_members), read once
+        # when a database that can be in one would be downsized: the green copy
+        # replicates without clients until switchover, its CPU is no production
+        # load. The blue one carries the production load: judged.
+        blue_green = []
         cpu = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'CPUUtilization',
                                   [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
                                  for db in candidates], start, end, 3600, 'Average') if candidates else {}
@@ -104,8 +113,14 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                         writer = failover.get(db['DBInstanceIdentifier'])
                         floor = classes.get(writer)
                         if writer and not (size_units(target) and size_units(floor)
+                                           and instance_family(target) == instance_family(floor)
                                            and size_units(target) >= size_units(floor)):
                             continue  # below the writer's class, or a size not comparable
+                        if blue_green_capable(db):
+                            if not blue_green:
+                                blue_green.append(blue_green_members(rds))
+                            if blue_green_role(db, blue_green[0])[0] in ('target', 'invalid', 'unknown'):
+                                continue  # green copy (or deployments unreadable: error recorded)
                         savings = round(saving * (2 if db.get('MultiAZ') else 1), 2)
                         if multi_az_cluster_member(db):
                             # its instances cannot be modified alone: the cluster is
