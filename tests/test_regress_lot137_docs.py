@@ -343,6 +343,14 @@ CHANGES = [
     ('lambda-001 reports container image functions when CloudFront is unreadable',
      'lambda-001 when CloudFront cannot be read', 'Severity and scope',
      'lambda-001 reports a container image function in us-east-1'),
+    # lot 159 (audit 40)
+    ('iam-012 reports the worst Allow statement of a trust policy, not the first',
+     'iam-012 reports the worst trust statement', 'Security',
+     'iam-012 judges every Allow statement of a trust policy and reports the worst'),
+    ('iam-012 reads a Deny on {"AWS": "*"} for an {"AWS": "*"} web identity / SAML Allow, and a Deny '
+     'without condition',
+     'iam-012 reads a Deny without condition', 'Security',
+     'iam-012 reads a Deny on `{"AWS": "*"}` for a web identity / SAML Allow on `{"AWS": "*"}`'),
 ]
 
 

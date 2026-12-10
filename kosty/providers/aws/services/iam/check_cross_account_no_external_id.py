@@ -94,6 +94,7 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
             complete = False
         own = _OwnPrincipals(iam, [r.get('RoleId') for r in roles], complete)
         for role in roles:
+            ways_in = []    # (severity, issue, risk) of each Allow statement with a finding
             try:
                 doc = role['AssumeRolePolicyDocument']
                 if isinstance(doc, str):
@@ -102,7 +103,13 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                 if isinstance(statements, dict):
                     statements = [statements]
                 denies = [s for s in statements if isinstance(s, dict) and s.get('Effect') == 'Deny']
+                # Every Allow statement is its own way in: the worst one is reported, one
+                # finding per role (audit 40: a HIGH cross-account statement first hid a
+                # CRITICAL Principal "*" / open GitHub statement after it). Nothing is worse
+                # than CRITICAL: the later statements are then not read.
                 for stmt in statements:
+                    if any(way[0] == Severity.CRITICAL for way in ways_in):
+                        break
                     if not isinstance(stmt, dict) or stmt.get('Effect') != 'Allow':
                         continue
                     principal = stmt.get('Principal', {})
@@ -120,36 +127,26 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                         # aws:userid holds while a SAML / web identity request is judged is not
                         # documented (review of lot 152).
                         # For a web identity / SAML request (unsigned, no AWS credentials) a Deny
-                        # counts only when it names "*" (whether {"AWS": "*"} matches a federated
-                        # caller is not documented: 3.13.0 rule), and aws:userid / PrincipalAccount
-                        # pin nothing (what they hold then is not documented): review of lot 156.
+                        # counts when it names every caller the Allow lets in (_covers_federated:
+                        # whether {"AWS": "*"} matches a federated caller is not documented), and
+                        # aws:userid / PrincipalAccount pin nothing (what they hold then is not
+                        # documented): review of lot 156.
                         severity = _worst([
                             _wildcard_trust_severity(
                                 _variants(*_federated_view(action, condition, _deny_alternatives(
                                     denies, is_wildcard_principal if action == 'sts:assumerole'
-                                    else (lambda named: named == '*'), action))),
+                                    else (lambda named: _covers_federated(named, principal)), action))),
                                 account_id, own, root_rule=action == 'sts:assumerole')
                             for action in _ASSUME_ACTIONS if _covers_action(stmt, action)])
                         if severity == Severity.CRITICAL:
-                            findings.append(Finding(
-                                check_id="aws-iam-012", service="IAM",
-                                resource_id=role['RoleName'], region=region, account_id=account_id,
-                                issue="Role trust policy allows any AWS principal (Principal: *)",
-                                severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                                risk="Any AWS account can assume this role", arn=role['Arn'],
-                            ))
-                            break
-                        if severity == Severity.HIGH:
+                            ways_in.append((Severity.CRITICAL,
+                                            "Role trust policy allows any AWS principal (Principal: *)",
+                                            "Any AWS account can assume this role"))
+                        elif severity == Severity.HIGH:
                             # Principal "*" pinned to ANOTHER account: the same
                             # confused deputy as Principal arn:aws:iam::<other>:root.
-                            findings.append(Finding(
-                                check_id="aws-iam-012", service="IAM",
-                                resource_id=role['RoleName'], region=region, account_id=account_id,
-                                issue="Cross-account role without ExternalId",
-                                severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                                risk="Confused deputy attack vector", arn=role['Arn'],
-                            ))
-                            break
+                            ways_in.append((Severity.HIGH, "Cross-account role without ExternalId",
+                                            "Confused deputy attack vector"))
                         continue
                     web_identity = _open_web_identity(principal, condition, denies) \
                         if _allows_web_identity(stmt) else None
@@ -158,21 +155,16 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                         # repositories or identity pools is accepted unless a condition
                         # names whose token it must be.
                         provider, claims, shared = web_identity
-                        findings.append(Finding(
-                            check_id="aws-iam-012", service="IAM",
-                            resource_id=role['RoleName'], region=region, account_id=account_id,
-                            issue=f"Web identity role open to every identity of {provider} "
-                                  f"(no condition pins {' / '.join(claims)})",
-                            severity=Severity.CRITICAL if shared else Severity.HIGH,
-                            finding_type=FindingType.SECURITY,
-                            risk=("Anyone with an account on this shared provider (any repository, "
-                                  "project or app) can assume this role" if shared else
-                                  "Every identity of this provider's tenant (any service account of "
-                                  "the cluster, any project of the CircleCI organization, any "
-                                  "identity pool of the account) can assume this role"),
-                            arn=role['Arn'],
-                        ))
-                        break
+                        ways_in.append((
+                            Severity.CRITICAL if shared else Severity.HIGH,
+                            f"Web identity role open to every identity of {provider} "
+                            f"(no condition pins {' / '.join(claims)})",
+                            ("Anyone with an account on this shared provider (any repository, "
+                             "project or app) can assume this role" if shared else
+                             "Every identity of this provider's tenant (any service account of "
+                             "the cluster, any project of the CircleCI organization, any "
+                             "identity pool of the account) can assume this role")))
+                        continue
                     if not isinstance(principal, dict) or 'AWS' not in principal:
                         continue
                     if not _covers_action(stmt, 'sts:assumerole'):
@@ -180,7 +172,6 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                     aws_p = principal['AWS']
                     if not isinstance(aws_p, list):
                         aws_p = [aws_p]
-                    flagged = False
                     for p in aws_p:
                         trusted_account = _principal_account_id(p)
                         if not trusted_account or trusted_account == account_id:
@@ -193,20 +184,20 @@ def check_cross_account_no_external_id(session: 'boto3.Session', region: str, **
                             denies, lambda named, trusted=p: _principal_covers(named, trusted)))
                         if any(not _guarded(conditions) and not _no_role_caller(conditions)
                                for conditions in variants):
-                            findings.append(Finding(
-                                check_id="aws-iam-012", service="IAM",
-                                resource_id=role['RoleName'], region=region, account_id=account_id,
-                                issue="Cross-account role without ExternalId",
-                                severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                                risk="Confused deputy attack vector", arn=role['Arn'],
-                            ))
-                            flagged = True
+                            ways_in.append((Severity.HIGH, "Cross-account role without ExternalId",
+                                            "Confused deputy attack vector"))
                             break
-                    if flagged:
-                        break
             except Exception as _exc:
-                handle_check_error(_exc)
-                continue
+                handle_check_error(_exc)    # the ways in judged before the error are still reported
+            if ways_in:
+                # the first CRITICAL, else the first HIGH (min keeps the first of equals)
+                severity, issue, risk = min(ways_in, key=lambda way: way[0] != Severity.CRITICAL)
+                findings.append(Finding(
+                    check_id="aws-iam-012", service="IAM",
+                    resource_id=role['RoleName'], region=region, account_id=account_id,
+                    issue=issue, severity=severity, finding_type=FindingType.SECURITY,
+                    risk=risk, arn=role['Arn'],
+                ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
@@ -271,13 +262,24 @@ def _denies_assume_role(stmt, action: str = 'sts:assumerole') -> bool:
     return ('Action' in stmt or 'NotAction' in stmt) and _covers_action(stmt, action)
 
 
+def _unconditional(stmt) -> bool:
+    """True for a statement without a Condition element: a Deny then refuses the actions it
+    covers to every principal it names, whatever the request. An empty or null Condition (no
+    condition map, which the policy grammar does not provide for) is not read (lots 144 / 146)."""
+    return 'Condition' not in stmt
+
+
 def _deny_alternatives(denies, covers, action: str = 'sts:assumerole') -> list:
     """For each "Deny unless" of *denies* refusing *action* (an assume action, lower case) to
     every principal the Allow trusts (*covers* its Principal): the conditions that get a caller
-    past it (policy_utils.deny_unless_alternatives)."""
+    past it (policy_utils.deny_unless_alternatives). A Deny without condition is no way past
+    at all (an empty list: _variants then gives no way in; audit 40: it was not read)."""
     found = []
     for stmt in denies:
         if not covers(stmt.get('Principal')) or not _denies_assume_role(stmt, action):
+            continue
+        if _unconditional(stmt):
+            found.append([])
             continue
         alternatives = deny_unless_alternatives(stmt)
         if alternatives is not None:
@@ -383,6 +385,23 @@ def _wildcard_trust_severity(variants, account_id: str, own=None, root_rule: boo
         if severity in severities:
             return severity
     return None
+
+
+def _covers_federated(named, allowed) -> bool:
+    """True when a Deny's principal *named* covers every web identity / SAML caller the Allow's
+    wildcard principal *allowed* lets in: "*" always; {"AWS": "*"} (or a list holding "*")
+    when *allowed* is itself only such an {"AWS": ...} form.
+
+    Whether {"AWS": "*"} matches such a caller is not documented: the IAM User Guide (Principal
+    element, "All principals") makes "*" and {"AWS": "*"} equivalent "for anonymous users",
+    while these unsigned requests ("not signed with, and do not require AWS credentials") are
+    made by OIDC / SAML federated principals the guide does not call anonymous. Read either
+    way, an Allow and a Deny both on {"AWS": "*"} agree: if it matches the caller the Deny
+    refuses it, if not the Allow lets it in neither (audit 40). Allow "*" with a Deny on
+    {"AWS": "*"} stays a way in (conservative)."""
+    if named == '*':
+        return True
+    return isinstance(allowed, dict) and set(allowed) == {'AWS'} and is_wildcard_principal(named)
 
 
 def _account_principal(value) -> str:
@@ -544,7 +563,8 @@ def _web_identity_claims(provider: str):
 def _open_web_identity(principal, condition, denies=()):
     """(provider, its pinning claims, shared?) when *principal* is a web identity provider
     and *condition* pins none of the claims naming whose token it is, nor a Deny statement
-    of *denies* refusing every other token (see _denied_unless_pinned); None otherwise.
+    of *denies* refusing every other token (see _denied_unless_pinned) or every token
+    (_denied_outright); None otherwise.
 
     SAML providers (``arn:...:saml-provider/...``, no known issuer) are not rated: a SAML
     provider is the account's own IdP (its metadata document is the account's), there is no
@@ -557,6 +577,8 @@ def _open_web_identity(principal, condition, denies=()):
         if known is None:
             continue
         claims, shared = known
+        if _denied_outright(denies, value):
+            continue
         prefix = provider.lower().rstrip('/') + ':'
         # a claim with a colon is a global key (sts:RoleSessionName), not one of the issuer
         if not any(_claim_pinned(condition, (claim if ':' in claim else prefix + claim).lower(), head)
@@ -572,6 +594,21 @@ _NEGATED_PINS = {'stringnotequals': 'stringequals', 'stringnotequalsignorecase':
                  'stringnotlike': 'stringlike'}
 
 
+def _names_provider(stmt, federated: str) -> bool:
+    """True when a Deny's Principal is "*" or names the provider *federated* (Federated)."""
+    principal = stmt.get('Principal')
+    named = principal.get('Federated') if isinstance(principal, dict) else None
+    named = named if isinstance(named, list) else [named]
+    return principal == '*' or federated in [str(n or '') for n in named]
+
+
+def _denied_outright(denies, federated: str) -> bool:
+    """True when a Deny without condition, naming the provider *federated* (or "*"), covers
+    sts:AssumeRoleWithWebIdentity: no token of it gets in (audit 40: it was not read)."""
+    return any(_unconditional(stmt) and _names_provider(stmt, federated)
+               and _denies_assume_role(stmt, 'sts:assumerolewithwebidentity') for stmt in denies)
+
+
 def _denied_unless_pinned(denies, federated: str, claims, prefix: str) -> bool:
     """True when a Deny statement refuses sts:AssumeRoleWithWebIdentity to this provider's
     tokens unless a pinning claim matches: Allow on ``aud`` only + Deny ``StringNotLike
@@ -584,10 +621,7 @@ def _denied_unless_pinned(denies, federated: str, claims, prefix: str) -> bool:
     second claim) does not refuse a token matching that other key, whatever its subject.
     ForAllValues: / ForAnyValue: forms are not read (conservative: the role stays reported)."""
     for stmt in denies:
-        principal = stmt.get('Principal')
-        named = principal.get('Federated') if isinstance(principal, dict) else None
-        named = named if isinstance(named, list) else [named]
-        if principal != '*' and federated not in [str(n or '') for n in named]:
+        if not _names_provider(stmt, federated):
             continue
         condition = stmt.get('Condition')
         if not _allows_web_identity(stmt) or not isinstance(condition, dict) or len(condition) != 1:

@@ -232,7 +232,9 @@ def test_iam_012_cross_account_with_a_deny_unless_external_id(deny):
     dict(_deny(NOT_EXTERNAL_ID), Effect='Allow'),
 ])
 def test_iam_012_cross_account_with_a_deny_that_does_not_require_external_id_stays_high(deny):
-    assert _iam012(ALLOW_OTHER, deny) == ['high']
+    # lot 159: every Allow is judged, the worst reported: Allow "*" unless an ExternalId lets
+    # any caller in (no ExternalId, or another one): CRITICAL
+    assert _iam012(ALLOW_OTHER, deny) == (['critical'] if deny['Effect'] == 'Allow' else ['high'])
 
 
 def test_iam_012_cross_account_deny_per_trusted_principal():

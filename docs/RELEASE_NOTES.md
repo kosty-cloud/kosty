@@ -339,10 +339,21 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - iam-012 reports (CRITICAL) `Principal "*"` allowed `sts:AssumeRoleWithWebIdentity` or
     `sts:AssumeRoleWithSAML` when a Deny of `sts:AssumeRole` only pins the caller: a Deny applies
     to the actions it covers, so it does not refuse those requests. For those two actions a Deny
-    counts only when it names `"*"` (not `{"AWS": "*"}`), and `aws:userid` /
+    counts only when it names `"*"` (a Deny on `{"AWS": "*"}` counts for an Allow on
+    `{"AWS": "*"}` only), and `aws:userid` /
     `aws:PrincipalAccount` pin no caller (more findings; a HIGH pinned by them next to another
     pin, such as `aws:SourceIp`, goes); a Deny of those actions naming `"*"` now counts for them
     (fewer findings).
+  - iam-012 judges every Allow statement of a trust policy and reports the worst: a role
+    trusting another account without ExternalId (HIGH) and, in another statement, `"*"` or an
+    open GitHub / GitLab.com provider (CRITICAL) is CRITICAL (it was HIGH); still one finding
+    per role.
+  - iam-012 reads a Deny on `{"AWS": "*"}` for a web identity / SAML Allow on `{"AWS": "*"}`
+    (`Allow {"AWS": "*"} sts:*` + `Deny {"AWS": "*"} sts:*` unless the organization: no
+    finding, CRITICAL since an earlier 3.13.1 fix), and a Deny without condition: it closes
+    the actions it covers to the principals it names (`"*"`, the trusted account, the web
+    identity provider), so `Allow "*"` + `Deny "*" sts:AssumeRole` (no condition) is no
+    longer CRITICAL. Fewer findings.
   - ec2-008 reports an instance whose web ports are open to no public IPv4 source (443 from
     private or other non-global ranges, another security group or `::/0` only): more findings.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
@@ -1540,9 +1551,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `AssumeRoleWithWebIdentity`) is now its own way in, judged with the Denies covering that
   action, and the worst is reported; reversed, a Deny of `sts:AssumeRoleWithWebIdentity` / SAML
   now counts for those actions (it was not read: a conservative CRITICAL). For a web identity /
-  SAML request (unsigned) only a Deny naming `"*"` counts, as for the Federated principals in
-  3.13.0 (whether `{"AWS": "*"}` matches such a caller is not documented: IAM User Guide, "*"
-  and `{"AWS": "*"}` are equivalent "for anonymous users"), and `aws:userid` /
+  SAML request (unsigned) and an Allow to `"*"`, only a Deny naming `"*"` counts, as for the
+  Federated principals in 3.13.0 (whether `{"AWS": "*"}` matches such a caller is not
+  documented: IAM User Guide, "*" and `{"AWS": "*"}` are equivalent "for anonymous users"),
+  and `aws:userid` /
   `aws:PrincipalAccount`, whose value in such a request is not documented, pin nothing there,
   on the Allow as in a Deny: `Allow "*" sts:*` with a Deny on `{"AWS": "*"}` unless the
   organization is now CRITICAL (no finding before).
@@ -1559,6 +1571,38 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   balancer listener were read page by page with no guard against a `NextMarker` given twice
   (kosty's other listings and botocore's paginators stop then): such an answer looped forever.
   The rules are now "unknown" (`HTTPS unknown`) and the error is recorded.
+
+- **iam-012 reports the worst trust statement:** the statements of a trust policy were read
+  in order and the first finding ended the role: a statement trusting another account without
+  ExternalId (HIGH) before one trusting `Principal "*"` (`sts:AssumeRole`) or a GitHub Actions
+  provider pinned on `aud` only (CRITICAL on their own) reported the role HIGH. Every Allow
+  statement is now judged and the worst is reported, with its own issue and risk texts (the
+  first one between equals); still one finding per role. The statements after a CRITICAL one
+  are not read (nothing is worse).
+- **iam-012 and a Deny on `{"AWS": "*"}` for web identity / SAML:** since the fix judging
+  each assume action with its own Denies, `Allow {"AWS": "*"} sts:*` + `Deny {"AWS": "*"}
+  sts:*` unless `aws:PrincipalOrgID` was CRITICAL (no finding in 3.13.0): for a web identity
+  / SAML request only a Deny naming `"*"` counted. Whether `{"AWS": "*"}` matches such a
+  caller is still not documented (the IAM User Guide makes `"*"` and `{"AWS": "*"}`
+  equivalent "for anonymous users"; it calls the unsigned AssumeRoleWithWebIdentity /
+  AssumeRoleWithSAML callers OIDC / SAML federated principals, not anonymous users), but an
+  Allow and a Deny both naming `{"AWS": "*"}` read it the same way: if it matches the caller
+  the Deny refuses it, if not the Allow does not let it in. Such a Deny now counts when the
+  Allow names only `{"AWS": ...}` with `"*"` among the values; `Allow "*"` with a Deny on
+  `{"AWS": "*"}` stays CRITICAL (conservative), as does an Allow naming a `Federated`
+  provider next to `{"AWS": "*"}`.
+- **iam-012 reads a Deny without condition:** a Deny with no `Condition` was not read (only
+  "Deny unless" statements were): `Allow "*"` + `Deny "*" sts:AssumeRole` was CRITICAL, and
+  `Allow "*" sts:AssumeRole*` with a `Deny "*"` of AssumeRoleWithSAML /
+  AssumeRoleWithWebIdentity and a `Deny "*" sts:AssumeRole` unless the organization was
+  CRITICAL since the fix judging each assume action with its own Denies (no finding in
+  3.13.0). Such a Deny now closes the assume
+  actions it covers (an `Action` / `NotAction` element is required) to the principals it
+  names: for an Allow to `"*"` / `{"AWS": "*"}` a Deny naming `"*"`, or `{"AWS": "*"}` for
+  `sts:AssumeRole` (and for web identity / SAML as in the previous fix), for another account
+  a Deny naming `"*"`, `{"AWS": "*"}`, that account or the trusted principal, for a web
+  identity provider a Deny naming `"*"` or that provider (`Federated`). The other actions stay
+  open, and a Deny whose `Condition` is empty, null or not read (`Bool` ...) is still not read.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
