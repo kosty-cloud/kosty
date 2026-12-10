@@ -352,7 +352,8 @@ API id dimension: CloudWatch sums the REST APIs of one `ApiName`, the API name w
 non-ASCII characters, or the API id when none is left (`commandes-été` publishes under
 `commandes-t`, and `café` and `caf` share `caf`). No request under an `ApiName` means none for
 each of its APIs (all are reported); traffic under it does not say which API served it, so an
-unused REST API whose `ApiName` is also a busy one's is not reported.
+unused REST API whose `ApiName` is also a busy one's is not reported. Requests are the `Count`
+metric's `SampleCount` ("The SampleCount statistic represents this metric").
 
 `aws-rds-003` skips a replica that has replicas of its own (deleting it would promote them), and
 so does `aws-rds-001`; an idle primary with read replicas is reported with a note that deleting it
@@ -371,6 +372,34 @@ DescribeDBClusters), and `aws-rds-014` the writer of a Neptune cluster on engine
 release 1.3.0.0 or later outside a global database (the only instance whose setting Neptune
 reads; DocumentDB applies no minor version upgrade). The other RDS checks skip both (RDS prices
 and `AWS/RDS` metrics, or a setting they do not have).
+
+In an Aurora cluster, the reader a failover would promote (the lowest promotion tier, then the
+largest class, per DescribeDBClusters `DBClusterMembers`) is the writer's standby: with it,
+failover "typically" restores service "in less than 60 seconds", without it the writer is
+recovered in place in up to 10 minutes (Aurora User Guide, "High availability for Amazon
+Aurora"). Sizes are compared within one instance family only (`db.x2g` has twice `db.r6g`'s
+memory per size): the largest reader of each family of the best tier may be the target, and so
+may a reader of unknown size (bare metal, a Serverless v2 reader in tiers 2-15); a Serverless v2
+reader in tier 0 or 1 is sized as the writer ("at least as large as the writer"). While the writer
+is in use, `aws-rds-001` does not call those readers idle, and `aws-rds-002` downsizes them only
+to a class of the writer's family at least the size of the writer's (or of the class it suggests
+for the writer); never when the sizes cannot be compared (`db.serverless`, another family). The
+other idle readers are reported, their risk text naming the kept target(s); a cluster whose writer
+is idle too is reported whole, and an idle writer whose failover target is not idle says that
+deleting it fails the cluster over to that reader.
+
+RDS Blue/Green deployments (RDS for MySQL, MariaDB and PostgreSQL, Aurora MySQL and PostgreSQL;
+not Oracle, SQL Server, Db2, RDS Custom nor Multi-AZ DB clusters) are read with
+`DescribeBlueGreenDeployments`, once per region, only when a database of those engines may be
+idle, unused or downsized. Until switchover, `aws-rds-001` and `aws-rds-003` skip the blue and
+green databases (the green copy serves no client until switchover, and deleting a green DB
+instance breaks the deployment; delete the deployment with `--delete-target` instead), and
+`aws-rds-002` skips the green ones (their CPU is replication, not the production load they take
+after switchover) but judges the blue ones. A deployment in `INVALID_CONFIGURATION` cannot switch
+over: its idle green copy is reported, with the action "delete the deployment with
+DeleteBlueGreenDeployment --delete-target". After switchover, the old blue (`-old1`) is judged as
+any database. If the deployments cannot be read, the error is recorded and no database of those
+engines is reported idle, unused or oversized; the others are judged as usual.
 
 ---
 

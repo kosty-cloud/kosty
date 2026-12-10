@@ -163,6 +163,7 @@ def test_rds_002_oversized_database():
     stub_metric_data(aws.stub("cloudwatch"), [("AWS/RDS", "CPUUtilization",
                                                [{"Name": "DBInstanceIdentifier", "Value": "db1"}])],
                      [[4.0]], 3600, "Average")
+    rds.add_response("describe_blue_green_deployments", {"BlueGreenDeployments": []}, {})   # lot 163
     with aws:
         findings = check_oversized_instances(session=aws.session, region=aws.region)
     assert len(findings) == 1 and findings[0].severity.value == "high" and findings[0].monthly_savings > 0
