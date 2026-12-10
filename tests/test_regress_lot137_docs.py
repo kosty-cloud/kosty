@@ -361,7 +361,7 @@ CHANGES = [
     # lot 159 review 2
     ('iam-012: Principal "*" pinned by aws:SourceIp is HIGH when a Deny on {"AWS": "*"} pins another account',
      'its pin to another\n  account without ExternalId makes a HIGH', 'Security',
-     'iam-012 reports (HIGH) `Principal "*"` pinned by `aws:SourceIp`'),
+     'iam-012 reports (HIGH) `Principal "*"` (or `{"AWS": "*"}`) pinned by `aws:SourceIp`'),
 ]
 
 
