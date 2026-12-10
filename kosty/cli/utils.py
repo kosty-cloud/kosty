@@ -737,6 +737,14 @@ def _save_errors():
     return (SaveLocationError, ClientError, BotoCoreError, ResponseParserError, OSError)
 
 
+def not_saved_line(kind, error) -> str:
+    """The "❌ <kind> report not saved: <error>" line of a single run. On a network share that
+    stopped answering (TimeoutError: "operation timed out after 30s"), the write abandoned may
+    have left the report cut short or without its .sha256, as `audit --profiles` says."""
+    hint = "; a report being written may be incomplete or lack its .sha256" if isinstance(error, TimeoutError) else ""
+    return f"\n❌ {kind} report not saved: {error}{hint}"
+
+
 def validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=None):
     """Probe --save-to before scanning (exit 1 when unusable), as `kosty audit` does."""
     import asyncio
@@ -834,7 +842,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
             print(f"\n📄 JSON report saved: {dest}")
         except _save_errors() as e:
             # Keep going: the CSV may still be wanted, and the exit code says it failed.
-            print(f"\n❌ JSON report not saved: {e}", file=sys.stderr)
+            print(not_saved_line('JSON', e), file=sys.stderr)
             saved = False
 
     if output in ['csv', 'all']:
@@ -846,7 +854,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
             dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd, session=session)
             print(f"📊 CSV report saved: {dest}" + ("" if items else " (0 findings)"))
         except _save_errors() as e:
-            print(f"\n❌ CSV report not saved: {e}", file=sys.stderr)
+            print(not_saved_line('CSV', e), file=sys.stderr)
             saved = False
     return saved
 

@@ -172,7 +172,7 @@ class StorageManager:
         otherwise block the entire CLI indefinitely.
         """
         try:
-            is_network = self._is_network_path(file_path)
+            is_network = self._on_network_share(file_path)
             if is_network:
                 print(f"🌐 Detected network path: {file_path}", file=sys.stderr)
                 print("   • Testing network connectivity...", file=sys.stderr)
@@ -206,7 +206,7 @@ class StorageManager:
         except PermissionError:
             print(f"\n❌ Path access validation failed:", file=sys.stderr)
             print(f"   • Permission denied to write to '{file_path}'", file=sys.stderr)
-            if self._is_network_path(file_path):
+            if self._on_network_share(file_path):
                 print("   • Check network share permissions and credentials", file=sys.stderr)
             else:
                 print("   • Check file system permissions", file=sys.stderr)
@@ -220,7 +220,7 @@ class StorageManager:
         except Exception as e:
             print(f"\n❌ Path access validation failed:", file=sys.stderr)
             print(f"   • {e}", file=sys.stderr)
-            if self._is_network_path(file_path):
+            if self._on_network_share(file_path):
                 print("   • Ensure network share is mounted and accessible", file=sys.stderr)
             return False
 
@@ -229,6 +229,12 @@ class StorageManager:
         if file_path.startswith('\\\\') or file_path.startswith('//'):
             return True
         return any(file_path.startswith(p) for p in ('/mnt/', '/media/', '/net/', '/Volumes/'))
+
+    def _on_network_share(self, file_path: str) -> bool:
+        """_is_network_path of the place written to: `save_to: "~/reports"` with HOME on a share
+        (/Volumes/home, //server/home) is on the share. Asked of the value as written, it was a
+        local path: its resolve / mkdir / write ran untimed, and a hung share hung kosty."""
+        return self._is_network_path(expand_home(file_path))
 
     @staticmethod
     async def _run_with_timeout(func, timeout: float):
@@ -272,7 +278,7 @@ class StorageManager:
         of `audit --profiles`. On a network path, under *timeout* seconds in a daemon thread, as
         save_file's own writes (TimeoutError on expiry; Ctrl-C reaches the main thread while the
         call blocks); a local path is written directly, as before."""
-        if not self._is_network_path(path):
+        if not self._on_network_share(path):
             return call()
         from .interrupts import run_async
         return run_async(self._run_with_timeout(call, timeout))
@@ -347,7 +353,7 @@ class StorageManager:
         resolve() normalizes the path; confinement to the working directory
         is enforced by confine_local_path() unless allow_outside_cwd is set.
         """
-        is_network = self._is_network_path(file_path)
+        is_network = self._on_network_share(file_path)
         path, is_directory = await self._locate(file_path, allow_outside_cwd, is_network, 30)
 
         # A path is a file name only with a report extension: reports/2026.11
