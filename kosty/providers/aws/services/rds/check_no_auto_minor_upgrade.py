@@ -31,11 +31,21 @@ def check_no_auto_minor_upgrade(session: 'boto3.Session', region: str, **kwargs)
                     check_id="aws-rds-014", service="RDS",
                     resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
                     issue="Auto minor version upgrade disabled", severity=Severity.MEDIUM,
-                    finding_type=FindingType.SECURITY, risk="Missing security patches", arn=db['DBInstanceArn'],
+                    finding_type=FindingType.SECURITY, risk=_risk(db), arn=db['DBInstanceArn'],
                 ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _risk(db) -> str:
+    """Neptune installs patch releases whatever the setting ("Patch releases (*.*.*.1,
+    *.*.*.2, etc.) are always installed automatically during your next maintenance window,
+    regardless of how the AutoMinorVersionUpgrade parameter is set", same page as below):
+    only new minor versions wait (review of lot 162)."""
+    if str(db.get('Engine', '')).lower().startswith('neptune'):
+        return "New minor engine versions are not applied automatically (patch releases still are)"
+    return "Missing security patches"
 
 
 # Neptune User Guide, "Managing engine updates to your Neptune DB cluster":

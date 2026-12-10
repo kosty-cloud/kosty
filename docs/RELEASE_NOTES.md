@@ -46,8 +46,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   DocumentDB instances the RDS API returns where the setting they read does not apply to them
   or its price / metric is RDS's (rds-001 to 005, 010, 012, 013, 015, 016 skip both; rds-007 /
   rds-009 judge DocumentDB, rds-008 / rds-014 Neptune, rds-006 / rds-011 both; rds-014 only a
-  Neptune cluster's writer, from engine 1.3.0.0, outside a global database); eip-001 skips
-  service-managed addresses
+  Neptune cluster's writer, from engine 1.3.0.0, outside a global database; rds-006 reads a
+  cluster member's retention on its DB cluster); eip-001 skips service-managed addresses
   (an ALB's, an NLB's, a regional NAT gateway's or RDS's: not the user's to release).
   - rds-004 skips a DB instance of a Multi-AZ DB cluster (not Aurora) reported with `MultiAZ`:
     the cluster is judged as a whole by rds-001 / rds-002. rds-006 reports an Aurora cluster once,
@@ -348,6 +348,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     Deny unless the organization, no finding; it was CRITICAL); its `Federated` part is judged
     as a `Federated` trust is (an open GitHub provider: CRITICAL "Web identity role open ..."),
     its `Service` part is not rated.
+  - iam-012 no longer reports a web identity provider that a condition on `aws:PrincipalArn`,
+    `aws:PrincipalOrgID` or `aws:PrincipalOrgPaths` closes: required by the Allow
+    (`StringEquals aws:PrincipalOrgID`), no token gets in; a Deny naming `"*"` or the provider
+    "unless" them refuses every token (those keys are absent from a web identity request).
   - iam-012 reports (HIGH) a role whose ExternalId is a policy variable
     (`${aws:PrincipalAccount}`), on the Allow as in a Deny.
   - iam-012 and `Principal "*"` pinned by `aws:userid`, which 3.13.0 reported CRITICAL
@@ -1726,6 +1730,25 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   is absent, a negated condition on it is true and a positive one false, so the Deny lets no
   such caller past (or does not match it, and the SourceIp pin remains). It still pins, and no
   longer names another account there; `sts:AssumeRole` keeps its HIGH.
+- **iam-012: keys a web identity request does not carry close the provider:** the web identity
+  rules read only the provider's claims: `Allow {"Federated": <GitHub>}` (or next to
+  `{"AWS": "*"}`) requiring `aws:PrincipalOrgID`, or with `Deny "*"` unless
+  `aws:PrincipalOrgID`, was CRITICAL "Web identity role open ...", though such a request
+  carries no `aws:PrincipalArn` ("included ... for all signed requests"), `aws:PrincipalOrgID`
+  nor `aws:PrincipalOrgPaths` ("Anonymous requests do not include this key"): a positive test
+  of them is false, so the Allow lets no token in, and a negated one true, so a Deny naming
+  `"*"` or the provider whose whole condition is such tests (`...IfExists` too) refuses every
+  token. `...IfExists`, `ForAllValues:`, `Null` and negated tests on the Allow, a Deny on
+  `{"AWS": "*"}` only, or a Deny with another test, are not read that way (the provider stays
+  open). An Allow to `{"AWS": "*", "Federated": <GitHub>}` requiring another account's
+  `aws:PrincipalArn` is HIGH (its AWS part), no longer CRITICAL.
+- **rds-014 on Neptune, rds-006 on a DB cluster:** rds-014's risk for a Neptune writer said
+  "Missing security patches", but Neptune installs patch releases whatever the setting: it
+  now says "New minor engine versions are not applied automatically (patch releases still
+  are)". rds-006 read a cluster member's own `BackupRetentionPeriod`; the retention of an
+  Aurora, Neptune, DocumentDB or Multi-AZ DB cluster is its cluster's ("managed by the DB
+  cluster"): it is read with DescribeDBClusters (one listing per region with a cluster
+  member; an error is recorded and the members' own values are read).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

@@ -613,6 +613,8 @@ def _open_web_identity(principal, condition, denies=()):
     provider is the account's own IdP (its metadata document is the account's), there is no
     shared SAML issuer to open a role to."""
     federated = principal.get('Federated') if isinstance(principal, dict) else None
+    if _requires_absent_key(condition):
+        return None   # no token gets in (review of lot 162)
     found = []
     for value in federated if isinstance(federated, list) else [federated]:
         value = str(value or '')
@@ -621,7 +623,7 @@ def _open_web_identity(principal, condition, denies=()):
         if known is None:
             continue
         claims, shared = known
-        if _denied_outright(denies, value):
+        if _denied_outright(denies, value) or _denied_without_key(denies, value):
             continue
         prefix = provider.lower().rstrip('/') + ':'
         # a claim with a colon is a global key (sts:RoleSessionName), not one of the issuer
@@ -646,6 +648,62 @@ def _names_provider(stmt, federated: str) -> bool:
     named = principal.get('Federated') if isinstance(principal, dict) else None
     named = named if isinstance(named, list) else [named]
     return principal == '*' or federated in [str(n or '') for n in named]
+
+
+# Caller keys an AssumeRoleWithWebIdentity / SAML request (unsigned: "does not require the use
+# of AWS security credentials", STS API Reference) does not carry. IAM User Guide, "AWS global
+# condition context keys": aws:PrincipalArn "is included in the request context for all signed
+# requests"; aws:PrincipalOrgID / aws:PrincipalOrgPaths "only if the principal is a member of an
+# organization. Anonymous requests do not include this key". (aws:PrincipalAccount and
+# aws:userid are "included ... for all requests": present, with a value not documented there,
+# _UNDOCUMENTED_FOR_FEDERATED.) A condition on a key absent from the request context is false,
+# its negated form true; ...IfExists and the Null check test the presence ("Condition
+# operators"), ForAllValues: is true without values.
+_ABSENT_FOR_FEDERATED = ('aws:principalarn', 'aws:principalorgid', 'aws:principalorgpaths')
+_POSITIVE_TESTS = ('stringequals', 'stringequalsignorecase', 'stringlike', 'arnequals', 'arnlike')
+_NEGATED_TESTS = ('stringnotequals', 'stringnotequalsignorecase', 'stringnotlike', 'arnnotequals', 'arnnotlike')
+
+
+def _requires_absent_key(condition) -> bool:
+    """True when an Allow's *condition* tests one of _ABSENT_FOR_FEDERATED with a positive
+    operator (ForAnyValue: too, false without values; not ...IfExists nor ForAllValues:): false
+    for every web identity token, the Allow lets none in (review of lot 162: StringEquals
+    aws:PrincipalOrgID next to {"AWS": "*"} kept the provider "open")."""
+    if not isinstance(condition, dict):
+        return False
+    for operator, block in condition.items():
+        op = str(operator).lower()
+        op = op[len('foranyvalue:'):] if op.startswith('foranyvalue:') else op
+        if op in _POSITIVE_TESTS and isinstance(block, dict) and any(
+                str(key).lower() in _ABSENT_FOR_FEDERATED for key in block):
+            return True
+    return False
+
+
+def _denied_without_key(denies, federated: str) -> bool:
+    """True when a Deny naming the provider *federated* (or "*") covers
+    sts:AssumeRoleWithWebIdentity and its whole condition is negated tests (...IfExists too) of
+    keys of _ABSENT_FOR_FEDERATED: all true for a token, the Deny refuses every one (Deny "*"
+    unless aws:PrincipalOrgID). A Deny with another test, or Resource / NotResource / a
+    "condition" key in another case (IAM refuses them in a trust policy), is not read."""
+    for stmt in denies:
+        if not _names_provider(stmt, federated) or not _denies_assume_role(stmt, 'sts:assumerolewithwebidentity'):
+            continue
+        if any(str(key).lower() in ('resource', 'notresource') or (str(key).lower() == 'condition' and key != 'Condition')
+               for key in stmt):
+            continue
+        condition = stmt.get('Condition')
+        if not isinstance(condition, dict) or not condition:
+            continue
+        tests = []
+        for operator, block in condition.items():
+            op = str(operator).lower()
+            op = op[:-len('ifexists')] if op.endswith('ifexists') else op
+            tests.append(op in _NEGATED_TESTS and isinstance(block, dict) and bool(block)
+                         and all(str(key).lower() in _ABSENT_FOR_FEDERATED for key in block))
+        if all(tests):
+            return True
+    return False
 
 
 def _denied_outright(denies, federated: str) -> bool:
