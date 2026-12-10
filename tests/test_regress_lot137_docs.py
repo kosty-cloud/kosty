@@ -351,6 +351,13 @@ CHANGES = [
      'without condition',
      'iam-012 reads a Deny without condition', 'Security',
      'iam-012 reads a Deny on `{"AWS": "*"}` for a web identity / SAML Allow on `{"AWS": "*"}`'),
+    # lot 159 review
+    ('iam-012: a Deny on {"AWS": "*"} no longer pins or closes an Allow to Principal "*"',
+     'iam-012 and `Principal "*"` with a Deny on `{"AWS": "*"}`', 'Security',
+     'for a role trusting\n    `Principal "*"` only a Deny naming `"*"` counts'),
+    ('iam-012 reports the worst provider of a Federated list',
+     'iam-012 judges every provider of a `Federated` list', 'Security',
+     'Every provider of a `Federated` list is judged too'),
 ]
 
 

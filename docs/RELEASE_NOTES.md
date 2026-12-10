@@ -320,7 +320,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     (`Deny` ... `StringNotLike sub repo:octo-org/*`).
   - iam-012 no longer reports a role trusting `{"AWS": "*"}` or another account when a
     "Deny unless" pins the organization or requires a literal ExternalId (`Deny` ...
-    `StringNotEquals aws:PrincipalOrgID o-...` / `sts:ExternalId ...`).
+    `StringNotEquals aws:PrincipalOrgID o-...` / `sts:ExternalId ...`); for a role trusting
+    `Principal "*"` only a Deny naming `"*"` counts (a Deny on `{"AWS": "*"}` leaves it
+    CRITICAL, as in 3.13.0).
   - iam-012 reports (HIGH) a role whose ExternalId is a policy variable
     (`${aws:PrincipalAccount}`), on the Allow as in a Deny.
   - iam-012 and `Principal "*"` pinned by `aws:userid`, which 3.13.0 reported CRITICAL
@@ -347,13 +349,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - iam-012 judges every Allow statement of a trust policy and reports the worst: a role
     trusting another account without ExternalId (HIGH) and, in another statement, `"*"` or an
     open GitHub / GitLab.com provider (CRITICAL) is CRITICAL (it was HIGH); still one finding
-    per role.
+    per role. Every provider of a `Federated` list is judged too: an open EKS provider listed
+    before an open GitHub one is CRITICAL with the GitHub text (it was HIGH).
   - iam-012 reads a Deny on `{"AWS": "*"}` for a web identity / SAML Allow on `{"AWS": "*"}`
     (`Allow {"AWS": "*"} sts:*` + `Deny {"AWS": "*"} sts:*` unless the organization: no
     finding, CRITICAL since an earlier 3.13.1 fix), and a Deny without condition: it closes
     the actions it covers to the principals it names (`"*"`, the trusted account, the web
-    identity provider), so `Allow "*"` + `Deny "*" sts:AssumeRole` (no condition) is no
-    longer CRITICAL. Fewer findings.
+    identity provider), so `Allow "*" sts:AssumeRole` + `Deny "*" sts:AssumeRole` (no
+    condition) is no longer CRITICAL (`Allow "*" sts:*` stays CRITICAL: the web identity /
+    SAML ways in stay open). Fewer findings.
   - ec2-008 reports an instance whose web ports are open to no public IPv4 source (443 from
     private or other non-global ranges, another security group or `::/0` only): more findings.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
@@ -1215,7 +1219,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   principals: the 3.11.0 notes said `public_statements()` honoured "Deny unless" statements
   for iam-012, iam-012 never called it. A Deny covering `sts:AssumeRole` (an `Action` pattern,
   in any case, or a `NotAction` leaving it out), whose principal covers the trusted one (`"*"`,
-  `{"AWS": "*"}`, the same account as its id or root ARN, the same ARN) and whose whole
+  `{"AWS": "*"}`, the same account as its id or root ARN, the same ARN; for `Principal "*"`
+  only `"*"` since a later 3.13.1 fix) and whose whole
   condition is negated operators (`StringNotEquals`, `StringNotEqualsIgnoreCase`,
   `StringNotLike`, `ArnNotEquals`, `ArnNotLike`, `NotIpAddress`, `...IfExists` too) now counts
   as the same pins on the Allow, with the Allow-side rules (an organization, an ExternalId, a
@@ -1598,11 +1603,28 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   CRITICAL since the fix judging each assume action with its own Denies (no finding in
   3.13.0). Such a Deny now closes the assume
   actions it covers (an `Action` / `NotAction` element is required) to the principals it
-  names: for an Allow to `"*"` / `{"AWS": "*"}` a Deny naming `"*"`, or `{"AWS": "*"}` for
-  `sts:AssumeRole` (and for web identity / SAML as in the previous fix), for another account
-  a Deny naming `"*"`, `{"AWS": "*"}`, that account or the trusted principal, for a web
-  identity provider a Deny naming `"*"` or that provider (`Federated`). The other actions stay
-  open, and a Deny whose `Condition` is empty, null or not read (`Bool` ...) is still not read.
+  names: for an Allow to `"*"` a Deny naming `"*"`, for an Allow to `{"AWS": "*"}` one naming
+  `"*"` or `{"AWS": "*"}`, for another account a Deny naming `"*"`, `{"AWS": "*"}`, that
+  account or the trusted principal, for a web identity provider a Deny naming `"*"` or that
+  provider (`Federated`). The other actions stay open, and a Deny whose `Condition` is empty,
+  null or not read (`Bool` ...) is still not read, nor one with a `condition` key in another
+  case or with `Resource` / `NotResource` (IAM refuses them in a trust policy).
+- **iam-012 and `Principal "*"` with a Deny on `{"AWS": "*"}`:** since the fix reading a
+  "Deny unless" for AWS principals, a Deny on `{"AWS": "*"}` pinned `sts:AssumeRole` for an
+  Allow to `"*"` as for one to `{"AWS": "*"}` (`Allow "*"` + `Deny {"AWS": "*"}
+  sts:AssumeRole` unless `aws:PrincipalOrgID`: no finding), and since the fix reading a Deny
+  without condition the same Deny without condition closed it. The IAM User Guide makes `"*"` and `{"AWS": "*"}` equivalent "for anonymous
+  users" only and does not say whether `{"AWS": "*"}` matches a service principal: for an
+  Allow to `"*"`, only a Deny naming `"*"` now counts, for `sts:AssumeRole` as for web identity
+  / SAML (CRITICAL, as in 3.13.0, which read no Deny). An Allow to `{"AWS": "*"}` is still
+  pinned or closed by a Deny on `{"AWS": "*"}`.
+- **iam-012 judges every provider of a `Federated` list:** the first open provider was
+  reported: `{"Federated": [<EKS provider>, <GitHub provider>]}` with nothing pinned was HIGH
+  with the EKS text, though the GitHub way in alone is CRITICAL. The worst provider is now
+  reported (the first shared one, else the first).
+- **iam-012 and an error in one trust statement:** an error while judging one statement ended
+  the role (the ways in found before it were still reported): a later CRITICAL statement was
+  lost. The error is recorded and the next statements are judged.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

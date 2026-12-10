@@ -84,7 +84,9 @@ def test_iam_012_principal_star_with_a_deny_unless_pinned_caller(deny):
     evaluation logic"), yet it was CRITICAL: the Deny was not read."""
     assert _iam012(ALLOW_ANY, deny) == []                                     # observed: ['critical']
     assert _iam012(deny, ALLOW_ANY) == []                                     # order does not matter
-    assert _iam012(dict(ALLOW_ANY, Principal='*'), deny) == []
+    # Allow "*": only a Deny naming "*" pins it ({"AWS": "*"} is documented as "*" for anonymous
+    # users only: review of lot 159, conservative)
+    assert _iam012(dict(ALLOW_ANY, Principal='*'), deny) == ([] if deny['Principal'] == '*' else ['critical'])
     # the same pin written on the Allow: no finding either
     assert _iam012(dict(ALLOW_ANY, Condition={'StringEquals': {'aws:PrincipalOrgID': ORG}})) == []
 
