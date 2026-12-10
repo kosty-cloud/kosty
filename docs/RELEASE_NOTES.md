@@ -321,8 +321,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - iam-012 no longer reports a role trusting `{"AWS": "*"}` or another account when a
     "Deny unless" pins the organization or requires a literal ExternalId (`Deny` ...
     `StringNotEquals aws:PrincipalOrgID o-...` / `sts:ExternalId ...`); for a role trusting
-    `Principal "*"` only a Deny naming `"*"` counts (a Deny on `{"AWS": "*"}` leaves it
-    CRITICAL, as in 3.13.0).
+    `Principal "*"`, a Deny on `{"AWS": "*"}` is judged both ways (read and not read), the
+    worst reported (with such a Deny unless the organization it stays CRITICAL, as in 3.13.0).
+  - iam-012 reports (HIGH) `Principal "*"` pinned by `aws:SourceIp` (no finding on its own)
+    when a Deny on `{"AWS": "*"}` lets in only another account's principals without
+    ExternalId (`StringNotEquals aws:PrincipalAccount` / `ArnNotEquals aws:PrincipalArn` of
+    it), as a role trusting that account: for `sts:AssumeRole`, and for web identity / SAML
+    with `aws:PrincipalArn` (no finding before).
   - iam-012 reports (HIGH) a role whose ExternalId is a policy variable
     (`${aws:PrincipalAccount}`), on the Allow as in a Deny.
   - iam-012 and `Principal "*"` pinned by `aws:userid`, which 3.13.0 reported CRITICAL
@@ -341,8 +346,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - iam-012 reports (CRITICAL) `Principal "*"` allowed `sts:AssumeRoleWithWebIdentity` or
     `sts:AssumeRoleWithSAML` when a Deny of `sts:AssumeRole` only pins the caller: a Deny applies
     to the actions it covers, so it does not refuse those requests. For those two actions a Deny
-    counts only when it names `"*"` (a Deny on `{"AWS": "*"}` counts for an Allow on
-    `{"AWS": "*"}` only), and `aws:userid` /
+    counts when it names `"*"` (a Deny on `{"AWS": "*"}` counts for an Allow on
+    `{"AWS": "*"}`, and is judged both ways for an Allow to `"*"`), and `aws:userid` /
     `aws:PrincipalAccount` pin no caller (more findings; a HIGH pinned by them next to another
     pin, such as `aws:SourceIp`, goes); a Deny of those actions naming `"*"` now counts for them
     (fewer findings).
@@ -1220,7 +1225,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   for iam-012, iam-012 never called it. A Deny covering `sts:AssumeRole` (an `Action` pattern,
   in any case, or a `NotAction` leaving it out), whose principal covers the trusted one (`"*"`,
   `{"AWS": "*"}`, the same account as its id or root ARN, the same ARN; for `Principal "*"`
-  only `"*"` since a later 3.13.1 fix) and whose whole
+  a Deny on `{"AWS": "*"}` is judged both ways since a later 3.13.1 fix, the worst kept) and
+  whose whole
   condition is negated operators (`StringNotEquals`, `StringNotEqualsIgnoreCase`,
   `StringNotLike`, `ArnNotEquals`, `ArnNotLike`, `NotIpAddress`, `...IfExists` too) now counts
   as the same pins on the Allow, with the Allow-side rules (an organization, an ExternalId, a
@@ -1556,8 +1562,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `AssumeRoleWithWebIdentity`) is now its own way in, judged with the Denies covering that
   action, and the worst is reported; reversed, a Deny of `sts:AssumeRoleWithWebIdentity` / SAML
   now counts for those actions (it was not read: a conservative CRITICAL). For a web identity /
-  SAML request (unsigned) and an Allow to `"*"`, only a Deny naming `"*"` counts, as for the
-  Federated principals in 3.13.0 (whether `{"AWS": "*"}` matches such a caller is not
+  SAML request (unsigned) and an Allow to `"*"`, only a Deny naming `"*"` counted (a later
+  3.13.1 fix judges one on `{"AWS": "*"}` both ways), as for the Federated principals in
+  3.13.0 (whether `{"AWS": "*"}` matches such a caller is not
   documented: IAM User Guide, "*" and `{"AWS": "*"}` are equivalent "for anonymous users"),
   and `aws:userid` /
   `aws:PrincipalAccount`, whose value in such a request is not documented, pin nothing there,
@@ -1593,9 +1600,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   AssumeRoleWithSAML callers OIDC / SAML federated principals, not anonymous users), but an
   Allow and a Deny both naming `{"AWS": "*"}` read it the same way: if it matches the caller
   the Deny refuses it, if not the Allow does not let it in. Such a Deny now counts when the
-  Allow names only `{"AWS": ...}` with `"*"` among the values; `Allow "*"` with a Deny on
-  `{"AWS": "*"}` stays CRITICAL (conservative), as does an Allow naming a `Federated`
-  provider next to `{"AWS": "*"}`.
+  Allow names only `{"AWS": ...}` with `"*"` among the values; for `Allow "*"` (or an Allow
+  naming a `Federated` provider next to `{"AWS": "*"}`) a Deny on `{"AWS": "*"}` is judged
+  both ways, the worst kept (below): `Allow "*" sts:*` with it unless the organization stays
+  CRITICAL.
 - **iam-012 reads a Deny without condition:** a Deny with no `Condition` was not read (only
   "Deny unless" statements were): `Allow "*"` + `Deny "*" sts:AssumeRole` was CRITICAL, and
   `Allow "*" sts:AssumeRole*` with a `Deny "*"` of AssumeRoleWithSAML /
@@ -1603,8 +1611,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   CRITICAL since the fix judging each assume action with its own Denies (no finding in
   3.13.0). Such a Deny now closes the assume
   actions it covers (an `Action` / `NotAction` element is required) to the principals it
-  names: for an Allow to `"*"` a Deny naming `"*"`, for an Allow to `{"AWS": "*"}` one naming
-  `"*"` or `{"AWS": "*"}`, for another account a Deny naming `"*"`, `{"AWS": "*"}`, that
+  names: for an Allow to `"*"` a Deny naming `"*"` (one on `{"AWS": "*"}` is judged both
+  ways, the worst kept: below), for an Allow to `{"AWS": "*"}` one naming `"*"` or
+  `{"AWS": "*"}`, for another account a Deny naming `"*"`, `{"AWS": "*"}`, that
   account or the trusted principal, for a web identity provider a Deny naming `"*"` or that
   provider (`Federated`). The other actions stay open, and a Deny whose `Condition` is empty,
   null or not read (`Bool` ...) is still not read, nor one with a `condition` key in another
@@ -1613,11 +1622,17 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   "Deny unless" for AWS principals, a Deny on `{"AWS": "*"}` pinned `sts:AssumeRole` for an
   Allow to `"*"` as for one to `{"AWS": "*"}` (`Allow "*"` + `Deny {"AWS": "*"}
   sts:AssumeRole` unless `aws:PrincipalOrgID`: no finding), and since the fix reading a Deny
-  without condition the same Deny without condition closed it. The IAM User Guide makes `"*"` and `{"AWS": "*"}` equivalent "for anonymous
-  users" only and does not say whether `{"AWS": "*"}` matches a service principal: for an
-  Allow to `"*"`, only a Deny naming `"*"` now counts, for `sts:AssumeRole` as for web identity
-  / SAML (CRITICAL, as in 3.13.0, which read no Deny). An Allow to `{"AWS": "*"}` is still
-  pinned or closed by a Deny on `{"AWS": "*"}`.
+  without condition the same Deny without condition closed it. The IAM User Guide makes `"*"`
+  and `{"AWS": "*"}` equivalent "for anonymous users" only and does not say whether
+  `{"AWS": "*"}` matches a service principal or a web identity / SAML caller. For an Allow to
+  `"*"`, such a Deny is now judged both ways, for `sts:AssumeRole` as for web identity / SAML,
+  and the worst reported: not read (it may leave the caller in: with it unless the
+  organization, CRITICAL, as in 3.13.0, which read no Deny), and read (its pin to another
+  account without ExternalId makes a HIGH of an Allow that `aws:SourceIp` alone pins: `Allow
+  "*"` + `IpAddress aws:SourceIp` + `Deny {"AWS": "*"}` unless `aws:PrincipalAccount` of
+  another account is HIGH, as it was before this lot; the web identity analogue, unless
+  `aws:PrincipalArn` of another account's role, is newly HIGH). An Allow to `{"AWS": "*"}` is
+  still pinned or closed by a Deny on `{"AWS": "*"}`.
 - **iam-012 judges every provider of a `Federated` list:** the first open provider was
   reported: `{"Federated": [<EKS provider>, <GitHub provider>]}` with nothing pinned was HIGH
   with the EKS text, though the GitHub way in alone is CRITICAL. The worst provider is now
