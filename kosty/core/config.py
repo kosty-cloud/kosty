@@ -173,8 +173,17 @@ def _glyph_tail(value: str, end: int) -> bool:
         return _within(base, _UNIFIED_IDEOGRAPH)
     if last in (0x180B, 0x180C, 0x180D, 0x180F):   # Mongolian free variation selectors
         return _within(base, _MONGOLIAN_LETTERS)
-    if last == 0x200D and _within(base, _JOINS_TO_NEXT):
-        return True   # the joining form of the letter before it (U+0647 U+200D)
+    if last == 0x200D:
+        # The combining marks between the letter and the ZWJ (fatha, shadda: Joining_Type T,
+        # transparent, ArabicShaping.txt) do not break the join: U+0647 U+064E U+200D is the
+        # joining form of the heh, as U+0647 U+200D. Drawn marks only (an invisible one, CGJ
+        # or a variation selector, stays an invisible character around the value).
+        letter = end - 2
+        while letter > 0 and unicodedata.category(value[letter]) in ('Mn', 'Me') \
+                and not _invisible(value[letter]):
+            letter -= 1
+        if _within(value[letter], _JOINS_TO_NEXT):
+            return True   # the joining form of the letter before it (U+0647 U+200D)
     if last in (0x200C, 0x200D):
         # ZWNJ / ZWJ after a virama (canonical combining class 9) selects a half form or a
         # chillu (The Unicode Standard, 12.2 "Rendering Requirements": क्‌, ന്‍), a word-final

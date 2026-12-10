@@ -9,6 +9,7 @@ from ..core.interrupts import run_async
 import click
 import json
 import os
+import re
 from datetime import datetime, timezone
 from ..core.config import (ConfigManager, DEFAULT_MAX_WORKERS, blank, config_save_to_problem, save_to_problem,
                            resolve_run_settings)
@@ -652,6 +653,19 @@ def render_finding_lines(item, service=None, verbose=False):
     return lines
 
 
+# A dollar amount in a console line: "Savings: $83.95/mo", a risk text's "$16.43/mo per ALB".
+_DOLLAR_FIGURE = re.compile(r'\$\d')
+
+
+def shows_an_estimate(item, lines) -> bool:
+    """True when *lines* (the console lines of finding *item*) show one of its dollar estimates:
+    the finding has savings and a line carries a dollar figure (the "Savings:" line, printed
+    with --verbose only, or a risk / issue text naming the amount). The 'Pricing basis' line
+    goes with those only: under savings that are not shown it named the basis of nothing. A
+    check's dollar figure without savings names its basis itself (lot 157)."""
+    return (item.get('monthly_savings') or 0) > 0 and any(_DOLLAR_FIGURE.search(line) for line in lines)
+
+
 def _serialize_findings_json(items, service_name, total, errors=None, accounts=None):
     """Return the service-shaped JSON report as a string.
 
@@ -798,10 +812,13 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
             print(f"\n🔍 {service_name.upper()}: {total} issues found"
                   + (f" ({loader} plugin loader error(s): see ❌ above)" if loader else ""))
             print("─" * 50)
+            priced = False
             for item in items:
-                for line in render_finding_lines(item, verbose=verbose):
+                lines = render_finding_lines(item, verbose=verbose)
+                for line in lines:
                     print(line)
-            if any((item.get('monthly_savings') or 0) > 0 for item in items):
+                priced = priced or shows_an_estimate(item, lines)
+            if priced:
                 print(PRICING_BASIS_LINE)   # us-east-1 prices, whatever the region
 
     # One name (timestamp, account) for the JSON and the CSV of one run.

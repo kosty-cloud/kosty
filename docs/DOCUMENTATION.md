@@ -359,7 +359,8 @@ kosty audit --save-to /Volumes/SharedDrive/aws-audits/ --allow-outside-cwd
 - **Automatic Detection**: Detects network paths automatically
 - **Connectivity Validation**: Tests network connectivity with timeouts
 - **Timeout Management**: 10s validation, 30s write timeouts, resolving the path and testing
-  whether it is a directory included (a hung NFS / SMB mount blocks those too)
+  whether it is a directory included (a hung NFS / SMB mount blocks those too); the same for the
+  per-profile reports and summary of `audit --profiles`
 - **Cross-Platform**: Windows UNC, Linux/macOS mounts
 - **Error Handling**: Clear messages for network connectivity issues
 

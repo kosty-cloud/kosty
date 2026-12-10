@@ -204,8 +204,11 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                 runner.save_reports(output_format=output, output_dir=output_dir)
             except OSError as exc:
                 # A general error (1), unless a profile's credentials (3),
-                # permissions (4) or AWS availability (5) say more.
-                print(f"\n❌ Could not write the reports to {output_dir}: {exc}", file=sys.stderr)
+                # permissions (4) or AWS availability (5) say more. A network
+                # share that stops answering: "operation timed out after 30s"
+                # (TimeoutError), as a single run's "report not saved".
+                print(f"\n❌ Report not saved to {output_dir}: {exc} (only the reports listed above were written)",
+                      file=sys.stderr)
                 saved = False
         # Check errors of every profile count (AccessDenied -> 4, ...); a
         # profile that failed outright is a general error (1).

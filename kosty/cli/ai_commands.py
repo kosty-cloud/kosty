@@ -20,6 +20,7 @@ from .utils import (
     scanned_regions_or_exit,
     _save_errors,
     _report_account,
+    shows_an_estimate,
     report_scan_errors,
     save_to_notice,
     verbose_notice,
@@ -125,21 +126,27 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
     if output in ['console', 'all']:
         if total > 0:
             print(f"\n{'─' * 50}")
+            priced = False
             for item in items:
                 sev_icon = {'critical': '🔴', 'high': '🟠', 'medium': '🟡', 'low': '🔵'}.get(item.get('severity', ''), '⚪')
-                print(f"  {sev_icon} [{item.get('Service')}] {item.get('Issue')}")
-                print(f"     Resource: {item.get('ResourceId', '')} ({item.get('Region', '')})")
+                lines = [f"  {sev_icon} [{item.get('Service')}] {item.get('Issue')}",
+                         f"     Resource: {item.get('ResourceId', '')} ({item.get('Region', '')})"]
                 if verbose:
                     if item.get('Risk'):
-                        print(f"     Risk: {item['Risk']}")
+                        lines.append(f"     Risk: {item['Risk']}")
                     if item.get('ARN'):
-                        print(f"     ARN: {item['ARN']}")
+                        lines.append(f"     ARN: {item['ARN']}")
                     savings = item.get('monthly_savings') or item.get('MonthlySavings')
                     if savings:
-                        print(f"     Savings: ${savings:.2f}/mo")
+                        lines.append(f"     Savings: ${savings:.2f}/mo")
                     if item.get('check'):
-                        print(f"     Check: {item['check']}")
-            if verbose and any((item.get('monthly_savings') or 0) > 0 for item in items):
+                        lines.append(f"     Check: {item['check']}")
+                for line in lines:
+                    print(line)
+                # as the per-service console: with a dollar estimate shown (an issue text's
+                # "($0.40/mo)" without --verbose too)
+                priced = priced or shows_an_estimate(item, lines)
+            if priced:
                 print(PRICING_BASIS_LINE)   # us-east-1 prices, whatever the region
 
     timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
