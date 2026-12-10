@@ -64,3 +64,7 @@ zip-safe = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A test still running after 120 s (the slowest takes ~12 s) dumps every
+# thread's stack to stderr, then the run goes on: a hang shows where it is
+# instead of printing nothing until the CI job timeout.
+faulthandler_timeout = 120
