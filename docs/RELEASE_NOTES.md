@@ -323,8 +323,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `StringNotEquals aws:PrincipalOrgID o-...` / `sts:ExternalId ...`); for a role trusting
     `Principal "*"`, a Deny on `{"AWS": "*"}` is judged both ways (read and not read), the
     worst reported (with such a Deny unless the organization it stays CRITICAL, as in 3.13.0).
-  - iam-012 reports (HIGH) `Principal "*"` pinned by `aws:SourceIp` (no finding on its own)
-    when a Deny on `{"AWS": "*"}` lets in only another account's principals without
+  - iam-012 reports (HIGH) `Principal "*"` (or `{"AWS": "*"}`) pinned by `aws:SourceIp` (no
+    finding on its own) when a Deny on `{"AWS": "*"}` lets in only another account's principals without
     ExternalId (`StringNotEquals aws:PrincipalAccount` / `ArnNotEquals aws:PrincipalArn` of
     it), as a role trusting that account: for `sts:AssumeRole`, and for web identity / SAML
     with `aws:PrincipalArn` (no finding before).
