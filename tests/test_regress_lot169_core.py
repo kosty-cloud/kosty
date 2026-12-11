@@ -9,7 +9,9 @@
    component (SaveLocationError: "report not saved", exit 1), the --profiles reports too.
 """
 import asyncio
+import contextlib
 import os
+import signal
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -149,6 +151,21 @@ def test_hard_link_at_a_derived_name_is_refused(planted):
     assert _untouched(outside)
 
 
+@contextlib.contextmanager
+def _within(seconds):
+    """Fail (not hang) when the block takes longer than *seconds*: a write that blocks on a FIFO
+    (a regression of O_NONBLOCK) is interrupted by SIGALRM (lot 172)."""
+    def expired(signum, frame):
+        raise AssertionError(f'blocked for more than {seconds}s')
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 @needs_symlinks
 def test_fifo_at_a_derived_name_is_refused_without_blocking(planted):
     """Review: a FIFO planted at out/report.csv blocked the write forever (no reader), or
@@ -158,12 +175,12 @@ def test_fifo_at_a_derived_name_is_refused_without_blocking(planted):
     os.mkfifo(fifo)
     message = (f"Refusing to write to {cwd.resolve() / 'out' / 'report.csv'}: not a regular file. Remove it, "
                "or save the report elsewhere.")
-    with pytest.raises(SaveLocationError) as caught:
+    with pytest.raises(SaveLocationError) as caught, _within(10):
         _save('h\n', 'unused', 'out/report.json', 'csv')
     assert str(caught.value) == message
     reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     try:
-        with pytest.raises(SaveLocationError) as caught:
+        with pytest.raises(SaveLocationError) as caught, _within(10):
             _save('h\n', 'unused', 'out/report.json', 'csv')
         assert str(caught.value) == message
         assert os.read(reader, 10) == b''   # nothing was written to it (the writer closed)
@@ -198,7 +215,8 @@ def test_directory_swapped_after_the_check_is_refused(planted):
     (outside / 'b_dir').mkdir()
     (cwd / 'swapped').symlink_to(outside, target_is_directory=True)
     lexical = Path(str(cwd.resolve())) / 'swapped' / 'b_dir'   # as if resolved before the swap
-    with pytest.raises(SaveLocationError, match='it changed while being written'):
+    # lot 172: opened one component at a time, the link on the way named
+    with pytest.raises(SaveLocationError, match=f"symbolic link: {cwd.resolve() / 'swapped'}\\. "):
         storage._open_directory(lexical, os.O_NOFOLLOW)
     fd = storage._open_directory(cwd.resolve() / 'out', os.O_NOFOLLOW)
     assert fd is not None
@@ -229,7 +247,8 @@ def test_file_created_relative_to_the_directory(planted, monkeypatch):
     del calls[:]
     monkeypatch.setattr(storage.os, 'supports_dir_fd', set())
     _save('{"b": 2}', 'unused', 'out/report.json', 'json')
-    assert [c for c in calls if c[0].endswith('report.json')] == [(str(cwd.resolve() / 'out' / 'report.json'), False)]
+    # its path from the current directory (lot 172: an absolute one can exceed PATH_MAX)
+    assert [c for c in calls if c[0].endswith('report.json')] == [(os.path.join('out', 'report.json'), False)]
     assert (cwd / 'out' / 'report.json').read_text(encoding='utf-8') == '{"b": 2}'
 
 
@@ -466,9 +485,12 @@ def test_cli_csv_through_a_link_is_not_saved(kosty, tmp_path):
         (tmp_path / 'out' / 'report.csv').symlink_to(victim)
         result = kosty(['sqs', 'audit', '--output', 'all', '--save-to', 'out/report.json'])
         assert result.returncode == 1, result.stdout + result.stderr
-        assert 'CSV report not saved: Refusing to write through a symbolic link' in result.stderr
+        # lot 172: refused before the scan (nothing written), no longer after it
+        assert ('Path access validation failed:\n   • Refusing to write through a symbolic link: '
+                f"{tmp_path.resolve() / 'out' / 'report.csv'}") in result.stderr
+        assert 'Aborting before the scan' in result.stderr
         assert victim.read_text(encoding='utf-8') == 'ORIGINAL\n'
-        assert (tmp_path / 'out' / 'report.json').exists() and 'Traceback' not in result.stderr
+        assert not (tmp_path / 'out' / 'report.json').exists() and 'Traceback' not in result.stderr
     finally:
         victim.unlink()
 

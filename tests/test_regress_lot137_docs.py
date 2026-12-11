@@ -548,6 +548,16 @@ CHANGES = [
     ('iam-008 / bedrock-004: an unreadable AWS-managed boundary no longer hides an admin / AI grant',
      'iam-008 (admin without MFA) and bedrock-004 (shadow\n  AI) read boundaries the same way', 'Security',
      'hides an administrator from iam-008 (admin without MFA) nor an AI grant from bedrock-004'),
+    # lot 172 (audit 44)
+    ('a link / hard link / FIFO at a name an explicit --save-to writes is refused before the scan',
+     'are checked before the scan with the write\'s rules', 'Exit codes',
+     '1, before the scan: with an explicit report name'),
+    ('a .sha256 failing after its report says "saved without its .sha256", a stale one named',
+     'Any failure of the `.sha256`\n  after its report now says', 'Exit codes',
+     'left there does not match it" when something is at that name (kosty deletes nothing)'),
+    ('audit --profiles tries every file and lists each failure',
+     'Every file is\n  tried now and each failure listed', 'Exit codes',
+     'no longer\n    stops the other writes'),
 ]
 
 

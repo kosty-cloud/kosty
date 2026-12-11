@@ -233,16 +233,30 @@ directory without `--save-to`, and the `audit --profiles` reports and summary (`
 default). The directory of each file is resolved and confined, and the file is opened without
 following a symbolic link at its name: a symbolic link planted there (`out/report.csv` pointing
 outside) is refused, even with `--allow-outside-cwd` ("Refusing to write through a symbolic
-link"; the report is not saved, exit 1), and so is a hard link of another file ("it has other
-hard links") or anything that is not a regular file, a FIFO ("not a regular file"): an existing
-file is emptied only once checked. A report written whose `.sha256` is refused says "<report>
-saved without its .sha256". `audit --profiles` checks its directory (`./output`, or the
-save_to) before the scan, `save_to_allow_outside: true` included. The `--save-to` value itself
+link"; at the report's name the report is not saved, exit 1), and so is a hard link of another
+file ("it has other hard links") or anything that is not a regular file, a FIFO ("not a regular
+file"): an existing file is emptied only once checked. A report written whose `.sha256` cannot
+be written (refused as above, read-only, a directory at its name, a full disk) says "<report>
+saved without its .sha256: …", exit 1, and when something is at that name the message adds
+that the `.sha256` left there does not match it (kosty deletes nothing). With an explicit report
+name (`--save-to out/report.json`) the names the run writes for its `--output` (the report, the
+CSV sibling, each `.sha256`) are checked before the scan with the same rules (from `lstat`: a
+FIFO is not opened), and checked again when written. `audit --profiles` checks its directory
+(`./output`, or the save_to) before the scan, `save_to_allow_outside: true` included; a file it
+cannot write does not stop the others: each failure is listed ("Reports in output not all
+saved:"), exit 1. The `--save-to` value itself
 is your own path: a symbolic link given there is resolved, then confined. On POSIX the file is
-created relative to the confined directory, opened once and checked to be the resolved path
-still; on Windows (no `dir_fd`), or in a directory kosty can search but not read, the file is
-opened by its full path, and a directory on the way swapped for a link between the check and
-the write is not detected there. `~` and `~/…` are your home directory
+created relative to its directory, which is opened from the current directory one component at
+a time without following a symbolic link (a link on the way that was not resolved first is
+refused: "Refusing to write through a symbolic link"), and checked to be the same directory
+still; in a directory kosty can search but not read, the components below are checked with
+`lstat` and the file is opened by its path. On Windows (no `dir_fd`) the file is opened by its
+path, and a directory on the way swapped for a link between the check and the write is not
+detected there. In a current directory whose absolute path is longer than PATH_MAX (1024
+bytes on macOS, 4096 on Linux) the reports written without `--save-to` (`audit`, per-service,
+`kosty ai`, public exposure) are saved, as in 3.13.0; a `--save-to` path and the
+`audit --profiles` directory still fail there (exit 1, before the scan for `--save-to`), as in
+3.13.0. `~` and `~/…` are your home directory
 (`~backup/…` is a folder named `~backup`; in kosty.yaml, quote it: an unquoted `save_to: ~` is
 YAML null, a configuration error, exit 1); an empty `save_to` (or one of invisible characters
 only, a zero-width space: it was a directory of that name) is a configuration error, and so is
