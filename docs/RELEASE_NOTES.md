@@ -354,13 +354,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     access control without anonymous access: HIGH), a REST API with unauthenticated methods and
     no WAF, an EKS endpoint open to 0.0.0.0/0, a CloudFront distribution without WAF nor signed
     URLs; INFO (was HIGH) a resource whose access restrictions all hold, unencrypted or without
-    HTTPS. Load balancers are rated on their security groups against their listener ports: an
-    ALB without WAF is CRITICAL when a listener port is open to the internet (was HIGH), HIGH
-    when not (as before); with WAF, HIGH when open (was INFO), INFO when not; an NLB with a TLS
-    listener is CRITICAL (was INFO) when a listener port is open or it has no security group
-    (its targets' groups decide: not read, unknown), INFO when restricted; an NLB on TCP 443
-    with restricted groups is INFO (was HIGH). Classic LBs (not in 3.13.0's public exposure) follow
-    the same rule. A CloudFront distribution whose every cache behavior requires signed URLs /
+    HTTPS. Load balancers are rated on their security groups against their listener ports: "SG
+    restricted ✓" (rated) when no listener port is open to the internet; open on a listener port
+    (the load balancer's purpose), no security group on an NLB, or groups that cannot be read
+    are shown, not rated. An ALB without WAF is CRITICAL with its listener ports open to the
+    internet (was HIGH), HIGH when its groups restrict them (as before); with WAF it is INFO
+    either way (as before). An NLB with a TLS listener is CRITICAL (was INFO) when its listener
+    ports are open to the internet or it has no security group, INFO when its groups restrict
+    them (as before); an NLB on TCP 443 with restricted groups is INFO (was HIGH). Classic LBs
+    (not in 3.13.0's public exposure) follow the same rule. A CloudFront distribution whose every cache behavior requires signed URLs /
     cookies counts them (without WAF: HIGH, as before). An EC2
     instance whose security groups admit nothing from the internet carries "SG restricted ✓"
     (HIGH with IMDSv1, as in 3.13.0; INFO with IMDSv2). New rated entries: an API Gateway
@@ -2623,12 +2625,18 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   rated entry and was CRITICAL whatever restricted it, because kosty never read those
   restrictions. Load balancers now carry their security groups' entry (the groups' rules
   together, as for EC2, against the listener ports; one batched DescribeSecurityGroups): "SG
-  restricted ✓" when no listener port is open to the internet, "SG open to internet (ports …) ✗"
-  otherwise; an ALB / NLB reached over IPv4 only (or IPv6 only: `dualstack-without-public-ipv4`)
-  is judged on that family, a Classic LB on IPv4 (it has no IPv6 address in a VPC). An NLB
-  created without security groups lets "all client traffic ... reach the Network Load Balancer
-  listeners" and its targets' groups decide (ELB User Guide for Network Load Balancers): not read,
-  the entry is unknown (counts as none). CloudFront: a cache behavior with a trusted key group or
+  restricted ✓" (rated) when no listener port is open to the internet. An internet-facing load
+  balancer exists to take internet traffic on its listeners, so a group open on them is the
+  exposure itself, not a missing protection: "SG open to internet on listener ports … (public by
+  design)" is shown, not rated (a WAF-protected public website stays INFO); ports that are no
+  listener's reach nothing. An ALB / NLB reached over IPv4 only (or IPv6 only:
+  `dualstack-without-public-ipv4`) is judged on that family, a Classic LB on IPv4 (it has no IPv6
+  address in a VPC). An NLB created without security groups lets "all client traffic ... reach
+  the Network Load Balancer listeners" and its targets' groups decide (ELB User Guide for Network
+  Load Balancers): not read, shown as unknown, not rated, as are groups or listeners that cannot
+  be read (the truth is restricted or open by design, never a missing protection). Security groups
+  of EC2 instances, RDS and Redshift are unchanged: an open port there is a missing restriction.
+  CloudFront: a cache behavior with a trusted key group or
   trusted signer requires signed URLs or cookies for its files ("Specify signers", CloudFront
   Developer Guide), and the first behavior a path matches wins: "Signed URLs / cookies ✓" only
   when every behavior requires them, ✗ when some do, no entry when none does (a public site);
