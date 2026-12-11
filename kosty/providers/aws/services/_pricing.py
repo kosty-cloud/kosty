@@ -315,13 +315,12 @@ RDS_ORACLE_SE2_LI_HOURLY: dict = {
 
 # RDS for SQL Server Single-AZ on-demand, us-east-1, $/hour (same bulk file): on these
 # families (db.m7i, db.r7i, db.m8a, db.r8a, db.m8i, db.m8id, db.r8i, db.r8id, db.x2m) the price
-# list bills the SQL Server licence apart ("Unbundled Licensing"): the instance price is the
-# same for every edition and licence model offering the class. The whole price of Developer
-# Edition (no licence fee; sqlserver-dev-ee, sqlserver-dev-se) and of bring-your-own-media
-# (the licence is the customer's); licence-included instances pay the licence on top
-# (engine_price_note). Licence-included SQL Server on the older families, whose licence is in
-# the price, is priced at the MySQL rate, with a note (not listed: Enterprise's and Web's
-# Multi-AZ price there is 1.3 to 1.9x the Single-AZ one, which the checks double).
+# list bills the licences apart ("Unbundled Licensing"): the instance price is the same for
+# every edition and licence model offering the class, the licence fees per vCPU come on top
+# (SQLSERVER_WINDOWS_VCPU_HOURLY, SQLSERVER_LICENCE_VCPU_HOURLY: rds_monthly adds them).
+# Licence-included SQL Server on the older families, whose licence is in the price, is priced
+# at the MySQL rate, with a note (not listed: Enterprise's and Web's Multi-AZ price there is
+# 1.3 to 1.9x the Single-AZ one, which the checks double).
 RDS_SQLSERVER_HOURLY: dict = {
     'db.m7i.large': 0.178, 'db.m7i.xlarge': 0.356, 'db.m7i.2xlarge': 0.712, 'db.m7i.4xlarge': 1.424,
     'db.m7i.8xlarge': 2.848, 'db.m7i.12xlarge': 4.272, 'db.m7i.16xlarge': 5.696, 'db.m7i.24xlarge': 8.544,
@@ -356,6 +355,55 @@ _RDS_SQLSERVER_DEV_EE_ALL: dict = {**RDS_SQLSERVER_HOURLY, **RDS_SQLSERVER_DEV_E
 _SQLSERVER_UNBUNDLED = frozenset(klass.rpartition('.')[0] for klass in RDS_SQLSERVER_HOURLY)
 # the editions offered on those families (Express is not)
 _SQLSERVER_EDITIONS = ('sqlserver-ee', 'sqlserver-se', 'sqlserver-web')
+
+# Licence fees of RDS for SQL Server on those families, us-east-1, $ per vCPU-hour (AWS Price
+# List, AmazonRDSOCPULicenseFees bulk file, version 20261120224014, "Amazon RDS Optimize CPU
+# License Included Third Party Fees"): the Windows Server licence for every edition, Developer
+# Edition and bring-your-own-media included (WindowsOSLicenseUsage), the SQL Server licence for
+# licence-included Enterprise, Standard and Web (SQLServerLicenseUsage). "Windows Server and SQL
+# Server licensing costs are based on vCPU count" (RDS User Guide, "Optimize CPUs for RDS for
+# SQL Server instances"); "Microsoft charges for a minimum of 4 vCPUs for the SQL Server
+# licenses" ("DB instance classes that support Optimize CPU"; said of the SQL Server licence
+# only). Multi-AZ: the instance and Windows are billed on both instances (the price list's
+# Multi-AZ instance prices are twice the Single-AZ ones), the SQL Server licence once: "RDS
+# optimizes to reduce SQL Server software charges for only a single active node" (What's New,
+# 2025-12, "Amazon RDS for SQL Server launches optimize CPU with new generation instances").
+SQLSERVER_WINDOWS_VCPU_HOURLY = 0.046
+SQLSERVER_LICENCE_VCPU_HOURLY = {'sqlserver-ee': 0.375, 'sqlserver-se': 0.12, 'sqlserver-web': 0.017}
+_SQLSERVER_LICENCE_MIN_VCPUS = 4
+_AMD_FAMILIES = ('db.m8a', 'db.r8a')   # one vCPU per core at every size
+
+
+def sqlserver_vcpus(instance_class, processor_features=None):
+    """vCPUs of an RDS for SQL Server instance of the unbundled families, those its licence
+    fees are billed for; None when unknown (a class not in the price list, unreadable
+    processor features).
+
+    By default (RDS User Guide, "DB instance classes that support Optimize CPU", and the
+    price list's vCPU column): large 2, xlarge 4 (Intel and db.x2m: two threads per core);
+    from 2xlarge one vCPU per core, half the EC2 vCPUs (simultaneous multithreading disabled
+    on Intel and db.x2m, half the cores on AMD): 2xlarge 4, 4xlarge 8 ... 96xlarge 192.
+    (The price list says 4 for db.m8id.large and db.r8id.large, whose default is 2 vCPUs
+    in the user guide, as every large: 2.) Optimize CPU changes them: DescribeDBInstances
+    ProcessorFeatures coreCount x threadsPerCore.
+    """
+    if instance_class not in RDS_SQLSERVER_HOURLY:
+        return None
+    family, _, size = instance_class.rpartition('.')
+    units = _size_units(size)
+    vcpus = 2 * units if units <= 2 else units
+    threads = 2 if units <= 2 and family not in _AMD_FAMILIES else 1
+    features = {f.get('Name'): f.get('Value') for f in processor_features or () if isinstance(f, dict)}
+    if 'coreCount' in features or 'threadsPerCore' in features:
+        try:
+            cores = int(features.get('coreCount', vcpus // threads))
+            threads = int(features.get('threadsPerCore', threads))
+        except (TypeError, ValueError):
+            return None
+        if cores <= 0 or threads <= 0:
+            return None
+        vcpus = cores * threads
+    return int(vcpus)
 
 # Multi-AZ DB cluster ("Multi-AZ (readable standbys)": one writer, two
 # readable standbys), MySQL / PostgreSQL on-demand, us-east-1, $/hour for the
@@ -865,13 +913,13 @@ def _tiered(iops: float, tiers) -> float:
     return cost
 
 
-def engine_price_note(engine, license_model=None, instance_class=None) -> str:
+def engine_price_note(engine, license_model=None, instance_class=None, processor_features=None) -> str:
     """Say when rds_monthly's price is not the engine's own: the MySQL baseline of
     Aurora, RDS Custom, licence-included SQL Server on the families whose licence is in
     the price (1.2 to 8x the MySQL price) and any other engine / licence model without
-    prices of its own; the licence billed apart of licence-included SQL Server on the
-    other families (*instance_class*'s); the Db2 licence bought through AWS Marketplace,
-    billed on top of Db2's price.
+    prices of its own; the licence fees per vCPU of SQL Server on the other families
+    (*instance_class*'s) when its vCPUs are unknown (*processor_features*, sqlserver_vcpus);
+    the Db2 licence bought through AWS Marketplace, billed on top of Db2's price.
 
     *license_model* is the instance's LicenseModel. RDS for PostgreSQL, Db2, Oracle
     (bring-your-own-license, Standard Edition 2 licence-included), SQL Server Developer
@@ -891,9 +939,9 @@ def engine_price_note(engine, license_model=None, instance_class=None) -> str:
         # RDS Custom for Oracle (BYOL): 7% below to 20% above the MySQL price (price list)
         return " (MySQL baseline price: the RDS Custom for Oracle price differs)"
     table = _rds_table(engine, model, instance_class)
-    if table is RDS_SQLSERVER_HOURLY and engine in _SQLSERVER_EDITIONS and model in ('', 'license-included'):
-        # "Unbundled Licensing" in the price list: the licence fee is not in the instance price
-        return " (the SQL Server licence is billed apart, not included)"
+    if _sqlserver_fees(instance_class, engine, model, processor_features) is None:
+        # "Unbundled Licensing": fees per vCPU, the vCPUs unknown
+        return " (licence fees per vCPU not included: vCPU count unknown)"
     if table is not RDS_HOURLY or not engine.startswith(('sqlserver', 'oracle', 'custom-sqlserver')):
         return ''   # the engine's own price (MySQL, MariaDB, PostgreSQL, Oracle BYOL ...)
     # Every engine priced at the MySQL rate says so, whatever its licence model: SQL Server
@@ -944,18 +992,23 @@ def _rds_table(engine, license_model, instance_class=None) -> dict:
     return RDS_HOURLY
 
 
-def rds_monthly(instance_class: str, engine=None, license_model=None) -> float:
-    """Return the monthly on-demand cost for an RDS instance class (Single-AZ).
+def _sqlserver_fees(instance_class, engine, license_model, processor_features=None):
+    """$/hour of the licence fees billed per vCPU on top of an RDS for SQL Server instance
+    price (unbundled families): (on each instance, on the active instance only), (0, 0)
+    when there are none, None when the vCPUs are unknown."""
+    engine = str(engine or '').strip().lower()
+    model = str(license_model or '').strip().lower()
+    if (str(instance_class or '').rpartition('.')[0] not in _SQLSERVER_UNBUNDLED
+            or _rds_table(engine, model, instance_class) not in (RDS_SQLSERVER_HOURLY, _RDS_SQLSERVER_DEV_EE_ALL)):
+        return 0.0, 0.0
+    vcpus = sqlserver_vcpus(instance_class, processor_features)
+    if vcpus is None:
+        return None
+    licence = SQLSERVER_LICENCE_VCPU_HOURLY.get(engine, 0.0) if model in ('', 'license-included') else 0.0
+    return SQLSERVER_WINDOWS_VCPU_HOURLY * vcpus, licence * max(vcpus, _SQLSERVER_LICENCE_MIN_VCPUS)
 
-    RDS for PostgreSQL (*engine* 'postgres'), Db2, Oracle bring-your-own-license
-    (*license_model*) and Standard Edition 2 licence-included, SQL Server Developer
-    Edition, bring-your-own-media and licence-included on the families whose licence is
-    billed apart at their own prices, every other engine at the MySQL ones (MariaDB
-    costs the same; engine_price_note says when the engine's price differs). Multi-AZ
-    is roughly 2x, but
-    we report the single-AZ figure and let the user apply their own
-    multiplier based on their actual deployment option.
-    """
+
+def _rds_instance_monthly(instance_class, engine, license_model) -> float:
     table = _rds_table(engine, license_model, instance_class)
     hourly = table.get(instance_class)
     if hourly:
@@ -964,3 +1017,32 @@ def rds_monthly(instance_class: str, engine=None, license_model=None) -> float:
     if family:
         return _family_monthly(table, family, size, lambda t: t.rsplit('.', 1)[0])
     return 0.0
+
+
+def rds_monthly(instance_class: str, engine=None, license_model=None, processor_features=None,
+                multi_az=False) -> float:
+    """Return the monthly on-demand cost for an RDS instance class (Single-AZ).
+
+    RDS for PostgreSQL (*engine* 'postgres'), Db2, Oracle bring-your-own-license
+    (*license_model*) and Standard Edition 2 licence-included, SQL Server Developer
+    Edition, bring-your-own-media and licence-included on the families whose licence is
+    billed apart (with its licence fees per vCPU: *processor_features*, the instance's
+    ProcessorFeatures, give its vCPUs) at their own prices, every other engine at the MySQL
+    ones (MariaDB costs the same; engine_price_note says when the engine's price differs).
+    *multi_az*: both instances of a Multi-AZ deployment (twice the price, the SQL Server
+    licence once).
+    """
+    single = _rds_instance_monthly(instance_class, engine, license_model)
+    # (no fee without a price: the vCPUs are known for the priced classes only)
+    each, active = _sqlserver_fees(instance_class, engine, license_model, processor_features) or (0.0, 0.0)
+    single = round(single + round((each + active) * HOURS_PER_MONTH, 2), 2)
+    if not multi_az:
+        return single
+    return round(2 * single - round(active * HOURS_PER_MONTH, 2), 2)
+
+
+def rds_standby_monthly(instance_class: str, engine=None, license_model=None, processor_features=None) -> float:
+    """What the standby of a Multi-AZ DB instance costs: one instance, but SQL Server's
+    licence, billed for the active instance only (rds_monthly)."""
+    return round(rds_monthly(instance_class, engine, license_model, processor_features, multi_az=True)
+                 - rds_monthly(instance_class, engine, license_model, processor_features), 2)

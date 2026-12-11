@@ -107,9 +107,13 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                     avg = sum(values) / len(values)
                     if avg < cpu_threshold:
                         # The difference with the next smaller class (25-50%), both
-                        # instances of a Multi-AZ deployment.
-                        def monthly(klass):
-                            return rds_monthly(klass, db.get('Engine'), db.get('LicenseModel'))
+                        # instances of a Multi-AZ deployment. The instance's own processor
+                        # features (SQL Server's licence fees per vCPU); the smaller class
+                        # with its defaults.
+                        def monthly(klass, multi_az=False):
+                            return rds_monthly(klass, db.get('Engine'), db.get('LicenseModel'),
+                                               db.get('ProcessorFeatures') if klass == instance_class else None,
+                                               multi_az)
                         saving, target = downsize(instance_class, monthly)
                         if not fits_burst_baseline(instance_class, target, avg):
                             continue  # above the smaller class's CPU baseline: surplus credits billed
@@ -124,7 +128,8 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                                 blue_green.append(blue_green_members(rds))
                             if blue_green_role(db, blue_green[0])[0] in ('target', 'invalid', 'unknown'):
                                 continue  # green copy (or deployments unreadable: error recorded)
-                        savings = round(saving * (2 if db.get('MultiAZ') else 1), 2)
+                        savings = (downsize(instance_class, lambda klass: monthly(klass, True))[0]
+                                   if db.get('MultiAZ') else saving)
                         if multi_az_cluster_member(db):
                             # its instances cannot be modified alone: the cluster is
                             # reported once every member is oversized
@@ -139,7 +144,8 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                                  + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
                                  + (f" (Aurora failover target: not below writer {writer}'s {floor})"
                                     if writer else "")
-                                 + engine_price_note(db.get('Engine'), db.get('LicenseModel'), db['DBInstanceClass'])
+                                 + engine_price_note(db.get('Engine'), db.get('LicenseModel'), db['DBInstanceClass'],
+                                                     db.get('ProcessorFeatures'))
                                  + ("" if savings else _no_saving_note(instance_class, target, monthly)),
                             arn=db['DBInstanceArn'],
                             monthly_savings=savings,
