@@ -248,7 +248,7 @@ def test_cli_hung_sidecar_says_the_report_may_lack_it(timeouts, released, share,
     assert not os.path.exists(os.path.join(share, 'rep', report + '.sha256'))
 
 
-def test_cli_local_write_error_keeps_the_3130_message(tmp_path, monkeypatch, timeouts):
+def test_cli_local_write_error_lists_each_failure(tmp_path, monkeypatch, timeouts):
     """A write error that is no timeout (local directory): its message, no timeout hint. Since
     lot 172 every file is tried and each failure listed (3.13.0: "Could not write the reports
     to rep/: [Errno 28] ...", the first one only)."""

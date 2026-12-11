@@ -215,7 +215,8 @@ def test_directory_swapped_after_the_check_is_refused(planted):
     (outside / 'b_dir').mkdir()
     (cwd / 'swapped').symlink_to(outside, target_is_directory=True)
     lexical = Path(str(cwd.resolve())) / 'swapped' / 'b_dir'   # as if resolved before the swap
-    with pytest.raises(SaveLocationError, match='it changed while being written'):
+    # lot 172: opened one component at a time, the link on the way named
+    with pytest.raises(SaveLocationError, match=f"symbolic link: {cwd.resolve() / 'swapped'}\\. "):
         storage._open_directory(lexical, os.O_NOFOLLOW)
     fd = storage._open_directory(cwd.resolve() / 'out', os.O_NOFOLLOW)
     assert fd is not None

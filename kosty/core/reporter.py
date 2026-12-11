@@ -107,10 +107,10 @@ def _write_with_hash(content: str, filename: str, allow_outside_cwd: bool = Fals
     except OSError as exc:
         # A read-only .sha256, a directory at its name, a full disk: the report was
         # overwritten, and an old .sha256 left there no longer matches it (sha256sum -c fails)
-        # or was emptied. Removed when it is a plain file; otherwise the message says so.
-        from .storage import discard_report_file
-        note = {'absent': '', 'removed': f'; the previous {sidecar} was removed'}.get(
-            discard_report_file(sidecar), f'; the {sidecar} left there does not match it')
+        # or was emptied. Said, never deleted: kosty removes no file (a read-only one is the
+        # user's choice; a removal through a directory swapped for a link deleted a file outside).
+        from .storage import report_name_taken
+        note = f'; the {sidecar} left there does not match it' if report_name_taken(sidecar) else ''
         raise SidecarNotSaved(filename, exc, note) from None
 
 

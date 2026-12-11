@@ -79,18 +79,15 @@ def open_report_file(file_path: str, allow_outside_cwd: bool = False):
     existing file must be a regular file (a FIFO planted there blocked the write
     forever) with no other hard link (one to a file outside was emptied and
     rewritten); only then is it emptied. Where the platform allows (POSIX), the
-    confined directory is opened once (O_DIRECTORY | O_NOFOLLOW), checked to be
-    the resolved path still, and the file is created relative to it (dir_fd):
-    a directory swapped for a link after the check is not followed.
+    directory is opened from the current directory one component at a time, no
+    symbolic link followed (_open_directory), and the file is created relative to
+    it (dir_fd): a directory swapped for a link after the check is not followed.
     """
-    directory = Path(os.path.dirname(file_path) or '.').resolve()
-    name = os.path.basename(file_path)
+    directory, name, local_dir = _as_opened(file_path)
     target = directory / name
     if not allow_outside_cwd:
         _refuse_outside_cwd(target)
-    # opened by its path from the current directory: an absolute path longer than PATH_MAX
-    # (a deep current directory) cannot be opened, the default report was not saved (lot 172)
-    local = os.path.join(_from_cwd(directory), name)
+    local = os.path.join(local_dir, name)
     nofollow = getattr(os, 'O_NOFOLLOW', 0)
     if not nofollow and os.path.islink(local):
         raise _symlink_refused(target)
@@ -107,7 +104,7 @@ def open_report_file(file_path: str, allow_outside_cwd: bool = False):
             raise
         return fd
     try:
-        dir_fd = _open_directory(directory, nofollow)
+        dir_fd = _open_directory(directory, nofollow, local_dir)
         return open(local, 'wb', opener=opener)
     except OSError as exc:
         if os.path.islink(local):   # O_NOFOLLOW: ELOOP (EMLINK on FreeBSD)
@@ -131,6 +128,25 @@ def open_report_file(file_path: str, allow_outside_cwd: bool = False):
 _NONBLOCK = getattr(os, 'O_NONBLOCK', 0)
 
 
+def _as_opened(file_path: str):
+    """(resolved directory, name, the directory's path as opened) of *file_path*.
+
+    The directory is opened by its path from the current directory, never by an absolute
+    path that can be longer than PATH_MAX (a deep current directory: the default report was
+    not saved, lot 172). A relative directory name is opened as given (`..` walked as the
+    system does), one component at a time with no symbolic link followed: in a current directory longer than
+    PATH_MAX, resolve() cannot see a link (ENAMETOOLONG on its lstat, taken for no link on
+    Python 3.13), and `a -> ../outside` led out of the confinement. An absolute one (the
+    --save-to value and the --profiles directory, resolved by the caller) is opened resolved,
+    relative to the current directory when inside it.
+    """
+    dirname = os.path.dirname(file_path)
+    directory = Path(dirname or '.').resolve()
+    if dirname and not os.path.isabs(dirname):
+        return directory, os.path.basename(file_path), dirname
+    return directory, os.path.basename(file_path), _from_cwd(directory)
+
+
 def _from_cwd(path: Path) -> str:
     """The resolved *path* as written to: relative to the current directory when inside it
     ('.' for the current directory itself), absolute otherwise (--allow-outside-cwd)."""
@@ -145,59 +161,93 @@ def _from_cwd(path: Path) -> str:
     return str(path)
 
 
-def _open_directory(directory: Path, nofollow: int):
-    """A descriptor on the resolved, confined *directory* for os.open(dir_fd=), or None
-    where the platform has none (Windows) or the directory cannot be opened for reading
-    (search permission only): its path is used then, as before. The directory is opened by
-    its path from the current directory (_from_cwd), not by an absolute path that can be
-    longer than PATH_MAX."""
+def _open_directory(directory: Path, nofollow: int, local: str = None):
+    """A descriptor on *directory* (resolved, confined) for os.open(dir_fd=), or None where the
+    platform has none (Windows) or a directory on the way cannot be opened for reading (search
+    permission only): the file is opened by its path then, its components checked here.
+
+    *local* is the path opened (_as_opened; the resolved path from the current directory when
+    not given). It is walked from the current directory (or the root) one component at a time:
+    each one lstat'ed, a symbolic link refused, and opened with O_NOFOLLOW relative to the one
+    before. No link is followed on the way, whether Python could resolve it or not.
+    """
     if os.open not in os.supports_dir_fd or not hasattr(os, 'O_DIRECTORY'):
         return None
-    local = _from_cwd(directory)
-    changed = SaveLocationError(f"Refusing to write to {directory}: it changed while being written")
-    try:
-        fd = os.open(local, os.O_RDONLY | os.O_DIRECTORY | nofollow)
-    except PermissionError:
+    local = _from_cwd(directory) if local is None else local
+    fd = _walk_directory(local, directory, nofollow)
+    if fd is None:
         return None
-    except OSError as exc:
-        # swapped for a link (O_NOFOLLOW: ENOTDIR on macOS, ELOOP on Linux, EMLINK on
-        # FreeBSD) or a file since it was resolved: a raw "[Errno 20] Not a directory" before
-        if exc.errno in (errno.ENOTDIR, errno.ELOOP, errno.EMLINK):
-            raise changed from None
-        raise
     try:
-        # the path still leads to that directory: no component swapped for a link since
-        # it was resolved and confined
-        if directory.resolve() != directory or not os.path.samestat(os.fstat(fd), os.stat(local)):
-            raise changed
+        # the path still leads to that directory: nothing swapped since the walk
+        if not os.path.samestat(os.fstat(fd), os.stat(local)):
+            raise _changed(directory)
     except BaseException:
         os.close(fd)
         raise
     return fd
 
 
-def discard_report_file(file_path: str) -> str:
-    """Remove the regular file *file_path* (a stale .sha256): 'removed', 'absent' (nothing
-    there) or 'left'. A link, a FIFO, a directory or a file with other hard links is left; the
-    removal goes through the directory's descriptor, as the write did."""
-    directory = Path(os.path.dirname(file_path) or '.').resolve()
-    name = os.path.basename(file_path)
-    dir_fd = None
+def _walk_directory(local: str, directory: Path, nofollow: int):
+    """The descriptor of *local* opened component by component (see _open_directory), or None
+    once a component cannot be opened for reading (the rest still lstat'ed)."""
+    parts = Path(local).parts
+    if os.path.isabs(local):
+        start, parts, shown = parts[0], parts[1:], Path(parts[0])
+    else:
+        start, shown = '.', Path(os.getcwd())
+    pending = []   # components below the last directory opened, checked by lstat only
     try:
-        dir_fd = _open_directory(directory, getattr(os, 'O_NOFOLLOW', 0))
-        where = name if dir_fd is not None else os.path.join(_from_cwd(directory), name)
-        info = os.stat(where, dir_fd=dir_fd, follow_symlinks=False)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
-            return 'left'
-        os.unlink(where, dir_fd=dir_fd)
-    except FileNotFoundError:
-        return 'absent'
-    except (OSError, SaveLocationError):
-        return 'left'
-    finally:
-        if dir_fd is not None:
-            os.close(dir_fd)
-    return 'removed'
+        fd = os.open(start, os.O_RDONLY | os.O_DIRECTORY)
+    except PermissionError:
+        fd, pending = None, [start]
+    try:
+        for index, part in enumerate(parts):
+            here = os.path.join(*pending, part)
+            info = os.stat(here, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISLNK(info.st_mode):
+                raise _symlink_refused(shown.joinpath(*parts[:index + 1]))
+            if not stat.S_ISDIR(info.st_mode):
+                raise _changed(directory)
+            if fd is None or pending:
+                pending.append(part)
+                continue
+            try:
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | nofollow, dir_fd=fd)
+            except PermissionError:
+                pending.append(part)
+                continue
+            except OSError as exc:
+                # swapped for a link or a file since its lstat (O_NOFOLLOW: ENOTDIR on
+                # macOS, ELOOP on Linux, EMLINK on FreeBSD)
+                if exc.errno in (errno.ENOTDIR, errno.ELOOP, errno.EMLINK):
+                    raise _changed(directory) from None
+                raise
+            os.close(fd)
+            fd = child
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        raise
+    if pending:
+        if fd is not None:
+            os.close(fd)
+        return None
+    return fd
+
+
+def _changed(directory: Path) -> SaveLocationError:
+    return SaveLocationError(f"Refusing to write to {directory}: it changed while being written")
+
+
+def report_name_taken(file_path: str) -> bool:
+    """True when something (a file, a link, a directory) is at *file_path*: an lstat by its path
+    from the current directory, the name itself not followed. Nothing is ever removed."""
+    _directory, name, local_dir = _as_opened(file_path)
+    try:
+        os.lstat(os.path.join(local_dir, name))
+    except OSError:   # ENOENT, ENOTDIR, ENAMETOOLONG ...: nothing known there
+        return False
+    return True
 
 
 def refuse_unwritable_name(target: Path) -> None:
