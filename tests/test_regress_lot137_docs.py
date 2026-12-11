@@ -568,6 +568,10 @@ CHANGES = [
     ('audit --profiles validates ./output (writable) before the scan; a link loop exits 1',
      '`./output` is validated as a save_to is now', 'Exit codes',
      '`audit --profiles` without save_to validates `./output` as a save_to\n    is'),
+    # lot 174 review
+    ('savings totals added left to right on every Python (a cent off 3.13.0 on Python 3.12+)',
+     'is added left to right as the dashboard adds it', 'Reports',
+     'Every savings total is added left to right, on every Python and on the dashboard'),
 ]
 
 

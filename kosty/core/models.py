@@ -123,6 +123,17 @@ PRICING_BASIS = ("estimates at us-east-1 On-Demand list prices, in USD; other re
 PRICING_BASIS_LINE = f"Pricing basis: {PRICING_BASIS}"
 
 
+def plain_sum(values) -> float:
+    """The savings *values* added one after the other, left to right, as the dashboard adds
+    them (dashboard/index.html, Array.reduce). sum() of floats is compensated since Python
+    3.12: 0.001 + 0.092 + 0.302 rounded to $0.39 on Python 3.13 and to $0.40 on 3.10 and on
+    the dashboard. Every savings total kosty computes goes through here (lot 174)."""
+    total = 0
+    for value in values:
+        total += value
+    return total
+
+
 def deduplicated_savings(keyed_savings) -> float:
     """Sum savings keeping only the largest value per key.
 
@@ -134,7 +145,7 @@ def deduplicated_savings(keyed_savings) -> float:
         savings = savings or 0
         if savings > best.get(key, 0):
             best[key] = savings
-    return round(sum(best.values()), 2)
+    return round(plain_sum(best.values()), 2)
 
 
 def attributed_cents(amounts, total: float) -> List[int]:

@@ -39,8 +39,9 @@ def _keeping_outer_alarm():
         yield
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
-        if handler is not None:   # None: not set from Python, left as it is
-            signal.signal(signal.SIGALRM, handler)
+        # None: a handler not set from Python, which cannot be put back: the default action
+        # (what an alarm set before exec meets), never the block's own handler
+        signal.signal(signal.SIGALRM, signal.SIG_DFL if handler is None else handler)
         if remaining > 0:
             signal.setitimer(signal.ITIMER_REAL, max(remaining - (time.monotonic() - started), 0.001), interval)
 

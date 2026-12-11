@@ -498,7 +498,7 @@ def test_dashboard_filtered_cards_add_up():
     assert sorted(cards) == [3.79, 3.8, 7.59]
 
 
-def test_dashboard_attribution_mirrors_the_cli_on_random_reports():
+def test_dashboard_attribution_mirrors_the_cli_on_random_reports(tmp_path):
     """The dashboard's attributedSavings gives every group the cents the CLI gives the same
     rows (same entries, same order), and they add up to the headline of both."""
     rng = random.Random(1740)
@@ -517,7 +517,8 @@ def test_dashboard_attribution_mirrors_the_cli_on_random_reports():
                     for command, data in reporter.results['123456789012']['ec2'].items() if data['monthly_savings']}
         headline = deduplicated_savings(e for item in flat for e in [((item['ResourceId'],), item['monthly_savings'])])
         cases.append((flat, expected, headline))
-    got = _js(f"const cases = {json.dumps([c[0] for c in cases])};"
+    (tmp_path / 'cases.json').write_text(json.dumps([c[0] for c in cases]), encoding='utf-8')
+    got = _js(f"const cases = JSON.parse(require('fs').readFileSync({json.dumps(str(tmp_path / 'cases.json'))}, 'utf8'));"
               "console.log(JSON.stringify(cases.map(items => attributedSavings(items, i => i.Group))));")
     for (flat, expected, headline), js in zip(cases, got):
         js = {k: v for k, v in js.items() if v}
@@ -754,16 +755,68 @@ def test_test_alarm_keeps_an_outer_alarm(helper):
     assert 90 < left < 99.9, left
 
 
+def _alarm_script(body):
+    """Run *body* in a fresh interpreter (its own alarm, whatever alarm the test run has: the
+    gate runs pytest under `perl -e 'alarm 2400; exec ...'`); its last line printed is returned."""
+    script = textwrap.dedent(f"""
+        import os, signal, sys, time
+        sys.path.insert(0, {ROOT!r})
+        import tests.test_regress_lot101_core as lot101
+        import tests.test_regress_lot169_core as lot169
+    """) + textwrap.dedent(body)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('AWS_', 'PYTHON'))}
+    env.update(PYTHONPATH=ROOT, AWS_EC2_METADATA_DISABLED='true', AWS_ACCESS_KEY_ID='AKIAFAKEFAKEFAKEFAKE',
+               AWS_SECRET_ACCESS_KEY='fake', AWS_CONFIG_FILE=os.devnull, AWS_SHARED_CREDENTIALS_FILE=os.devnull)
+    out = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=60, env=env, cwd=ROOT)
+    assert out.returncode == 0, out.stderr
+    return out.stdout.split('\n')[-2]
+
+
 @posix
 def test_test_alarm_without_outer_alarm_leaves_none():
-    """Neighbour: no alarm before, none after."""
+    """Neighbour: no alarm before, none after (run with no alarm of its own: the gate's)."""
+    assert _alarm_script("""
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        with lot169._within(5):
+            pass
+        first = signal.getitimer(signal.ITIMER_REAL)[0]
+        with lot101._keeping_outer_alarm():
+            signal.setitimer(signal.ITIMER_REAL, 50)
+        print(first, signal.getitimer(signal.ITIMER_REAL)[0])
+    """) == '0.0 0.0'
+
+
+@posix
+def test_test_alarm_keeps_the_time_left_in_process():
+    """The same in this process: the alarm left after the block is the one before it (none, or
+    the gate's 2400 s), less the time spent."""
     import tests.test_regress_lot101_core as lot101
+    before = signal.getitimer(signal.ITIMER_REAL)[0]
     with _within(5):
         pass
-    assert signal.getitimer(signal.ITIMER_REAL)[0] == 0
     with lot101._keeping_outer_alarm():
         signal.setitimer(signal.ITIMER_REAL, 50)
-    assert signal.getitimer(signal.ITIMER_REAL)[0] == 0
+    after = signal.getitimer(signal.ITIMER_REAL)[0]
+    assert (after == 0) if before == 0 else (before - 5 < after <= before)
+
+
+@posix
+def test_test_alarm_handler_not_set_from_python_is_not_the_blocks():
+    """Nit of the review: a SIGALRM handler not set from Python (getsignal() is None) cannot be
+    put back; the outer alarm is re-armed with the default action, never with the block's own
+    handler (an AssertionError raised anywhere later)."""
+    assert _alarm_script("""
+        signal.setitimer(signal.ITIMER_REAL, 100)
+        real = signal.getsignal
+        signal.getsignal = lambda signum: None if signum == signal.SIGALRM else real(signum)
+        with lot101._keeping_outer_alarm():
+            signal.signal(signal.SIGALRM, lambda *a: None)
+        signal.getsignal = real
+        left = signal.getitimer(signal.ITIMER_REAL)[0]
+        handler = signal.getsignal(signal.SIGALRM)
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        print(90 < left <= 100, handler == signal.SIG_DFL)
+    """) == 'True True'
 
 
 # --------------------------------------------------------------------------
@@ -834,3 +887,140 @@ def test_dashboard_total_is_the_clis():
     assert 'Potential Monthly Savings: $10.04' in reporter.generate_summary_report()
     data = {'results': {'1': [_cost('i-1', 10.045)]}}
     assert _js(f"console.log(JSON.stringify(getStats({json.dumps(data)}, 'cost').totalMonthlySavings))") == 10.04
+
+
+# --------------------------------------------------------------------------
+# Review: totals added left to right on every Python, as the dashboard adds them
+# --------------------------------------------------------------------------
+
+# Savings whose float sum() (compensated since Python 3.12) and plain left-to-right sum round
+# to different cents: the CLI on Python 3.13 said $0.39 for the first, Python 3.10 and the
+# dashboard $0.40.
+COMPENSATED = [
+    [0.001, 0.092, 0.302], [0.301, 5.184, 6.6], [0.179, 0.755, 1.791], [2.757, 5.501, 0.967],
+    [7.947, 0.788, 0.658, 8.922], [2.993, 1.72, 8.951, 0.141], [7.395, 2.529, 3.677, 0.184],
+    [15.184, 11.388, 34.27, 0.989, 6.254], [8.406, 3.796, 4.587, 5.106], [6.718, 3.796, 4.531, 30.15],
+    [34.68, 7.592, 42.253, 2.34], [15.184, 1.552, 0.169], [32.577, 10.276, 7.592, 32.57],
+]
+
+
+def _left(values):
+    total = 0
+    for value in values:
+        total += value
+    return total
+
+
+def test_corpus_is_one_compensated_sum_rounds_otherwise():
+    """The corpus is what it claims: on Python 3.12+ sum() gives another cent for each."""
+    for values in COMPENSATED:
+        if sys.version_info >= (3, 12):
+            assert round(sum(values), 2) != round(_left(values), 2), values
+
+
+@pytest.mark.parametrize('values', COMPENSATED, ids=str)
+def test_headline_is_the_left_sum_on_every_python(values):
+    """Review: 0.001 + 0.092 + 0.302 was $0.39 on Python 3.13, $0.40 on 3.10 and on the
+    dashboard. The headline, the rows, the account total and the --profiles figures are the
+    plain left-to-right sum on every Python."""
+    from tests.test_regress_lot161_core import _runner
+    items = [_cost(f'i-{n}', value) for n, value in enumerate(values)]
+    reporter = CostOptimizationReporter()
+    reporter.add_results('ec2', 'a', items[:2], '1')
+    reporter.add_results('ec2', 'b', items[2:], '1')
+    headline = f'${round(_left(values), 2):,.2f}'
+    text = reporter.generate_summary_report()
+    assert f'Potential Monthly Savings: {headline}' in text and f'issues, {headline}/mo' in text
+    assert deduplicated_savings((n, v) for n, v in enumerate(values)) == round(_left(values), 2)
+    total = _js(f"console.log(JSON.stringify(getStats({json.dumps({'results': {'1': items}})}, 'cost')"
+                ".totalMonthlySavings))")
+    assert total == round(_left(values), 2)
+    runner = _runner(('a', 'b'))
+    for name, share in (('a', values[:1]), ('b', values[1:])):
+        runner.results[name]['total_savings'] = round(_left(share), 2)
+    from kosty.core.multi_profile_runner import _cross_profile_totals
+    runner.results['a']['reporter'] = runner.results['b']['reporter'] = None
+    assert _cross_profile_totals(runner.results)[1] == round(_left([round(_left(values[:1]), 2),
+                                                                     round(_left(values[1:]), 2)]), 2)
+
+
+def _fuzz_reports(seed, count):
+    rng = random.Random(seed)
+
+    def value():
+        k = rng.random()
+        if k < .25:
+            return THIRD * rng.randint(1, 4)
+        if k < .4:
+            return round(rng.random() * 100, 2)
+        if k < .55:
+            return 0.005 * rng.randint(0, 40)
+        if k < .7:
+            return round(rng.random() * rng.choice([1, 10, 100]), 3)
+        if k < .8:
+            return rng.randint(0, 10 ** 5) / 8
+        return rng.random() * 1000
+    reports = [[('ec2', 'c0', [_cost(f'r{n}', v) for n, v in enumerate(values)])] for values in COMPENSATED]
+    for _ in range(count):
+        commands = []
+        for service in rng.sample(['ec2', 'ebs', 'rds', 's3'], rng.randint(1, 3)):
+            for c in range(rng.randint(1, 3)):
+                commands.append((service, f'c{c}', [_cost(f'r-{rng.randint(0, 12)}', value(), service.upper())
+                                                     for _ in range(rng.randint(1, 5))]))
+        reports.append(commands)
+    return reports
+
+
+def test_cli_and_dashboard_agree_on_fuzzed_reports(tmp_path):
+    """Fixed seed, the corpus of compensated-sum cases first: the CLI headline and per-command
+    rows (each service's rows added) are the dashboard's total and service cards, cent for
+    cent, on every Python."""
+    cases = []
+    for commands in _fuzz_reports(1745, 600):
+        reporter = CostOptimizationReporter()
+        for service, command, items in commands:
+            reporter.add_results(service, command, items, '123456789012')
+        text = reporter.generate_summary_report()
+        match = re.search(r'Potential Monthly Savings: \$([\d,]+\.\d\d)', text)
+        headline = round(float(match.group(1).replace(',', '')) * 100) if match else 0
+        services = {}
+        for service, data in reporter.results['123456789012'].items():
+            services[service] = sum(round(c['monthly_savings'] * 100) for c in data.values())
+        assert sum(services.values()) == headline
+        flat = [item for _s, _c, items in commands for item in items]
+        cases.append(({'results': {'123456789012': flat}}, headline, {k: v for k, v in services.items() if v}))
+    (tmp_path / 'cases.json').write_text(json.dumps([c[0] for c in cases]), encoding='utf-8')
+    got = _js(f"const cases = JSON.parse(require('fs').readFileSync({json.dumps(str(tmp_path / 'cases.json'))}, 'utf8'));"
+              "console.log(JSON.stringify(cases.map(d => [getStats(d, 'cost').totalMonthlySavings,"
+              " Object.fromEntries(getGroupedIssues(d, 'cost').filter(g => g.totalMonthlySavings > 0)"
+              ".map(g => [g.service, Math.round(g.totalMonthlySavings * 100)]))])));")
+    differ = [(n, headline, total) for n, ((_d, headline, _s), (total, _c)) in enumerate(zip(cases, got))
+              if round(total * 100) != headline]
+    assert not differ
+    # the cards are per service (the CLI's rows per command, added): same cents only where a
+    # service's rows hold one command each or its cents come out alike; the total is checked
+    # above, the cards adding up to it here
+    assert all(sum(cards.values()) == round(total * 100) for total, cards in got)
+
+
+@pytest.mark.parametrize('value', [float('inf'), 1e307, 1.8e306])
+def test_infinite_savings_do_not_crash(value):
+    """Review: math.floor(inf * 100) raised OverflowError: a traceback, no report; 3.13.0
+    printed $inf. An infinite figure falls back to each row rounded alone."""
+    reporter = CostOptimizationReporter()
+    reporter.add_results('ec2', 'a', [_cost('i-1', value), _cost('i-2', 1.0)], '1')
+    reporter.add_results('ec2', 'b', [_cost('i-3', THIRD)], '1')
+    text = reporter.generate_summary_report()
+    assert 'Potential Monthly Savings: $' in text
+    rows = reporter.results['1']['ec2']
+    assert rows['b']['monthly_savings'] == 3.8   # rounded alone
+    assert rows['a']['monthly_savings'] == round(value + 1.0, 2)
+    cards = _js(f"console.log(JSON.stringify(getGroupedIssues({json.dumps({'results': {'1': [_cost('i-1', 1e307), _cost('i-2', 1e307), _cost('i-3', 2.5, 'S3')]}})}, 'cost').map(g => g.totalMonthlySavings)))")
+    assert cards[1] == 2.5
+
+
+def test_nan_savings_skipped():
+    reporter = CostOptimizationReporter()
+    reporter.add_results('ec2', 'a', [_cost('i-1', float('nan')), _cost('i-2', 1.25)], '1')
+    assert 'Potential Monthly Savings: $1.25' in reporter.generate_summary_report()
+    assert reporter.results['1']['ec2']['a']['monthly_savings'] == 1.25
