@@ -511,8 +511,21 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `iam:SetDefaultPolicyVersion` on its own customer-managed boundary policy count on the same
     condition. No finding in 3.13.0: more findings. `iam:Put*PermissionsBoundary` allowed only
     with an `iam:PermissionsBoundary` condition naming some policies (the delegated-admin
-    guardrail) counts only when one of them admits a path the current boundary blocks; one
-    kosty cannot read is not reported.
+    guardrail) counts only when one of them admits a path the current boundary blocks, as it
+    is or as the principal may make it: rewrite it (`iam:CreatePolicyVersion` on it), make
+    another of its versions the default, or create it (`iam:CreatePolicy` on its ARN) when the
+    account has no such policy; one kosty cannot read and the principal cannot change is not
+    reported. Removing or replacing the boundary also counts when it unlocks a write on a
+    boundary policy another principal holds too.
+  - iam-018 under a permissions boundary: an identity grant and a boundary grant on other
+    principals' resources whose Resource patterns cannot match one same ARN (identity on
+    `user/dev/*`, boundary on `user/team/*`), or an AssumeRole into an account whose roles the
+    other side denies, are no path (3.13.0 met them by resource type: fewer findings). An
+    AWS-managed boundary whose read fails (AccessDenied on `iam:GetPolicy`) is ignored, as
+    documented, the error recorded (exit 4): its paths are reported as without a boundary
+    (3.13.0 read it as a boundary allowing nothing: more findings). The same boundary no longer
+    hides an administrator from iam-008 (admin without MFA) nor an AI grant from bedrock-004
+    (shadow AI): more findings there too.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
@@ -2227,6 +2240,43 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   path still. A report written whose `.sha256` is refused said "JSON report not saved": it says
   "<report> saved without its .sha256: ...". A threshold above its maximum written under the
   old name `snapshot_days` was reported as `old_snapshot_days`.
+- **iam-018: a named boundary the principal may rewrite or create:** a
+  `iam:Put*PermissionsBoundary` limited by an `iam:PermissionsBoundary` condition to named
+  policies was judged on each named policy's current document. A principal that may also
+  rewrite that policy (`iam:CreatePolicyVersion` on it, allowed by its identity policies and its
+  boundary), make another of its versions the default (`iam:SetDefaultPolicyVersion`), or create
+  it when the account has no such policy (`iam:CreatePolicy` on its ARN) makes it an
+  administrator policy and sets it on itself: the AWS delegated-admin example denies the edit of
+  the named boundary for this reason ("NoBoundaryPolicyEdit", IAM User Guide, "Permissions
+  boundaries for IAM entities"). Identity `iam:*`, boundary allowing the Put of `TeamBoundary`
+  (`s3:*`) and `iam:CreatePolicyVersion` on it had no finding (an earlier fix of this version
+  reported every such Put; 3.13.0 had no boundary pattern). Such a Put is
+  reported now (the other versions are read for SetDefaultPolicyVersion); a Deny on the named
+  policy, an AWS-managed one or one of another account keeps the current document.
+- **iam-018: lifting a boundary that blocks a write on a shared boundary policy:** removing or
+  replacing one's boundary was compared without the grants on the boundary policy itself, even
+  when another principal holds that policy too (attached to a role, another user's boundary),
+  though writing such a policy is a path: a user whose identity policies allow
+  `iam:CreatePolicyVersion` on her boundary `B` (which `B` does not allow), held by role `ops`
+  too, and who may delete her boundary had no finding. The comparison is made with those writes too now (and
+  without them, as before: a replacement admitting more than the write on `B` still counts).
+- **iam-018: identity and boundary grants that meet no resource:** under a permissions boundary
+  the grants on other principals' resources met by resource type: identity on
+  `user/dev/*` / `role/dev-*`, boundary on `user/team/*` / `role/team-*` gave CRITICAL
+  `CreateAccessKey` and `AttachRolePolicy` with no effective permission. A grant is dropped now
+  when no Resource pattern of the identity Allow statements covering the action can match an
+  ARN one of the boundary's matches (IAM wildcards `*` and `?`, the user's name put for
+  `${aws:username}`; NotResource, any other policy variable or any doubt keeps it). A Deny of
+  the boundary on another account's roles also removes the identity's AssumeRole into them, and
+  the reverse ("an explicit deny in any of these policies overrides the allow"). A lift of the
+  boundary these grants hid is reported now.
+- **iam-018: an unreadable AWS-managed boundary:** a permissions boundary that is an AWS-managed
+  policy whose read failed (AccessDenied on `iam:GetPolicy`) became an empty boundary allowing
+  nothing, which hid every path, against the documented rule ("an unreadable boundary is
+  ignored"). It is ignored now, as a customer-managed boundary missing from the snapshot is,
+  and the error is still recorded (exit 4). iam-008 (admin without MFA) and bedrock-004 (shadow
+  AI) read boundaries the same way: an administrator or AI grant under such a boundary is
+  reported now.
 
 - **bedrock-011 / bedrock-012 never queried the right period:** both `--deep` checks passed
   epoch milliseconds to CloudWatch Logs `StartQuery`, whose `startTime` / `endTime` are "epoch

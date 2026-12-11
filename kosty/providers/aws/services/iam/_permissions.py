@@ -9,6 +9,7 @@ Statement, and policies inherited from groups.
 
 import copy
 import fnmatch
+import functools
 import re
 
 
@@ -76,6 +77,10 @@ class _Permissions:
         # documents as boundaries ({arn: _Permissions or None}: unreadable)
         self.boundary_guards = set()
         self.boundary_candidates = {}
+        # ... and how it may change those of its account (lot 171): {arn: (absent,
+        # has another version, an administrator document as a boundary, its other
+        # versions as boundaries)}; see check_privilege_escalation._named_boundaries
+        self.boundary_rewrites = {}
         # Own policies (attached or boundary) that also apply to another
         # principal, or whose holders are unknown: writing one is no write
         # onto oneself only (lot 168 review)
@@ -180,7 +185,16 @@ class _Permissions:
         theirs = self.boundary._entries(action)
         if theirs is None:
             return False
-        if self._matches(action, *_beyond_self(mine)) and self._matches(action, *_beyond_self(theirs)):
+        # A Deny of either side denies the request ("an explicit deny in any of
+        # these policies overrides the allow", IAM User Guide, "Policy evaluation
+        # logic"): the boundary's Deny on another account's roles removes the
+        # identity's AssumeRole into them, and the reverse (lot 171)
+        if self.boundary.account_denies:
+            mine = _without_denied_accounts(mine, self.boundary._denied_accounts(action))
+        if self.account_denies:
+            theirs = _without_denied_accounts(theirs, self._denied_accounts(action))
+        if (self._matches(action, *_beyond_self(mine)) and self._matches(action, *_beyond_self(theirs))
+                and _resources_meet(self, self.boundary, action)):
             return True
         return bool(_own_scopes(action, *mine) & _own_scopes(action, *theirs))
 
@@ -195,11 +209,9 @@ class _Permissions:
             # Denied everywhere but on oneself (Deny ... NotResource <own role /
             # own policy>): only the grants on those resources remain
             grants, not_action_grants = _only_markers(grants, exempt), _only_markers(not_action_grants, exempt)
-        denied_accounts = {acct for patterns, acct, negated in self.account_denies
-                           if any(_glob(action, p) for p in patterns) != negated}
-        if denied_accounts:
-            grants = _without_accounts(grants, denied_accounts)
-            not_action_grants = _without_accounts(not_action_grants, denied_accounts)
+        if self.account_denies:
+            grants, not_action_grants = _without_denied_accounts((grants, not_action_grants),
+                                                                 self._denied_accounts(action))
         denied_policies = self._policies_denied(action)
         if denied_policies:
             # Denied on some of one's own policies: the grants on those policies
@@ -212,6 +224,11 @@ class _Permissions:
             # longer counts; the rest does.
             grants, not_action_grants = _without_own_user(grants), _without_own_user(not_action_grants)
         return grants, not_action_grants
+
+    def _denied_accounts(self, action: str) -> set:
+        """Other accounts (ids or patterns) every role of which a Deny covers for *action*."""
+        return {acct for patterns, acct, negated in self.account_denies
+                if any(_glob(action, p) for p in patterns) != negated}
 
     def _self_denied(self, action: str) -> bool:
         """A Deny on one's own user or role (Action or NotAction form) covers *action*."""
@@ -239,6 +256,142 @@ class _Permissions:
                    if any(not any(_glob(action, p) for p in excluded) for excluded in sets)})
 
 
+def _without_denied_accounts(entries, accounts):
+    """(grants, not_action_grants) without their AssumeRole scope into *accounts*."""
+    if not accounts:
+        return entries
+    grants, not_action_grants = entries
+    return _without_accounts(grants, accounts), _without_accounts(not_action_grants, accounts)
+
+
+def _resources_meet(identity, boundary, action) -> bool:
+    """The identity policies and the boundary may allow *action* on the same
+    resource: some Resource pattern of an identity Allow covering it and one of
+    a boundary Allow covering it can match the same ARN. The broad scopes are
+    read per resource type (user/dev/* and user/team/* are both 'iam/user'):
+    without this, grants with no resource in common met (lot 171). Any doubt
+    (NotResource, no Resource, a policy variable read as '*') keeps them."""
+    mine, theirs = _resource_patterns(identity, action), _resource_patterns(boundary, action)
+    if mine is None or theirs is None:
+        return True
+    return _sets_meet(mine, theirs)
+
+
+@functools.lru_cache(maxsize=4096)
+def _sets_meet(mine, theirs) -> bool:
+    """Some pattern of the frozenset *mine* and one of *theirs* can match one
+    same string. Cached: allows() asks it for every action of every pattern,
+    on the same statements (a principal with hundreds of Resource patterns on
+    both sides took 40 s uncached)."""
+    return any(_patterns_meet(a, b) for a in mine for b in theirs)
+
+
+def _resource_patterns(perms, action):
+    """The Resource patterns of the Allow statements covering *action* (ARN
+    fields before the resource lower-cased, policy variables resolved or '*'),
+    a frozenset; None when one of them has no Resource list (NotResource: every
+    resource but some). Cached per statement list (shared by the copies of
+    *perms*; the cache holds the list, so its id cannot be reused) and action."""
+    statements = getattr(perms, 'allow_statements', None) or []
+    name = str(perms.user_arn).rsplit('/', 1)[-1] if getattr(perms, 'user_arn', None) else None
+    cache = _RESOURCE_PATTERNS.get(id(statements))
+    if cache is None or cache[0] is not statements or cache[1] != len(statements) or cache[2] != name:
+        if len(_RESOURCE_PATTERNS) > 4096:
+            _RESOURCE_PATTERNS.clear()
+        cache = _RESOURCE_PATTERNS[id(statements)] = (statements, len(statements), name, {})
+    if action not in cache[3]:
+        cache[3][action] = _read_resource_patterns(statements, action, name)
+    return cache[3][action]
+
+
+# id(statement list) -> (the list, its length, user name, {action: patterns}); bounded
+_RESOURCE_PATTERNS = {}
+
+
+def _read_resource_patterns(statements, action, name):
+    out = set()
+    for stmt in statements:
+        if 'NotAction' in stmt:
+            if any(_glob(action, str(a).lower()) for a in _as_list(stmt['NotAction'])):
+                continue
+        elif not any(_glob(action, str(a).lower()) for a in _as_list(stmt.get('Action'))):
+            continue
+        if 'Resource' not in stmt:
+            return None
+        for resource in _as_list(stmt['Resource']):
+            text = str(_complete_arn(resource))
+            if name is not None:
+                text = _USERNAME_VARIABLE.sub(name, text)   # the user's own name (aws:username)
+            text = re.sub(r'\$\{[^}]*\}', '*', text)          # any other value: unknown
+            if text.startswith('arn:'):
+                parts = text.split(':', 5)
+                text = ':'.join([part.lower() for part in parts[:5]] + parts[5:])
+            out.add(text)
+    return frozenset(out)
+
+
+def _literal_ends_clash(a, b) -> bool:
+    """The literal heads (before the first wildcard) or tails (after the last)
+    of the two patterns differ where both are written: no string matches both."""
+    def head(p):
+        cut = min((i for i in (p.find('*'), p.find('?')) if i >= 0), default=len(p))
+        return p[:cut], cut == len(p)
+    (ha, fa), (hb, fb) = head(a), head(b)
+    n = min(len(ha), len(hb))
+    # (a pattern without wildcard ends where its head does: shorter than the
+    # other's head, it clashes; two such of one length are compared above)
+    if ha[:n] != hb[:n] or (fa and len(ha) < len(hb)) or (fb and len(hb) < len(ha)):
+        return True
+    ta, tb = a[max(a.rfind('*'), a.rfind('?')) + 1:], b[max(b.rfind('*'), b.rfind('?')) + 1:]
+    n = min(len(ta), len(tb))
+    return ta[len(ta) - n:] != tb[len(tb) - n:]
+
+
+@functools.lru_cache(maxsize=65536)
+def _patterns_meet(a, b) -> bool:
+    """Some string matches both IAM wildcard patterns (* any run, ? one
+    character, everything else literal): their product automaton reaches the
+    end of both (after a cheap test of their literal ends)."""
+    a, b = str(a), str(b)
+    if _literal_ends_clash(a, b):
+        return False
+
+    def closure(states):
+        out, todo = set(), list(states)
+        while todo:
+            i, j = todo.pop()
+            if (i, j) in out:
+                continue
+            out.add((i, j))
+            if i < len(a) and a[i] == '*':
+                todo.append((i + 1, j))
+            if j < len(b) and b[j] == '*':
+                todo.append((i, j + 1))
+        return out
+
+    def steps(pattern, i, ch):
+        # positions after reading one character *ch* (None: one no literal names)
+        if i >= len(pattern):
+            return []
+        if pattern[i] == '*':
+            return [i]
+        return [i + 1] if pattern[i] == '?' or pattern[i] == ch else []
+
+    seen, frontier = set(), closure({(0, 0)})
+    while frontier:
+        if (len(a), len(b)) in frontier:
+            return True
+        seen |= frontier
+        nxt = set()
+        for i, j in frontier:
+            # a character both may read: a literal of either side, else any other
+            chars = {c for c in (a[i:i + 1], b[j:j + 1]) if c and c not in '*?'} or {None}
+            for ch in chars:
+                nxt.update((x, y) for x in steps(a, i, ch) for y in steps(b, j, ch))
+        frontier = closure(nxt) - seen
+    return False
+
+
 def _without_own_user(entries):
     """Grant entries with their own-user / own-role scope removed (entries left with nothing dropped)."""
     return _without_markers(entries, lambda s: s in ('iam/user-self', 'iam/role-self'))
@@ -256,9 +409,12 @@ def without_self_scope(perms):
     return _stripped(perms, lambda s: s == 'iam/role-self' or s.split(':', 1)[0] in _POLICY_MARKERS)
 
 
-def without_boundary_policy(perms):
-    """A copy of *perms* without the grants on its own boundary policy."""
-    return _stripped(perms, lambda s: s.split(':', 1)[0] in _BOUNDARY_MARKERS)
+def without_boundary_policy(perms, keep_shared=False):
+    """A copy of *perms* without the grants on its own boundary policy (*keep_shared*:
+    but those on a boundary policy another principal holds too, which a write
+    still reaches once the boundary is lifted or replaced: lot 171)."""
+    shared = shared_scope(perms) if keep_shared else set()
+    return _stripped(perms, lambda s: s.split(':', 1)[0] in _BOUNDARY_MARKERS and s not in shared)
 
 
 def _stripped(perms, drop):
@@ -321,10 +477,41 @@ def with_admin_identity(perms, keep_denies=True):
     other.not_action_grants = []
     other.named = {'*'}
     other.passrole_unlimited = True
+    # the statement it writes, for what reads the statements again (a policy
+    # named later, the resources the boundary meets: lot 171)
+    other.allow_statements = list(getattr(perms, 'allow_statements', ())) + [dict(_ADMIN_STATEMENT)]
     if not keep_denies:
         other.denies, other.not_action_denies, other.account_denies = [], [], []
         other.self_denies, other.self_not_action_denies = [], []
         other.policy_self_denies, other.policy_self_not_action_denies = {}, {}
+        other.policy_statements, other.not_resource_denies = [], []
+    return other
+
+
+_ADMIN_STATEMENT = {'Effect': 'Allow', 'Action': '*', 'Resource': '*'}
+
+
+def may_write_policy(perms, action, arn, versions=False) -> bool:
+    """*action* (iam:CreatePolicyVersion, iam:SetDefaultPolicyVersion,
+    iam:CreatePolicy) allowed on the customer-managed policy *arn* by the
+    identity policies and the boundary, on that ARN: read as if the policy were
+    one of its own (statements naming it or a pattern covering it, Deny
+    statements on it). *versions*: it has another version (lot 171)."""
+    probe = _as_own_policy(perms, arn, versions)
+    return only_self_scope(probe, {f'iam/policy-self:{arn}', f'iam/policy-versions:{arn}'}).allows(action)
+
+
+def _as_own_policy(perms, arn, versions):
+    """A copy of *perms* (and its boundary) with the policy *arn* marked as an
+    own policy (_mark_policies); *perms* is left unchanged."""
+    other = copy.copy(perms)
+    memo = {}   # the Deny ... NotResource entries point into the deny lists copied first
+    for name in ('grants', 'not_action_grants', 'denies', 'not_action_denies', 'not_resource_denies',
+                 'policy_self_denies', 'policy_self_not_action_denies'):
+        setattr(other, name, copy.deepcopy(getattr(perms, name), memo))
+    _mark_policies(other, [(arn, versions, 'policy')])
+    if getattr(perms, 'boundary', None) is not None:
+        other.boundary = _as_own_policy(perms.boundary, arn, versions)
     return other
 
 
@@ -534,6 +721,8 @@ def _applies(action: str, services) -> bool:
     if action == 'iam:setdefaultpolicyversion' and any(s.startswith(('iam/policy-versions:', 'iam/boundary-versions:'))
                                                        for s in services):
         return True
+    if action == 'iam:createpolicy' and any(s.startswith('iam/policy-self:') for s in services):
+        return True   # creating a policy of that ARN (may_write_policy: one that does not exist)
     # Every resource of one type of another service (a Deny on function:*):
     # covers the actions that need that resource type.
     needed = _ACTION_RESOURCE_TYPES.get(action, ())
@@ -697,12 +886,41 @@ def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissio
     perms.shared_policies = _shared_policies(snap, detail, own, own_boundary)
     if perms.boundary is not None:
         # the boundaries an iam:PermissionsBoundary condition lets it set on
-        # itself, read like its own (None: not in the snapshot, unreadable)
+        # itself, read like its own (None: not in the snapshot, unreadable); a
+        # shared former boundary policy stays an own scope (lot 171)
         names = perms.boundary_guards | perms.boundary.boundary_guards
-        perms.boundary_candidates = {
-            name: _boundary(snap, name, iam, perms.account, perms.user_path, perms.partition, perms.user_arn,
-                            perms.role_arn, own, {}) for name in sorted(names)}
+        context = (perms.account, perms.user_path, perms.partition, perms.user_arn, perms.role_arn, own,
+                   {arn: versions for arn, versions in own_boundary.items() if arn in perms.shared_policies})
+        perms.boundary_candidates = {name: _boundary(snap, name, iam, *context) for name in sorted(names)}
+        perms.boundary_rewrites = {name: state for name in sorted(names)
+                                   if (state := _rewrite_state(snap, name, perms, context)) is not None}
     return perms
+
+
+def _rewrite_state(snap, arn, perms, context):
+    """How the principal may change the customer-managed policy *arn* of its
+    account before setting it as its boundary (lot 171): (absent, has another
+    version, an administrator document (a callable reading it), its other
+    versions), each document read as a boundary; None for a policy it cannot change (AWS-managed: its
+    ARN has account 'aws'; another account or partition).
+    GetAccountAuthorizationDetails lists every customer-managed policy
+    (LocalManagedPolicy): one it does not list does not exist, and
+    iam:CreatePolicy may create it."""
+    parts = str(arn).split(':', 5)
+    if (len(parts) != 6 or parts[0] != 'arn' or parts[2] != 'iam'
+            or parts[1] != (perms.partition or 'aws') or parts[4] != perms.account
+            or not parts[5].startswith('policy/')):
+        return None
+    # read only when the principal may write it (_named_boundaries)
+    anything = functools.partial(_bounded_by, {'Version': '2012-10-17', 'Statement': [dict(_ADMIN_STATEMENT)]},
+                                 *context)
+    policy = (getattr(snap, 'policies', None) or {}).get(arn)
+    if not policy:
+        return True, False, anything, []
+    listed = policy.get('PolicyVersionList') or []
+    others = [_bounded_by(version.get('Document'), *context) for version in listed
+              if not (version.get('IsDefaultVersion') or version.get('VersionId') == policy.get('DefaultVersionId'))]
+    return False, len(listed) > 1, anything, others
 
 
 def _policy_holders(snap):
@@ -761,25 +979,41 @@ def _boundary(snap, arn, iam, account=None, user_path=None, partition=None, user
     """The permissions boundary *arn* as a _Permissions, or None when unreadable.
 
     An unreadable boundary is ignored (the grants are reported as if there
-    were none) rather than assumed to block everything. The fallback path
-    (_get_actions, without GetAccountAuthorizationDetails) does not read
-    boundaries: it would need a GetUser / GetRole per principal.
+    were none) rather than assumed to block everything: a customer-managed
+    policy missing from the snapshot, an AWS-managed one without a client or
+    whose read failed (the error recorded: lot 171, it was read as a boundary
+    allowing nothing). The fallback path (_get_actions, without
+    GetAccountAuthorizationDetails) does not read boundaries: it would need a
+    GetUser / GetRole per principal.
     """
+    bounded = _context(account, user_path, partition, user_arn, role_arn)
+    if _is_aws_managed(arn):
+        if iam is None or not _extract_attached(iam, arn, bounded):
+            return None
+        _resolve_own_policies(bounded, own_policies or {}, own_boundary)
+        return bounded
+    document = snap.policy_document(arn)
+    if document is None:
+        return None
+    return _bounded_by(document, account, user_path, partition, user_arn, role_arn, own_policies, own_boundary)
+
+
+def _context(account=None, user_path=None, partition=None, user_arn=None, role_arn=None):
+    """An empty _Permissions read for the principal (its account, user path,
+    partition, own ARN)."""
     bounded = _Permissions()
     bounded.account = account   # a Deny on this account's ARNs applies (lot 43, identity policies)
     bounded.user_path = user_path   # and user<path>${aws:username} is the user's own (lot 59)
     bounded.partition = partition   # a Deny in another partition matches nothing (lot 65)
     bounded.user_arn = user_arn
     bounded.role_arn = role_arn   # role/<own name> is the role's own (lot 166)
-    if _is_aws_managed(arn):
-        if iam is None:
-            return None
-        _extract_attached(iam, arn, bounded)
-        _resolve_own_policies(bounded, own_policies or {}, own_boundary)
-        return bounded
-    document = snap.policy_document(arn)
-    if document is None:
-        return None
+    return bounded
+
+
+def _bounded_by(document, account=None, user_path=None, partition=None, user_arn=None, role_arn=None,
+                own_policies=None, own_boundary=None):
+    """The policy *document* read as a permissions boundary of the principal."""
+    bounded = _context(account, user_path, partition, user_arn, role_arn)
     _extract(document, bounded)
     _resolve_own_policies(bounded, own_policies or {}, own_boundary)
     return bounded
@@ -1455,8 +1689,13 @@ def _resolve_own_policies(perms, own, own_boundary=None) -> None:
     boundary policy, {arn: has another version}, marked 'iam/boundary-...'."""
     perms.own_policies = dict(own)
     perms.own_boundary = dict(own_boundary or {})
-    kinds = [(arn, versions, 'policy') for arn, versions in own.items()] + \
-        [(arn, versions, 'boundary') for arn, versions in (own_boundary or {}).items()]
+    _mark_policies(perms, [(arn, versions, 'policy') for arn, versions in own.items()]
+                   + [(arn, versions, 'boundary') for arn, versions in (own_boundary or {}).items()])
+
+
+def _mark_policies(perms, kinds) -> None:
+    """The grants and denials of the statements naming the policies *kinds*
+    ([(arn, has another version, 'policy' or 'boundary')]), as own scopes."""
     for stmt, target, start, end in perms.not_resource_denies:
         excepted = [str(r) for r in _as_list(stmt['NotResource'])]
         markers = {f'+iam/{kind}-{suffix}:{arn}' for arn, _versions, kind in kinds for suffix in ('self', 'versions')
@@ -1544,34 +1783,39 @@ def _note_passed_to_service(stmt, perms) -> None:
         perms.passed_to.update(services)
 
 
-def _extract_managed(iam, arn, perms):
-    """Fetch the active version of a managed policy and extract its grants."""
+def _extract_managed(iam, arn, perms) -> bool:
+    """Fetch the active version of a managed policy and extract its grants
+    (False when the read failed: the error is recorded)."""
     try:
         pv = iam.get_policy(PolicyArn=arn)
         doc = iam.get_policy_version(PolicyArn=arn, VersionId=pv['Policy']['DefaultVersionId'])['PolicyVersion']['Document']
         _extract(doc, perms)
+        return True
     except Exception as _exc:
         handle_check_error(_exc)
+        return False
 
 
-def _extract_attached(iam, arn, perms):
-    """Grants of an attached managed policy (customer- or AWS-managed)."""
+def _extract_attached(iam, arn, perms) -> bool:
+    """Grants of an attached managed policy (customer- or AWS-managed); False
+    when its read failed (the error is recorded)."""
     if not _is_aws_managed(arn):
-        _extract_managed(iam, arn, perms)
-        return
+        return _extract_managed(iam, arn, perms)
     if str(arn).endswith(':policy/AdministratorAccess'):
         # well-known document: Allow * on *, no call needed (oneself included, as
         # an inline Allow * on * is: lot 166 review 2)
         perms.grants.append(('*', frozenset({'*'} | _self_markers(perms))))
-        perms.allow_statements.append({'Effect': 'Allow', 'Action': '*', 'Resource': '*'})
+        perms.allow_statements.append(dict(_ADMIN_STATEMENT))
         perms.named.add('*')
         perms.passrole_unlimited = True   # Allow * passes any role to any service
-        return
+        return True
     try:
         from kosty.providers.aws.services.iam._authz import aws_managed_document
         _extract(aws_managed_document(iam, arn), perms)
+        return True
     except Exception as _exc:
         handle_check_error(_exc)
+        return False
 
 
 def admin_policy_attached(attached) -> bool:

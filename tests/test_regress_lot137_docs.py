@@ -531,6 +531,23 @@ CHANGES = [
     ('bedrock-011 / bedrock-012 query in seconds (they never found anything)',
      'bedrock-011 / bedrock-012 never queried the right period', 'Costs',
      'bedrock-011 / bedrock-012 (`--deep`) query the right period'),
+    # lot 171 (audit 44)
+    ('iam-018: a guarded Put*PermissionsBoundary counts a named policy the principal may rewrite or create',
+     'iam-018: a named boundary the principal may rewrite or create', 'Security',
+     'create it (`iam:CreatePolicy` on its ARN) when the\n    account has no such policy'),
+    ('iam-018: lifting a boundary that blocks a write on a shared boundary policy is a path',
+     'iam-018: lifting a boundary that blocks a write on a shared boundary policy', 'Security',
+     'unlocks a write on a\n    boundary policy another principal holds too'),
+    ('iam-018: identity and boundary grants whose resources cannot meet are no path (fewer findings)',
+     'iam-018: identity and boundary grants that meet no resource', 'Security',
+     'whose Resource patterns cannot match one same ARN'),
+    ('iam-018: an unreadable AWS-managed boundary is ignored, the error recorded (more findings)',
+     'iam-018: an unreadable AWS-managed boundary', 'Security',
+     '(3.13.0 read it as a boundary allowing nothing: more findings)'),
+    # lot 171 review (audit 44)
+    ('iam-008 / bedrock-004: an unreadable AWS-managed boundary no longer hides an admin / AI grant',
+     'iam-008 (admin without MFA) and bedrock-004 (shadow\n  AI) read boundaries the same way', 'Security',
+     'hides an administrator from iam-008 (admin without MFA) nor an AI grant from bedrock-004'),
 ]
 
 

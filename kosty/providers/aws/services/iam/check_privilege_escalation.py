@@ -6,9 +6,9 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.iam._permissions import (  # noqa: F401  (re-exported)
     _Permissions, _as_list, _extract, _extract_managed, _get_actions, _is_aws_managed, _is_broad_resource,
-    boundary_policy_scope, grants_everything, is_service_linked_role, only_self_scope, permissions_from_snapshot,
-    requesting_boundary, shared_scope, with_admin_identity, without_boundary_policy, without_own_scope,
-    without_self_scope,
+    boundary_policy_scope, grants_everything, is_service_linked_role, may_write_policy, only_self_scope,
+    permissions_from_snapshot, requesting_boundary, shared_scope, with_admin_identity, without_boundary_policy,
+    without_own_scope, without_self_scope,
 )
 from kosty.providers.aws.services.iam import _authz as authz
 from typing import List, TYPE_CHECKING
@@ -210,11 +210,42 @@ def _lifts_boundary(perms, pattern, ptype) -> bool:
     # Put...PermissionsBoundary allowed only with an iam:PermissionsBoundary
     # condition naming some policies (the delegated-admin guardrail): it sets
     # only those, a path when one of them admits what the current boundary
-    # blocks. A named policy kosty cannot read is not reported (lot 168).
-    return any(candidate is not None and arn != getattr(perms, 'boundary_arn', None)
-               and _allowed(only_self_scope(requesting_boundary(perms, arn), marker), pattern)
-               and _replacement_gain(perms, arn, candidate)
-               for arn, candidate in (getattr(perms, 'boundary_candidates', None) or {}).items())
+    # blocks, as it is or as the principal may make it (lot 171). A named
+    # policy kosty cannot read and the principal cannot change is not
+    # reported (lot 168).
+    return any(_replacement_gain(perms, arn, candidate)
+               for arn in _settable(perms, pattern, marker) for candidate in _named_boundaries(perms, arn))
+
+
+def _settable(perms, pattern, marker):
+    """The policies an iam:PermissionsBoundary condition lets *pattern* (a
+    Put*PermissionsBoundary) set on the principal itself (*marker*), its
+    current boundary excepted."""
+    return [arn for arn in (getattr(perms, 'boundary_candidates', None) or {})
+            if arn != getattr(perms, 'boundary_arn', None)
+            and _allowed(only_self_scope(requesting_boundary(perms, arn), marker), pattern)]
+
+
+def _named_boundaries(perms, arn):
+    """The documents the named policy *arn* may hold as the principal's
+    boundary: its current one (when read); any (an administrator one) when the
+    principal may rewrite it (iam:CreatePolicyVersion) or, when it does not
+    exist, create it (iam:CreatePolicy on its ARN); its other versions when it
+    may make one the default (lot 171). The AWS delegated-admin example denies
+    CreatePolicyVersion and SetDefaultPolicyVersion on the named boundary for
+    this reason (NoBoundaryPolicyEdit, IAM User Guide, "Permissions boundaries
+    for IAM entities")."""
+    candidate = (getattr(perms, 'boundary_candidates', None) or {}).get(arn)
+    if candidate is not None:
+        yield candidate
+    state = (getattr(perms, 'boundary_rewrites', None) or {}).get(arn)
+    if state is None:
+        return
+    absent, versions, anything, others = state
+    if may_write_policy(perms, 'iam:createpolicy' if absent else 'iam:createpolicyversion', arn, versions):
+        yield anything()
+    elif others and may_write_policy(perms, 'iam:setdefaultpolicyversion', arn, versions):
+        yield from others
 
 
 def _boundary_gain(perms) -> bool:
@@ -224,29 +255,55 @@ def _boundary_gain(perms) -> bool:
     policies and the boundary (IAM User Guide, "Permissions boundaries for IAM
     entities"); a boundary withholding only what no path uses (sts resources,
     say) gains nothing to lift (lot 166 review 2: not "administrator or not").
-    The bounded side is read without the rewrite of the boundary policy itself
-    (the path being judged)."""
-    bounded = without_boundary_policy(perms)
-    free = copy.copy(bounded)   # (no boundary left to rewrite)
-    free.boundary = None
-    return any(_matches(free, p) and not _matches(bounded, p)
-               for p in ESCALATION_PATTERNS.values() if not p.get('own_boundary'))
+    Compared in each reading of _shared_readings."""
+    for keep_shared in _shared_readings(perms):
+        bounded = without_boundary_policy(perms, keep_shared=keep_shared)
+        free = copy.copy(bounded)   # (no boundary left to rewrite)
+        free.boundary = None
+        if _gains(free, bounded, _WRITE_PATTERNS if keep_shared else _NOT_OWN_BOUNDARY):
+            return True
+    return False
+
+
+def _shared_readings(perms):
+    """How the writes on its own boundary policy are read when lifting or
+    replacing the boundary: left out (the path being judged: lot 168) and,
+    when another principal holds that policy too, kept: a write there reaches
+    that principal once the boundary is lifted or replaced (lot 171)."""
+    return (False, True) if boundary_policy_scope(perms) & shared_scope(perms) else (False,)
+
+
+def _gains(after, before, patterns) -> bool:
+    """*after* has one of the escalation *patterns* *before* lacks."""
+    return any(_matches(after, p) and not _matches(before, p) for p in patterns)
+
+
+_NOT_OWN_BOUNDARY = [p for p in ESCALATION_PATTERNS.values() if not p.get('own_boundary')]
+# The patterns the grants on one's boundary policy can change (the rest are
+# judged the same in both readings, so the second reading asks only these):
+# its rewrite (Create / SetDefaultPolicyVersion apply to it) and the writes
+# onto oneself, whose gain reads the boundary policy (_capped_gain).
+_WRITE_PATTERNS = [p for p in _NOT_OWN_BOUNDARY if _self_write(p)]
 
 
 def _replacement_gain(perms, arn, candidate) -> bool:
     """With the policy *arn* (*candidate*) as its boundary instead of the
-    current one, the principal would have an escalation path it lacks now."""
-    bounded = without_boundary_policy(perms)
-    replaced = _replaced(perms, arn, candidate)
-    return any(_matches(replaced, p) and not _matches(bounded, p)
-               for p in ESCALATION_PATTERNS.values() if not p.get('own_boundary'))
+    current one, the principal would have an escalation path it lacks now
+    (in each reading of _shared_readings)."""
+    return any(_gains(_replaced(perms, arn, candidate, keep_shared), without_boundary_policy(perms, keep_shared),
+                      _WRITE_PATTERNS if keep_shared else _NOT_OWN_BOUNDARY)
+               for keep_shared in _shared_readings(perms))
 
 
-def _replaced(perms, arn, candidate):
+def _replaced(perms, arn, candidate, keep_shared=True):
     """*perms* with the policy *arn* (*candidate*) as its boundary (and no
-    rewrite of the former boundary policy left)."""
-    replaced = copy.copy(without_boundary_policy(perms))
-    replaced.boundary, replaced.boundary_arn, replaced.own_boundary = candidate, arn, {}
+    rewrite of the former boundary policy left, unless *keep_shared* and
+    another principal holds it too: lot 171)."""
+    replaced = copy.copy(without_boundary_policy(perms, keep_shared=keep_shared))
+    shared = (getattr(perms, 'shared_policies', ()) or ()) if keep_shared else ()
+    replaced.boundary, replaced.boundary_arn = candidate, arn
+    replaced.own_boundary = {name: versions for name, versions in (getattr(perms, 'own_boundary', {}) or {}).items()
+                             if name in shared}
     return replaced
 
 
@@ -278,10 +335,8 @@ def _can_lift(perms) -> bool:
             if _allowed(only_self_scope(perms, marker), pattern):
                 return True
             if pattern['actions'][0][0].startswith('iam:Put') and any(
-                    candidate is not None and arn != getattr(perms, 'boundary_arn', None)
-                    and _allowed(only_self_scope(requesting_boundary(perms, arn), marker), pattern)
-                    and not _reach(_replaced(perms, arn, candidate)) <= _reach(perms)
-                    for arn, candidate in (getattr(perms, 'boundary_candidates', None) or {}).items()):
+                    not _reach(_replaced(perms, arn, candidate)) <= _reach(perms)
+                    for arn in _settable(perms, pattern, marker) for candidate in _named_boundaries(perms, arn)):
                 return True
         elif any(a.endswith('PolicyVersion') for group in pattern['actions'] for a in group):
             scope = boundary_policy_scope(perms)
