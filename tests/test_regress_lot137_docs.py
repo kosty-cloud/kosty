@@ -527,6 +527,16 @@ CHANGES = [
      'ignored\n  `save_to_allow_outside: true`', 'Exit codes', '(`./output`) included,\n    checked before the scan'),
     ('a refused .sha256 after the report was written says "saved without its .sha256"',
      'saved without its .sha256: ...". A threshold', 'Exit codes', 'saved without its .sha256: ...".'),
+    # lot 172 (audit 44)
+    ('a link / hard link / FIFO at a name an explicit --save-to writes is refused before the scan',
+     'are checked before the scan with the write\'s rules', 'Exit codes',
+     '1, before the scan: with an explicit report name'),
+    ('a .sha256 failing after its report says "saved without its .sha256", the stale one removed',
+     'Any failure of the `.sha256`\n  after its report now says', 'Exit codes',
+     'and the old `.sha256`,\n    which no longer matches, is removed'),
+    ('audit --profiles tries every file and lists each failure',
+     'Every file is\n  tried now and each failure listed', 'Exit codes',
+     'no longer\n    stops the other writes'),
 ]
 
 

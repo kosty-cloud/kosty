@@ -30,12 +30,23 @@ class SaveLocationError(Exception):
 
 
 class SidecarNotSaved(SaveLocationError):
-    """The report was written, its .sha256 sidecar refused (a symbolic link, a hard link or a
-    FIFO at its name): "<report> saved without its .sha256: <reason>"."""
+    """The report was written, its .sha256 sidecar not (refused: a symbolic link, a hard link or
+    a FIFO at its name; or an OS error: read-only, a directory, a full disk):
+    "<report> saved without its .sha256: <reason><note>", the note saying what became of a
+    .sha256 already there."""
 
-    def __init__(self, report: str, reason: Exception):
-        super().__init__(f"{report} saved without its .sha256: {reason}")
+    def __init__(self, report: str, reason: Exception, note: str = ''):
+        super().__init__(f"{report} saved without its .sha256: {reason}{note}")
         self.report = report
+
+
+class ReportsNotSaved(SaveLocationError):
+    """`audit --profiles`: some files not saved or saved without their .sha256, the others
+    written. *failures*: one line per file ("[prod] JSON report not saved: ...")."""
+
+    def __init__(self, failures):
+        super().__init__('\n'.join(failures))
+        self.failures = list(failures)
 
 
 class AuthenticationError(Exception):
