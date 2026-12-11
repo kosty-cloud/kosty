@@ -2590,7 +2590,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   the even cent, figures of 1e21 and more with their exact digits, an infinite one "inf" (the
   console's thousands separators are not written). The dashboard's `round(x, 2)` of its totals
   and cards built its cents from x × 100, which is inexact from about $4.5e13 on
-  ($74,567,129,437,223.83 read .81, in 3.13.0 too); it is now Python's `round(x, 2)` exactly.
+  ($74,567,129,437,223.83 read .81; 3.13.0 misrounded other figures there); it is now Python's `round(x, 2)` exactly.
 - **Docs (lot 177):** the notes listed a report name leading outside the current directory
   among the cases 3.13.0 scanned before writing through: 3.13.0 already refused it before the
   scan with the same message.
