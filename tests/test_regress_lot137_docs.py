@@ -675,6 +675,9 @@ CHANGES = [
     ('an AWS error message quoting ExpiredTokenGuard / ExpiredTokenCleanup: 4 / 0, not 3',
      'Names in AWS error messages (lot 180)', 'Exit codes',
      'service control policy `ExpiredTokenGuard` in an UnauthorizedOperation: 4'),
+    ('--profiles: an organization scan denied with a message naming ExpiredTokenGuard: 4, not 3',
+     'a profile\n  whose organization scan could not start', 'Exit codes',
+     'with `--profiles`, an organization scan denied that way: 4'),
 ]
 
 

@@ -16,6 +16,8 @@
 4. (review) An AWS answer whose message quotes a name containing a credentials code (an SCP
    ExpiredTokenGuard, a tag value ExpiredTokenCleanup) exited 3 and stopped its check: an AWS
    answer is a credentials error by its code only (is_credential_error, exit_code_for_errors).
+5. (review, round 2) The same for an AWS answer wrapped in another error's text: a --profiles
+   profile whose organization scan was denied by an SCP named ExpiredTokenGuard exited 3.
 """
 import os
 
@@ -534,3 +536,37 @@ TWO_ANSWERS = ('222222222222: account not scanned: ClientError: An error occurre
 def test_message_recording_two_answers(first, message, second, code):
     from kosty.core.exit_codes import exit_code_for_errors
     assert exit_code_for_errors([TWO_ANSWERS.format(first=first, message=message, second=second)]) == code
+
+
+# --------------------------------------------------------------------------
+# 5. Review of lot 180 (round 2): an AWS answer wrapped in another error's text
+# --------------------------------------------------------------------------
+# `--profiles` with organization: true: an organization scan that cannot start fails its
+# profile with RuntimeError("organization: access validation failed: ClientError: An error
+# occurred (AccessDenied) ... (policy ExpiredTokenGuard)"), read by its whole text: exit 3
+# where the single run exits 4 (Z1_org_deny_named_M).
+
+ORG_DENIED = ('organization: access validation failed: ClientError: An error occurred (AccessDenied) when'
+              ' calling the DescribeOrganization operation: User: arn:aws:iam::123456789012:user/audit is not'
+              ' authorized to perform: organizations:DescribeOrganization with an explicit deny in a service'
+              ' control policy (policy ExpiredTokenGuard)')
+
+
+@pytest.mark.parametrize('text, credentials', [
+    (ORG_DENIED, False),
+    (ORG_DENIED.replace('(AccessDenied)', '(ExpiredTokenException)'), True),
+    ('organization: access validation failed: NoCredentialsError: Unable to locate credentials', True),
+    ('organization: access validation failed: ExpiredToken', True),
+], ids=['named-denial', 'expired', 'no-credentials', 'bare-code'])
+def test_wrapped_aws_answer_judged_by_its_code(text, credentials):
+    assert is_credential_error(RuntimeError(text)) is credentials
+
+
+def test_profile_whose_organization_scan_was_denied_is_not_a_credentials_failure(tmp_path, monkeypatch):
+    """The --profiles worker's classification of the aborted organization scan: exit 4 by its
+    errors (scan_errors), not 3."""
+    runner = _runner(tmp_path, monkeypatch, names=('x',))
+    result = runner._run_profile_audit('x', {}, prepared=RuntimeError(ORG_DENIED))
+    assert (result['credentials'], result['unavailable']) == (False, False)
+    from kosty.core.exit_codes import exit_code_for_errors
+    assert exit_code_for_errors([result['error']]) == 4
