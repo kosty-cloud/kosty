@@ -53,7 +53,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-bedrock-008` | `kosty ai bedrock check-no-inference-profiles` | cost | regional | Check if Application Inference Profiles are configured |
 | `aws-bedrock-009` | `kosty ai bedrock check-tpm-quota` | cost | regional | Check if TPM quota usage is above 80% |
 | `aws-bedrock-010` | `kosty ai bedrock check-cross-account-model-access` | security | regional | Check training data S3 buckets for cross-account access |
-| `aws-bedrock-011` | `kosty ai bedrock check-model-sizing` | cost | regional · --deep | Detect premium models used for simple tasks |
+| `aws-bedrock-011` | `kosty ai bedrock check-model-sizing` | cost | regional · --deep | Detect premium Claude models used for simple tasks |
 | `aws-bedrock-012` | `kosty ai bedrock check-batch-eligible` | cost | regional · --deep | Detect On-Demand workloads eligible for Batch Inference |
 
 ### CloudTrail (3 checks)

@@ -162,13 +162,14 @@ def _reset_kosty_caches():
     from kosty.providers.aws import session_utils
     from kosty.providers.aws.services.iam import _authz
     from kosty.providers.aws.services.s3 import _regions
-    from kosty.providers.aws.services.bedrock import _usage
+    from kosty.providers.aws.services.bedrock import _usage, _logs_insights
     from kosty.core import config
     session_utils._cache.clear()
     session_utils._partition_cache.clear()
     _authz.clear_cache()
     _regions.clear_cache()
     _usage.clear_cache()
+    _logs_insights.clear_cache()   # application inference profiles resolved (lot 173)
     config._WARNED.clear()   # configuration warnings printed once per process
     from kosty.core import engine_scanner
     engine_scanner._PRINTED_WARNINGS.clear()
@@ -178,6 +179,7 @@ def _reset_kosty_caches():
     _authz.clear_cache()
     _regions.clear_cache()
     _usage.clear_cache()
+    _logs_insights.clear_cache()
     config._WARNED.clear()
 
 
