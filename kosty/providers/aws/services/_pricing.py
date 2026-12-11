@@ -364,10 +364,14 @@ _SQLSERVER_EDITIONS = ('sqlserver-ee', 'sqlserver-se', 'sqlserver-web')
 # Server licensing costs are based on vCPU count" (RDS User Guide, "Optimize CPUs for RDS for
 # SQL Server instances"); "Microsoft charges for a minimum of 4 vCPUs for the SQL Server
 # licenses" ("DB instance classes that support Optimize CPU"; said of the SQL Server licence
-# only). Multi-AZ: the instance and Windows are billed on both instances (the price list's
-# Multi-AZ instance prices are twice the Single-AZ ones), the SQL Server licence once: "RDS
-# optimizes to reduce SQL Server software charges for only a single active node" (What's New,
-# 2025-12, "Amazon RDS for SQL Server launches optimize CPU with new generation instances").
+# only). Multi-AZ: the instance is billed twice (the price list's Multi-AZ instance prices are
+# twice the Single-AZ ones), the SQL Server licence once: "RDS optimizes to reduce SQL Server
+# software charges for only a single active node" (What's New, 2025-12, "Amazon RDS for SQL
+# Server launches optimize CPU with new generation instances"). Whether the standby's Windows
+# licence is billed is not documented (the fee file has no deployment option; "no additional
+# licensing requirements for Multi-AZ deployments", "Licensing Microsoft SQL Server on Amazon
+# RDS"): counted once too, so no saving is overstated, and the risk says what it would add
+# (standby_windows_note).
 SQLSERVER_WINDOWS_VCPU_HOURLY = 0.046
 SQLSERVER_LICENCE_VCPU_HOURLY = {'sqlserver-ee': 0.375, 'sqlserver-se': 0.12, 'sqlserver-web': 0.017}
 _SQLSERVER_LICENCE_MIN_VCPUS = 4
@@ -1029,8 +1033,8 @@ def rds_monthly(instance_class: str, engine=None, license_model=None, processor_
     billed apart (with its licence fees per vCPU: *processor_features*, the instance's
     ProcessorFeatures, give its vCPUs) at their own prices, every other engine at the MySQL
     ones (MariaDB costs the same; engine_price_note says when the engine's price differs).
-    *multi_az*: both instances of a Multi-AZ deployment (twice the price, the SQL Server
-    licence once).
+    *multi_az*: both instances of a Multi-AZ deployment (twice the instance price, SQL
+    Server's licence fees once).
     """
     single = _rds_instance_monthly(instance_class, engine, license_model)
     # (no fee without a price: the vCPUs are known for the priced classes only)
@@ -1038,11 +1042,63 @@ def rds_monthly(instance_class: str, engine=None, license_model=None, processor_
     single = round(single + round((each + active) * HOURS_PER_MONTH, 2), 2)
     if not multi_az:
         return single
-    return round(2 * single - round(active * HOURS_PER_MONTH, 2), 2)
+    return round(2 * single - round((each + active) * HOURS_PER_MONTH, 2), 2)
+
+
+def standby_windows_monthly(instance_class, engine=None, license_model=None, processor_features=None) -> float:
+    """The Windows licence fee of one SQL Server instance of the unbundled families, $/month
+    (0.0 when there is none or it is unknown): what a Multi-AZ standby would add if billed."""
+    fees = _sqlserver_fees(instance_class, engine, license_model, processor_features)
+    return round(fees[0] * HOURS_PER_MONTH, 2) if fees else 0.0
+
+
+def standby_windows_note(amount, lower=False) -> str:
+    """The standby's Windows licence fee, not counted (rds_monthly), when it is one (*lower*:
+    how much less it would be on a smaller class)."""
+    if amount <= 0:
+        return ''
+    return f" (the standby's Windows licence fee, ${amount:.2f}/mo {'lower ' if lower else ''}if billed, not included)"
+
+
+def sqlserver_max_vcpus(instance_class):
+    """The most vCPUs Optimize CPU gives an RDS for SQL Server class of the unbundled
+    families: its default, but twice it on AMD from 2xlarge (half the cores disabled by
+    default, all of them can be enabled: "DB instance classes that support Optimize CPU")."""
+    vcpus = sqlserver_vcpus(instance_class)
+    if vcpus is None:
+        return None
+    family, _, size = instance_class.rpartition('.')
+    return 2 * vcpus if family in _AMD_FAMILIES and _size_units(size) > 2 else vcpus
+
+
+# processor features whose vCPUs are unknown (sqlserver_vcpus): no licence fee priced
+_UNKNOWN_VCPUS = [{'Name': 'coreCount', 'Value': 'unknown'}]
+
+
+def downsized_processor_features(instance_class, target, processor_features):
+    """The processor features to price *target* with, the smaller class rds-002 suggests for
+    *instance_class*, so that it never carries more licence fees than the instance:
+    - the instance has its own (Optimize CPU): as many vCPUs as it has, up to what *target*
+      allows;
+    - the instance's vCPUs are unknown (unreadable features, a class not in the price list
+      of the unbundled families): the target's too, both priced without the fees (the note
+      says so);
+    - else None: the target's defaults (fewer or as many vCPUs as the instance's defaults)."""
+    known = instance_class in RDS_SQLSERVER_HOURLY
+    if not processor_features:
+        unbundled = str(instance_class or '').rpartition('.')[0] in _SQLSERVER_UNBUNDLED
+        return _UNKNOWN_VCPUS if unbundled and not known else None
+    current = sqlserver_vcpus(instance_class, processor_features)
+    if current is None:
+        return _UNKNOWN_VCPUS
+    most = sqlserver_max_vcpus(target)
+    if most is None:
+        return None
+    return [{'Name': 'coreCount', 'Value': str(min(current, most))}, {'Name': 'threadsPerCore', 'Value': '1'}]
 
 
 def rds_standby_monthly(instance_class: str, engine=None, license_model=None, processor_features=None) -> float:
-    """What the standby of a Multi-AZ DB instance costs: one instance, but SQL Server's
-    licence, billed for the active instance only (rds_monthly)."""
+    """What the standby of a Multi-AZ DB instance costs: one instance, without SQL Server's
+    licence fees, counted for the active instance only (rds_monthly)."""
     return round(rds_monthly(instance_class, engine, license_model, processor_features, multi_az=True)
                  - rds_monthly(instance_class, engine, license_model, processor_features), 2)
