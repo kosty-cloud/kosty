@@ -86,7 +86,7 @@ service filtering, and per-finding detail. Two generated demo reports
 
 ### 🌐 Attack Surface Mapping
 
-Map everything publicly exposed and evaluate protections — ALB, EC2, S3, RDS, API Gateway, Lambda URLs, CloudFront, OpenSearch, Redshift, EKS, ECR, SNS, SQS, and snapshots.
+Map publicly exposed resources and evaluate protections — ALB / NLB / Classic LB, EC2, S3, RDS, API Gateway, Lambda URLs, CloudFront, OpenSearch, Redshift, EKS, ECR Public repositories, SNS, SQS, and public RDS / Aurora / EBS snapshots (private ECR repository policies and public AMIs are not checked).
 
 ```bash
 kosty public-exposure --output console
@@ -98,10 +98,12 @@ Each finding is classified:
 - 🟢 **Exposed & Protected** — all protections verified
 
 Only the protections that restrict who can reach or use the resource are rated (security groups,
-load balancer security groups closing the listener ports, CIDRs, authentication, CloudFront signed URLs,
-resource policies, Block Public Access, WAF, IMDSv2); encryption, HTTPS / TLS, throttling, audit
-logging, CORS, geo restriction and a load balancer open on its listener ports (its purpose) are
-shown but not rated.
+load balancer security groups closing the listener ports, public access CIDRs, VPC attachment,
+authentication, CloudFront signed URLs, resource policies, Block Public Access, WAF, IMDSv2; a
+security-group rule admitting a public CIDR as wide as sg-005's "wide CIDR", such as 0.0.0.0/1,
+counts as open to the internet); encryption, HTTPS / TLS, throttling, audit logging, CORS, EKS's
+private endpoint, geo restriction, and a load balancer's security groups open on its listener
+ports (its purpose), absent (NLB) or unreadable are shown but not rated.
 
 ### 🔐 Security Audit
 

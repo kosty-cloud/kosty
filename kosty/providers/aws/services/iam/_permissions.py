@@ -883,6 +883,47 @@ def _get_actions(iam, ptype, name, arn=None):
     return perms
 
 
+def boundary_arn_of(iam, ptype, name):
+    """The permissions boundary ARN of the user or role *name* (GetUser /
+    GetRole), None without one or when unreadable (the error recorded: its
+    grants are then judged without a boundary, as an unreadable boundary
+    policy is). ListUsers and ListRoles "do not return the following
+    attributes ...: PermissionsBoundary" (IAM API Reference, ListUsers,
+    ListRoles): the fallback path asks for it (lot 179)."""
+    try:
+        entity = (iam.get_user(UserName=name)['User'] if ptype == 'User'
+                  else iam.get_role(RoleName=name)['Role'])
+    except Exception as _exc:
+        handle_check_error(_exc)
+        return None
+    return (entity.get('PermissionsBoundary') or {}).get('PermissionsBoundaryArn') or None
+
+
+def apply_boundary(iam, perms, arn) -> None:
+    """Bound the fallback path's *perms* (_get_actions) by the permissions
+    boundary *arn* as permissions_from_snapshot bounds the snapshot's (lot 179):
+    the boundary document read for the principal (unreadable: ignored, the
+    error recorded), its own policies marked in it, a customer-managed boundary
+    policy marked as its own, the boundaries an iam:PermissionsBoundary
+    condition lets it set read as candidates. This path reads no policy
+    versions (its attached policies neither) nor who else holds its policies:
+    they all count as shared (_shared_policies without holders), and the
+    rewrite of a named boundary before setting it (lot 171) is not modelled."""
+    if not arn:
+        return
+    own_boundary = {} if _is_aws_managed(arn) else {arn: False}
+    context = (perms.account, perms.user_path, perms.partition, perms.user_arn, perms.role_arn, perms.own_policies,
+               own_boundary)
+    perms.boundary_arn = arn
+    perms.boundary = _boundary(None, arn, iam, *context)
+    perms.own_boundary = dict(own_boundary)
+    _mark_policies(perms, [(policy, versions, 'boundary') for policy, versions in own_boundary.items()])
+    perms.shared_policies = set(perms.own_policies) | set(own_boundary)
+    if perms.boundary is not None:
+        names = perms.boundary_guards | perms.boundary.boundary_guards
+        perms.boundary_candidates = {name: _boundary(None, name, iam, *context) for name in sorted(names)}
+
+
 def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissions":
     """Same result as _get_actions, read from an AuthzSnapshot.
 
@@ -1039,12 +1080,11 @@ def _boundary(snap, arn, iam, account=None, user_path=None, partition=None, user
     were none) rather than assumed to block everything: a customer-managed
     policy missing from the snapshot, an AWS-managed one without a client or
     whose read failed (the error recorded: lot 171, it was read as a boundary
-    allowing nothing). The fallback path (_get_actions, without
-    GetAccountAuthorizationDetails) does not read boundaries: it would need a
-    GetUser / GetRole per principal.
+    allowing nothing). Without a snapshot (*snap* None: the fallback path,
+    apply_boundary) a customer-managed one is read through *iam* too (lot 179).
     """
     bounded = _context(account, user_path, partition, user_arn, role_arn)
-    if _is_aws_managed(arn):
+    if _is_aws_managed(arn) or snap is None:
         if iam is None or not _extract_attached(iam, arn, bounded):
             return None
         _resolve_own_policies(bounded, own_policies or {}, own_boundary)

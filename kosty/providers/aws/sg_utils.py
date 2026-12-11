@@ -62,6 +62,75 @@ def is_world_open(rule: Dict[str, Any]) -> bool:
     return bool(world_sources(rule))
 
 
+# aws-sg-005's "wide CIDR": IPv4 /16 or wider, IPv6 /48 or wider, the internet itself
+# (0.0.0.0/0, ::/0: sg-001/002/004) excepted.
+_WIDE_PREFIX = {WORLD_IPV4: 16, WORLD_IPV6: 48}
+# Address blocks no internet client comes from (RFC 1918 / 6598 / 3927 / 4193 / 4291 ...):
+# listed, as policy_utils does, since ipaddress.is_private changed meaning across versions.
+_NOT_PUBLIC = ('0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12',
+               '192.168.0.0/16', 'fc00::/7', 'fe80::/10')
+
+
+def wide_cidrs(rule: Dict[str, Any]) -> List[Tuple[str, str]]:
+    """(CIDR, its family's world) of each sg-005 "wide CIDR" source of *rule*."""
+    wide = []
+    for cidr, world in ([(r.get('CidrIp', ''), WORLD_IPV4) for r in rule.get('IpRanges', []) or []]
+                        + [(r.get('CidrIpv6', ''), WORLD_IPV6) for r in rule.get('Ipv6Ranges', []) or []]):
+        if '/' not in cidr or cidr == world:
+            continue
+        try:
+            prefix = int(cidr.split('/')[1])
+        except ValueError:
+            continue
+        if prefix <= _WIDE_PREFIX[world]:
+            wide.append((cidr, world))
+    return wide
+
+
+def _is_public(cidr: str) -> bool:
+    """*cidr* holds internet addresses: it is no subnet of a _NOT_PUBLIC block."""
+    import ipaddress
+    try:
+        network = ipaddress.ip_network(str(cidr), strict=False)
+    except ValueError:
+        return False
+    return not any(network.version == block.version and network.subnet_of(block)
+                   for block in (ipaddress.ip_network(b) for b in _NOT_PUBLIC))
+
+
+def wide_public_rules(rules: Iterable[Dict[str, Any]], families=None) -> List[Tuple[Dict[str, Any], List[str]]]:
+    """(rule, CIDRs) of the rules of *rules* admitting a public CIDR as wide as aws-sg-005's
+    "wide CIDR" (0.0.0.0/1: half of the IPv4 internet), of *families* (see public_families)
+    only: the public-exposure rating counts them as open to the internet, as sg-005 reports
+    them (lot 179)."""
+    found = []
+    for rule in rules or []:
+        cidrs = [cidr for cidr, world in wide_cidrs(rule)
+                 if (families is None or world in families) and _is_public(cidr)]
+        if cidrs:
+            found.append((rule, cidrs))
+    return found
+
+
+def wide_public_ranges(rules: Iterable[Dict[str, Any]], families=None, protocol: Optional[str] = None,
+                       known: Iterable[Tuple[int, int]] = ()) -> Tuple[List[Tuple[int, int]], List[str]]:
+    """(port ranges, CIDRs) of wide_public_rules: the ports they open (of *protocol*,
+    'tcp' / 'udp', when given; ICMP-only rules skipped) beyond the *known* ranges (those
+    open to the whole internet already), and the wide public CIDRs of the rules opening them."""
+    known = list(known)
+    ranges: List[Tuple[int, int]] = list(known)
+    cidrs: List[str] = []
+    for rule, wide in wide_public_rules(rules, families):
+        port_range = rule_port_range(rule)
+        if port_range is None or (protocol is not None and protocol not in _rule_protocols(rule)):
+            continue
+        beyond = _subtract(port_range, ranges)
+        if beyond:
+            ranges.extend(beyond)
+            cidrs.extend(cidr for cidr in wide if cidr not in cidrs)
+    return ranges[len(known):], cidrs
+
+
 def describe_sources(rule: Dict[str, Any]) -> str:
     """Human-readable source list for finding text, e.g. '0.0.0.0/0 and ::/0'."""
     return ' and '.join(world_sources(rule)) or 'the internet'
@@ -350,6 +419,17 @@ def ranges_within(ranges: Iterable[Tuple[int, int]], allowed: Iterable[int]) -> 
         if any(p not in allowed for p in range(start, end + 1)):
             return False
     return True
+
+
+def merge_ranges(ranges: Iterable[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """*ranges* as their union: overlapping or adjacent ranges merged (22 and 0-21, 23-65535: all)."""
+    merged: List[Tuple[int, int]] = []
+    for start, end in sorted(set(ranges)):
+        if merged and start <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
 
 
 def format_ranges(ranges: Iterable[Tuple[int, int]], limit: int = 5) -> str:

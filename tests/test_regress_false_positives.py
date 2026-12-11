@@ -41,6 +41,8 @@ def _cloudtrail(region, trails, logging=None):
             "TrailARN": logging_trails[0]["TrailARN"],
             "EventSelectors": [{"ReadWriteType": "All", "IncludeManagementEvents": True}]},
             {"TrailName": logging_trails[0]["TrailARN"]})
+    else:   # no trail logs: the CloudTrail Lake event data stores are read (lot 179), none here
+        ct.add_response("list_event_data_stores", {"EventDataStores": []}, {})
     with aws:
         return check_not_enabled(session=aws.session, region=region)
 

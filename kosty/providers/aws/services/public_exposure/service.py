@@ -13,8 +13,9 @@ from kosty.providers.aws.error_utils import (
 )
 from kosty.providers.aws.policy_utils import covers_the_internet, public_statements
 from kosty.core.tag_utils import excluded_by_tags
-from kosty.providers.aws.sg_utils import (WORLD_IPV4, WORLD_IPV6, format_ranges, public_interfaces, public_ipv4,
-                                          ranges_within, world_open_runs,
+from kosty.providers.aws.sg_utils import (WORLD_IPV4, WORLD_IPV6, format_ranges, merge_ranges, public_interfaces,
+                                          public_ipv4,
+                                          ranges_within, wide_public_ranges, world_open_runs,
                                           security_groups_contained,
                                           world_open_ranges)
 
@@ -152,10 +153,16 @@ class PublicExposureService:
         """One protection entry per security group (not one per rule).
 
         A group is 'open' when any inbound rule admits 0.0.0.0/0 or ::/0 on a
-        port (all-traffic and range rules included, ICMP-only ignored).
+        port (all-traffic and range rules included, ICMP-only ignored), or a
+        public CIDR as wide as aws-sg-005's "wide CIDR" (0.0.0.0/1: lot 179).
         """
-        ranges = world_open_ranges(group.get('IpPermissions', []))
+        rules = group.get('IpPermissions', [])
+        ranges = world_open_ranges(rules)
+        wide_ranges, wide = wide_public_ranges(rules, known=ranges)
         prefix = f'SG {group_id}' if label else 'SG'
+        if wide_ranges:
+            return (f"{prefix} open to {'internet and ' if ranges else ''}wide public CIDR {', '.join(wide)}"
+                    f" (ports {format_ranges(merge_ranges(ranges + wide_ranges))}) ✗")
         if ranges:
             return f'{prefix} open to internet (ports {format_ranges(ranges)}) ✗'
         return f'{prefix} restricted ✓'
@@ -268,9 +275,13 @@ class PublicExposureService:
             return f"SG unknown ({', '.join(unreadable)} unreadable)"
         rules = [rule for g in group_ids for rule in groups[g].get('IpPermissions', []) or []]
         worlds = [w for w in (WORLD_IPV4, WORLD_IPV6) if families is None or w in families]
-        # port runs open to the internet per protocol, the rules of every group together
+        # port runs open to the internet per protocol, the rules of every group together, and
+        # the ports a public CIDR as wide as aws-sg-005's "wide CIDR" (0.0.0.0/1) opens: no
+        # "SG restricted ✓" for half the internet (lot 179)
         runs = {protocol: [run for world in worlds for run in world_open_runs(rules, protocol, world)]
                 for protocol in ('tcp', 'udp')}
+        for protocol, known in runs.items():
+            known.extend(wide_public_ranges(rules, families, protocol, known)[0])
         if ports is None:
             # listeners unreadable: restricted only when no port at all is open
             return 'SG unknown (listeners unreadable)' if runs['tcp'] or runs['udp'] else 'SG restricted ✓'
@@ -380,12 +391,13 @@ class PublicExposureService:
             # interfaces may have different groups.
             groups = security_groups_contained(ec2, [g for i in instances for parts in public_interfaces(i)
                                                      for g in parts[0]])
-            opened = {}   # (group ids, families) -> port ranges open to the internet
+            opened = {}   # (group ids, families) -> (port ranges open to the internet, wide CIDRs)
             for inst in instances:
                 public_ip = _public_address(inst)
 
                 protections = []
                 open_ranges = []
+                wide = []   # wide public CIDRs among the sources (0.0.0.0/1: lot 179)
                 unreadable = []
                 unread_rules = False   # rules that could not be evaluated
                 for group_ids, families in public_interfaces(inst):
@@ -398,22 +410,29 @@ class PublicExposureService:
                         # all-traffic rules, the rules of all the interface's groups
                         # together (0.0.0.0/1 in one + 128.0.0.0/1 in another is open);
                         # computed once per set of groups (instances share them).
+                        # A public CIDR as wide as aws-sg-005's "wide CIDR" counts as the
+                        # internet: half of it (0.0.0.0/1) is no restriction (lot 179).
                         opened[key] = None
                         try:
-                            opened[key] = world_open_ranges(
-                                [rule for g in group_ids if g in groups
-                                 for rule in groups[g].get('IpPermissions', []) or []], families)
+                            rules = [rule for g in group_ids if g in groups
+                                     for rule in groups[g].get('IpPermissions', []) or []]
+                            internet = world_open_ranges(rules, families)
+                            wide_ranges, wide_sources = wide_public_ranges(rules, families, known=internet)
+                            opened[key] = (internet + wide_ranges, wide_sources)
                         except Exception as _exc:
                             handle_check_error(_exc)
                     if opened[key] is None:
                         unread_rules = True
                     else:
-                        open_ranges.extend(opened[key])
+                        open_ranges.extend(opened[key][0])
+                        wide.extend(cidr for cidr in opened[key][1] if cidr not in wide)
 
+                sources = f" (wide public CIDR {', '.join(wide)})" if wide else ''
                 if open_ranges and ranges_within(open_ranges, {80, 443, 8080, 8443}):
-                    protections.append('SG web-only ✓')
+                    protections.append(f'SG web-only{sources} ✓')
                 elif open_ranges:
-                    protections.append(f'SG open ports: {format_ranges(open_ranges)} ✗')
+                    shown = merge_ranges(open_ranges) if wide else open_ranges
+                    protections.append(f'SG open ports: {format_ranges(shown)}{sources} ✗')
                 elif not unreadable and not unread_rules:
                     # Nothing admitted from the internet: the network restriction RDS and
                     # Redshift report too. Without this entry the IMDS one alone rated
