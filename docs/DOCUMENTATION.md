@@ -544,7 +544,7 @@ CI log or a signed message) and compare against that copy.
 1. **EC2** — stopped, idle, oversized, IMDSv1, open ports, old AMI
 2. **RDS** — public, oversized, unencrypted, outdated engine, no SSL
 3. **S3** — public read/write, no encryption, no versioning, no lifecycle
-4. **IAM** — root keys, MFA, old keys, wildcard policies, privilege escalation (21 patterns)
+4. **IAM** — root keys, MFA, old keys, wildcard policies, privilege escalation (25 patterns)
 5. **EBS** — orphan volumes, unencrypted, public snapshots, gp2
 6. **Load Balancer** — no healthy targets, no HTTPS
 7. **Security Groups** — SSH/RDP open, all ports open, database ports

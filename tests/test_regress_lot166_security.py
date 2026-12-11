@@ -481,3 +481,219 @@ def test_secrets_with_managed_rotation_are_still_judged():
            for owner in ('rds', 'redshift', 'cognito-idp', 'ecs-sc')]
     assert _sm002(*off) == ['rds!x', 'redshift!x', 'cognito-idp!x', 'ecs-sc!x']
     assert _sm002(('rds!db-1', {'OwningService': 'rds', 'RotationEnabled': True})) == []
+
+
+# --- review of lot 166 ------------------------------------------------------------------------
+def _risks(roles, policies=(), users=(), groups=()):
+    """iam-018 findings as (resource, pattern, risk)."""
+    from kosty.providers.aws.services.iam import _authz
+    from kosty.providers.aws.services.iam.check_privilege_escalation import check_privilege_escalation
+    from tests.test_regress_lot20_security_high import FILTER
+    _authz.clear_cache()
+    aws = StubbedAWS()
+    aws.stub('iam').add_response('get_account_authorization_details', {
+        'UserDetailList': [copy.deepcopy(u) for u in users], 'GroupDetailList': list(groups),
+        'RoleDetailList': [copy.deepcopy(r) for r in roles], 'Policies': [copy.deepcopy(p) for p in policies],
+        'IsTruncated': False}, FILTER)
+    with aws:
+        with collect_contained_errors('lot166', 'global') as errors:
+            findings = check_privilege_escalation(session=aws.session, region='global')
+    assert errors.messages == []
+    return sorted((f.resource_id, f.issue.rsplit(' ', 1)[-1], f.risk) for f in findings)
+
+
+OWN = f'arn:aws:iam::{ACCOUNT_ID}:role/app'
+ADMIN_STMT = _allow('*', '*')
+
+
+@pytest.mark.parametrize('deny,left', [
+    ({'Effect': 'Deny', 'Action': 'iam:*', 'NotResource': OWN}, ['AttachRolePolicy', 'PutRolePolicy']),
+    ({'Effect': 'Deny', 'Action': 'iam:*', 'NotResource': [OWN, f'arn:aws:s3:::b']}, ['AttachRolePolicy', 'PutRolePolicy']),
+    ({'Effect': 'Deny', 'Action': 'iam:*', 'NotResource': 'arn:aws:iam::*:role/a*'}, ['AttachRolePolicy', 'PutRolePolicy']),
+    ({'Effect': 'Deny', 'NotAction': 's3:*', 'NotResource': OWN}, ['AttachRolePolicy', 'PutRolePolicy']),
+    ({'Effect': 'Deny', 'Action': 'iam:*', 'NotResource': f'arn:aws:iam::{ACCOUNT_ID}:role/other'}, []),
+])
+def test_deny_not_resource_naming_the_roles_own_arn_leaves_it(deny, left):
+    """Review: a Deny everywhere but on the role's own ARN removed the own-role grant ([])."""
+    assert _iam018([_app(_allow(SELF_WRITE, OWN), deny)]) == [('app', name) for name in left]
+    # another Deny covering the own ARN too still closes it
+    assert _iam018([_app(_allow(SELF_WRITE, OWN), deny, _deny('iam:*', '*'))]) == []
+
+
+def test_deny_not_resource_on_oneself_leaves_only_the_own_scope_of_broad_grants():
+    """A broad grant under a Deny everywhere but oneself only reaches oneself (`*` and
+    role/* cover the role's own ARN); one that does not cover it is denied everywhere."""
+    for resource in ('*', 'arn:aws:iam::*:role/*', ['arn:aws:iam::*:role/other', OWN]):
+        role = _app(_allow(['iam:PutRolePolicy', 'iam:CreateAccessKey'], resource),
+                    {'Effect': 'Deny', 'Action': 'iam:*', 'NotResource': OWN})
+        assert _risks([role]) == [('app', 'PutRolePolicy', 'Can write an admin inline policy on itself')]
+    role = _app(_allow(['iam:PutRolePolicy', 'iam:CreateAccessKey'], 'arn:aws:iam::*:role/b*'),
+                {'Effect': 'Deny', 'Action': 'iam:*', 'NotResource': OWN})
+    assert _iam018([role]) == []
+
+
+@pytest.mark.parametrize('excepted,reported', [(POLICY, True), ('arn:aws:iam::*:policy/app-*', True),
+                                              (f'arn:aws:iam::{ACCOUNT_ID}:policy/other', False)])
+def test_deny_not_resource_naming_an_attached_policy_leaves_it(excepted, reported):
+    mine = _managed('app-perms', _allow('s3:GetObject', '*'))
+    role = _attached(_app(_allow('iam:CreatePolicyVersion', POLICY),
+                          {'Effect': 'Deny', 'Action': 'iam:*', 'NotResource': excepted}), mine)
+    assert _iam018([role], policies=[mine]) == ([('app', 'CreatePolicyVersion')] if reported else [])
+
+
+def _bounded(identity, *boundary, name='b-own', versions=1):
+    b = _managed(name, *boundary)
+    if versions > 1:
+        b = _versions(b, versions)
+    return _app(*identity, boundary=b['Arn']), b
+
+
+@pytest.mark.parametrize('action', ['iam:DeleteRolePermissionsBoundary', 'iam:PutRolePermissionsBoundary'])
+def test_removing_ones_own_boundary_is_a_path_when_the_identity_grants_more(action):
+    """Review: Delete / PutRolePermissionsBoundary on oneself were in no pattern ([])."""
+    pattern = action.split(':')[1]
+    risk = 'Can delete its own permissions boundary' if 'Delete' in action else 'Can replace its own permissions boundary'
+    role, b = _bounded([ADMIN_STMT], _allow('s3:*', '*'), _allow(action, OWN))
+    assert _risks([role], [b]) == [('app', pattern, risk)]
+    # identity granting a path the boundary blocks (PassRole + Lambda): a gain too
+    role, b = _bounded([_allow(['iam:PassRole', 'lambda:*', 's3:*', action], '*')], _allow('s3:*', '*'), _allow(action, OWN))
+    assert _iam018([role], policies=[b]) == [('app', pattern)]
+    # the identity grants nothing more than the boundary: no gain
+    role, b = _bounded([_allow(['s3:*', action], '*')], _allow('s3:*', '*'), _allow(action, OWN))
+    assert _iam018([role], policies=[b]) == []
+    # no boundary: nothing to remove
+    role = _app(_allow(['s3:*', action], '*'))
+    assert _iam018([role]) == []
+
+
+def test_removing_the_boundary_needs_the_boundary_to_allow_it_and_the_right_type():
+    role, b = _bounded([ADMIN_STMT], _allow('s3:*', '*'))   # boundary does not allow the delete
+    assert _iam018([role], policies=[b]) == []
+    # allowed on other roles only (role/b*): not on its own ARN, in Action or NotAction form
+    role, b = _bounded([ADMIN_STMT], _allow('s3:*', '*'),
+                       _allow('iam:DeleteRolePermissionsBoundary', 'arn:aws:iam::*:role/b*'))
+    assert _iam018([role], policies=[b]) == []
+    role, b = _bounded([ADMIN_STMT], _allow('s3:*', '*'),
+                       {'Effect': 'Allow', 'NotAction': 's3:*', 'Resource': 'arn:aws:iam::*:role/b*'})
+    assert not [n for _r, n in _iam018([role], policies=[b]) if 'Boundary' in n]   # (role/b* paths are)
+    role, b = _bounded([ADMIN_STMT], _allow('s3:*', '*'), {'Effect': 'Allow', 'NotAction': 's3:*', 'Resource': OWN})
+    assert [n for _r, n in _iam018([role], policies=[b]) if 'Boundary' in n] == [
+        'DeleteRolePermissionsBoundary', 'PutRolePermissionsBoundary']
+    # a boundary allowing everything: removing it gains nothing (the PassRole path is there already)
+    role, b = _bounded([_allow(['iam:PassRole', 'lambda:*', 'iam:DeleteRolePermissionsBoundary'], '*')], ADMIN_STMT)
+    assert _iam018([role], policies=[b]) == [('app', 'PassRole+Lambda'), ('app', 'PassRole+LambdaUpdate')]
+    role, b = _bounded([ADMIN_STMT], _allow('s3:*', '*'), _allow('iam:DeleteUserPermissionsBoundary', '*'))
+    assert _iam018([role], policies=[b]) == []   # a user action: no role path
+    uarn = f'arn:aws:iam::{ACCOUNT_ID}:user/alice'
+    b = _managed('b-user', _allow('s3:*', '*'), _allow('iam:DeleteUserPermissionsBoundary', uarn))
+    user = {'UserName': 'alice', 'Arn': uarn, 'Path': '/', 'GroupList': [], 'AttachedManagedPolicies': [],
+            'PermissionsBoundary': {'PermissionsBoundaryType': 'Policy', 'PermissionsBoundaryArn': b['Arn']},
+            'UserPolicyList': [{'PolicyName': 'p', 'PolicyDocument': _doc(ADMIN_STMT)}]}
+    assert _risks(policies=[b], roles=[], users=[user]) == [
+        ('alice', 'DeleteUserPermissionsBoundary', 'Can delete its own permissions boundary')]
+
+
+def test_rewriting_ones_own_boundary_policy_is_a_path_when_the_identity_grants_more():
+    """Review: CreatePolicyVersion on one's own customer-managed boundary was not counted."""
+    b_arn = f'arn:aws:iam::{ACCOUNT_ID}:policy/b-own'
+    role, b = _bounded([ADMIN_STMT], _allow('s3:*', '*'), _allow('iam:CreatePolicyVersion', b_arn))
+    assert _risks([role], [b]) == [('app', 'CreatePolicyVersion', 'Can rewrite its own permissions boundary')]
+    # SetDefaultPolicyVersion: only with another version
+    role, b = _bounded([ADMIN_STMT], _allow('s3:*', '*'), _allow('iam:SetDefaultPolicyVersion', b_arn))
+    assert _iam018([role], policies=[b]) == []
+    role, b = _bounded([ADMIN_STMT], _allow('s3:*', '*'), _allow('iam:SetDefaultPolicyVersion', b_arn), versions=2)
+    assert _risks([role], [b]) == [('app', 'SetDefaultPolicyVersion',
+                                    'Can make another version of its own permissions boundary the default')]
+    # no gain: the identity grants nothing more than the boundary (CreatePolicyVersion on
+    # every policy would be one: a path of its own once the boundary is lifted)
+    role, b = _bounded([_allow('s3:*', '*'), _allow('iam:CreatePolicyVersion', b_arn)], _allow('s3:*', '*'),
+                       _allow('iam:CreatePolicyVersion', b_arn))
+    assert _iam018([role], policies=[b]) == []
+    role, b = _bounded([_allow(['s3:*', 'iam:CreatePolicyVersion'], '*')], _allow('s3:*', '*'),
+                       _allow('iam:CreatePolicyVersion', b_arn))
+    assert _iam018([role], policies=[b]) == [('app', 'CreatePolicyVersion')]
+    # the identity's grant on its own boundary alone (boundary allows all): no gain either
+    role, b = _bounded([_allow('iam:CreatePolicyVersion', b_arn)], ADMIN_STMT)
+    assert _iam018([role], policies=[b]) == []
+    # a Deny on the boundary policy closes it; another policy is not the boundary
+    role, b = _bounded([ADMIN_STMT, _deny('iam:CreatePolicyVersion', b_arn)], _allow('s3:*', '*'),
+                       _allow('iam:CreatePolicyVersion', b_arn))
+    assert _iam018([role], policies=[b]) == []
+    role, b = _bounded([ADMIN_STMT], _allow('s3:*', '*'),
+                       _allow('iam:CreatePolicyVersion', f'arn:aws:iam::{ACCOUNT_ID}:policy/other'))
+    assert _iam018([role], policies=[b]) == []
+
+
+def test_an_aws_managed_boundary_is_no_policy_of_ones_own():
+    from unittest.mock import patch
+    from kosty.providers.aws.services.iam import _authz
+    managed = 'arn:aws:iam::aws:policy/PowerUserAccess'
+    role = _app(ADMIN_STMT, boundary=managed)
+    document = {'Version': '2012-10-17', 'Statement': [_allow('s3:*', '*'), _allow('iam:CreatePolicyVersion', managed)]}
+    with patch.object(_authz, 'aws_managed_document', return_value=document):
+        assert _iam018([role]) == []
+
+
+def test_risk_text_when_the_boundary_limits_a_broad_grant_to_oneself():
+    """Review: identity PutRolePolicy on *, boundary allowing it on the role's own ARN only."""
+    role, b = _bounded([_allow('iam:PutRolePolicy', '*')], _allow('iam:PutRolePolicy', OWN))
+    assert _risks([role], [b]) == [('app', 'PutRolePolicy', 'Can write an admin inline policy on itself')]
+
+
+@pytest.mark.parametrize('excepted,reported', [
+    ('arn:aws:iam::*:user/*/alice', False),            # needs a path: not alice at /
+    ('arn:aws:iam::*:user/alice', True),
+    ('arn:aws:iam::*:user/${aws:username}', True),
+    ('arn:aws:iam::*:user/${aws:userid}', False),      # the unique id, never a name
+    ('arn:aws:s3:::bucket', False),
+])
+def test_boundary_deny_not_resource_reaching_ones_own_user(excepted, reported):
+    """Review: a boundary Deny everywhere but `user/*/alice` still covers alice at path `/`:
+    removing the boundary is denied there (kosty read such exceptions as "some users")."""
+    uarn = f'arn:aws:iam::{ACCOUNT_ID}:user/alice'
+    b = _managed('b-user', ADMIN_STMT, {'Effect': 'Deny', 'Action': '*', 'NotResource': excepted})
+    user = {'UserName': 'alice', 'Arn': uarn, 'Path': '/', 'GroupList': [], 'AttachedManagedPolicies': [],
+            'PermissionsBoundary': {'PermissionsBoundaryType': 'Policy', 'PermissionsBoundaryArn': b['Arn']},
+            'UserPolicyList': [{'PolicyName': 'p', 'PolicyDocument': _doc(_allow(['iam:*User*', 's3:*'], '*'))}]}
+    found = [name for _resource, name in _iam018(users=[user], policies=[b])]
+    assert ('DeleteUserPermissionsBoundary' in found) == reported
+
+
+@pytest.mark.parametrize('not_resource,reported', [
+    (['arn:aws:iam::*:role*', 'arn:aws:ec2:*:*:*'], False),    # its exceptions leave out one's own user
+    (['arn:aws:iam::*:user/*/alice', 'arn:aws:s3:::b'], False),
+    (['arn:aws:iam::*:user/al*', 'arn:aws:ec2:*:*:*'], True),  # they cover it: still allowed there
+])
+def test_deny_not_resource_leaving_out_ones_own_user_removes_the_own_user_grant(not_resource, reported):
+    """Review: a Deny ... NotResource whose exceptions mix a role pattern and another service's
+    ARNs was not counted (kosty cannot say which roles stay allowed), so it removed nothing,
+    not even on one's own user, which no exception covers: PutUserPolicy on
+    `user/${aws:username}` was reported."""
+    uarn = f'arn:aws:iam::{ACCOUNT_ID}:user/alice'
+    user = {'UserName': 'alice', 'Arn': uarn, 'Path': '/', 'GroupList': [], 'AttachedManagedPolicies': [],
+            'UserPolicyList': [{'PolicyName': 'p', 'PolicyDocument': _doc(
+                _allow('iam:PutUserPolicy', 'arn:aws:iam::*:user/${aws:username}'),
+                {'Effect': 'Deny', 'Action': 'iam:*', 'NotResource': not_resource})}]}
+    assert _iam018(users=[user]) == ([('alice', 'PutUserPolicy')] if reported else [])
+
+
+def test_two_denies_each_sparing_another_own_scope_close_both():
+    """A Deny everywhere but the role's own ARN and one everywhere but its attached policy:
+    each covers what the other spares (the exemptions intersect)."""
+    mine = _managed('app-perms', _allow('s3:GetObject', '*'))
+    role = _attached(_app(_allow(SELF_WRITE, OWN), _allow('iam:CreatePolicyVersion', POLICY)), mine)
+    assert _iam018([role], policies=[mine]) == [('app', 'AttachRolePolicy'), ('app', 'CreatePolicyVersion'),
+                                                ('app', 'PutRolePolicy')]
+    role = _attached(_app(_allow(SELF_WRITE, OWN), _allow('iam:CreatePolicyVersion', POLICY),
+                          {'Effect': 'Deny', 'Action': 'iam:*', 'NotResource': OWN},
+                          {'Effect': 'Deny', 'Action': 'iam:*', 'NotResource': POLICY}), mine)
+    assert _iam018([role], policies=[mine]) == []
+
+
+def test_lifting_a_boundary_that_leaves_every_path_but_not_administrator():
+    """The bounded role already has every path, not administrator access: lifting its boundary
+    makes it administrator, a gain."""
+    services = ['iam:*', 'sts:*', 'lambda:*', 'ec2:*', 'ecs:*', 'cloudformation:*', 'datapipeline:*', 'glue:*']
+    role, b = _bounded([ADMIN_STMT], _allow(services, '*'))
+    found = [name for _resource, name in _iam018([role], policies=[b])]
+    assert 'DeleteRolePermissionsBoundary' in found and 'PutRolePolicy' in found
