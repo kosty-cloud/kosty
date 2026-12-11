@@ -237,14 +237,21 @@ link"; at the report's name the report is not saved, exit 1), and so is a hard l
 file ("it has other hard links") or anything that is not a regular file, a FIFO ("not a regular
 file"): an existing file is emptied only once checked. A report written whose `.sha256` cannot
 be written (refused as above, read-only, a directory at its name, a full disk) says "<report>
-saved without its .sha256: …", exit 1, and when something is at that name the message adds
-that the `.sha256` left there does not match it (kosty deletes nothing). With an explicit report
-name (`--save-to out/report.json`) the names the run writes for its `--output` (the report, the
-CSV sibling, each `.sha256`) are checked before the scan with the same rules (from `lstat`: a
-FIFO is not opened), and checked again when written. `audit --profiles` checks its directory
-(`./output`, or the save_to) before the scan, `save_to_allow_outside: true` included; a file it
-cannot write does not stop the others: each failure is listed ("Reports in output not all
-saved:"), exit 1. The `--save-to` value itself
+saved without its .sha256: …", exit 1, and kosty deletes nothing. When the `.sha256` failed
+otherwise than refused and something is at its name, the message says what is left there:
+"the <name>.sha256 left there still matches it" (the report rewritten byte for byte), "… left
+there does not match it", or "the <name>.sha256 there was not rewritten" (a directory, a file
+kosty cannot read); a refused `.sha256` (a link, a hard link, a FIFO) gets no such note, its
+reason saying "Remove it, or save the report elsewhere." With an explicit report name
+(`--save-to out/report.json`) the names the run writes for its `--output` (the report once
+resolved, the CSV sibling, each `.sha256`) are checked before the scan with the same rules
+(from `lstat`: a FIFO is not opened), and checked again when written; a network-share
+`--save-to` has them checked when written only. An existing directory at the report name is
+the directory the reports go into. `audit --profiles` validates its directory (`./output`, or
+the save_to) before the scan as a `--save-to` is, `save_to_allow_outside: true` included:
+confined, created if absent and a test file written (a read-only current directory stops it
+before the scan); a file it cannot write does not stop the others: each failure is listed
+("Reports in output not all saved:"), exit 1. The `--save-to` value itself
 is your own path: a symbolic link given there is resolved, then confined. On POSIX the file is
 created relative to its directory, which is opened from the current directory one component at
 a time without following a symbolic link (a link on the way that was not resolved first is

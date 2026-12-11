@@ -22,7 +22,8 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from .config import ConfigManager, resolve_run_settings
 from .engine_scanner import EngineScanner
-from .models import PRICING_BASIS, PRICING_BASIS_LINE, deduplicated_savings, savings_entries, total_savings_of
+from .models import (PRICING_BASIS, PRICING_BASIS_LINE, deduplicated_savings, plain_sum, savings_entries,
+                     total_savings_of)
 from .reporter import sanitize_csv_field, _write_with_hash
 
 # Said with the cross-profile totals (console and kosty_summary_*.json).
@@ -51,7 +52,7 @@ def _cross_profile_totals(results) -> tuple:
 
     counts, entries = {}, []
     issues, savings = 0, 0.0
-    plain = sum(r.get('total_savings') or 0 for r in results.values())
+    plain = plain_sum(r.get('total_savings') or 0 for r in results.values())
     for profile, result in results.items():
         accounts = getattr(result.get('reporter'), 'results', None)
         if not isinstance(accounts, dict):

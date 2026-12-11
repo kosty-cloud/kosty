@@ -239,19 +239,30 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     overwritten, exit 0), wrote into the hard-linked file, blocked forever on a FIFO, and wrote
     `--profiles` reports wherever `./output` resolved. A report written whose `.sha256` is
     refused says "<report> saved without its .sha256: ...".
-  - 1, before the scan: with an explicit report name (`--save-to out/report.json`), a symbolic
-    link, a hard link of another file, a FIFO or a directory at a name the run writes for its
-    `--output` (the report, its CSV sibling, their `.sha256`) is refused ("Path access
-    validation failed", nothing scanned); 3.13.0 validated the location, scanned, then wrote
-    through it.
+  - 1, before the scan: with an explicit report name (`--save-to out/report.json`, a local
+    path), a symbolic link, a hard link of another file, a FIFO or a directory at a name
+    derived from the report name (its CSV sibling, each `.sha256`) for the run's `--output`, or
+    a report name that is a loop or leads outside, is refused ("Path access validation failed",
+    nothing scanned), and so is a hard link or a FIFO at the report name; 3.13.0 validated the
+    location, scanned, then wrote through it. As in 3.13.0, a symbolic link at the report name
+    that resolves inside the current directory is followed (the CSV sibling and the `.sha256`
+    are named after its target), and an existing directory at the report name is the directory
+    the reports go into; a network-share `--save-to` has them checked when written only.
   - 1: a `.sha256` that cannot be written once its report is (read-only, a directory at its
-    name, a full disk) says "<report> saved without its .sha256: ...", adding "the <name>.sha256
-    left there does not match it" when something is at that name (kosty deletes nothing); 3.13.0
-    said "JSON report not saved: [Errno 13] ..." about a report it had overwritten.
+    name, a full disk) says "<report> saved without its .sha256: ...", adding what is left at
+    that name: "the <name>.sha256 left there still matches it" (the report rewritten byte for
+    byte), "... left there does not match it", or "the <name>.sha256 there was not rewritten"
+    (a directory, a file kosty cannot read); kosty deletes nothing. 3.13.0 said "JSON report
+    not saved: [Errno 13] ..." about a report it had overwritten.
   - 1: `audit --profiles`: a report, CSV, summary or `.sha256` that cannot be written no longer
     stops the other writes: every file is tried and each failure listed under "Reports in
     <dir> not all saved:"; 3.13.0 said "Could not write the reports to <dir>: <first error>" and
     left the remaining files unwritten.
+  - 1, before the scan: `audit --profiles` without save_to validates `./output` as a save_to
+    is (created if absent, a test file written and removed): a read-only current directory or
+    `./output` says "Permission denied to write to 'output'" and nothing is scanned, as with
+    `--save-to output`; 3.13.0 scanned every profile, then failed to write. A symbolic link
+    loop there exits 1 too (3.13.1 before this fix: a traceback on Python 3.10 to 3.12).
   - 1: a check calling `sys.exit()` or raising `GeneratorExit`, `asyncio.CancelledError`, its
     own `KeyboardInterrupt` or another `BaseException` fails alone ("the check called
     sys.exit(<code>)", "the check raised <exception>"; the report is written): it ended the scan, with no report. A real Ctrl-C / SIGTERM still stops
@@ -563,6 +574,16 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     account when the report has several.
   - Each "TOP COST SAVINGS" line counts its cost findings, not the security findings of the
     same service.
+  - The per-command savings (console rows, top savings, CSV rows, `--profiles` CSV and JSON,
+    dashboard cards and chart) are whole cents adding up exactly to the total. Each was rounded
+    alone, so the rows could add up to a few cents more or less than the total (up to 4 cents
+    measured with 3.13.0; rows $7.59 + $3.80 + $3.80, account total $15.19, under a $15.18
+    total): each row now changes by at most a cent, an account total by up to a few cents.
+    Every savings total is added left to right, on every Python and on the dashboard: on Python
+    3.12 and later (not the Docker image, Python 3.11), whose `sum()` compensates rounding
+    errors, a total may differ by a cent from 3.13.0 there (0.001 + 0.092 + 0.302: $0.40, $0.39
+    with 3.13.0 on Python 3.13). The dashboard total rounds as the CLI's (Python's `round`) and
+    equals it (before, it could show a cent more).
   - Every JSON report has a top-level `pricing_basis`: the savings are estimates at us-east-1
     On-Demand list prices, in USD, whatever the region; the console prints it as a
     "Pricing basis:" line with the savings. The dollar figures are unchanged.
@@ -2336,8 +2357,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   "saved without its .sha256"; a read-only `.sha256` or a directory at its name said "JSON
   report not saved: [Errno 13] ..." although the report had been overwritten, and the old
   `.sha256` was left, no longer matching (`sha256sum -c` failed). Any failure of the `.sha256`
-  after its report now says "<report> saved without its .sha256: <reason>" (exit 1), and "; the
-  <name>.sha256 left there does not match it" when something is at that name. Nothing is
+  after its report now says "<report> saved without its .sha256: <reason>" (exit 1). A refused
+  one (a link, a hard link, a FIFO) is named by the reason ("Remove it, or save the report
+  elsewhere."); one that failed (read-only, a directory, a full disk) gets a note on what is
+  left at that name when something is: whether it still matches the report (lot 174). Nothing is
   deleted (review: removing the stale one could delete a file outside through a directory
   swapped for a link, or a `.sha256` the user had made read-only).
 - **Path in a write error:** an OS error of a report write named only the file name
@@ -2349,12 +2372,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   "not saved: ..." or "saved without its .sha256: ..."), exit 1. A network share that stops
   answering still stops the writes at once (each would wait for the timeout), the failures
   before it printed first.
-- **Save location checked before the scan:** with an explicit report name, a symbolic link
-  (one `resolve()` cannot follow, a loop), a hard link, a FIFO or a directory at the report,
-  its CSV sibling or a `.sha256` was found only after the whole scan, although "✅ Save
-  location validated successfully" was printed. The names the run writes for its `--output`
-  are checked before the scan with the write's rules (from `lstat`: a FIFO is not opened; local
-  paths), and checked again at the write.
+- **Save location checked before the scan:** with an explicit report name, a symbolic link,
+  a hard link, a FIFO or a directory at its CSV sibling or a `.sha256`, and a hard link or a
+  FIFO at the report name, were found only after the whole scan, although "✅
+  Save location validated successfully" was printed. The names the run writes for its
+  `--output` are checked before the scan with the write's rules (from `lstat`: a FIFO is not
+  opened; local paths), and checked again at the write. A link at the report name that
+  resolves inside the current directory is followed, and an existing directory there is the
+  directory written into, as in 3.13.0.
 - **Report directory swapped for a link:** a directory replaced by a symbolic link between
   its check and the write failed with a raw "[Errno 20] Not a directory": it says "Refusing to
   write through a symbolic link: <directory>" (by a file: "it changed while being written"). **Tests:** the lot 169 FIFO test is
@@ -2403,6 +2428,46 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   abandon a running query (kosty exits at once and makes no AWS call on that path): AWS ends
   it, "Queries time out after 60 minutes of runtime" (CloudWatch Logs API reference,
   StartQuery).
+- **A `.sha256` left in place said not to match:** when the `.sha256` could not be rewritten
+  (read-only, a directory at its name), kosty said "the <name>.sha256 left there does not match
+  it" whatever it held: a report rewritten byte for byte (a per-service CSV with no finding)
+  keeps a matching `.sha256` (`sha256sum -c` passes). The file left there is read the way the
+  report is written (no link followed, a FIFO not waited on, 64 KiB at most) and the note says
+  "still matches it" when it holds the line kosty would write, "does not match it" when the
+  report's digest is not in it, else "the <name>.sha256 there was not rewritten" (a link, a
+  directory, a file kosty cannot read, the digest written another way). Still exit 1, nothing
+  deleted.
+- **Savings that add up to the cent:** each service / command row's savings were rounded to
+  cents on their own, so the rows and the account "Total" could add up to a cent more or less
+  than the headline (four findings of $3.796 in three rows: $7.59 + $3.80 + $3.80, Total
+  $15.19, headline $15.18), in the console, the CSV, the `--profiles` CSV and JSON, and the
+  dashboard cards and chart. The cents are now attributed by largest remainder from the
+  unrounded amounts (each row within a cent of its exact value, the headline unchanged), the
+  same way in the dashboard, whose total also rounds as Python does (it rounded `x * 100`,
+  itself rounded: $10.05 for a CLI total of $10.04). Review: every savings total (headline,
+  account, profile, `--profiles` summary) is added left to right as the dashboard adds it:
+  `sum()` compensates rounding errors since Python 3.12, so 0.001 + 0.092 + 0.302 was $0.39 on
+  Python 3.13 and $0.40 on 3.10 and on the dashboard. An infinite figure (a corrupt price) no
+  longer stops the report (OverflowError): its rows are rounded alone, `$inf` as in 3.13.0.
+- **`audit --profiles` and `./output` before the scan:** without save_to, `./output` was only
+  checked for confinement before the scan: a read-only current directory or `./output` was
+  found after scanning every profile ("Permission denied", exit 1), while `--save-to output`
+  was refused at once. `./output` is validated as a save_to is now (created if absent, a test
+  file written and removed). A symbolic link loop there (`ln -s output output`) raised a
+  RuntimeError traceback on Python 3.10 to 3.12, whose `Path.resolve()` raises it on a loop;
+  every path kosty resolves takes such a loop for an OSError (ELOOP) now: "Path access
+  validation failed", exit 1, before the scan.
+- **Docs:** the 3.13.1 notes said a directory or a symbolic link at the explicit report name
+  is refused before the scan: an existing directory there is the directory the reports go
+  into, and a link there that resolves inside the current directory is followed, as in 3.13.0
+  (CONFIGURATION.md); what is refused is a name derived from the report name (its CSV
+  sibling, each `.sha256`), or a report name that is a loop or leads outside. Those checks
+  before the scan are for local paths: a network-share `--save-to` has them checked when
+  written only. A refused `.sha256` gets no note on what is left there.
+- **Tests:** the alarms of the lot 101 and lot 169 tests ended with `alarm(0)`, cancelling an
+  alarm set around pytest (the merge gate's timeout); the alarm is put back, minus the time
+  spent (with the default action when the handler before was not set from Python). The IAM wildcard intersection (`_patterns_meet`) is tested on pairs whose literal
+  ends agree, so that the automaton decides (`?a?` and `?b?` meet nowhere).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

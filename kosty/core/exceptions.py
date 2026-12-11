@@ -32,8 +32,9 @@ class SaveLocationError(Exception):
 class SidecarNotSaved(SaveLocationError):
     """The report was written, its .sha256 sidecar not (refused: a symbolic link, a hard link or
     a FIFO at its name; or an OS error: read-only, a directory, a full disk):
-    "<report> saved without its .sha256: <reason><note>", the note saying that a .sha256 left
-    at its name does not match the report (kosty removes nothing)."""
+    "<report> saved without its .sha256: <reason><note>", the note saying what an OS error left
+    at its name: a .sha256 that still matches the report, one that does not, or one not
+    rewritten (reporter._sidecar_left_note; kosty removes nothing)."""
 
     def __init__(self, report: str, reason: Exception, note: str = ''):
         super().__init__(f"{report} saved without its .sha256: {reason}{note}")

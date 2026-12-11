@@ -34,12 +34,14 @@ from .interrupts import run_async
 import hashlib
 import json
 import csv
+import math
 import os
 from datetime import datetime, timezone
 from io import StringIO
 from typing import Dict, List, Any
 
-from .models import PRICING_BASIS, PRICING_BASIS_LINE, savings_entries, total_savings_of
+from .models import (PRICING_BASIS, PRICING_BASIS_LINE, attributed_cents, deduplicated_savings,
+                     savings_entries, total_savings_of)
 
 # Characters that trigger formula evaluation when a cell is opened in a
 # spreadsheet. A value starting with one of these is a CSV-injection vector.
@@ -97,21 +99,40 @@ def _write_with_hash(content: str, filename: str, allow_outside_cwd: bool = Fals
     # UTF-8 too: a profile name such as 审计 cannot be written in cp1252.
     from .exceptions import SaveLocationError, SidecarNotSaved
     sidecar = f'{filename}.sha256'
+    line = f'{digest}  {os.path.basename(filename)}\n'.encode('utf-8')
     try:
         with open_report_file(sidecar, allow_outside_cwd) as f:
-            f.write(f'{digest}  {os.path.basename(filename)}\n'.encode('utf-8'))
+            f.write(line)
     except SaveLocationError as exc:
         # the report is on disk: "not saved" would be false. What was refused (a link, a
         # FIFO, a hard link) is named by the message ("Remove it") and left to the user.
         raise SidecarNotSaved(filename, exc) from None
     except OSError as exc:
         # A read-only .sha256, a directory at its name, a full disk: the report was
-        # overwritten, and an old .sha256 left there no longer matches it (sha256sum -c fails)
-        # or was emptied. Said, never deleted: kosty removes no file (a read-only one is the
-        # user's choice; a removal through a directory swapped for a link deleted a file outside).
-        from .storage import report_name_taken
-        note = f'; the {sidecar} left there does not match it' if report_name_taken(sidecar) else ''
-        raise SidecarNotSaved(filename, exc, note) from None
+        # overwritten, and what is left at the .sha256 name is said, never deleted: kosty
+        # removes no file (a read-only one is the user's choice; a removal through a directory
+        # swapped for a link deleted a file outside).
+        raise SidecarNotSaved(filename, exc, _sidecar_left_note(sidecar, line, digest,
+                                                                allow_outside_cwd)) from None
+
+
+def _sidecar_left_note(sidecar: str, line: bytes, digest: str, allow_outside_cwd: bool) -> str:
+    """What the .sha256 kosty could not rewrite says of the report now: '' when nothing is at
+    its name; "still matches it" when it holds the very line kosty writes (a report rewritten
+    byte for byte: `sha256sum -c` still passes); "does not match it" when the report's digest
+    is not in it (an old digest, emptied by a failed write); else (a link, a directory, a file
+    kosty cannot read or that names the digest otherwise) only that it was not rewritten.
+    "does not match" was said whatever the content (lot 174)."""
+    from .storage import report_name_taken, read_report_file
+    if not report_name_taken(sidecar):
+        return ''
+    # read as the report is written: confined, no link followed, a FIFO not blocking, bounded
+    left = read_report_file(sidecar, allow_outside_cwd)
+    if left == line:
+        return f'; the {sidecar} left there still matches it'
+    if left is not None and digest.encode('ascii') not in left.lower():
+        return f'; the {sidecar} left there does not match it'
+    return f'; the {sidecar} there was not rewritten'
 
 
 class CostOptimizationReporter:
@@ -186,11 +207,19 @@ class CostOptimizationReporter:
         owned = {}
         for value, owner in best.values():
             owned[owner] = owned.get(owner, 0) + value
+        # In whole cents adding up to the headline (its very sum: deduplicated_savings over
+        # the same values in the same order); each rounded on its own, the rows and the
+        # account totals could be a cent off the headline.
+        headline = deduplicated_savings((key, value) for key, (value, _owner) in best.items())
+        if math.isfinite(headline * 100):
+            figures = {owner: cents / 100 for owner, cents in
+                       zip(owned, attributed_cents(list(owned.values()), headline))}
+        else:   # an infinite figure (a corrupt price): each row rounded alone, as 3.13.0 did ($inf)
+            figures = {owner: round(value, 2) for owner, value in owned.items()}
         for account_id, account_data in self.results.items():
             for service, service_data in account_data.items():
                 for command, command_data in service_data.items():
-                    savings = round(owned.get((account_id, service, command), 0), 2)
-                    command_data['monthly_savings'] = savings if savings > 0 else 0
+                    command_data['monthly_savings'] = figures.get((account_id, service, command), 0)
 
     def generate_summary_report(self) -> str:
         """Build the console summary printed at the end of every scan.

@@ -35,6 +35,17 @@ def expand_home(path) -> str:
         return os.path.expanduser(text)
     return text
 
+def _resolve(path: Path) -> Path:
+    """path.resolve(), a symbolic link loop an OSError (ELOOP) on every Python: 3.10 to 3.12
+    raise RuntimeError("Symlink loop from ...") there, which no caller expecting an OSError
+    caught (`ln -s output output; kosty audit --profiles --output json`: a traceback)."""
+    try:
+        return path.resolve()
+    except RuntimeError:
+        # named absolute, as the RuntimeError and the errors of the later calls name it
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path.absolute())) from None
+
+
 def confine_local_path(file_path: str, allow_outside_cwd: bool = False) -> Path:
     """Resolve a local --save-to path and confine it to the current directory.
 
@@ -44,7 +55,7 @@ def confine_local_path(file_path: str, allow_outside_cwd: bool = False) -> Path:
     outside the current working directory raises SaveLocationError. s3:// paths
     are handled elsewhere and never reach this function.
     """
-    resolved = Path(expand_home(file_path)).resolve()   # save_to: ~/reports, not ./~/reports
+    resolved = _resolve(Path(expand_home(file_path)))   # save_to: ~/reports, not ./~/reports
     if not allow_outside_cwd:
         _refuse_outside_cwd(resolved)
     return resolved
@@ -141,7 +152,7 @@ def _as_opened(file_path: str):
     relative to the current directory when inside it.
     """
     dirname = os.path.dirname(file_path)
-    directory = Path(dirname or '.').resolve()
+    directory = _resolve(Path(dirname or '.'))
     if dirname and not os.path.isabs(dirname):
         return directory, os.path.basename(file_path), dirname
     return directory, os.path.basename(file_path), _from_cwd(directory)
@@ -248,6 +259,47 @@ def report_name_taken(file_path: str) -> bool:
     except OSError:   # ENOENT, ENOTDIR, ENAMETOOLONG ...: nothing known there
         return False
     return True
+
+
+def read_report_file(file_path: str, allow_outside_cwd: bool = False, limit: int = 65536):
+    """The bytes of the regular file of one link at *file_path*, opened for reading the way
+    open_report_file opens it for writing (directory confined and walked with no link
+    followed, the name with O_NOFOLLOW and O_NONBLOCK), or None: nothing there, a symbolic
+    link, a directory, a FIFO, a hard link of another file, unreadable, or more than *limit*
+    bytes. Nothing is created, emptied or removed. For the note of a .sha256 kosty could not
+    rewrite: whether the one left there still matches the report."""
+    nofollow = getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        directory, name, local_dir = _as_opened(file_path)
+        if not allow_outside_cwd:
+            _refuse_outside_cwd(directory / name)
+        local = os.path.join(local_dir, name)
+        if not nofollow and os.path.islink(local):
+            return None
+        dir_fd = _open_directory(directory, nofollow, local_dir)
+        try:
+            flags = os.O_RDONLY | nofollow | _NONBLOCK | getattr(os, 'O_BINARY', 0)
+            fd = (os.open(name, flags, dir_fd=dir_fd) if dir_fd is not None else os.open(local, flags))
+        finally:
+            if dir_fd is not None:
+                os.close(dir_fd)
+    except (OSError, ValueError, SaveLocationError):
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return None
+        data = b''
+        while len(data) <= limit:
+            chunk = os.read(fd, limit + 1 - len(data))
+            if not chunk:
+                return data
+            data += chunk
+        return None   # more than the limit: not read further
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
 
 
 def refuse_unwritable_name(target: Path) -> None:
