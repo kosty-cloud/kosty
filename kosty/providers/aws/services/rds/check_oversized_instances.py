@@ -139,7 +139,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                                  + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
                                  + (f" (Aurora failover target: not below writer {writer}'s {floor})"
                                     if writer else "")
-                                 + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
+                                 + engine_price_note(db.get('Engine'), db.get('LicenseModel'), db['DBInstanceClass'])
                                  + ("" if savings else _no_saving_note(instance_class, target, monthly)),
                             arn=db['DBInstanceArn'],
                             monthly_savings=savings,
@@ -186,13 +186,17 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
 
 def _no_saving_note(instance_class, target, monthly) -> str:
     """Why a downsize carries no saving: the class is not priced, kosty knows no
-    smaller class of its family (Oracle's db.r5.2xlarge.tpc2.mem4x ...), or the
-    smaller class is not priced."""
+    smaller class of its family (Oracle's db.r5.2xlarge.tpc2.mem4x ...), the
+    smaller class is not priced, or it costs the same (Oracle BYOL's db.r6i.metal
+    and db.r6i.24xlarge, price list). Like the other zero-saving cases, the low CPU
+    is still reported, the note says why nothing is saved."""
     if not monthly(instance_class):
         return f" (price unknown for {instance_class})"
     if not target:
         return " (no smaller class known in its family: no saving computed)"
-    return f" (price unknown for {target})"
+    if not monthly(target):
+        return f" (price unknown for {target})"
+    return f" ({target} costs the same as {instance_class}: no saving)"
 
 
 # Families that start elsewhere for one engine than the rule below says: the
@@ -200,7 +204,8 @@ def _no_saving_note(instance_class, target, monthly) -> str:
 # us-east-1 price list (2026-12-10; SQL Server editions with every licence model,
 # Oracle's with both, Aurora with I/O-Optimized), derived from the bulk file
 # (tests/test_regress_lot178_cost.py lists each). Oracle's db.t2 has a micro, its
-# db.t3 not; SQL Server Enterprise has no large on most families.
+# db.t3 not; SQL Server Enterprise has no large on most families, Standard Developer's
+# db.x2m starts at xlarge (sqlserver-dev-se: botocore's engine names).
 _ENGINE_SMALLEST = {
     'aurora': {'db.t2': 'small', 'db.t3': 'small', 'db.t4g': 'medium'},
     'aurora-mysql': {'db.t2': 'small', 'db.t3': 'small', 'db.t4g': 'medium'},
@@ -222,6 +227,7 @@ _ENGINE_SMALLEST = {
     'oracle-se2-cdb': {'db.t3': 'small'},
     'sqlserver-dev-ee': {'db.m6i': 'xlarge', 'db.m7i': 'xlarge', 'db.r6i': 'xlarge', 'db.r7i': 'xlarge',
         'db.x2m': 'xlarge'},
+    'sqlserver-dev-se': {'db.x2m': 'xlarge'},
     'sqlserver-ee': {'db.m4': 'xlarge', 'db.m5': 'xlarge', 'db.m5d': 'xlarge', 'db.m6i': 'xlarge',
         'db.m7i': 'xlarge', 'db.m8a': 'xlarge', 'db.m8i': 'xlarge', 'db.m8id': 'xlarge', 'db.r4': 'xlarge',
         'db.r5': 'xlarge', 'db.r5b': 'xlarge', 'db.r5d': 'xlarge', 'db.r6i': 'xlarge', 'db.r7i': 'xlarge',

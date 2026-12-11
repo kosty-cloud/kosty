@@ -519,13 +519,28 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     at their Multi-AZ prices (twice the single-AZ prices: storage, IOPS and throughput); io2
     IOPS above 64,000 cost $0.03185 (was $0.032). RDS for PostgreSQL and Db2 are priced at
     their own rates (up to 9% above MySQL on the older families), Oracle bring-your-own-license
-    too (up to 7% below), and every RDS class of the price list is priced (122 said "price
-    unknown" beside the storage-optimized families above); SQL Server bring-your-own-media and
-    RDS Custom for Oracle say their price differs from the MySQL baseline shown. Without the
+    too (up to 7% below), and every Single-AZ class of the MySQL / PostgreSQL price list is
+    priced (122 said "price unknown" beside the storage-optimized families above); RDS Custom
+    for Oracle, and RDS Custom for SQL Server bring-your-own-media, say their price differs from
+    the MySQL baseline shown. Without the
     orderable classes, rds-002 no longer downsizes a class to one its engine does not offer
     (each engine's smallest sizes come from the price list: a SQL Server Enterprise
     `db.m5.xlarge`, Oracle's or Db2's `db.t3.small`, a `db.x2idn.16xlarge` ...; fewer findings). s3-001 no longer reports a
     bucket holding incomplete multipart uploads (fewer findings).
+  - rds-001 to rds-004 price SQL Server Developer Edition (`sqlserver-dev-ee`,
+    `sqlserver-dev-se`), SQL Server bring-your-own-media and Oracle Standard Edition 2
+    licence-included at their own prices, from the price list (3.13.0 used the MySQL rates:
+    Developer Edition 0.95x to 1.75x them, an idle `db.m6i.xlarge` $249.66/mo instead of
+    $438.00; Oracle SE2 licence-included 2x to 2.6x), and licence-included SQL Server on
+    `db.m7i`, `db.r7i`, `db.m8a`, `db.r8a`, `db.m8i`, `db.m8id`, `db.r8i`, `db.r8id` and `db.x2m`
+    at the instance price, whose risk says "the SQL Server licence is billed apart, not
+    included". Licence-included SQL Server on the older families (licence in the price, 1.2x to
+    8x the MySQL rate), Aurora and RDS Custom stay at the MySQL baseline and say so, as does
+    every other engine priced there (SQL Server's `db.x1`, `db.x1e` and `db.z1d` licence-included
+    classes, outside the MySQL price list, stay "price unknown"). Without the orderable classes,
+    rds-002 no longer downsizes a SQL Server Standard Developer `db.x2m.xlarge` (fewer findings);
+    an Oracle bring-your-own-license `.metal` whose next smaller class (its 24xlarge) costs the
+    same is reported with no saving, the risk saying so.
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -2995,6 +3010,46 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   an expired SSO login, a failing credential_process) are read as before. Permission errors
   are still found in the text: an InvalidParameterValue quoting a name with `AccessDenied`
   in it still exits 4.
+- **SQL Server and Oracle licence prices (lot 181):** SQL Server Developer Edition
+  (`sqlserver-dev-ee`, created with the `bring-your-own-license` licence model) was priced at
+  the MySQL rate with no note (no bring-your-own-license instance got one, whatever its engine),
+  though the engines still priced at that baseline were to say so: 0.95x to 1.75x low (an idle
+  `db.m6i.xlarge` $249.66/mo instead of $438.00), 51 of its 97 classes "price unknown"
+  (`db.m8i`, `db.r8i`, `db.x2m` ...). rds-001 to rds-004 now use the SQL Server instance prices
+  of the price list, the same for every edition and licence model offering a class: the whole
+  price of Developer Edition (Enterprise and Standard Developer have no licence fee) and of
+  bring-your-own-media (the licence is the customer's; it got the MySQL rate, "price
+  differs"); licence-included SQL Server on `db.m7i`, `db.r7i`, `db.m8a`, `db.r8a`, `db.m8i`,
+  `db.m8id`, `db.r8i`, `db.r8id` and `db.x2m`, whose SQL Server licence the price list bills
+  apart ("Unbundled Licensing"), gets the same instance price and "the SQL Server licence is
+  billed apart, not included" (it got the MySQL price, up to 5% above, or "price unknown").
+  Oracle Standard Edition 2 licence-included has its own prices too (2x to 2.6x the MySQL ones
+  it had; 8 of its 48 classes were unpriced). Licence-included SQL Server on the older families,
+  whose licence is in the price (1.2x to 8x the MySQL rate, and Multi-AZ not twice the
+  Single-AZ price for Enterprise and Web, which the checks assume), Aurora and RDS Custom keep
+  the MySQL baseline and its note; every other engine or licence model priced there says so
+  too (SQL Server Enterprise, Standard or Web and RDS Custom for SQL Server with
+  `bring-your-own-license`: "price differs").
+- **rds-002: SQL Server Standard Developer's smallest classes (lot 181):** without the orderable
+  classes, rds-002 took a Standard Developer (`sqlserver-dev-se`) `db.x2m.xlarge`, the smallest
+  `db.x2m` of the price list, for one it could downsize to `db.x2m.large`, a class no SQL
+  Server edition offers: lot 178's table of each engine's smallest classes left out
+  `sqlserver-dev-se` (botocore lists the engine name). It now starts at xlarge.
+- **rds-002: a smaller class at the same price (lot 181):** an Oracle bring-your-own-license
+  `db.m6i.metal`, `db.m6id.metal`, `db.m6in.metal`, `db.r6i.metal`, `db.r6id.metal`,
+  `db.r6in.metal`, `db.x2idn.metal` or `db.x2iedn.metal` at low CPU said "price unknown for
+  db.r6i.24xlarge", the class it suggests, though that class is priced, the same as the
+  `.metal` one (price list). The finding stays, with no saving, as the other downsizes without
+  one (the low CPU is still reported), and says why: "(db.r6i.24xlarge costs the same as
+  db.r6i.metal: no saving)".
+- **Docs (lot 181):** the lot 178 upgrade note said "every RDS class of the price list is
+  priced": every Single-AZ class of MySQL, MariaDB and PostgreSQL was, but licence-included SQL
+  Server had 60 of its 158 Enterprise classes "price unknown", 44 of 136 Standard and 24 of 85
+  Web, as had SQL Server bring-your-own-media, Developer Edition and Oracle SE2
+  licence-included (above). The note now names the classes priced; it no longer says SQL Server
+  bring-your-own-media is "price differs" (it has its own prices). Still "price unknown":
+  licence-included SQL Server's `db.x1`, `db.x1e` and `db.z1d`, RDS Custom for Oracle's
+  `db.x2iezn`.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

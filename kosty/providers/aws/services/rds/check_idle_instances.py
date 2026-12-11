@@ -114,7 +114,7 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                           + (f" (Aurora writer: deleting it fails the cluster over to"
                              f" {', '.join(sorted(set(kept) - idle_ids))}, not idle)"
                              if writer == db['DBInstanceIdentifier'] and set(kept) - idle_ids else "")
-                          + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
+                          + engine_price_note(db.get('Engine'), db.get('LicenseModel'), db['DBInstanceClass'])
                           + ("" if monthly else f" (price unknown for {db['DBInstanceClass']})")),
                     arn=db['DBInstanceArn'],
                     monthly_savings=round(monthly, 2),
