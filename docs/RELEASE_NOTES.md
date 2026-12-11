@@ -247,7 +247,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     are LOW (the Lambda execution policy was HIGH).
   - iam-018: an admin policy written on one's own user (`user/${aws:username}`) is an
     escalation (not under a Deny that reaches that user, `NotResource` form included); a Deny
-    on one region only no longer counts everywhere.
+    on one region only no longer counts everywhere. Under a permissions boundary it is one only
+    when the boundary allows that write on that user too and admits more than the user has
+    (another path, administrator access, or removing the boundary).
   - iam-003 skips a root without password and access keys (centralized root access).
   - sagemaker-001 skips asynchronous endpoints; ebs-005 honours snapshot Block Public
     Access; lambda-003 flags `provided.al2`.
@@ -457,13 +459,19 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     ARN, and a user or role allowed `iam:CreatePolicyVersion` on a customer-managed policy
     attached to it (or to its groups), or `iam:SetDefaultPolicyVersion` on one with another
     version: both grant themselves administrator access (no finding in 3.13.0: more findings).
+    Under a permissions boundary, only when the boundary allows the write on that same ARN or
+    policy and admits more than the principal has: the boundary still caps the admin policy it
+    writes.
   - iam-018 has four more patterns (25; its description said 21): a user or role allowed to
     delete or replace its own permissions boundary (`iam:DeleteUserPermissionsBoundary`,
     `iam:PutUserPermissionsBoundary`, `iam:DeleteRolePermissionsBoundary`,
     `iam:PutRolePermissionsBoundary` on its own ARN) when its identity policies give it an
     escalation path the boundary blocks; `iam:CreatePolicyVersion` /
     `iam:SetDefaultPolicyVersion` on its own customer-managed boundary policy count on the same
-    condition. No finding in 3.13.0: more findings.
+    condition. No finding in 3.13.0: more findings. `iam:Put*PermissionsBoundary` allowed only
+    with an `iam:PermissionsBoundary` condition naming some policies (the delegated-admin
+    guardrail) counts only when one of them admits a path the current boundary blocks; one
+    kosty cannot read is not reported.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
@@ -1997,7 +2005,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `user/${aws:username}` under `Deny iam:* NotResource ["arn:aws:iam::*:role*",
   "arn:aws:ec2:*:*:*"]` was reported since this version's own-user rule, a path that statement
   denies; 3.13.0 did not count one's own user). When a permissions boundary limits a broad
-  grant to oneself, the risk text says so.
+  grant to oneself, the risk text says so (such a write is a path only when the boundary admits
+  more than the principal has: see "iam-018: a permissions boundary caps a write onto oneself").
 - **secretsmanager-002 and secrets managed by another service:** every secret without rotation
   was reported, including those another service manages (`OwningService`), which that service
   updates ("To update the secret, you must use EventBridge rather than Secrets
@@ -2069,6 +2078,43 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **CI runs the 3.13.0 comparison:** the release-notes test that reads the v3.13.0 tag's own
   code skipped in CI ("no v3.13.0 tag"): the checkout fetched one commit and no tag. The test
   jobs fetch the history and tags now (`fetch-depth: 0`).
+- **iam-018: a permissions boundary meets a grant on oneself on the same resource:** the
+  identity policies and the boundary were intersected action by action, so a grant on oneself
+  only (`iam:PutRolePolicy` on the role's own ARN, `iam:CreatePolicyVersion` on a policy attached
+  to it, `iam:PutUserPolicy` on `user/${aws:username}`) passed when the boundary allowed the same
+  action on other resources only (`role/team-*`, `policy/team-*`, `user/x*`, the boundary policy
+  itself): CRITICAL "Can write an admin inline policy on itself", "Can write an admin version of
+  a policy attached to itself", "Can rewrite its own permissions boundary" for a request the
+  boundary denies. "The effective permissions for an entity are the permissions granted by both
+  the identity-based policies and its permissions boundary" (IAM User Guide, "Permissions
+  boundaries for IAM entities"): both must now allow the action on the same own resource, or
+  both on other principals' resources. A boundary statement whose pattern covers one's own user
+  through the variable (`user/${aws:username}*`, `user/*${aws:username}`) reaches it: removing
+  or replacing the boundary allowed there is reported. A `Resource` pattern covering an attached
+  policy (`*`, `policy/*`) or a `NotResource` leaving it in reaches it as its ARN written out
+  does (under a Deny on everything but that policy, `iam:CreatePolicyVersion` on `*` remains).
+- **iam-018: a permissions boundary caps a write onto oneself:** writing or attaching an admin
+  policy onto oneself (`iam:Put/AttachRolePolicy`, `iam:Put/AttachUserPolicy` on one's own ARN,
+  `iam:CreatePolicyVersion` / `SetDefaultPolicyVersion` on an attached policy) under a
+  permissions boundary was CRITICAL even when the boundary caps the result to what the principal
+  has already ("A permissions boundary does not provide permissions on its own"): identity
+  `iam:PutRolePolicy` on `*`, boundary allowing it on the role's own ARN only, was "Can write an
+  admin inline policy on itself". Such a write is reported now when the boundary, as the only
+  limit left, admits more than the principal has: a path on other principals' resources it
+  lacks, or removing, replacing or rewriting the boundary itself. The Deny statements of the
+  identity policies are kept for an attached policy and dropped for a written or rewritten one
+  (it may be the policy holding them). Without a boundary, unchanged.
+- **iam-018: a boundary that may be set only to named policies:** `iam:PutUserPermissionsBoundary`
+  / `PutRolePermissionsBoundary` on oneself allowed only with a positive `iam:PermissionsBoundary`
+  condition (StringEquals, StringLike, ArnEquals, ArnLike, `...IfExists`; literal ARNs), the
+  delegated-admin guardrail of the IAM User Guide (user Zhang and `DelegatedUserBoundary`), was
+  CRITICAL "Can replace its own permissions boundary", though only the named policies can be
+  set. It is reported now when one of them (read from the account's policies, or the AWS-managed
+  one) admits a path the current boundary blocks; a named policy kosty cannot read is not
+  reported. Other condition keys, negative operators and values with wildcards are read as
+  before (a conditional Allow counts), and so are the other actions of a guarded statement
+  (`iam:AttachUserPolicy`, `iam:PutUserPolicy` with the same condition, which names the target
+  user's boundary).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

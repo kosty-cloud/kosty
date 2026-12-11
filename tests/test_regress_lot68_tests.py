@@ -95,7 +95,8 @@ def test_govcloud_user_deny_on_own_user_counts_on_the_snapshot_path():
 def test_boundary_uses_the_user_path():
     from kosty.providers.aws.services.iam.check_privilege_escalation import check_privilege_escalation
     dev_self = "arn:aws:iam::*:user/dev/${aws:username}"
-    boundary = _managed("b", {"Effect": "Allow", "Action": "s3:*", "Resource": "*"},
+    # (lot 168: the boundary admits a path the user lacks, else the write onto itself is capped)
+    boundary = _managed("b", {"Effect": "Allow", "Action": ["s3:*", "iam:PassRole", "lambda:*"], "Resource": "*"},
                         {"Effect": "Allow", "Action": "iam:PutUserPolicy", "Resource": dev_self})
     user = _user("alice", {"Effect": "Allow", "Action": "iam:PutUserPolicy", "Resource": dev_self})
     user["Path"] = "/dev/"

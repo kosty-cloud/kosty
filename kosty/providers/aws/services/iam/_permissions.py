@@ -62,8 +62,20 @@ class _Permissions:
         # {arn: has a non-default version}. A new default version of one of them
         # applies to the principal (_resolve_own_policies).
         self.own_policies = {}
+        # The customer-managed permissions boundary policy: {arn: has a non-default version}
+        self.own_boundary = {}
+        # The boundary policy's ARN (customer- or AWS-managed), None without one
+        self.boundary_arn = None
         # Statements naming IAM policies, resolved once the attachments are known
         self.policy_statements = []
+        # Allow statements, read again once the attachments are known: those
+        # covering an own policy (policy/*, *) reach it too (lot 168)
+        self.allow_statements = []
+        # Policies named by an iam:PermissionsBoundary condition guarding
+        # Put*PermissionsBoundary (they may be set, no other), and their
+        # documents as boundaries ({arn: _Permissions or None}: unreadable)
+        self.boundary_guards = set()
+        self.boundary_candidates = {}
         # {own policy arn: Action patterns / NotAction sets} denied on that policy
         self.policy_self_denies = {}
         self.policy_self_not_action_denies = {}
@@ -146,12 +158,34 @@ class _Permissions:
         return any(_glob(name, pattern) for pattern in self.passed_to for name in (principal, principal + '.cn'))
 
     def allows(self, action: str) -> bool:
+        """*action* is allowed on some resource, within the permissions boundary.
+
+        Effective permissions are the intersection of the identity policies and
+        the boundary (IAM User Guide, "Permissions boundaries for IAM entities"),
+        resource by resource: both allow it on other principals' resources (the
+        broad scopes), or both on the same own resource (the principal's own ARN,
+        a policy attached to it, its boundary policy). A grant on oneself only
+        does not meet a boundary allowing the action on role/team-* only (lot 168).
+        """
         action = action.lower()
-        if self.boundary is not None and not self.boundary.allows(action):
+        mine = self._entries(action)
+        if mine is None:
             return False
+        if self.boundary is None:
+            return self._matches(action, *mine)
+        theirs = self.boundary._entries(action)
+        if theirs is None:
+            return False
+        if self._matches(action, *_beyond_self(mine)) and self._matches(action, *_beyond_self(theirs)):
+            return True
+        return bool(_own_scopes(action, *mine) & _own_scopes(action, *theirs))
+
+    def _entries(self, action: str):
+        """The grant entries (Action and NotAction forms) left for *action* by
+        this policy set's Deny statements; None when denied everywhere."""
         exempt = self._denied_except(action)
         if exempt is not None and not exempt:
-            return False
+            return None
         grants, not_action_grants = self.grants, self.not_action_grants
         if exempt:
             # Denied everywhere but on oneself (Deny ... NotResource <own role /
@@ -162,26 +196,18 @@ class _Permissions:
         if denied_accounts:
             grants = _without_accounts(grants, denied_accounts)
             not_action_grants = _without_accounts(not_action_grants, denied_accounts)
-        denied_policies = self._policies_denied(action) | (
-            self.boundary._policies_denied(action) if self.boundary is not None else set())
+        denied_policies = self._policies_denied(action)
         if denied_policies:
-            # Denied on some of one's own policies (identity policy or boundary):
-            # the grants on those policies no longer count
+            # Denied on some of one's own policies: the grants on those policies
+            # no longer count (the boundary's own Deny removes its grants there,
+            # which the intersection then lacks)
             grants = _without_policies(grants, denied_policies)
             not_action_grants = _without_policies(not_action_grants, denied_policies)
-            if self.boundary is not None and not self.boundary._matches(
-                    action, _without_policies(self.boundary.grants, denied_policies),
-                    _without_policies(self.boundary.not_action_grants, denied_policies)):
-                return False   # the boundary only allows it on those policies
-        if self._self_denied(action) or (self.boundary is not None and self.boundary._self_denied(action)):
-            # Denied on one's own user (identity policy or boundary): the
-            # own-user part of every grant no longer counts; the rest does.
+        if self._self_denied(action):
+            # Denied on one's own user or role: the own part of every grant no
+            # longer counts; the rest does.
             grants, not_action_grants = _without_own_user(grants), _without_own_user(not_action_grants)
-            if self.boundary is not None and not self.boundary._matches(
-                    action, _without_own_user(self.boundary.grants),
-                    _without_own_user(self.boundary.not_action_grants)):
-                return False   # the boundary only allows it on one's own user, which is denied
-        return self._matches(action, grants, not_action_grants)
+        return grants, not_action_grants
 
     def _self_denied(self, action: str) -> bool:
         """A Deny on one's own user or role (Action or NotAction form) covers *action*."""
@@ -240,15 +266,108 @@ def _stripped(perms, drop):
     return other
 
 
+def without_own_scope(perms):
+    """A copy of *perms* without any grant on the principal itself (its own user
+    or role, its attached policies, its boundary policy): the paths it has on
+    other principals' resources (lot 168)."""
+    return _stripped(perms, _is_own_scope)
+
+
 def only_self_scope(perms, marker):
     """A copy of *perms* whose grants (and its boundary's) are reduced to the
-    principal's own user or role (*marker*): what it may do on itself."""
+    principal's own user or role (*marker*, or a set of own scopes): what it
+    may do on itself."""
+    keep = {marker} if isinstance(marker, str) else set(marker)
     other = copy.copy(perms)
     for name in ('grants', 'not_action_grants'):
-        setattr(other, name, _only_markers(getattr(perms, name), {marker}))
+        setattr(other, name, _only_markers(getattr(perms, name), keep))
     if getattr(perms, 'boundary', None) is not None:
-        other.boundary = only_self_scope(perms.boundary, marker)
+        other.boundary = only_self_scope(perms.boundary, keep)
     return other
+
+
+def boundary_policy_scope(perms) -> set:
+    """The scopes of the principal's own customer-managed boundary policy."""
+    return {f'iam/{kind}:{arn}' for arn in getattr(perms, 'own_boundary', {}) or {}
+            for kind in ('boundary-self', 'boundary-versions')}
+
+
+def with_admin_identity(perms, keep_denies=True):
+    """A copy of *perms* whose identity policies allow everything, on itself
+    too (its own ARN, its boundary policy), its permissions boundary
+    unchanged: what writing an administrator policy onto itself leaves, the
+    boundary still capping it (lot 168). *keep_denies* False also drops the
+    identity Deny statements: a rewritten inline or managed policy may be the
+    one holding them (kosty does not track which)."""
+    other = copy.copy(perms)
+    other.grants = [('*', frozenset({'*'} | _self_markers(perms) | boundary_policy_scope(perms)))]
+    other.not_action_grants = []
+    other.named = {'*'}
+    other.passrole_unlimited = True
+    if not keep_denies:
+        other.denies, other.not_action_denies, other.account_denies = [], [], []
+        other.self_denies, other.self_not_action_denies = [], []
+        other.policy_self_denies, other.policy_self_not_action_denies = {}, {}
+    return other
+
+
+def requesting_boundary(perms, arn):
+    """A copy of *perms* (and its boundary) for a request setting *arn* as a
+    permissions boundary: the Allow statements guarded by an
+    iam:PermissionsBoundary condition naming it apply as unconditional ones,
+    those naming other policies not at all."""
+    def entries(items):
+        out = []
+        for pattern, services in items:
+            guards = _guards(services)
+            if guards:
+                if not all(arn in g[len(_GUARD):].split('\n') for g in guards):
+                    continue
+                services = frozenset(services - guards)
+            out.append((pattern, services))
+        return out
+    other = copy.copy(perms)
+    other.grants, other.not_action_grants = entries(perms.grants), entries(perms.not_action_grants)
+    if getattr(perms, 'boundary', None) is not None:
+        other.boundary = requesting_boundary(perms.boundary, arn)
+    return other
+
+
+def _is_own_scope(scope) -> bool:
+    """A scope on the principal itself: its own user or role, a policy attached
+    to it, its boundary policy."""
+    return scope in ('iam/role-self', 'iam/user-self') or str(scope).split(':', 1)[0] in _POLICY_MARKERS
+
+
+def _beyond_self(entries):
+    """(grants, not_action_grants) without their scopes on the principal itself."""
+    grants, not_action_grants = entries
+    return _without_markers(grants, _is_own_scope), _without_markers(not_action_grants, _is_own_scope)
+
+
+def _own_scopes(action, grants, not_action_grants) -> set:
+    """The own scopes (_is_own_scope) on which these entries allow *action*."""
+    out = set()
+    for matched, services in ([(_glob(action, p), s) for p, s in grants]
+                              + [(not any(_glob(action, x) for x in excluded), s) for excluded, s in not_action_grants]):
+        if matched and not (action in _BOUNDARY_PUTS and _guards(services)):
+            out.update(s for s in services if _is_own_scope(s) and _applies(action, {s}))
+    return out
+
+
+# An Allow guarded by a positive iam:PermissionsBoundary condition carries
+# '@pb:<arn>\n<arn>...' among its scopes: for Put*PermissionsBoundary it only
+# sets those policies as a boundary (requesting_boundary), never any other.
+_GUARD = '@pb:'
+_BOUNDARY_PUTS = frozenset({'iam:putuserpermissionsboundary', 'iam:putrolepermissionsboundary'})
+
+
+def _guards(services) -> frozenset:
+    return frozenset(s for s in services if str(s).startswith(_GUARD))
+
+
+def _unguarded(services) -> frozenset:
+    return frozenset(s for s in services if not str(s).startswith(_GUARD))
 
 
 def _self_markers(perms) -> set:
@@ -265,12 +384,13 @@ def _covers_arn(pattern, arn) -> bool:
 
 
 def _only_markers(entries, keep):
-    """Grant entries reduced to their scopes among *keep* (the others dropped)."""
+    """Grant entries reduced to their scopes among *keep* (the others dropped;
+    an iam:PermissionsBoundary guard kept with them)."""
     out = []
     for pattern, services in entries:
         kept = frozenset(services) & keep
         if kept:
-            out.append((pattern, kept))
+            out.append((pattern, kept | _guards(services)))
     return out
 
 
@@ -342,6 +462,8 @@ def _applies(action: str, services) -> bool:
     every role, from arn:aws:iam::*:role/*), which covers the actions acting
     on that resource type.
     """
+    if action in _BOUNDARY_PUTS and _guards(services):
+        return False   # it sets only the boundaries its condition names (requesting_boundary)
     if '*' in services:
         return True
     if 'arn*' in services and action not in _NO_RESOURCE_LEVEL:
@@ -551,9 +673,17 @@ def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissio
     own_boundary = ({boundary_arn: len((listed.get(boundary_arn) or {}).get('PolicyVersionList') or []) > 1}
                     if boundary_arn and not _is_aws_managed(boundary_arn) else {})
     if boundary_arn:
+        perms.boundary_arn = boundary_arn
         perms.boundary = _boundary(snap, boundary_arn, iam, perms.account, perms.user_path, perms.partition,
                                    perms.user_arn, perms.role_arn, own, own_boundary)
     _resolve_own_policies(perms, own, own_boundary)
+    if perms.boundary is not None:
+        # the boundaries an iam:PermissionsBoundary condition lets it set on
+        # itself, read like its own (None: not in the snapshot, unreadable)
+        names = perms.boundary_guards | perms.boundary.boundary_guards
+        perms.boundary_candidates = {
+            name: _boundary(snap, name, iam, perms.account, perms.user_path, perms.partition, perms.user_arn,
+                            perms.role_arn, own, {}) for name in sorted(names)}
     return perms
 
 
@@ -1079,6 +1209,14 @@ def _pattern_matches_own_user(resource, perms) -> bool:
     return '${' not in pattern and _glob(perms.user_arn, pattern)
 
 
+def _excepts_arn(resource, arn) -> bool:
+    """A NotResource exception covering *arn*, as written or with the service
+    field lower-cased (arn:aws:IAM::*:* excepts every IAM resource there)."""
+    parts = str(resource).split(':', 5)
+    lowered = ':'.join(parts[:2] + [parts[2].lower()] + parts[3:]) if len(parts) > 2 else str(resource)
+    return '${' not in str(resource) and (_glob(arn, resource) or _glob(arn, lowered))
+
+
 def _excepts_self(resource, perms) -> bool:
     """A NotResource exception covering the principal's own ARN, as written or
     with the service field lower-cased (the case the rest of the model reads it
@@ -1140,6 +1278,14 @@ def _extract(doc, perms):
             continue
         if effect == 'Allow' and 'Action' in stmt:
             perms.named.update(str(a).lower() for a in _as_list(stmt['Action']))
+        guard = _boundary_guard(stmt) if effect == 'Allow' else None
+        if guard is not None:
+            perms.boundary_guards.update(guard)
+            guard = frozenset({_GUARD + '\n'.join(sorted(guard))})
+        else:
+            guard = frozenset()
+        if effect == 'Allow':
+            perms.allow_statements.append(stmt)
         if effect == 'Deny':
             if stmt.get('Condition'):
                 continue
@@ -1173,9 +1319,9 @@ def _extract(doc, perms):
                 for marker in _self_markers(perms):
                     if 'NotAction' in stmt:
                         perms.not_action_grants.append(({str(a).lower() for a in _as_list(stmt['NotAction'])},
-                                                        frozenset({marker})))
+                                                        frozenset({marker}) | guard))
                     else:
-                        perms.grants.extend((str(a).lower(), frozenset({marker}))
+                        perms.grants.extend((str(a).lower(), frozenset({marker}) | guard)
                                             for a in _as_list(stmt.get('Action', [])))
         else:
             services = _resource_services(_as_list(stmt.get('Resource', [])), perms.account, perms.user_path,
@@ -1187,9 +1333,11 @@ def _extract(doc, perms):
                 # but the one whose policies apply to the caller (lot 166); a
                 # pattern covering it (role/*, *) reaches it too
                 services.add('iam/role-self')
-            elif perms.user_arn and any(_covers_arn(r, perms.user_arn) for r in resources):
-                services.add('iam/user-self')   # user/*, *: one's own user among them
-        if 'Resource' in stmt and any(':policy/' in str(r) for r in _as_list(stmt['Resource'])):
+            elif perms.user_arn and any(_pattern_matches_own_user(r, perms) for r in resources):
+                # user/*, *, user/${aws:username}*: one's own user among them (its name
+                # put for the variable: lot 168, the boundary must meet a grant there)
+                services.add('iam/user-self')
+        if effect == 'Deny' and 'Resource' in stmt and any(':policy/' in str(r) for r in _as_list(stmt['Resource'])):
             # (a conditional Deny never gets here) read once the attached policies are known
             perms.policy_statements.append(stmt)
         if not services:
@@ -1197,7 +1345,7 @@ def _extract(doc, perms):
         if effect == 'Allow' and _applies('iam:passrole', services):
             # Only a PassRole on every role counts (a named role is not broad).
             _note_passed_to_service(stmt, perms)
-        frozen = frozenset(services)
+        frozen = frozenset(services) | guard
         scope = _iam_resource_scope(_as_list(stmt.get('Resource', [])), perms.account, perms.partition) \
             if effect == 'Allow' and 'NotResource' not in stmt else None
         if scope == 'all':
@@ -1237,6 +1385,7 @@ def _resolve_own_policies(perms, own, own_boundary=None) -> None:
     naming it leaves them. *own_boundary*: the principal's customer-managed
     boundary policy, {arn: has another version}, marked 'iam/boundary-...'."""
     perms.own_policies = dict(own)
+    perms.own_boundary = dict(own_boundary or {})
     kinds = [(arn, versions, 'policy') for arn, versions in own.items()] + \
         [(arn, versions, 'boundary') for arn, versions in (own_boundary or {}).items()]
     for stmt, target, start, end in perms.not_resource_denies:
@@ -1245,27 +1394,62 @@ def _resolve_own_policies(perms, own, own_boundary=None) -> None:
                    if any('${' not in r and _glob(arn, r) for r in excepted)}
         for i in range(start, end):
             target[i] = (target[i][0], frozenset(target[i][1]) | markers)
-    for stmt in perms.policy_statements:
+    for stmt in perms.allow_statements:
+        for arn, versions, kind in kinds:
+            if 'NotResource' in stmt:
+                # every resource but the exceptions: the policy unless one covers it
+                # (its service read lower-cased too, as _excepts_self does)
+                if any(_excepts_arn(r, arn) for r in _as_list(stmt['NotResource'])):
+                    continue
+            elif not any(_names_own_user(r, arn) or _covers_arn(r, arn) for r in _as_list(stmt.get('Resource', []))):
+                continue   # named as written (lot 166), or a pattern covering it (policy/*, *: lot 168)
+            markers = frozenset({f'iam/{kind}-self:{arn}'} | ({f'iam/{kind}-versions:{arn}'} if versions else set()))
+            if 'NotAction' in stmt:
+                perms.not_action_grants.append(({str(a).lower() for a in _as_list(stmt['NotAction'])}, markers))
+            else:
+                perms.grants.extend((str(a).lower(), markers) for a in _as_list(stmt.get('Action', [])))
+    for stmt in perms.policy_statements:   # Deny statements naming policies
         resources = [str(r) for r in _as_list(stmt['Resource'])]
-        if stmt.get('Effect') == 'Allow':
-            for arn, versions, kind in kinds:
-                if not any(_names_own_user(r, arn) for r in resources):
-                    continue
-                markers = frozenset({f'iam/{kind}-self:{arn}'} | ({f'iam/{kind}-versions:{arn}'} if versions else set()))
-                if 'NotAction' in stmt:
-                    perms.not_action_grants.append(({str(a).lower() for a in _as_list(stmt['NotAction'])}, markers))
-                else:
-                    perms.grants.extend((str(a).lower(), markers) for a in _as_list(stmt.get('Action', [])))
-        else:
-            for arn in {arn for arn, _versions, _kind in kinds}:
-                if not any('${' not in r and _glob(arn, r) for r in resources):
-                    continue
-                if 'NotAction' in stmt:
-                    perms.policy_self_not_action_denies.setdefault(arn, []).append(
-                        {str(a).lower() for a in _as_list(stmt['NotAction'])})
-                else:
-                    perms.policy_self_denies.setdefault(arn, []).extend(
-                        str(a).lower() for a in _as_list(stmt.get('Action', [])))
+        for arn in {arn for arn, _versions, _kind in kinds}:
+            if not any('${' not in r and _glob(arn, r) for r in resources):
+                continue
+            if 'NotAction' in stmt:
+                perms.policy_self_not_action_denies.setdefault(arn, []).append(
+                    {str(a).lower() for a in _as_list(stmt['NotAction'])})
+            else:
+                perms.policy_self_denies.setdefault(arn, []).extend(
+                    str(a).lower() for a in _as_list(stmt.get('Action', [])))
+
+
+# Condition operators whose iam:PermissionsBoundary values are the only
+# boundaries a Put*PermissionsBoundary request may set (the key is always in
+# such a request, so ...IfExists reads the same). ArnEquals / ArnLike take
+# wildcards like StringLike; a value with a wildcard or a policy variable is
+# not read as a guard (the Allow then counts as an unconditional one).
+_BOUNDARY_GUARD_OPERATORS = ('stringequals', 'stringlike', 'arnequals', 'arnlike')
+
+
+def _boundary_guard(stmt):
+    """The policy ARNs a positive iam:PermissionsBoundary condition of *stmt*
+    names (the only boundaries it lets the principal set: the delegated-admin
+    guardrail of the IAM User Guide, "Permissions boundaries for IAM
+    entities"), or None without one. Several operators on the key all apply:
+    the names they share."""
+    names = None
+    condition = stmt.get('Condition') if isinstance(stmt, dict) else None
+    for operator, pairs in (condition or {}).items() if isinstance(condition, dict) else ():
+        op = str(operator).lower()
+        op = op[:-len('ifexists')] if op.endswith('ifexists') else op
+        if op not in _BOUNDARY_GUARD_OPERATORS or not isinstance(pairs, dict):
+            continue
+        for key, values in pairs.items():
+            if str(key).lower() != 'iam:permissionsboundary':
+                continue
+            values = {str(v) for v in _as_list(values)}
+            if not values or any(_wild(v) or '${' in v for v in values):
+                continue
+            names = values if names is None else names & values
+    return None if names is None else frozenset(names)
 
 
 _PASSED_TO_OPERATORS = ('stringequals', 'stringlike', 'stringequalsignorecase')
@@ -1310,6 +1494,7 @@ def _extract_attached(iam, arn, perms):
         # well-known document: Allow * on *, no call needed (oneself included, as
         # an inline Allow * on * is: lot 166 review 2)
         perms.grants.append(('*', frozenset({'*'} | _self_markers(perms))))
+        perms.allow_statements.append({'Effect': 'Allow', 'Action': '*', 'Resource': '*'})
         perms.named.add('*')
         perms.passrole_unlimited = True   # Allow * passes any role to any service
         return
@@ -1338,6 +1523,7 @@ _ADMIN_PROBES = ('iam:attachuserpolicy', 'iam:putrolepolicy', 'iam:createaccessk
 def _covers_iam(services) -> bool:
     """Every resource, or every resource but other services' (NotResource
     arn:aws:ec2:*:*:*): every IAM resource stays allowed, hence administrator."""
+    services = _unguarded(services)
     if '*' in services or 'arn*' in services or 'arn*!' in services:
         return True
     minus = {s[1:] for s in services if s.startswith('-')}
@@ -1383,6 +1569,7 @@ def _full_grant(perms) -> bool:
         return True
     def everything_but(services):   # NotResource form: every resource but some
         # (not NotResource "*" / arn:*:*:*:*:*: they leave no resource)
+        services = _unguarded(services)
         return (bool(services) and all(str(s).startswith('-') for s in services)
                 and not {'-*', '-arn*', '-arn*!'} & set(services))
     def leaves_actions(excluded):   # NotAction "*" / "*:*" / "??*:*" excludes every action: no base

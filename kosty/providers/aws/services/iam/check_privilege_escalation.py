@@ -6,8 +6,8 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.iam._permissions import (  # noqa: F401  (re-exported)
     _Permissions, _as_list, _extract, _extract_managed, _get_actions, _is_aws_managed, _is_broad_resource,
-    grants_everything, is_service_linked_role, only_self_scope, permissions_from_snapshot, without_boundary_policy,
-    without_self_scope,
+    boundary_policy_scope, grants_everything, is_service_linked_role, only_self_scope, permissions_from_snapshot,
+    requesting_boundary, with_admin_identity, without_boundary_policy, without_own_scope, without_self_scope,
 )
 from kosty.providers.aws.services.iam import _authz as authz
 from typing import List, TYPE_CHECKING
@@ -144,30 +144,74 @@ def _matches(perms, pattern):
     Within a group, all actions must be present (also AND). This models
     multi-step escalation paths like PassRole + CreateFunction + InvokeFunction.
     """
+    own_boundary = pattern.get('own_boundary')
+    if own_boundary:
+        return _lifts_boundary(perms, pattern, own_boundary)
+    if not _granted(perms, pattern):
+        return False
+    if any(a.endswith('PolicyVersion') for group in pattern['actions'] for a in group) \
+            and not _allowed(without_boundary_policy(perms), pattern):
+        # only on its own boundary policy: rewriting it lifts the boundary
+        return _boundary_gain(perms)
+    write = _self_write(pattern)
+    if write and getattr(perms, 'boundary', None) is not None and not _allowed(without_own_scope(perms), pattern):
+        # Only on itself (its own ARN, a policy attached to it), under a
+        # permissions boundary: the admin policy it writes is still capped by
+        # the boundary, which "does not provide permissions on its own" (IAM
+        # User Guide, "Permissions boundaries for IAM entities"). A path only
+        # when the boundary admits more than it has now (lot 168). An attached
+        # policy cannot remove a Deny; a rewritten one may have held it. (When
+        # its boundary policy is writable too, the capped side may lift it.)
+        return _capped_gain(perms, keep_denies=write.startswith('iam:Attach'))
+    return True
+
+
+def _granted(perms, pattern) -> bool:
+    """Every action of *pattern* allowed, PassRole to the pattern's service."""
     if not _allowed(perms, pattern):
         return False
     # A PassRole limited by iam:PassedToService only escalates through the
     # services it may pass roles to.
     passed_to = pattern.get('passed_to')
-    if not (passed_to is None or not hasattr(perms, 'passes_role_to') or perms.passes_role_to(passed_to)):
-        return False
-    own_boundary = pattern.get('own_boundary')
-    if own_boundary:
-        # one's own boundary (a boundary read), allowed on its own ARN (not on
-        # some other role or user only: the marker is the principal's own, of its type)
-        marker = 'iam/role-self' if own_boundary == 'Role' else 'iam/user-self'
-        return (getattr(perms, 'boundary', None) is not None
-                and _allowed(only_self_scope(perms, marker), pattern) and _boundary_gain(perms))
-    if any(a.endswith('PolicyVersion') for group in pattern['actions'] for a in group) \
-            and not _allowed(without_boundary_policy(perms), pattern):
-        # only on its own boundary policy: rewriting it lifts the boundary
-        return _boundary_gain(perms)
-    return True
+    return passed_to is None or not hasattr(perms, 'passes_role_to') or perms.passes_role_to(passed_to)
 
 
 def _allowed(perms, pattern) -> bool:
     """Every action of every group of *pattern* is allowed."""
     return all(perms.allows(a) for group in pattern['actions'] for a in group)
+
+
+# Writing or activating a policy that applies to oneself (lot 166): on its own
+# ARN, or on a customer-managed policy attached to it.
+_SELF_WRITES = frozenset({'iam:PutRolePolicy', 'iam:AttachRolePolicy', 'iam:PutUserPolicy', 'iam:AttachUserPolicy',
+                          'iam:CreatePolicyVersion', 'iam:SetDefaultPolicyVersion'})
+
+
+def _self_write(pattern):
+    """The action of a one-action pattern that can write one's own policies, else None."""
+    actions = [a for group in pattern['actions'] for a in group]
+    return actions[0] if len(actions) == 1 and actions[0] in _SELF_WRITES else None
+
+
+def _lifts_boundary(perms, pattern, ptype) -> bool:
+    """Removing or replacing one's own boundary (allowed on its own ARN, not on
+    some other role or user only: the marker is the principal's own, of its
+    type) gains a path it lacks with it."""
+    if getattr(perms, 'boundary', None) is None:
+        return False
+    marker = 'iam/role-self' if ptype == 'Role' else 'iam/user-self'
+    if _allowed(only_self_scope(perms, marker), pattern) and _boundary_gain(perms):
+        return True
+    if not pattern['actions'][0][0].startswith('iam:Put'):
+        return False
+    # Put...PermissionsBoundary allowed only with an iam:PermissionsBoundary
+    # condition naming some policies (the delegated-admin guardrail): it sets
+    # only those, a path when one of them admits what the current boundary
+    # blocks. A named policy kosty cannot read is not reported (lot 168).
+    return any(candidate is not None and arn != getattr(perms, 'boundary_arn', None)
+               and _allowed(only_self_scope(requesting_boundary(perms, arn), marker), pattern)
+               and _replacement_gain(perms, arn, candidate)
+               for arn, candidate in (getattr(perms, 'boundary_candidates', None) or {}).items())
 
 
 def _boundary_gain(perms) -> bool:
@@ -184,6 +228,63 @@ def _boundary_gain(perms) -> bool:
     free.boundary = None
     return any(_matches(free, p) and not _matches(bounded, p)
                for p in ESCALATION_PATTERNS.values() if not p.get('own_boundary'))
+
+
+def _replacement_gain(perms, arn, candidate) -> bool:
+    """With the policy *arn* (*candidate*) as its boundary instead of the
+    current one, the principal would have an escalation path it lacks now."""
+    bounded = without_boundary_policy(perms)
+    replaced = _replaced(perms, arn, candidate)
+    return any(_matches(replaced, p) and not _matches(bounded, p)
+               for p in ESCALATION_PATTERNS.values() if not p.get('own_boundary'))
+
+
+def _replaced(perms, arn, candidate):
+    """*perms* with the policy *arn* (*candidate*) as its boundary (and no
+    rewrite of the former boundary policy left)."""
+    replaced = copy.copy(without_boundary_policy(perms))
+    replaced.boundary, replaced.boundary_arn, replaced.own_boundary = candidate, arn, {}
+    return replaced
+
+
+def _capped_gain(perms, keep_denies=True) -> bool:
+    """With administrator identity policies, its boundary still capping them,
+    the principal would reach a path (or administrator access) it lacks now,
+    or could then lift its boundary: what writing an admin policy onto itself
+    gains under a boundary (lot 168)."""
+    capped = with_admin_identity(perms, keep_denies)
+    return _can_lift(capped) or not _reach(capped) <= _reach(perms)
+
+
+def _reach(perms) -> set:
+    """The paths *perms* has on other principals' resources (administrator
+    access opens them all). Read on the grants alone (no gain judged: no recursion)."""
+    beyond = without_own_scope(perms)
+    return {name for name, p in ESCALATION_PATTERNS.items() if not p.get('own_boundary') and _granted(beyond, p)}
+
+
+def _can_lift(perms) -> bool:
+    """Its own boundary may be removed, replaced by any policy, rewritten, or
+    replaced by a named policy (iam:PermissionsBoundary) admitting more."""
+    if getattr(perms, 'boundary', None) is None:
+        return False
+    for pattern in ESCALATION_PATTERNS.values():
+        own_boundary = pattern.get('own_boundary')
+        if own_boundary:
+            marker = 'iam/role-self' if own_boundary == 'Role' else 'iam/user-self'
+            if _allowed(only_self_scope(perms, marker), pattern):
+                return True
+            if pattern['actions'][0][0].startswith('iam:Put') and any(
+                    candidate is not None and arn != getattr(perms, 'boundary_arn', None)
+                    and _allowed(only_self_scope(requesting_boundary(perms, arn), marker), pattern)
+                    and not _reach(_replaced(perms, arn, candidate)) <= _reach(perms)
+                    for arn, candidate in (getattr(perms, 'boundary_candidates', None) or {}).items()):
+                return True
+        elif any(a.endswith('PolicyVersion') for group in pattern['actions'] for a in group):
+            scope = boundary_policy_scope(perms)
+            if scope and _allowed(only_self_scope(perms, scope), pattern):
+                return True
+    return False
 
 
 def _simulate(iam, arn, pattern):

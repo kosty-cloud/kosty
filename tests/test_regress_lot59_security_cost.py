@@ -89,7 +89,10 @@ def test_boundary_allowing_own_user_writes_keeps_the_escalation():
     """Bug: the boundary had no user path: its own-user Allow never applied."""
     from kosty.providers.aws.services.iam.check_privilege_escalation import check_privilege_escalation
     identity = [{"Effect": "Allow", "Action": SELF_WRITES, "Resource": SELF}]
-    user, boundary = _bounded_user(identity, {"Effect": "Allow", "Action": "s3:*", "Resource": "*"},
+    # (lot 168: the boundary admits a path the user lacks, else the admin policy it writes is
+    # capped to what it has already: no escalation)
+    user, boundary = _bounded_user(identity, {"Effect": "Allow", "Action": ["s3:*", "iam:PassRole", "lambda:*"],
+                                              "Resource": "*"},
                                    {"Effect": "Allow", "Action": SELF_WRITES, "Resource": SELF})
     aws = _snapshot(users=[user], policies=[boundary])
     with aws:
