@@ -1535,6 +1535,19 @@ class ConfigManager:
                 self, _profile_retry_mode(session), aws_max_attempts=_aws_max_attempts_set(session)))
         return session
 
+    def _refuse_retry_settings(self, aws_profile) -> None:
+        """ConfigValidationError for the retry settings botocore refuses, read from the session
+        *aws_profile* (or the default chain) gives; a session that cannot be built is said by
+        get_aws_session, which builds it next (a credentials error)."""
+        from kosty.providers.aws.boto_session import retry_settings_problems
+        try:
+            probe = boto3.Session(profile_name=aws_profile) if aws_profile else boto3.Session()
+        except Exception:  # noqa: BLE001 - reported when the session is built
+            return
+        problems = retry_settings_problems(probe, self)
+        if problems:
+            raise ConfigValidationError('\n'.join(problems))
+
     def _config_label(self, none: str) -> str:
         """The config file read, as found (`kosty.yaml`, the --config-file path), or *none*:
         the "Config:" line of get_aws_session. Not looked up again: on a share that stopped
@@ -1562,6 +1575,9 @@ class ConfigManager:
         if role_arn:
             mfa_token = None
             if mfa_serial:
+                if self.mfa_token is None:
+                    # retry settings botocore refuses: exit 1 before a code is asked for nothing
+                    self._refuse_retry_settings(aws_profile)
                 # Profiles authenticate in parallel threads (`--profiles`);
                 # serialise prompts so tokens cannot be typed into the wrong one.
                 mfa_token = self.mfa_token if self.mfa_token is not None else self.read_mfa_token()
