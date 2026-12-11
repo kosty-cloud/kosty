@@ -569,7 +569,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     3.12 and later (not the Docker image, Python 3.11), whose `sum()` compensates rounding
     errors, a total may differ by a cent from 3.13.0 there (0.001 + 0.092 + 0.302: $0.40, $0.39
     with 3.13.0 on Python 3.13). The dashboard total rounds as the CLI's (Python's `round`) and
-    equals it; it could be a cent above.
+    equals it (before, it could show a cent more).
   - Every JSON report has a top-level `pricing_basis`: the savings are estimates at us-east-1
     On-Demand list prices, in USD, whatever the region; the console prints it as a
     "Pricing basis:" line with the savings. The dollar figures are unchanged.
