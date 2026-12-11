@@ -243,7 +243,7 @@ def _named_boundaries(perms, arn):
         return
     absent, versions, anything, others = state
     if may_write_policy(perms, 'iam:createpolicy' if absent else 'iam:createpolicyversion', arn, versions):
-        yield anything
+        yield anything()
     elif others and may_write_policy(perms, 'iam:setdefaultpolicyversion', arn, versions):
         yield from others
 
@@ -260,7 +260,7 @@ def _boundary_gain(perms) -> bool:
         bounded = without_boundary_policy(perms, keep_shared=keep_shared)
         free = copy.copy(bounded)   # (no boundary left to rewrite)
         free.boundary = None
-        if _gains(free, bounded):
+        if _gains(free, bounded, _WRITE_PATTERNS if keep_shared else _NOT_OWN_BOUNDARY):
             return True
     return False
 
@@ -273,17 +273,25 @@ def _shared_readings(perms):
     return (False, True) if boundary_policy_scope(perms) & shared_scope(perms) else (False,)
 
 
-def _gains(after, before) -> bool:
-    """*after* has an escalation path *before* lacks."""
-    return any(_matches(after, p) and not _matches(before, p)
-               for p in ESCALATION_PATTERNS.values() if not p.get('own_boundary'))
+def _gains(after, before, patterns) -> bool:
+    """*after* has one of the escalation *patterns* *before* lacks."""
+    return any(_matches(after, p) and not _matches(before, p) for p in patterns)
+
+
+_NOT_OWN_BOUNDARY = [p for p in ESCALATION_PATTERNS.values() if not p.get('own_boundary')]
+# The patterns the grants on one's boundary policy can change (the rest are
+# judged the same in both readings, so the second reading asks only these):
+# its rewrite (Create / SetDefaultPolicyVersion apply to it) and the writes
+# onto oneself, whose gain reads the boundary policy (_capped_gain).
+_WRITE_PATTERNS = [p for p in _NOT_OWN_BOUNDARY if _self_write(p)]
 
 
 def _replacement_gain(perms, arn, candidate) -> bool:
     """With the policy *arn* (*candidate*) as its boundary instead of the
     current one, the principal would have an escalation path it lacks now
     (in each reading of _shared_readings)."""
-    return any(_gains(_replaced(perms, arn, candidate, keep_shared), without_boundary_policy(perms, keep_shared))
+    return any(_gains(_replaced(perms, arn, candidate, keep_shared), without_boundary_policy(perms, keep_shared),
+                      _WRITE_PATTERNS if keep_shared else _NOT_OWN_BOUNDARY)
                for keep_shared in _shared_readings(perms))
 
 

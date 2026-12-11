@@ -540,6 +540,10 @@ CHANGES = [
     ('iam-018: an unreadable AWS-managed boundary is ignored, the error recorded (more findings)',
      'iam-018: an unreadable AWS-managed boundary', 'Security',
      '(3.13.0 read it as a boundary allowing nothing: more findings)'),
+    # lot 171 review (audit 44)
+    ('iam-008 / bedrock-004: an unreadable AWS-managed boundary no longer hides an admin / AI grant',
+     'iam-008 (admin without MFA) and bedrock-004 (shadow\n  AI) read boundaries the same way', 'Security',
+     'hides an administrator from iam-008 (admin without MFA) nor an AI grant from bedrock-004'),
 ]
 
 

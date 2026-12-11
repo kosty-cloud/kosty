@@ -516,7 +516,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     other side denies, are no path (3.13.0 met them by resource type: fewer findings). An
     AWS-managed boundary whose read fails (AccessDenied on `iam:GetPolicy`) is ignored, as
     documented, the error recorded (exit 4): its paths are reported as without a boundary
-    (3.13.0 read it as a boundary allowing nothing: more findings).
+    (3.13.0 read it as a boundary allowing nothing: more findings). The same boundary no longer
+    hides an administrator from iam-008 (admin without MFA) nor an AI grant from bedrock-004
+    (shadow AI): more findings there too.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
@@ -2240,7 +2242,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   administrator policy and sets it on itself: the AWS delegated-admin example denies the edit of
   the named boundary for this reason ("NoBoundaryPolicyEdit", IAM User Guide, "Permissions
   boundaries for IAM entities"). Identity `iam:*`, boundary allowing the Put of `TeamBoundary`
-  (`s3:*`) and `iam:CreatePolicyVersion` on it had no finding (3.13.0 reported it). Such a Put is
+  (`s3:*`) and `iam:CreatePolicyVersion` on it had no finding (an earlier fix of this version
+  reported every such Put; 3.13.0 had no boundary pattern). Such a Put is
   reported now (the other versions are read for SetDefaultPolicyVersion); a Deny on the named
   policy, an AWS-managed one or one of another account keeps the current document.
 - **iam-018: lifting a boundary that blocks a write on a shared boundary policy:** removing or
@@ -2264,7 +2267,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   policy whose read failed (AccessDenied on `iam:GetPolicy`) became an empty boundary allowing
   nothing, which hid every path, against the documented rule ("an unreadable boundary is
   ignored"). It is ignored now, as a customer-managed boundary missing from the snapshot is,
-  and the error is still recorded (exit 4).
+  and the error is still recorded (exit 4). iam-008 (admin without MFA) and bedrock-004 (shadow
+  AI) read boundaries the same way: an administrator or AI grant under such a boundary is
+  reported now.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

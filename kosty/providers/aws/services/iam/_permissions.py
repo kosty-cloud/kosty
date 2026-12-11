@@ -9,6 +9,7 @@ Statement, and policies inherited from groups.
 
 import copy
 import fnmatch
+import functools
 import re
 
 
@@ -188,8 +189,10 @@ class _Permissions:
         # these policies overrides the allow", IAM User Guide, "Policy evaluation
         # logic"): the boundary's Deny on another account's roles removes the
         # identity's AssumeRole into them, and the reverse (lot 171)
-        mine = _without_denied_accounts(mine, self.boundary._denied_accounts(action))
-        theirs = _without_denied_accounts(theirs, self._denied_accounts(action))
+        if self.boundary.account_denies:
+            mine = _without_denied_accounts(mine, self.boundary._denied_accounts(action))
+        if self.account_denies:
+            theirs = _without_denied_accounts(theirs, self._denied_accounts(action))
         if (self._matches(action, *_beyond_self(mine)) and self._matches(action, *_beyond_self(theirs))
                 and _resources_meet(self, self.boundary, action)):
             return True
@@ -206,8 +209,9 @@ class _Permissions:
             # Denied everywhere but on oneself (Deny ... NotResource <own role /
             # own policy>): only the grants on those resources remain
             grants, not_action_grants = _only_markers(grants, exempt), _only_markers(not_action_grants, exempt)
-        grants, not_action_grants = _without_denied_accounts((grants, not_action_grants),
-                                                             self._denied_accounts(action))
+        if self.account_denies:
+            grants, not_action_grants = _without_denied_accounts((grants, not_action_grants),
+                                                                 self._denied_accounts(action))
         denied_policies = self._policies_denied(action)
         if denied_policies:
             # Denied on some of one's own policies: the grants on those policies
@@ -270,16 +274,43 @@ def _resources_meet(identity, boundary, action) -> bool:
     mine, theirs = _resource_patterns(identity, action), _resource_patterns(boundary, action)
     if mine is None or theirs is None:
         return True
+    return _sets_meet(mine, theirs)
+
+
+@functools.lru_cache(maxsize=4096)
+def _sets_meet(mine, theirs) -> bool:
+    """Some pattern of the frozenset *mine* and one of *theirs* can match one
+    same string. Cached: allows() asks it for every action of every pattern,
+    on the same statements (a principal with hundreds of Resource patterns on
+    both sides took 40 s uncached)."""
     return any(_patterns_meet(a, b) for a in mine for b in theirs)
 
 
 def _resource_patterns(perms, action):
     """The Resource patterns of the Allow statements covering *action* (ARN
     fields before the resource lower-cased, policy variables resolved or '*'),
-    None when one of them has no Resource list (NotResource: every resource but some)."""
-    out = set()
+    a frozenset; None when one of them has no Resource list (NotResource: every
+    resource but some). Cached per statement list (shared by the copies of
+    *perms*; the cache holds the list, so its id cannot be reused) and action."""
+    statements = getattr(perms, 'allow_statements', None) or []
     name = str(perms.user_arn).rsplit('/', 1)[-1] if getattr(perms, 'user_arn', None) else None
-    for stmt in getattr(perms, 'allow_statements', ()) or ():
+    cache = _RESOURCE_PATTERNS.get(id(statements))
+    if cache is None or cache[0] is not statements or cache[1] != len(statements) or cache[2] != name:
+        if len(_RESOURCE_PATTERNS) > 4096:
+            _RESOURCE_PATTERNS.clear()
+        cache = _RESOURCE_PATTERNS[id(statements)] = (statements, len(statements), name, {})
+    if action not in cache[3]:
+        cache[3][action] = _read_resource_patterns(statements, action, name)
+    return cache[3][action]
+
+
+# id(statement list) -> (the list, its length, user name, {action: patterns}); bounded
+_RESOURCE_PATTERNS = {}
+
+
+def _read_resource_patterns(statements, action, name):
+    out = set()
+    for stmt in statements:
         if 'NotAction' in stmt:
             if any(_glob(action, str(a).lower()) for a in _as_list(stmt['NotAction'])):
                 continue
@@ -296,14 +327,34 @@ def _resource_patterns(perms, action):
                 parts = text.split(':', 5)
                 text = ':'.join([part.lower() for part in parts[:5]] + parts[5:])
             out.add(text)
-    return out
+    return frozenset(out)
 
 
+def _literal_ends_clash(a, b) -> bool:
+    """The literal heads (before the first wildcard) or tails (after the last)
+    of the two patterns differ where both are written: no string matches both."""
+    def head(p):
+        cut = min((i for i in (p.find('*'), p.find('?')) if i >= 0), default=len(p))
+        return p[:cut], cut == len(p)
+    (ha, fa), (hb, fb) = head(a), head(b)
+    n = min(len(ha), len(hb))
+    # (a pattern without wildcard ends where its head does: shorter than the
+    # other's head, it clashes; two such of one length are compared above)
+    if ha[:n] != hb[:n] or (fa and len(ha) < len(hb)) or (fb and len(hb) < len(ha)):
+        return True
+    ta, tb = a[max(a.rfind('*'), a.rfind('?')) + 1:], b[max(b.rfind('*'), b.rfind('?')) + 1:]
+    n = min(len(ta), len(tb))
+    return ta[len(ta) - n:] != tb[len(tb) - n:]
+
+
+@functools.lru_cache(maxsize=65536)
 def _patterns_meet(a, b) -> bool:
     """Some string matches both IAM wildcard patterns (* any run, ? one
     character, everything else literal): their product automaton reaches the
-    end of both."""
+    end of both (after a cheap test of their literal ends)."""
     a, b = str(a), str(b)
+    if _literal_ends_clash(a, b):
+        return False
 
     def closure(states):
         out, todo = set(), list(states)
@@ -849,8 +900,8 @@ def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissio
 def _rewrite_state(snap, arn, perms, context):
     """How the principal may change the customer-managed policy *arn* of its
     account before setting it as its boundary (lot 171): (absent, has another
-    version, an administrator document, its other versions), each document
-    read as a boundary; None for a policy it cannot change (AWS-managed: its
+    version, an administrator document (a callable reading it), its other
+    versions), each document read as a boundary; None for a policy it cannot change (AWS-managed: its
     ARN has account 'aws'; another account or partition).
     GetAccountAuthorizationDetails lists every customer-managed policy
     (LocalManagedPolicy): one it does not list does not exist, and
@@ -860,7 +911,9 @@ def _rewrite_state(snap, arn, perms, context):
             or parts[1] != (perms.partition or 'aws') or parts[4] != perms.account
             or not parts[5].startswith('policy/')):
         return None
-    anything = _bounded_by({'Version': '2012-10-17', 'Statement': [dict(_ADMIN_STATEMENT)]}, *context)
+    # read only when the principal may write it (_named_boundaries)
+    anything = functools.partial(_bounded_by, {'Version': '2012-10-17', 'Statement': [dict(_ADMIN_STATEMENT)]},
+                                 *context)
     policy = (getattr(snap, 'policies', None) or {}).get(arn)
     if not policy:
         return True, False, anything, []
