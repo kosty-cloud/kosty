@@ -50,10 +50,10 @@ NEW_SENSITIVE = [
     'backup-external:GetActivationCredentials', 'bedrock-agentcore:GetResourcePaymentToken',
     'bedrock-agentcore:GetWorkloadAccessToken', 'bedrock-agentcore:GetWorkloadAccessTokenForJWT',
     'bedrock-agentcore:GetWorkloadAccessTokenForUserId', 'chime:GetMediaPipeline',
-    'cloudextensions:GetProfile', 'cloudextensions:GetProfileEntry',
-    'cloudwatch:GetSpaceCredentialsForOrganization', 'credentialbroker:GetApiKey',
+    'cloudextensions:GetProfileEntry',
+    'credentialbroker:GetApiKey',
     'credentialbroker:GetOAuthToken', 'dataexchange:GetAsset', 'dataexchange:GetJob',
-    'health-agent:GetPatientInsightsJob', 'invoicing:GetProcurementPortalPreference',
+    'health-agent:GetPatientInsightsJob',
     'iotwireless:GetWirelessDevice', 'ivs:GetChannel', 'ivs:BatchGetChannel', 'ivs:GetStreamSession',
     'ivs:GetIngestConfiguration', 'lightsail:GetRelationalDatabase', 'lightsail:GetRelationalDatabases',
     'mobiletargeting:GetBaiduChannel', 'mobiletargeting:GetGcmChannel', 'route53globalresolver:GetAccessToken',
@@ -81,14 +81,14 @@ NEW_SENSITIVE = [
     'iotsitewise:GetInterpolatedAssetPropertyValues', 'iottwinmaker:GetPropertyValueHistory',
     'iotwireless:GetResourcePosition', 'lambda:GetDurableExecutionHistory', 'lex:GetSession',
     'logs:GetQueryResults', 'logs:GetLogObject', 'macie2:GetSensitiveDataOccurrences',
-    'neptune-db:GetStreamRecords', 'osm:BatchGetEvent', 'osm:GetEvent', 'osm:GetMemory', 'polly:GetVoice',
+    'neptune-db:GetStreamRecords', 'osm:BatchGetEvent', 'osm:GetEvent', 'osm:GetMemory',
     'profile:BatchGetCalculatedAttributeForProfile', 'profile:BatchGetIntentForProfile',
     'profile:GetCalculatedAttributeForProfile', 'profile:GetProfileHistoryRecord',
     'profile:GetProfileRecommendations', 'rekognition:GetFaceLivenessSessionResults', 's3:GetObjectAnnotation',
     's3vectors:GetVectors', 'sdb:GetAttributes', 'security-ir:GetCaseAttachmentDownloadUrl',
     'ses:GetArchiveMessageContent', 'states:GetExecutionHistory', 'textract:GetExpenseAnalysis',
     'textract:GetLendingAnalysis', 'textract:GetDocumentAnalysis', 'textract:GetDocumentTextDetection',
-    'tnb:GetSolFunctionPackageContent', 'tnb:GetSolNetworkPackageContent', 'waf:GetSampledRequests',
+    'tnb:GetSolFunctionPackageContent', 'waf:GetSampledRequests',
     'waf-regional:GetSampledRequests', 'wafv2:GetSampledRequests', 'wisdom:GetContent', 'wisdom:GetImportJob',
     'wisdom:GetNextMessage', 'chime:GetBot', 'interconnect:GetConnection',
     'iotmanagedintegrations:GetManagedThing', 'states:GetActivityTask',
@@ -124,13 +124,21 @@ def test_iam_009_wildcards_covering_them(action):
     'pi:GetDimensionKeyDetails', 'elasticmapreduce:GetOnClusterAppUIPresignedURL', 'athena:GetResourceDashboard',
     'lightsail:GetBucketAccessKeys', 'bedrock-agentcore:GetOauth2CredentialProvider', 'codedeploy:GetDeployment',
     'mediaconnect:GetRouterInputThumbnail', 'wafv2:GetWebACL', 'ivs:GetPublicKey', 'artifact:GetReport',
+    # review of lot 182: no secret / data in the answer (Polly returns the recordings' S3 URLs, the
+    # profile's secret key is masked, a network package's content is its descriptor) ...
+    'polly:GetVoice', 'polly:Get*', 'cloudextensions:GetProfile', 'tnb:GetSolNetworkPackageContent',
+    # ... and known limits: credentials for a member account's space, issued only to the management /
+    # delegated-admin account; a beta API whose secret is unconfirmed (SERVICES.md)
+    'cloudwatch:GetSpaceCredentialsForOrganization', 'cloudwatch:Get*', 'invoicing:GetProcurementPortalPreference',
+    'invoicing:Get*',
 ])
 def test_iam_009_caller_own_and_metadata_reads_stay_low(action):
     assert _iam_009(action) == READ_ONLY
 
 
 @pytest.mark.parametrize('name, actions, level', [
-    # AWS-managed policies (their documents, from moto's copy): newly HIGH ...
+    # AWS-managed policies (their documents, from moto's copy): newly HIGH (AmazonRedshiftReadOnlyAccess
+    # stays read-only: cloudwatch:GetSpaceCredentialsForOrganization is not rated, review of lot 182) ...
     ('CloudFrontReadOnlyAccess', ['acm:DescribeCertificate', 'acm:ListCertificates', 'cloudfront:Describe*',
                                   'cloudfront:Get*', 'cloudfront:List*', 'cloudfront-keyvaluestore:Describe*',
                                   'cloudfront-keyvaluestore:Get*', 'cloudfront-keyvaluestore:List*',
@@ -139,12 +147,32 @@ def test_iam_009_caller_own_and_metadata_reads_stay_low(action):
     ('AmazonMacieReadOnlyAccess', ['macie2:Describe*', 'macie2:Get*', 'macie2:List*',
                                    'macie2:BatchGetCustomDataIdentifiers', 'macie2:SearchResources'], 'high'),
     ('AmazonRedshiftReadOnlyAccess', ['redshift:Describe*', 'redshift:ListRecommendations', 'sns:Get*', 'sns:List*',
-                                      'cloudwatch:Describe*', 'cloudwatch:List*', 'cloudwatch:Get*'], 'high'),
+                                      'cloudwatch:Describe*', 'cloudwatch:List*', 'cloudwatch:Get*'], 'low'),
     # ... and one that stays read-only
     ('AWSBudgetsReadOnlyAccess-like', ['budgets:ViewBudget', 'budgets:Describe*', 'budgets:ListTagsForResource'], 'low'),
 ])
 def test_iam_009_managed_policies(name, actions, level):
     assert _iam_009(actions)[0] == level, name
+
+
+@pytest.mark.parametrize('resource', ['arn:aws:apigateway:*::/apikeys', 'arn:aws:apigateway:*::/apikeys/*',
+                                      'arn:aws:apigateway:us-east-1::/apikeys/*'])
+def test_iam_009_api_gateway_keys_named_by_arn(resource):
+    """Review of lot 182: apigateway:GET on every API key written as an ARN (/apikeys, /apikeys/*)
+    reads the key values as apigateway:GET on "*" does: it had no finding."""
+    assert _iam_009('apigateway:GET', resource) == ('high', f'allows sensitive reads on every resource ({resource})')
+
+
+@pytest.mark.parametrize('resource', ['arn:aws:apigateway:*::/restapis/*', 'arn:aws:apigateway:*::/apikeys/k1a2b3',
+                                      'arn:aws:apigateway:*::/apikeysx/*'])
+def test_iam_009_other_api_gateway_resources_unchanged(resource):
+    """One key, or REST APIs: not every resource (no finding, as before)."""
+    assert _iam_009('apigateway:GET', resource) == (None, None)
+
+
+def test_iam_009_apikeys_paths_of_other_services_unchanged():
+    """/apikeys/* is API Gateway's path: another service's resource named so is one resource."""
+    assert _iam_009('appsync:GetGraphqlApi', 'arn:aws:appsync:*:*:/apikeys/*') == (None, None)
 
 
 def _section_3131():
@@ -173,6 +201,9 @@ def test_docs_say_what_the_sweep_covered():
         assert 'botocore 1.44.19 and 1.43.1' in text and '2026-12-11' in text
         for word in ('password', 'secret', 'credential', 'token', 'blob', 'stream', 'environment'):
             assert word in text
+    # review of lot 182: the known limits are said
+    assert 'cloudwatch:GetSpaceCredentialsForOrganization' in services and 'not rated' in services
+    assert 'invoicing:GetProcurementPortalPreference' in services
 
 
 # --- 2. cloudtrail-001: an organization event data store is invisible to member accounts ---------

@@ -179,16 +179,18 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     # Exchange, Pinpoint Baidu / FCM channels), stream keys and SRT passphrases (IVS),
                     # tokens (AgentCore workload and payment tokens, a Route 53 Global Resolver access token,
                     # a FHIR OAuth token, an appliance activation token), passwords, device private keys,
-                    # a member account's space credentials, a pipeline's RTMP push URL:
+                    # a pipeline's RTMP push URL, a profile entry's settings ("sensitive"). Not rated (lot
+                    # 182 review): cloudwatch:GetSpaceCredentialsForOrganization, which issues a member
+                    # account's space credentials to the management / delegated-admin account only (and
+                    # cloudwatch:Get* is in most monitoring roles), and invoicing:
+                    # GetProcurementPortalPreference, a beta API whose shared secret is unconfirmed:
                     'amplifybackend:getbackendauth', 'amplifygen3:getapikey', 'apigateway:get',
                     'backup-external:getactivationcredentials', 'bedrock-agentcore:getresourcepaymenttoken',
                     'bedrock-agentcore:getworkloadaccesstoken', 'bedrock-agentcore:getworkloadaccesstokenforjwt',
                     'bedrock-agentcore:getworkloadaccesstokenforuserid', 'chime:getmediapipeline',
-                    'cloudextensions:getprofile', 'cloudextensions:getprofileentry',
-                    'cloudwatch:getspacecredentialsfororganization', 'credentialbroker:getapikey',
+                    'cloudextensions:getprofileentry', 'credentialbroker:getapikey',
                     'credentialbroker:getoauthtoken', 'dataexchange:getasset', 'dataexchange:getjob',
-                    'health-agent:getpatientinsightsjob', 'invoicing:getprocurementportalpreference',
-                    'iotwireless:getwirelessdevice', 'ivs:getchannel', 'ivs:batchgetchannel', 'ivs:getstreamsession',
+                    'health-agent:getpatientinsightsjob', 'iotwireless:getwirelessdevice', 'ivs:getchannel', 'ivs:batchgetchannel', 'ivs:getstreamsession',
                     'ivs:getingestconfiguration', 'lightsail:getrelationaldatabase', 'lightsail:getrelationaldatabases',
                     'mobiletargeting:getbaiduchannel', 'mobiletargeting:getgcmchannel',
                     'route53globalresolver:getaccesstoken', 'ssm:getmaintenancewindowtask', 'wickr:getoidcinfo',
@@ -227,7 +229,7 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     'lambda:getdurableexecutionhistory', 'lex:getsession', 'logs:getqueryresults',
                     'logs:getlogobject',   # no action of its own in the SAR yet: listed in case IAM names it so
                     'macie2:getsensitivedataoccurrences', 'neptune-db:getstreamrecords', 'osm:batchgetevent',
-                    'osm:getevent', 'osm:getmemory', 'polly:getvoice', 'profile:batchgetcalculatedattributeforprofile',
+                    'osm:getevent', 'osm:getmemory', 'profile:batchgetcalculatedattributeforprofile',
                     'profile:batchgetintentforprofile', 'profile:getcalculatedattributeforprofile',
                     'profile:getprofilehistoryrecord', 'profile:getprofilerecommendations',
                     'rekognition:getfacelivenesssessionresults', 's3:getobjectannotation', 's3vectors:getvectors',
@@ -235,7 +237,7 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     'states:getexecutionhistory', 'textract:getexpenseanalysis', 'textract:getlendinganalysis',
                     # (their siblings returning the text of the other analyses, not hits of the sweep)
                     'textract:getdocumentanalysis', 'textract:getdocumenttextdetection',
-                    'tnb:getsolfunctionpackagecontent', 'tnb:getsolnetworkpackagecontent',
+                    'tnb:getsolfunctionpackagecontent',
                     'waf:getsampledrequests', 'waf-regional:getsampledrequests', 'wafv2:getsampledrequests',
                     'wisdom:getcontent', 'wisdom:getimportjob', 'wisdom:getnextmessage',
                     # ... and, from a second pass over the members botocore marks "sensitive" whose name
@@ -305,6 +307,10 @@ def _on_every_resource(stmt) -> bool:
         if '*' in service or set(name) <= {'*', '/'}:
             return True
         if service.lower() != 's3' and _every_of_a_type(name, service):
+            return True
+        # every API key of API Gateway (`/apikeys`, `/apikeys/*`): apigateway:GET there reads the
+        # key values, as on "*" (API Gateway resources are paths: lot 182 review)
+        if service.lower() == 'apigateway' and re.fullmatch(r'/apikeys(?:/\*)?', name):
             return True
     return False
 

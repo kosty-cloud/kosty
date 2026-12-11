@@ -502,8 +502,10 @@ clear (`lambda:GetFunctionConfiguration`, `codebuild:BatchGetProjects`, `codepip
 deployed code (`lambda:GetFunction`, `cloudfront:GetFunction`, `appsync:GetResolver`,
 `ssm:GetDocument`), or stored content (`s3:GetObject`, `ebs:GetSnapshotBlock`, `glacier:GetJobOutput`,
 `kinesisvideo:GetMedia`, `iot:GetRetainedMessage`, `codeartifact:GetPackageVersionAsset`,
-`logs:GetQueryResults`, `states:GetExecutionHistory`, `wafv2:GetSampledRequests`,
-`secretsmanager:GetSecretValue` ...). The list comes from a sweep of botocore 1.44.19 and 1.43.1
+`logs:GetQueryResults`, `states:GetExecutionHistory`, `wafv2:GetSampledRequests`, the values of an
+IoT SiteWise series and their aggregates, `secretsmanager:GetSecretValue` ...). API Gateway reads are
+`apigateway:GET` on resource paths: on `*`, `arn:aws:apigateway:*::/apikeys` or `/apikeys/*` it
+reads every API key's value. The list comes from a sweep of botocore 1.44.19 and 1.43.1
 on 2026-12-11 (lot 182): every Get / BatchGet operation whose answer has a member named after a
 password, secret, credential, private key, session / access / refresh / ID token, API key,
 connection string, presigned or signed URL, passphrase, key material, key, value, user data,
@@ -522,10 +524,15 @@ allowed on `*` by AWS's suggested Lake Formation data analyst policy,
 `cloudwatch:GetSpaceDataAccess`, `redshift-data:GetStatementResult`, whose results only the role
 that ran the statement reads, `qbusiness:GetDocumentContent`, checked against the document ACLs),
 a newly generated value (`secretsmanager:GetRandomPassword`), names, ARNs and Secrets Manager
-references of secrets, public certificates and keys, AWS-provided content, monitoring UI links,
-aggregates and findings (the resource details of Security Hub findings, which may copy a
-function's environment, are not rated), and `secretsmanager:BatchGetSecretValue`, which also needs
-`secretsmanager:GetSecretValue` on each secret.
+references of secrets (a masked secret too: `cloudextensions:GetProfile`), public certificates and
+keys, AWS-provided content, monitoring UI links, figures AWS computes about the account (costs,
+usage, its metrics and counts) and findings (the resource details of Security Hub findings, which
+may copy a function's environment, are not rated), and `secretsmanager:BatchGetSecretValue`, which
+also needs `secretsmanager:GetSecretValue` on each secret. Known limits, not rated: in an
+organization's management or delegated-admin account, `cloudwatch:GetSpaceCredentialsForOrganization`
+issues member-account credentials (`cloudwatch:Get*` is in most monitoring roles); the beta
+`invoicing:GetProcurementPortalPreference` names a procurement portal shared secret, but botocore
+does not mark it sensitive and whether the answer holds it is unconfirmed (reviewed, uncertain).
 
 `aws-bedrock-005` / `aws-sagemaker-005` count an interface endpoint of the runtime / API service
 or of its FIPS service (`bedrock-runtime-fips`, `sagemaker.api-fips`), in either partition's

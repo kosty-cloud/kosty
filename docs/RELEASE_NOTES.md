@@ -723,7 +723,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     narrower boundary is HIGH (3.13.0: CRITICAL). It reads the IAM snapshot
     (GetAccountAuthorizationDetails) the other IAM checks share, else each role's policies and
     the permissions boundary GetRole returns.
-  - iam-009 rates these 195 Get / BatchGet actions on every resource HIGH "sensitive reads" (3.13.0:
+  - iam-009 rates these 190 Get / BatchGet actions on every resource HIGH "sensitive reads" (3.13.0:
     LOW "read-only"; listed by a script comparing 3.13.0 and 3.13.1 over every action of the
     sensitive list, the Get* / BatchGet* wildcards of their services and the AWS-managed policies
     moto ships): credentials, passwords and tokens issued for a cluster, a session, a connection or
@@ -746,9 +746,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `bedrock:` GetDocumentContent, GetFlow, GetFlowVersion, GetInvocationStep; `cases:` GetCase;
     `cassandra:` GetRecords; `chime:` GetBot, GetChannelMessage, GetMediaPipeline; `cleanrooms-ml:`
     GetTrainedModelInferenceJob; `clouddirectory:` GetLinkAttributes, GetObjectAttributes;
-    `cloudextensions:` GetProfile, GetProfileEntry; `cloudfront-keyvaluestore:` GetKey;
-    `cloudfront:` GetConnectionFunction, GetFunction; `cloudwatch:`
-    GetSpaceCredentialsForOrganization; `codeartifact:` GetPackageVersionAsset; `codebuild:`
+    `cloudextensions:` GetProfileEntry; `cloudfront-keyvaluestore:` GetKey; `cloudfront:`
+    GetConnectionFunction, GetFunction; `codeartifact:` GetPackageVersionAsset; `codebuild:`
     BatchGetBuildBatches, BatchGetBuilds, BatchGetProjects, BatchGetSandboxes; `codecommit:`
     GetBlob, GetBlobDifferences, GetFile; `codepipeline:` GetJobDetails, GetPipeline,
     GetThirdPartyJobDetails; `cognito-identity:` GetOpenIdTokenForDeveloperIdentity; `connect:`
@@ -764,11 +763,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     BatchGetJobs, GetConnection, GetConnections, GetJob, GetJobs, GetSessionEndpoint; `greengrass:`
     GetComponent, GetComponentVersionArtifact, GetFunctionDefinitionVersion; `health-agent:`
     GetPatientInsightsJob; `imagebuilder:` GetComponent, GetImage, GetImageRecipe; `interconnect:`
-    GetConnection; `invoicing:` GetProcurementPortalPreference; `iot:` GetCommandExecution,
-    GetRetainedMessage, GetThingShadow, GetTopicRule, GetTopicRuleDestination;
-    `iotmanagedintegrations:` GetManagedThing; `iotsitewise:` BatchGetAssetPropertyAggregates,
-    BatchGetAssetPropertyValue, BatchGetAssetPropertyValueHistory, GetAssetPropertyAggregates,
-    GetAssetPropertyValue, GetAssetPropertyValueHistory, GetCaptureData,
+    GetConnection; `iot:` GetCommandExecution, GetRetainedMessage, GetThingShadow, GetTopicRule,
+    GetTopicRuleDestination; `iotmanagedintegrations:` GetManagedThing; `iotsitewise:`
+    BatchGetAssetPropertyAggregates, BatchGetAssetPropertyValue, BatchGetAssetPropertyValueHistory,
+    GetAssetPropertyAggregates, GetAssetPropertyValue, GetAssetPropertyValueHistory, GetCaptureData,
     GetInterpolatedAssetPropertyValues; `iottwinmaker:` GetPropertyValueHistory; `iotwireless:`
     GetResourcePosition, GetWirelessDevice; `ivs:` BatchGetChannel, BatchGetStreamKey, GetChannel,
     GetIngestConfiguration, GetStreamKey, GetStreamSession; `kinesis:` GetRecords; `kinesisvideo:`
@@ -780,8 +778,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     GetLogRecord, GetQueryResults; `macie2:` GetSensitiveDataOccurrences; `mediastore:` GetObject;
     `medical-imaging:` GetImageFrame, GetImageSetMetadata; `mobiletargeting:` GetBaiduChannel,
     GetGcmChannel; `neptune-db:` GetStreamRecords; `omics:` GetReadSet, GetReference; `osm:`
-    BatchGetEvent, GetEvent, GetMemory; `pca-connector-scep:` GetChallengePassword; `polly:`
-    GetVoice; `profile:` BatchGetCalculatedAttributeForProfile, BatchGetIntentForProfile,
+    BatchGetEvent, GetEvent, GetMemory; `pca-connector-scep:` GetChallengePassword; `profile:`
+    BatchGetCalculatedAttributeForProfile, BatchGetIntentForProfile,
     GetCalculatedAttributeForProfile, GetProfileHistoryRecord, GetProfileRecommendations;
     `redshift-serverless:` GetCredentials, GetIdentityCenterAuthToken; `redshift:`
     GetClusterCredentials, GetClusterCredentialsWithIAM, GetIdentityCenterAuthToken; `rekognition:`
@@ -790,36 +788,35 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     GetCaseAttachmentDownloadUrl; `ses:` GetArchiveMessageContent; `ssm:` GetDocument,
     GetMaintenanceWindowTask; `states:` GetActivityTask, GetExecutionHistory; `textract:`
     GetDocumentAnalysis, GetDocumentTextDetection, GetExpenseAnalysis, GetLendingAnalysis; `tnb:`
-    GetSolFunctionPackageContent, GetSolNetworkPackageContent; `waf-regional:` GetSampledRequests;
-    `waf:` GetSampledRequests; `wafv2:` GetSampledRequests; `wickr:` GetOidcInfo, GetOpentdfConfig;
-    `wisdom:` GetContent, GetImportJob, GetNextMessage; `workmailmessageflow:` GetRawMessageContent.
-    So do the 91 wildcards covering them on every resource (`acm:Get*`, `aidevops:Get*`,
+    GetSolFunctionPackageContent; `waf-regional:` GetSampledRequests; `waf:` GetSampledRequests;
+    `wafv2:` GetSampledRequests; `wickr:` GetOidcInfo, GetOpentdfConfig; `wisdom:` GetContent,
+    GetImportJob, GetNextMessage; `workmailmessageflow:` GetRawMessageContent. So do the 88
+    wildcards covering them on every resource (`acm:Get*`, `aidevops:Get*`,
     `airflow-serverless:Get*`, `amplify:Get*`, `amplifybackend:Get*`, `amplifygen3:Get*`,
     `apigateway:GET`, `apigateway:Get*`, `appconfig:Get*`, `appsync:Get*`, `athena:Get*`,
     `backup-external:Get*`, `bedrock-agentcore:Get*`, `bedrock:Get*`, `cases:Get*`,
     `cassandra:Get*`, `chime:Get*`, `cleanrooms-ml:Get*`, `clouddirectory:Get*`,
-    `cloudextensions:Get*`, `cloudfront-keyvaluestore:Get*`, `cloudfront:Get*`, `cloudwatch:Get*`,
-    `codeartifact:Get*`, `codebuild:BatchGet*`, `codecommit:Get*`, `codepipeline:Get*`,
-    `cognito-identity:Get*`, `connect:Get*`, `credentialbroker:Get*`, `dataexchange:Get*`,
-    `datazone:Get*`, `devicefarm:Get*`, `ebs:Get*`, `elasticloadbalancing:Get*`,
-    `elasticmapreduce:Get*`, `emr-containers:Get*`, `emr-serverless:Get*`, `finspace:Get*`,
-    `frauddetector:Get*`, `gamelift:Get*`, `gameliftstreams:Get*`, `glacier:Get*`, `glue:BatchGet*`,
-    `glue:Get*`, `greengrass:Get*`, `health-agent:Get*`, `imagebuilder:Get*`, `interconnect:Get*`,
-    `invoicing:Get*`, `iot:Get*`, `iotmanagedintegrations:Get*`, `iotsitewise:BatchGet*`,
-    `iotsitewise:Get*`, `iottwinmaker:Get*`, `iotwireless:Get*`, `ivs:BatchGet*`, `ivs:Get*`,
-    `kinesis:Get*`, `kinesisvideo:Get*`, `lex:Get*`, `lightsail:Get*`, `macie2:Get*`,
-    `mediastore:Get*`, `medical-imaging:Get*`, `mobiletargeting:Get*`, `neptune-db:Get*`,
-    `omics:Get*`, `osm:BatchGet*`, `osm:Get*`, `pca-connector-scep:Get*`, `polly:Get*`,
-    `profile:BatchGet*`, `profile:Get*`, `redshift-serverless:Get*`, `redshift:Get*`,
-    `rekognition:Get*`, `route53globalresolver:Get*`, `s3vectors:Get*`, `sdb:Get*`,
+    `cloudextensions:Get*`, `cloudfront-keyvaluestore:Get*`, `cloudfront:Get*`, `codeartifact:Get*`,
+    `codebuild:BatchGet*`, `codecommit:Get*`, `codepipeline:Get*`, `cognito-identity:Get*`,
+    `connect:Get*`, `credentialbroker:Get*`, `dataexchange:Get*`, `datazone:Get*`,
+    `devicefarm:Get*`, `ebs:Get*`, `elasticloadbalancing:Get*`, `elasticmapreduce:Get*`,
+    `emr-containers:Get*`, `emr-serverless:Get*`, `finspace:Get*`, `frauddetector:Get*`,
+    `gamelift:Get*`, `gameliftstreams:Get*`, `glacier:Get*`, `glue:BatchGet*`, `glue:Get*`,
+    `greengrass:Get*`, `health-agent:Get*`, `imagebuilder:Get*`, `interconnect:Get*`, `iot:Get*`,
+    `iotmanagedintegrations:Get*`, `iotsitewise:BatchGet*`, `iotsitewise:Get*`, `iottwinmaker:Get*`,
+    `iotwireless:Get*`, `ivs:BatchGet*`, `ivs:Get*`, `kinesis:Get*`, `kinesisvideo:Get*`,
+    `lex:Get*`, `lightsail:Get*`, `macie2:Get*`, `mediastore:Get*`, `medical-imaging:Get*`,
+    `mobiletargeting:Get*`, `neptune-db:Get*`, `omics:Get*`, `osm:BatchGet*`, `osm:Get*`,
+    `pca-connector-scep:Get*`, `profile:BatchGet*`, `profile:Get*`, `redshift-serverless:Get*`,
+    `redshift:Get*`, `rekognition:Get*`, `route53globalresolver:Get*`, `s3vectors:Get*`, `sdb:Get*`,
     `security-ir:Get*`, `ses:Get*`, `states:Get*`, `textract:Get*`, `tnb:Get*`, `waf-regional:Get*`,
-    `waf:Get*`, `wafv2:Get*`, `wickr:Get*`, `wisdom:Get*`, `workmailmessageflow:Get*`) and 31
+    `waf:Get*`, `wafv2:Get*`, `wickr:Get*`, `wisdom:Get*`, `workmailmessageflow:Get*`) and 29
     AWS-managed policies (were LOW): AIDevOpsAgentReadOnlyAccess, AmazonBedrockReadOnly,
     AmazonChimeReadOnly, AmazonConnectReadOnlyAccess, AmazonGlacierReadOnlyAccess,
     AmazonKinesisReadOnlyAccess, AmazonKinesisVideoStreamsReadOnlyAccess, AmazonMacieReadOnlyAccess,
-    AmazonOmicsReadOnlyAccess, AmazonRedshiftReadOnlyAccess, AmazonRekognitionServiceRole,
+    AmazonOmicsReadOnlyAccess, AmazonRekognitionServiceRole,
     AmazonRoute53GlobalResolverReadOnlyAccess, AmazonSESReadOnlyAccess,
-    AmazonWorkMailMessageFlowReadOnlyAccess, AmazonWorkMailReadOnlyAccess, AWSBillingReadOnlyAccess,
+    AmazonWorkMailMessageFlowReadOnlyAccess, AmazonWorkMailReadOnlyAccess,
     AWSCleanRoomsReadOnlyAccess, AWSCodePipeline_ReadOnlyAccess, AWSDataExchangeReadOnly,
     AWSElementalMediaStoreReadOnly, AWSFMMemberReadOnlyAccess, AWSGreengrassReadOnlyAccess,
     AWSHealthImagingReadOnlyAccess, AWSImageBuilderReadOnlyAccess, AWSIoTWirelessReadOnlyAccess,
@@ -3117,8 +3114,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   token, key, secret, password, credential, passphrase or private, was classified from its API
   reference: sensitive (a secret of a resource, a third party or another identity; environment
   variables returned in clear, as `lambda:GetFunctionConfiguration`; deployed code, as
-  `lambda:GetFunction`; stored data, as `s3:GetObject`), caller-own, or metadata. 129 more
-  actions are HIGH "allows sensitive reads" (upgrade notes). Not sensitive: credentials or data
+  `lambda:GetFunction`; stored data, as `s3:GetObject`), caller-own, or metadata. 124 more
+  actions are HIGH "allows sensitive reads" (upgrade notes), and so is `apigateway:GET` on every
+  API key written as an ARN (`arn:aws:apigateway:*::/apikeys`, `/apikeys/*`), which had no
+  finding. Reviewed and not rated: `polly:GetVoice` (the recordings' S3 URLs, no audio),
+  `cloudextensions:GetProfile` (its secret key masked), `tnb:GetSolNetworkPackageContent` (the
+  descriptor only), and two known limits (docs/SERVICES.md):
+  `cloudwatch:GetSpaceCredentialsForOrganization` (member-account credentials, issued to the
+  management or delegated-admin account only; `cloudwatch:Get*` is in most monitoring roles) and
+  the beta `invoicing:GetProcurementPortalPreference` (its shared secret unconfirmed). Not sensitive: credentials or data
   of the caller itself or limited by its own grants (`redshift-data:GetStatementResult`, whose
   results only the role that ran the statement reads, `qbusiness:GetDocumentContent`, checked
   against the document ACLs, `lakeformation:GetTemporaryGlueFunctionCredentials`,
