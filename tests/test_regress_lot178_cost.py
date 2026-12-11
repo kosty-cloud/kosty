@@ -756,3 +756,107 @@ def test_rds_002_unpriced_target_is_named():
 def test_rds_002_unpriced_class_still_says_so():
     [finding] = _oversized(_db("mysql", "db.zz9.2xlarge"), orderable=["db.zz9.large"])
     assert finding.risk == "Low CPU — downsize to db.zz9.xlarge (price unknown for db.zz9.2xlarge)"
+
+
+# --------------------------------------------------------------------------
+# Review 3: every engine's smallest class of each family (price list)
+# --------------------------------------------------------------------------
+
+# AmazonRDS us-east-1 bulk file (2026-12-10), OnDemand Single-AZ / Multi-AZ instance rows (Aurora
+# with I/O-Optimized; SQL Server and Oracle editions with every licence model, RDS Custom apart;
+# Outposts left out): the engines (RDS Engine names) and, for each family, its smallest size
+# ("m5.large" = db.m5 starts at large). SQL Server "Standard Developer" has no RDS engine name.
+ENGINE_MINIMA = """
+aurora aurora-mysql: r3.large r4.large r5.large r6g.large r6i.large r7g.large r7i.large r8a.large r8g.large
+    r9g.large t2.small t3.small t4g.medium x2g.large
+aurora-postgresql: r4.large r5.large r6g.large r6gd.xlarge r6i.large r6id.24xlarge r7g.large r7i.large
+    r8a.large r8g.large r8gd.xlarge r9g.large t3.medium t4g.medium x2g.large
+custom-oracle-ee custom-oracle-ee-cdb: m5.large m6i.large m7i.large r5.large r5b.large r6i.large r7i.large
+    t3.medium x2iedn.xlarge x2iezn.2xlarge
+custom-oracle-se2 custom-oracle-se2-cdb: m6i.large m7i.large r5b.large r6i.large r7i.large t3.medium
+    x2iedn.xlarge x2iezn.2xlarge
+custom-sqlserver-dev: m5.xlarge m6i.xlarge r5.xlarge r5b.xlarge r6i.xlarge x2iedn.xlarge
+custom-sqlserver-ee: m5.large m6i.large r5.large r5b.xlarge r6i.large x2iedn.xlarge
+custom-sqlserver-se: m5.large m6i.large r5.large r5b.large r6i.large x2iedn.xlarge
+custom-sqlserver-web: m5.large m6i.large r5.large r5b.large r6i.large
+db2-ae: m6i.large m6idn.2xlarge m6in.large m7i.large r6i.large r6idn.2xlarge r6in.large r7i.large t3.small
+    x2iedn.xlarge
+db2-ce: m7i.large t3.small
+db2-se: m6i.large m6idn.large m6in.large m7i.large r6i.large r6idn.large r6in.large r7i.large t3.small
+    x2iedn.xlarge
+mariadb: m3.medium m4.large m5.large m5d.large m6g.large m6gd.large m6i.large m6id.large m6idn.large
+    m6in.large m7g.large m7i.large m8a.large m8g.large m8gd.large m9g.large r3.large r4.large r5.large
+    r5b.large r5d.large r6g.large r6gd.large r6i.large r6id.large r6idn.large r6in.large r7g.large r7i.large
+    r8a.large r8g.large r8gd.large r9g.large t2.micro t3.micro t4g.micro x2g.large x2iedn.xlarge
+mysql postgres: m1.small m2.xlarge m3.medium m4.large m5.large m5d.large m6g.large m6gd.large m6i.large
+    m6id.large m6idn.large m6in.large m7g.large m7i.large m8a.large m8g.large m8gd.large m9g.large r3.large
+    r4.large r5.large r5b.large r5d.large r6g.large r6gd.large r6i.large r6id.large r6idn.large r6in.large
+    r7g.large r7i.large r8a.large r8g.large r8gd.large r9g.large t1.micro t2.micro t3.micro t4g.micro
+    x2g.large x2iedn.xlarge
+oracle-ee oracle-ee-cdb: m3.medium m4.large m5.large m5d.large m6i.large m6id.large m6in.large m7i.large
+    m8i.large r3.large r4.large r5.large r5b.large r5d.large r6i.large r6id.large r6in.large r7i.large
+    r8i.large t2.micro t3.small x1.16xlarge x1e.xlarge x2idn.16xlarge x2iedn.xlarge x2iezn.2xlarge z1d.large
+oracle-se2 oracle-se2-cdb: m3.medium m4.large m5.large m5d.large m6i.large m6id.large m6in.large m7i.large
+    m8i.large r3.large r4.large r5.large r5b.large r5d.large r6i.large r6id.large r6in.large r7i.large
+    r8i.large t2.micro t3.small x1e.xlarge x2iedn.xlarge x2iezn.2xlarge z1d.large
+sqlserver-dev-ee: m6i.xlarge m7i.xlarge m8a.large m8i.large m8id.large r6i.xlarge r7i.xlarge r8a.large
+    r8i.large r8id.large x2m.xlarge
+sqlserver-ee: m4.xlarge m5.xlarge m5d.xlarge m6i.xlarge m7i.xlarge m8a.xlarge m8i.xlarge m8id.xlarge
+    r4.xlarge r5.xlarge r5b.xlarge r5d.xlarge r6i.xlarge r7i.xlarge r8a.xlarge r8i.xlarge r8id.xlarge
+    t3.xlarge x1.16xlarge x1e.xlarge x2iedn.xlarge x2m.xlarge z1d.xlarge
+sqlserver-ex: t2.micro t3.micro
+sqlserver-se: m4.large m5.large m5d.large m6i.large m7i.large m8a.large m8i.large m8id.large r4.large
+    r5.large r5b.large r5d.large r6i.large r7i.large r8a.large r8i.large r8id.large t3.xlarge x1.16xlarge
+    x1e.xlarge x2iedn.xlarge x2m.xlarge z1d.large
+sqlserver-web: m4.large m5.large m5d.large m6i.large m7i.large m8a.large m8i.large m8id.large r3.large
+    r4.large r5.large r5b.large r5d.large r6i.large r7i.large r8a.large r8i.large r8id.large t2.small
+    t3.small z1d.large
+"""
+
+
+def _engine_minima():
+    cases, engines = [], []
+    for line in ENGINE_MINIMA.strip().splitlines():
+        if not line.startswith(" "):
+            names, _, line = line.partition(":")
+            engines = names.split()
+        for item in line.split():
+            family, _, size = item.rpartition(".")
+            cases += [(engine, f"db.{family}", size) for engine in engines]
+    return cases
+
+
+def test_engine_minima_are_read():
+    cases = _engine_minima()
+    assert len({engine for engine, _f, _s in cases}) == 26 and len(cases) == 428
+
+
+@pytest.mark.parametrize("engine,family,smallest", _engine_minima(), ids=lambda v: str(v))
+def test_smallest_rds_size_matches_each_engine(engine, family, smallest):
+    """Review 3 of lot 178: without the orderable classes, rds-002 takes each family's smallest
+    size from its rule: for every engine it must be the price list's (SQL Server Enterprise has no
+    db.m5.large, Aurora PostgreSQL no db.t3.small ...): a size the engine does not offer is not
+    suggested, and the smallest one is not downsized."""
+    from kosty.providers.aws.services.rds.check_oversized_instances import _smallest_rds_size
+    assert _smallest_rds_size(f"{family}.{smallest}", engine)
+    for size in ("micro", "small", "medium", "large", "xlarge", "2xlarge", "4xlarge", "24xlarge"):
+        if _pricing._size_units(size) > _pricing._size_units(smallest):
+            assert not _smallest_rds_size(f"{family}.{size}", engine)
+
+
+@pytest.mark.parametrize("klass,engine,smallest", [
+    ("db.m5.xlarge", "SQLSERVER-EE", True), ("db.m5.large", "sqlserver-ee", False),
+    ("db.m5.large", "sqlserver-se", True), ("db.m5.large", None, True), ("db.t3.micro", "sqlserver-ex", True),
+])
+def test_engine_names_and_other_engines(klass, engine, smallest):
+    from kosty.providers.aws.services.rds.check_oversized_instances import _smallest_rds_size
+    assert _smallest_rds_size(klass, engine) is smallest
+
+
+def test_rds_002_sqlserver_ee_xlarge_is_not_downsized():
+    """Bug: a SQL Server Enterprise db.m5.xlarge at low CPU was told to move to db.m5.large,
+    which SQL Server Enterprise does not offer (orderable classes unreadable)."""
+    db = _db("sqlserver-ee", "db.m5.xlarge", LicenseModel="license-included")
+    assert _oversized(db) == []
+    assert len(_oversized(_db("sqlserver-ee", "db.m5.2xlarge", LicenseModel="license-included"))) == 1
+
