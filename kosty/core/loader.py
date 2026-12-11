@@ -265,7 +265,8 @@ class PluginLoader:
         candidates = []
         refused_dirs = []
         walked = set()   # manifest-style paths of the .py files seen (symlinked dirs are not walked)
-        for root, dirs, files in os.walk(path):
+        unlisted = []    # directories os.walk could not list (chmod 000): their files are not seen
+        for root, dirs, files in os.walk(path, onerror=unlisted.append):
             dirs[:] = sorted(d for d in dirs if d != '__pycache__')
             for filename in sorted(files):
                 if filename.endswith('.py'):
@@ -296,10 +297,24 @@ class PluginLoader:
                 else:
                     self._refuse(module_name, filepath)
 
+        # A directory that cannot be listed: os.walk skipped it without a word, its files were
+        # said "Missing plugin ... (deleted, or in a symlinked directory)" (nothing at all
+        # without a manifest), the wrong cause. Named as it is, exit 1 as before.
+        unreadable = []
+        for error in unlisted:
+            directory = getattr(error, 'filename', None) or path
+            unreadable.append(directory)
+            name = self._display_path(directory) if directory != path else path
+            self._errors.append(
+                f"Unreadable plugin directory: {name} ({error.strerror or type(error).__name__}): its checks"
+                f" are not loaded; fix its permissions or reinstall kosty")
+
         # A file listed in the manifest but gone from disk: its checks are
         # missing (the scan said "No issues found"): a loader error
         if self._manifest is not None:
             for rel_path in sorted(self._manifest):
+                if any(_within(os.path.join(path, rel_path), d) for d in unreadable):
+                    continue   # named by its unreadable directory
                 if rel_path.endswith('.py') and rel_path not in walked:
                     self._errors.append(
                         f"Missing plugin: {rel_path} is listed in plugins.sha256 but was not found (deleted, or in a"

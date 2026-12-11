@@ -74,6 +74,14 @@ follow"); a symbolic link to a file that does not exist is no configuration file
 The file is looked for and read once: the "Config:" line printed with the credentials names the
 file read, without looking for it again.
 
+YAML anchors and aliases (`&arns [...]`, then `arns: *arns`) can reuse a block. Aliases that
+add more than 100,000 values or 10,000,000 characters to the file once expanded (nested
+aliases of aliases: a "billion laughs"), or an alias inside the block it names (a recursive
+alias), are a configuration error (exit 1) when the file is read. Validation errors name a
+value that should be one text by its type ("Invalid ARN: expected a string, got a list of 9
+items"), cut a value longer than 200 characters, and list each kind of error 20 times at most
+("… and 12 more invalid ARNs").
+
 ## Profile System
 
 ### Default Profile
@@ -173,6 +181,14 @@ the scan runs no check. In both modes a check file listed in the manifest but mi
 disk is an error (exit 1): its checks would silently not run. After removing or renaming a
 check on purpose, regenerate the manifest (`python scripts/generate_manifest.py`).
 
+A check file or a plugin directory kosty cannot read (chmod 000, an I/O error) is refused like a
+modified one: "Unreadable plugin: <file>" or "Unreadable plugin directory: <dir>", its checks
+are not loaded, the others run, exit 1. Checks are loaded and verified only from a directory:
+kosty run from a zip archive (a zipapp, a pex, a zip on `PYTHONPATH`) loads none and exits 1
+("install kosty as a directory"). A scan that loaded no check at all, and a per-service command
+(or `kosty ai audit`) whose service has no check loaded ("No SNS check is available"), exit 1
+instead of reporting "No issues found".
+
 The open-source manifest is unsigned and sits in the same directory as the plugins. It
 detects stray, edited or corrupted files. It does not stop someone who can write to that
 directory, because they can rewrite the manifest too; file permissions on the directory
@@ -207,6 +223,16 @@ than `legacy`, `standard` or `adaptive`, written in lower case; attempts that ar
 number of 1 or more) is a configuration error, exit 1, before the scan (with `--profiles`, the
 profiles using it fail). An AWS profile `retry_mode` that is no such mode is replaced by
 `standard`, with a warning on stderr; the run goes on.
+
+A proxy variable botocore cannot parse (`HTTPS_PROXY=http://[bad`, a port that is no number;
+`HTTP_PROXY` for `http://` endpoints, the lower-case variable first) is a configuration error
+too, exit 1 before the scan, naming the variable; a proxy `NO_PROXY` bypasses, or that of the
+other scheme, is not used and not checked.
+
+The startup STS call (account id, rejected credentials) uses these timeouts and retries: when
+STS throttles, fails or refuses the connection the run stops (exit 5) within seconds, but an STS
+that accepts the connection and never answers holds it for up to `read_timeout` × attempts (4
+minutes with the defaults: 60 s × 4).
 
 ## Organization Scan Concurrency
 

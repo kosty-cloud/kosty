@@ -140,6 +140,15 @@ def loaded_registry():
     yield loader
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _registry_loaded_from_the_start(_isolate_aws_environment_for_the_session, loaded_registry):
+    """Every test starts with the real checks registered, run alone or in the suite: a test
+    relying on the checks an earlier test happened to load failed alone (lot 186: the ai
+    audit total, "No Bedrock, SageMaker check is available"). A test that needs an empty or
+    a different registry uses clean_registry."""
+    yield
+
+
 @pytest.fixture(autouse=True)
 def _restore_signal_handlers():
     """kosty.cli.main() installs SIGINT / SIGTERM handlers: none may leak into
@@ -216,6 +225,11 @@ def _isolate(mp, empty):
     """Neutralise the developer's AWS environment with *mp* (a MonkeyPatch)."""
     for name in _LEAKY_AWS_VARIABLES:
         mp.delenv(name, raising=False)
+    for name in list(os.environ):
+        if name.lower().endswith('_proxy'):
+            # HTTP(S)_PROXY / NO_PROXY of the shell: a malformed one is a configuration error
+            # (lot 186), a valid one sent the fake 127.0.0.1 endpoints through the proxy
+            mp.delenv(name, raising=False)
     mp.setenv("AWS_EC2_METADATA_DISABLED", "true")
     mp.setenv("AWS_CONFIG_FILE", str(empty / "config"))
     mp.setenv("AWS_SHARED_CREDENTIALS_FILE", str(empty / "credentials"))
