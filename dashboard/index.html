@@ -261,29 +261,40 @@
                 const resource = item.ResourceId || item.resource_id || Math.random().toString(36);
                 return [[`${account}|${region}|${service}|${resource}`, Number(item.monthly_savings) || 0]];
             };
-            // Python's round(x, 2), as the CLI's totals (models.deduplicated_savings): the
-            // nearest cent to the exact value of x, a tie to the even cent. Math.round(x * 100)
-            // rounded x * 100, itself rounded (10.045 is 10.04499..., x * 100 is 1004.5): the
-            // dashboard total could be a cent above the CLI's.
-            const roundCents = (x) => {
-                if (x >= 1e21) return x;   // a whole number, written in exponent form
-                if (!Number.isFinite(x) || x < 0) return Math.round(x * 100) / 100;   // not a saving
-                const exact = x.toFixed(100);   // the exact decimal value of x
-                const cut = exact.indexOf('.') + 3;
-                const down = Number(exact.slice(0, cut));
-                const rest = exact.slice(cut);
-                const up = Number(((Math.round(down * 100) + 1) / 100).toFixed(2));
-                if (/^50*$/.test(rest)) return Math.round(down * 100) % 2 === 0 ? down : up;
-                return rest[0] >= '5' ? up : down;
+            // Python's f"{x:.2f}" of a finite x: the exact value of x to the nearest cent, a tie
+            // to the even cent. toFixed(2) rounds the exact value too, but a tie up ($0.125 read
+            // "0.13", "0.12" in the CLI): the cents of a tie are taken from x's exact digits
+            // (BigInt). From 1e21 on, a float is a whole number toFixed writes in exponent form:
+            // its exact digits, as Python writes them.
+            const fixed2 = (x) => {
+                const sign = x < 0 || Object.is(x, -0) ? '-' : '';
+                const size = Math.abs(x);
+                if (size >= 1e21) return `${sign}${BigInt(size)}.00`;
+                const exact = size.toFixed(100);   // the exact decimal value of x
+                const point = exact.indexOf('.');
+                if (!/^50*$/.test(exact.slice(point + 3))) return sign + size.toFixed(2);   // no tie
+                let cents = BigInt(exact.slice(0, point) + exact.slice(point + 1, point + 3));
+                if (cents % 2n === 1n) cents += 1n;   // the tie goes to the even cent
+                const digits = cents.toString().padStart(3, '0');
+                return `${sign}${digits.slice(0, -2)}.${digits.slice(-2)}`;
             };
-            // A money amount as the dashboard writes it: as the CLI writes it (Python's
-            // f"{x:.2f}"), roundCents then two decimals. toFixed(2) rounded the binary value, up on
-            // a tie: $0.125 read "0.13" here and "0.12" in the CLI. From 1e21 on, a float is a whole
-            // number toFixed writes in exponent form: its exact digits (BigInt), as Python does.
+            // Python's round(x, 2), as the CLI's totals (models.deduplicated_savings): the float
+            // nearest fixed2(x) (Python parses its correctly rounded digits back). Math.round(x * 100)
+            // rounded x * 100, itself rounded (10.045 is 10.04499..., x * 100 is 1004.5): the
+            // dashboard total could be a cent above the CLI's; down / up built from x * 100 were off
+            // from ~$4.5e13 on ($74,567,129,437,223.83 read .81).
+            const roundCents = (x) => (Number.isFinite(x) ? Number(fixed2(x)) : x);
+            // Python's round() of a float to a whole number: a tie to the even one (Math.round: up).
+            const roundHalfEven = (v) => {
+                const r = Math.round(v);
+                return r - v === 0.5 && r % 2 !== 0 ? r - 1 : r;
+            };
+            // A money amount as the dashboard writes it: as the CLI writes it (f"{x:.2f}"), an
+            // infinite figure "inf" ("Infinity" in JavaScript).
             const money = (x) => {
-                const cents = roundCents(Number(x) || 0);
-                if (!Number.isFinite(cents)) return String(cents);
-                return Math.abs(cents) >= 1e21 ? `${BigInt(cents)}.00` : cents.toFixed(2);
+                const value = Number(x) || 0;
+                if (!Number.isFinite(value)) return value > 0 ? 'inf' : '-inf';
+                return fixed2(value);
             };
             const dedupSavings = (items) => {
                 const best = {};
@@ -304,7 +315,12 @@
                 const floors = amounts.map(amount => Math.floor(amount * 100));
                 const order = floors.map((_, i) => i).sort((i, j) =>
                     (amounts[j] * 100 - floors[j]) - (amounts[i] * 100 - floors[i]) || i - j);
-                let left = Math.round(total * 100) - floors.reduce((a, b) => a + b, 0);
+                let floored = 0;
+                for (const floor of floors) {   // exact while under the bound, as the CLI decides
+                    floored += floor;
+                    if (!(-(2 ** 52) < floored && floored < 2 ** 52)) return null;
+                }
+                let left = roundHalfEven(total * 100) - floored;   // round(), as Python
                 if (left > 0 && order.length) {
                     // one cent per full pass to every amount, the first `rest` in order one more
                     const passes = Math.floor(left / order.length), rest = left % order.length;

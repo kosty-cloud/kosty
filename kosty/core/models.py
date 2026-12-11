@@ -166,7 +166,8 @@ def attributed_cents(amounts, total: float) -> Optional[List[int]]:
     (dashboard/index.html, attributedCents) does the same, operation for operation.
 
     None when the figures are beyond exact cents (a headline of EXACT_CENTS cents or more,
-    infinite or not a number): the caller rounds each amount alone, as 3.13.0 did. The cents
+    infinite or not a number, or the amounts' floors adding up, row after row, to as much):
+    the caller rounds each amount alone, as 3.13.0 did. The cents
     left were handed out one pass of len(amounts) cents at a time: a headline of ~1e25 $/month
     left ~1e16 cents, an endless loop. The passes are now counted (divmod), not run.
     """
@@ -176,7 +177,14 @@ def attributed_cents(amounts, total: float) -> Optional[List[int]]:
     # cent comes back first
     floors = [math.floor(amount * 100) for amount in amounts]
     order = sorted(range(len(floors)), key=lambda i: (-(amounts[i] * 100 - floors[i]), i))
-    left = round(total * 100) - sum(floors)
+    floored = 0
+    for floor in floors:
+        floored += floor
+        # the rows' cents beyond exact cents too (a total far below its amounts): the dashboard's
+        # float sum stays exact, and decides as here, while every partial sum is under the bound
+        if not -EXACT_CENTS < floored < EXACT_CENTS:
+            return None
+    left = round(total * 100) - floored
     if left > 0 and order:
         # every amount gets one cent per full pass, the first `rest` in order one more
         passes, rest = divmod(left, len(order))

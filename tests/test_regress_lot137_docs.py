@@ -612,7 +612,7 @@ CHANGES = [
      'is a configuration error (exit 1) before\n    the scan'),
     ('the dashboard writes every amount as the CLI does ($0.125: $0.12, it showed $0.13)',
      'Dashboard amounts as the CLI writes them (lot 177)', 'Reports',
-     'a finding of $0.125 reads $0.12 in both'),
+     'a finding of $0.125\n    reads $0.12 in both'),
 ]
 
 

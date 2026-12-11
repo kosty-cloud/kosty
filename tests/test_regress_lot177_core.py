@@ -500,6 +500,38 @@ def test_invalid_profile_retry_mode_exit_code_unchanged(kosty, tmp_path):
     assert codes['bogus'] == codes['standard'], codes
 
 
+@pytest.mark.parametrize('retry_mode, asked', [('bogus', False), ('adaptive', True)])
+def test_mfa_code_not_asked_for_a_refused_setting(tmp_path, monkeypatch, retry_mode, asked):
+    """Review of lot 177: role_arn with mfa_serial asked the MFA code, then said the retry setting
+    is refused (exit 1): the setting is checked first. A valid setting: the code is asked."""
+    from kosty.core.exceptions import ConfigValidationError
+    _aws_profile(tmp_path, monkeypatch)
+    manager = _manager(tmp_path, monkeypatch, 'default:\n  aws_profile: p\n  role_arn: arn:aws:iam::111111111111:role/r\n'
+                                              '  mfa_serial: arn:aws:iam::111111111111:mfa/u\n')
+    monkeypatch.setenv('AWS_RETRY_MODE', retry_mode)
+    with patch.object(type(manager), 'read_mfa_token', return_value='123456') as read, \
+            patch('kosty.providers.aws.assume.assumed_session', side_effect=RuntimeError('no AWS here')):
+        if asked:
+            from kosty.core.exceptions import AuthenticationError
+            with pytest.raises(AuthenticationError):   # the AssumeRole stub fails
+                manager.get_aws_session(region='us-east-1')
+        else:
+            with pytest.raises(ConfigValidationError, match="^AWS_RETRY_MODE is 'bogus'"):
+                manager.get_aws_session(region='us-east-1')
+    assert read.called == asked
+
+
+def test_mfa_probe_of_a_missing_profile_is_left_to_the_session(tmp_path, monkeypatch):
+    """The probe session cannot be built (aws_profile missing): the credentials error, as before."""
+    from kosty.core.exceptions import AuthenticationError
+    _aws_profile(tmp_path, monkeypatch)
+    manager = _manager(tmp_path, monkeypatch, 'default:\n  aws_profile: gone\n  role_arn: arn:aws:iam::111111111111:role/r\n'
+                                              '  mfa_serial: arn:aws:iam::111111111111:mfa/u\n')
+    with patch.object(type(manager), 'read_mfa_token', return_value='123456'), \
+            pytest.raises(AuthenticationError):
+        manager.get_aws_session(region='us-east-1')
+
+
 def test_profiles_fail_with_exit_1_not_3(tmp_path, monkeypatch):
     """Bug: each profile "unusable: InvalidRetryModeError ...", a credentials failure (exit 3)."""
     outcome, scans = _cli(tmp_path, monkeypatch, ['audit', '--profiles', '--output', 'console'],
@@ -570,6 +602,10 @@ def test_huge_figures_do_not_loop(magnitude):
     ([1.0], 5.0, [500]), ([], 0.0, []), ([], 0.01, []), ([0.0] * 3, 1e13, [333333333333334, 333333333333333,
                                                                           333333333333333]),
     ([1.0], float('inf'), None), ([1.0], float('nan'), None),
+    # the floors added row after row reach 2 ** 52 cents (a total far below its amounts)
+    ([2e13, 2e13, 2e13], 1.0, None), ([2e13, 2e13], 1.0, [2 * 10 ** 15 - 1] * 2),   # one cent given back each
+    ([45035996273704.96], 1.0, None), ([-45035996273704.96, 1.0], 1.0, None),
+    ([45035996273704.94], 1.0, [2 ** 52 - 3]),
 ])
 def test_bounds(amounts, total, expected):
     assert models.attributed_cents(amounts, total) == expected
@@ -606,6 +642,11 @@ def _node(script, timeout=20):
     ([45035996273704.96], 45035996273704.96), ([1.0, 1.0], 2.02), ([1.0, 1.0], 2.03), ([1.0, 1.0], 1.98),
     ([1.0, 1.0], 1.97), ([1.0], 5.0), ([], 0.0), ([], 0.01), ([0.0] * 3, 1e13), ([0.004, 0.006, 0.0], 0.10),
     ([0.0], 1e12), ([0.0104 * 730, 0.0104 * 365, 3.796], 15.18),
+    # total * 100 ending in .5: Python's round() to even, Math.round up (review of lot 177)
+    ([41843122181720.55], 41843122181720.55), ([0.125], 0.125), ([0.0], 0.125), ([0.0, 0.0], 0.375),
+    ([22517998136852.49], 22517998136852.49),
+    ([2e13, 2e13, 2e13], 1.0), ([2e13, 2e13], 1.0), ([1e14, 1e14, 3e14], 265.125), ([-45035996273704.96, 1.0], 1.0),
+    ([45035996273704.96], 1.0), ([45035996273704.94], 1.0),
 ])
 def test_dashboard_mirrors_the_cli(amounts, total):
     """attributedCents: null where attributed_cents is None, the same cents otherwise; fast."""
@@ -625,17 +666,18 @@ def test_dashboard_nan_total_is_beyond_exact_cents():
 def test_dashboard_cards_are_the_cli_rows(big):
     """Beyond exact cents (or infinite), each card is its row rounded alone as the CLI rounds it:
     Python round(x, 2), $0.12 for 0.125 (Math.round(x * 100) / 100 said $0.13)."""
-    items = [_f('vol-1', big, service='EBS'), _f('i-1', 0.125), _f('db-1', 2.675, service='RDS')]
+    items = [_f('vol-1', big, service='EBS'), _f('i-1', 0.125), _f('db-1', 2.675, service='RDS'),
+             _f('lb-1', 74567129437223.83, service='LB'), _f('nat-1', 5e13 + 0.125, service='NAT')]
     reporter = CostOptimizationReporter()
     for item in items:
         reporter.add_results(item['Service'].lower(), 'audit', [item], A)
     reporter.attribute_savings()
-    rows = {s.upper(): reporter.results[A][s]['audit']['monthly_savings'] for s in ('ebs', 'ec2', 'rds')}
+    rows = {s.upper(): reporter.results[A][s]['audit']['monthly_savings'] for s in ('ebs', 'ec2', 'rds', 'lb', 'nat')}
     data = {'results': {A: items}}
     cards = _node(f"const s = attributedSavings({json.dumps(data['results'][A])}, serviceOf);"
                   " console.log(JSON.stringify(Object.entries(s).map(([k, v]) => [k, String(v)])));")
     assert {k: float(v) for k, v in cards} == rows
-    assert rows['EC2'] == 0.12 and rows['RDS'] == 2.67
+    assert rows['EC2'] == 0.12 and rows['RDS'] == 2.67 and rows['LB'] == 74567129437223.83
 
 
 # --------------------------------------------------------------------------
@@ -694,7 +736,27 @@ def test_paths_without_a_loop_unchanged(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------
 
 MONEY = [0, 0.125, 0.375, 2.675, 10.045, 1.005, 26.125, 0.005, 0.015, 1 / 3, 7.59, 3.796, 0.0049999,
-         45035996273704.96, 1e15 + 0.3, 1e20 + 0.5, 1e21, 1.5e22, 123456789.125, 1e300]
+         45035996273704.96, 1e15 + 0.3, 1e20 + 0.5, 1e21, 1.5e22, 123456789.125, 1e300,
+         # from ~$4.5e13 on, roundCents built its cents from x * 100, inexact (review of lot 177)
+         74567129437223.83, 5e13 + 0.125, 5e13 + 0.375, 7e13 + 0.0078125, 1e15 + 0.125, 1.1e15 + 0.25,
+         41843122181720.55, 22517998136852.49, -0.125, -2.675, -1e15 - 0.125]
+
+
+def _money_values(rng, count):
+    """*count* amounts over 1e-3 to 1e20: random doubles, cents, eighths (ties), three decimals."""
+    values = []
+    for _ in range(count):
+        magnitude = 10 ** rng.uniform(-3, 20)
+        kind = rng.random()
+        if kind < .3:
+            values.append(magnitude * rng.random())
+        elif kind < .55:
+            values.append(round(magnitude, 2))
+        elif kind < .8:
+            values.append(round(magnitude * 8) / 8)
+        else:
+            values.append(round(magnitude, 3))
+    return values
 
 
 def test_dashboard_money_is_the_clis():
@@ -702,22 +764,29 @@ def test_dashboard_money_is_the_clis():
     binary value, a tie up) and "$0.12" in the CLI (Python's f"{x:.2f}", round(x, 2))."""
     rng = random.Random(177)
     values = MONEY + [round(rng.random() * 10 ** rng.randint(0, 7), 3) for _ in range(3000)] + \
-        [rng.randint(1, 10 ** 6) / 8 for _ in range(1000)]
-    written = _node(f"console.log(JSON.stringify({json.dumps(values)}.map(money)))")
+        [rng.randint(1, 10 ** 6) / 8 for _ in range(1000)] + _money_values(rng, 20000) + \
+        [rng.uniform(5e13, 1.1e15) for _ in range(5000)]
+    written, rounded = _node(f"const v = {json.dumps(values)};"
+                             " console.log(JSON.stringify([v.map(money), v.map(roundCents)]))")
     differ = [(v, f'{v:.2f}', w) for v, w in zip(values, written) if f'{v:.2f}' != w]
     assert differ == []
-    # an infinite figure (a corrupt price) is written, not a crash (BigInt(Infinity) throws)
-    assert _node("console.log(JSON.stringify([money(Infinity), money('12.5'), money(null), money('n/a')]))") == \
-        ['Infinity', '12.50', '0.00', '0.00']
+    differ = [(v, round(v, 2), r) for v, r in zip(values, rounded) if round(v, 2) != float(r)]   # JSON: 1e18 as int
+    assert differ == []
+    # minus zero as Python writes and rounds it (f"{-0.0:.2f}" is '-0.00', round(-0.0, 2) is -0.0)
+    assert _node("console.log(JSON.stringify([fixed2(-0), fixed2(-0.001), Object.is(roundCents(-0), -0),"
+                 " Object.is(roundCents(-0.001), -0)]))") == [f'{-0.0:.2f}', f'{-0.001:.2f}', True, True]
+    # an infinite figure (a corrupt price) is written as the CLI writes it, not a crash
+    assert _node("console.log(JSON.stringify([money(Infinity), money(-Infinity), money('12.5'), money(null),"
+                 " money('n/a')]))") == [f'{float("inf"):.2f}', '-inf', '12.50', '0.00', '0.00']
 
 
 def test_dashboard_writes_every_amount_with_money():
-    """No amount is written with toFixed(2) any more (only roundCents and money use it); the
+    """No amount is written with toFixed(2) any more (only fixed2, without a tie, uses it); the
     issue cards, defined outside the data helpers, are given money."""
     root = Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     text = (root / 'dashboard' / 'index.html').read_text(encoding='utf-8')
     lines = [line for line in text.splitlines() if 'toFixed(2)' in line and not line.strip().startswith('//')]
-    assert len(lines) == 2 and 'const up = ' in lines[0] and 'cents.toFixed(2)' in lines[1], lines
+    assert len(lines) == 1 and 'return sign + size.toFixed(2);   // no tie' in lines[0], lines
     assert 'severityColors, money }) => {' in text and 'severityColors={severityColors} money={money} />' in text
     for shown in ('${money(groupSavings)}/mo', '${money(item.monthly_savings)}/month', '${money(annualSavings)}',
                   '${money(selectedIssue.monthly_savings * 12)}', '${money(stats.totalMonthlySavings * 12)}',
