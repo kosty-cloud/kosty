@@ -903,3 +903,15 @@ def test_file_mode_of_a_new_report_unchanged(tmp_path, monkeypatch):
     mask = os.umask(0)
     os.umask(mask)
     assert stat.S_IMODE(os.stat('r.json').st_mode) == 0o666 & ~mask
+
+
+def test_report_name_taken_never_raises_when_the_directory_cannot_be_resolved(monkeypatch):
+    """Review of lot 172: report_name_taken runs inside the .sha256 failure handler; an error
+    resolving the directory (current directory removed) must not turn "saved without its
+    .sha256" into "not saved"."""
+    from kosty.core import storage
+
+    def gone(*a, **k):
+        raise FileNotFoundError(2, 'No such file or directory')
+    monkeypatch.setattr(storage, '_as_opened', gone)
+    assert storage.report_name_taken('out/r.json.sha256') is False
