@@ -785,18 +785,19 @@ CHANGES = [
      'The image\'s boto3 / botocore go from 1.44.15 to 1.44.19', 'Dependencies',
      'The Docker image ships boto3 / botocore 1.44.19 (3.13.0\'s: 1.44.15)'),
     # lot 186 (audit 49)
-    ('kosty.yaml aliases expanding beyond 100,000 values / 10,000,000 characters, or recursive: exit 1',
+    ('kosty.yaml aliases expanding beyond 1,000,000 values / 100,000,000 characters, or recursive: exit 1',
      'YAML aliases in kosty.yaml (lot 186)', 'Config',
-     'kosty.yaml YAML aliases (`*name`) that add more than 100,000 values or 10,000,000'),
+     'kosty.yaml YAML aliases (`*name`) that add more than 1,000,000 values or 100,000,000'),
     ('config errors: a list where a text is expected named by type, values cut, 20 per kind',
      'kind of error is listed 20 times at most', 'Config',
      'list each kind of error 20 times at most'),
     ('a malformed HTTP(S)_PROXY: exit 1 before the scan (3.13.0: every check failed; role_arn: 3)',
      'Proxy variable botocore cannot parse (lot 186)', 'Exit codes',
      '1 before the scan: an `HTTPS_PROXY` / `HTTP_PROXY` botocore cannot parse'),
-    ('an unlistable plugin directory: "Unreadable plugin directory" (3.13.0: "Missing plugin" / nothing)',
+    ('an unlistable plugin directory: "Unreadable plugin directory", exit 1 (3.13.0: "No issues found", exit 0)',
      'Unreadable plugin directory (lot 186)', 'Exit codes',
-     '1: a plugin directory kosty cannot list is "Unreadable plugin directory: <dir>"'),
+     '1: a plugin directory kosty cannot list is "Unreadable plugin directory: <dir>": 3.13.0\n'
+     '    silently did not run its checks'),
 ]
 
 

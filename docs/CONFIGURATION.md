@@ -75,12 +75,13 @@ The file is looked for and read once: the "Config:" line printed with the creden
 file read, without looking for it again.
 
 YAML anchors and aliases (`&arns [...]`, then `arns: *arns`) can reuse a block. Aliases that
-add more than 100,000 values or 10,000,000 characters to the file once expanded (nested
+add more than 1,000,000 values or 100,000,000 characters to the file once expanded (nested
 aliases of aliases: a "billion laughs"), or an alias inside the block it names (a recursive
-alias), are a configuration error (exit 1) when the file is read. Validation errors name a
-value that should be one text by its type ("Invalid ARN: expected a string, got a list of 9
-items"), cut a value longer than 200 characters, and list each kind of error 20 times at most
-("… and 12 more invalid ARNs").
+alias), are a configuration error (exit 1) when the file is read. Exclusions shared by every
+profile need no alias: the top-level `exclude:` is added to each profile's. Validation errors
+name a value that should be one text by its type ("Invalid ARN: expected a string, got a list
+of 9 items"), cut a value longer than 200 characters, and list each kind of error 20 times at
+most ("… and 12 more invalid ARNs").
 
 ## Profile System
 
@@ -226,8 +227,9 @@ profiles using it fail). An AWS profile `retry_mode` that is no such mode is rep
 
 A proxy variable botocore cannot parse (`HTTPS_PROXY=http://[bad`, a port that is no number;
 `HTTP_PROXY` for `http://` endpoints, the lower-case variable first) is a configuration error
-too, exit 1 before the scan, naming the variable; a proxy `NO_PROXY` bypasses, or that of the
-other scheme, is not used and not checked.
+too, exit 1 before the scan, naming the variable (a user name and password in it are shown
+`***:***`; percent-encode their special characters: `%2F`, `%23`, `%40`); a proxy `NO_PROXY`
+bypasses, or that of the other scheme, is not used and not checked.
 
 The startup STS call (account id, rejected credentials) uses these timeouts and retries: when
 STS throttles, fails or refuses the connection the run stops (exit 5) within seconds, but an STS
