@@ -43,15 +43,53 @@ def confine_local_path(file_path: str, allow_outside_cwd: bool = False) -> Path:
     are handled elsewhere and never reach this function.
     """
     resolved = Path(expand_home(file_path)).resolve()   # save_to: ~/reports, not ./~/reports
-    if allow_outside_cwd:
-        return resolved
+    if not allow_outside_cwd:
+        _refuse_outside_cwd(resolved)
+    return resolved
+
+
+def _refuse_outside_cwd(resolved: Path) -> None:
+    """SaveLocationError unless the resolved path *resolved* is in the current directory."""
     cwd = Path.cwd().resolve()
     if resolved != cwd and cwd not in resolved.parents:
         raise SaveLocationError(
             f"Refusing to write outside the current directory: {resolved}. "
             f"Pass --allow-outside-cwd (or set save_to_allow_outside: true) to override."
         )
-    return resolved
+
+
+def open_report_file(file_path: str, allow_outside_cwd: bool = False):
+    """The report file *file_path* opened for writing ('wb': created or truncated).
+
+    Every file kosty writes goes through here: the report, the CSV next to an
+    explicit report name (out/report.csv for --save-to out/report.json), each
+    .sha256 sidecar, the --profiles reports and summary. Only the --save-to
+    value used to be resolved and confined: a symbolic link planted at
+    out/report.csv or out/report.json.sha256 was followed by open(), and a file
+    outside the current directory was overwritten. Here the directory of each
+    file is resolved and confined (unless allow_outside_cwd), and the file is
+    opened without following a symbolic link at its last component
+    (O_NOFOLLOW; an lstat check where the platform has no O_NOFOLLOW, Windows).
+    A link at such a name is refused even with --allow-outside-cwd: a link
+    planted in a shared directory is not where the user asked the report to go.
+    """
+    target = Path(os.path.dirname(file_path) or '.').resolve() / os.path.basename(file_path)
+    if not allow_outside_cwd:
+        _refuse_outside_cwd(target)
+    nofollow = getattr(os, 'O_NOFOLLOW', 0)
+    if not nofollow and os.path.islink(target):
+        raise _symlink_refused(target)
+    try:
+        return open(target, 'wb', opener=lambda path, flags: os.open(path, flags | nofollow, 0o666))
+    except OSError:
+        if os.path.islink(target):   # O_NOFOLLOW: ELOOP (EMLINK on FreeBSD)
+            raise _symlink_refused(target) from None
+        raise
+
+
+def _symlink_refused(target: Path) -> SaveLocationError:
+    return SaveLocationError(
+        f"Refusing to write through a symbolic link: {target}. Remove it, or save the report elsewhere.")
 
 
 # Extensions that make the last path part a file name (others are directories).
@@ -367,12 +405,15 @@ class StorageManager:
             final_path = path.with_suffix(f'.{file_format}') if file_format else path
 
         from .reporter import _write_with_hash
+        # Each file written (the CSV sibling and the .sha256 sidecars too) is confined
+        # again and opened without following a symbolic link (open_report_file).
         if is_network:
             await self._create_directory_with_timeout(final_path.parent)
-            await self._run_with_timeout(lambda: _write_with_hash(content, str(final_path)), 30)
+            await self._run_with_timeout(
+                lambda: _write_with_hash(content, str(final_path), allow_outside_cwd=allow_outside_cwd), 30)
         else:
             final_path.parent.mkdir(parents=True, exist_ok=True)
-            _write_with_hash(content, str(final_path))
+            _write_with_hash(content, str(final_path), allow_outside_cwd=allow_outside_cwd)
 
         return str(final_path)
 

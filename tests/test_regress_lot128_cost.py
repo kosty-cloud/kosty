@@ -163,7 +163,8 @@ def test_issues_counted_without_their_items_are_kept():
     assert _summary(a=short)[1]["total_issues"] == 1
 
 
-def test_console_and_json_summary_say_so(tmp_path, capsys):
+def test_console_and_json_summary_say_so(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)   # reports are confined to the current directory (lot 169)
     runner, _summary_ = _summary(**{"prod-readonly": _result(_item()), "prod-admin": _result(_item())})
     runner.print_summary()
     out = capsys.readouterr().out

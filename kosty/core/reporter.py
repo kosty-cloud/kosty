@@ -43,14 +43,19 @@ from .models import PRICING_BASIS, PRICING_BASIS_LINE, savings_entries, total_sa
 
 # Characters that trigger formula evaluation when a cell is opened in a
 # spreadsheet. A value starting with one of these is a CSV-injection vector.
-_CSV_FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r', '\n')  # leading whitespace too (OWASP)
+# OWASP "CSV Injection" lists the full-width (double-byte) variants too:
+# ＝ ＋ － ＠ "may be interpreted as formulas in some locales (e.g., Japanese
+# environments)"; a tag value starting with ＝ was written as is.
+_CSV_FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r', '\n',  # leading whitespace too (OWASP)
+                         '\uff1d', '\uff0b', '\uff0d', '\uff20')  # ＝ ＋ － ＠
 
 
 def sanitize_csv_field(value: Any) -> str:
     """Neutralize spreadsheet formula injection in a CSV cell.
 
     AWS-provided strings (resource names, tags) are untrusted. A value whose
-    first character is one of = + - @ is prefixed with a single quote so a
+    first character is one of = + - @ (or their full-width forms ＝ ＋ － ＠,
+    a tab, CR or LF) is prefixed with a single quote so a
     spreadsheet treats it as text instead of evaluating it as a formula.
     Non-string values are returned stringified and untouched.
     """
@@ -65,7 +70,7 @@ def _is_cost(item: Dict[str, Any]) -> bool:
     return (item.get('type') or item.get('Type') or '').lower() == 'cost'
 
 
-def _write_with_hash(content: str, filename: str) -> None:
+def _write_with_hash(content: str, filename: str, allow_outside_cwd: bool = False) -> None:
     """Write content to filename and a SHA-256 sidecar alongside it.
 
     The sidecar uses the same format as sha256sum(1) so it can be verified
@@ -74,18 +79,23 @@ def _write_with_hash(content: str, filename: str) -> None:
     The sidecar records the basename, not the full path, so verification
     works when run from the report directory regardless of where the report
     was written.
+
+    Both files are confined to the current directory unless allow_outside_cwd,
+    and neither is written through a symbolic link (storage.open_report_file):
+    SaveLocationError otherwise.
     """
     from .interrupts import stop_if_interrupted
+    from .storage import open_report_file
     stop_if_interrupted()   # nothing written after Ctrl-C / SIGTERM
     # Write the exact bytes that are hashed. Text mode used the locale
     # encoding and translated '\n' to '\r\n' on Windows, so the sidecar
     # never matched the file there (and CSV rows became '\r\r\n').
     data = content.encode('utf-8')
-    with open(filename, 'wb') as f:
+    with open_report_file(filename, allow_outside_cwd) as f:
         f.write(data)
     digest = hashlib.sha256(data).hexdigest()
     # UTF-8 too: a profile name such as 审计 cannot be written in cp1252.
-    with open(f'{filename}.sha256', 'wb') as f:
+    with open_report_file(f'{filename}.sha256', allow_outside_cwd) as f:
         f.write(f'{digest}  {os.path.basename(filename)}\n'.encode('utf-8'))
 
 

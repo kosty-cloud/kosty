@@ -573,10 +573,10 @@ def test_audit_hung_share_write_says_the_report_may_be_partial(timeouts, release
     from kosty.core import reporter as reporter_module
     real = reporter_module._write_with_hash
 
-    def write(content, filename):
+    def write(content, filename, **kwargs):
         if str(filename).startswith(share):
             released.wait(8)
-        return real(content, filename)
+        return real(content, filename, **kwargs)
     monkeypatch.setattr(reporter_module, '_write_with_hash', write)
     result = _audit_cli(tmp_path, monkeypatch, ['audit', '--output', output, '--save-to', share + '/r/',
                                                 '--allow-outside-cwd'], 'default: {}\n', scan=_reporter())
@@ -589,7 +589,7 @@ def test_audit_hung_share_write_says_the_report_may_be_partial(timeouts, release
 def test_audit_other_write_error_unchanged(tmp_path, monkeypatch):
     from kosty.core import reporter as reporter_module
 
-    def full(content, filename):
+    def full(content, filename, **kwargs):
         raise OSError(28, 'No space left on device')
     monkeypatch.setattr(reporter_module, '_write_with_hash', full)
     result = _audit_cli(tmp_path, monkeypatch, ['audit', '--output', 'all', '--save-to', 'r/'], 'default: {}\n',

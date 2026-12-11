@@ -17,7 +17,6 @@ import re
 import sys
 import threading
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import List, Dict, Any, Optional
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
@@ -446,7 +445,8 @@ class MultiProfileRunner:
                 if r.get('status') == 'success' and r.get('errors')),
         }
 
-    def save_reports(self, output_format: str = 'json', output_dir: str = 'output') -> List[str]:
+    def save_reports(self, output_format: str = 'json', output_dir: str = 'output',
+                     allow_outside_cwd: bool = False) -> List[str]:
         """Write per-profile reports and a cross-profile summary to disk.
 
         JSON reports include the full finding list. The summary JSON is
@@ -459,15 +459,25 @@ class MultiProfileRunner:
         10 s for the mkdir): a share that stops answering after the validation
         blocked kosty forever after the scan, Ctrl-C included on a hard NFS / SMB
         mount. TimeoutError (an OSError) on expiry.
+
+        As a single run's report, the directory and every file (each report, its
+        .sha256, the summary) are confined to the current directory unless
+        allow_outside_cwd, and no file is written through a symbolic link
+        (storage.open_report_file): SaveLocationError.
         """
-        from .storage import StorageManager
+        from .storage import StorageManager, confine_local_path
         storage = StorageManager()
         root = output_dir
 
         def blocking(call, timeout=30):
             return storage.run_blocking(call, root, timeout)
 
-        resolved = blocking(lambda: Path(root).resolve())
+        def write(content, filename):
+            blocking(lambda: _write_with_hash(content, filename, allow_outside_cwd=allow_outside_cwd))
+
+        # output_dir is expand_home()'d by the CLI already; confine_local_path expands
+        # only '~' and '~/...', which such a path no longer starts with.
+        resolved = blocking(lambda: confine_local_path(root, allow_outside_cwd=allow_outside_cwd))
         blocking(lambda: resolved.mkdir(parents=True, exist_ok=True), 10)
         saved_files = []
         timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
@@ -503,20 +513,20 @@ class MultiProfileRunner:
                     'pricing_basis': PRICING_BASIS,   # what the savings figures are
                 }
                 content = json.dumps(report_data, indent=2, default=str)
-                blocking(lambda: _write_with_hash(content, filename))
+                write(content, filename)
                 saved_files.append(filename)
                 print(f"📄 [{profile}] JSON report: {filename}", file=sys.stderr)
 
             if output_format in ('csv', 'all'):
                 filename = f"{output_dir}/kosty_audit_{safe_profile}_{timestamp}.csv"
                 csv_content = self._generate_csv_for_profile(reporter, profile)
-                blocking(lambda: _write_with_hash(csv_content, filename))
+                write(csv_content, filename)
                 saved_files.append(filename)
                 print(f"📊 [{profile}] CSV report: {filename}", file=sys.stderr)
 
         summary_file = f"{output_dir}/kosty_summary_{timestamp}.json"
         summary = json.dumps(self._generate_summary(), indent=2, default=str)
-        blocking(lambda: _write_with_hash(summary, summary_file))
+        write(summary, summary_file)
         saved_files.append(summary_file)
         print(f"\n📋 Summary report: {summary_file}", file=sys.stderr)
 
