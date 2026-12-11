@@ -50,6 +50,7 @@ def _iam_client(eval_decision="allowed"):
         "Statement": [{"Effect": "Allow", "Action": "iam:CreatePolicyVersion", "Resource": "*"}],
     }}
     iam.list_attached_user_policies.return_value = {"AttachedPolicies": []}
+    iam.get_user.return_value = {"User": {"UserName": "alice", "Arn": USER_ARN}}   # no boundary (lot 179)
     iam.simulate_principal_policy.return_value = {
         "EvaluationResults": [{"EvalDecision": eval_decision}],
     }

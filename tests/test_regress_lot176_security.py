@@ -519,10 +519,13 @@ def test_cloudtrail_001_risk_names_the_event_history(trails, stopped):
     ct.add_response('describe_trails', {'trailList': trails}, {'includeShadowTrails': True})
     if stopped:
         ct.add_response('get_trail_status', {'IsLogging': False}, {'Name': trails[0]['TrailARN']})
+    ct.add_response('list_event_data_stores', {'EventDataStores': []}, {})   # no CloudTrail Lake store (lot 179)
     (finding,), errors = _run(aws, lambda: check_not_enabled(session=aws.session, region=aws.region))
     assert errors == [] and finding.severity.value == 'critical'
-    assert finding.risk == ('No trail records API activity: only the 90-day Event history of management events remains'
-                            ' (no data events, nothing kept beyond 90 days or delivered to S3 / CloudWatch Logs)')
+    assert finding.risk == ('No trail or CloudTrail Lake event data store of this region records management events:'
+                            ' unless a multi-region event data store of another region does, only the 90-day Event'
+                            ' history of management events remains (no data events, nothing kept beyond 90 days or'
+                            ' delivered to S3 / CloudWatch Logs)')
 
 
 # --- review of lot 176: load balancer security groups, CloudFront signed URLs ---------------------

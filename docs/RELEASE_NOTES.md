@@ -10,7 +10,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **Dependencies:** boto3 / botocore 1.43.1 at least (was 1.41.2): the first botocore whose
   SageMaker model has `ProductionVariant.InstancePools`; older ones drop the field, and
   sagemaker-001 / -008 never saw a variant's instance pools there.
-- **New IAM permissions:** 14 actions the 3.13.0 policy did not grant (added to the
+- **New IAM permissions:** 15 actions the 3.13.0 policy did not grant (added to the
   documented policy). A role built from the 3.13.0 policy needs them: without them, the
   checks record an AccessDenied and the run exits 4.
   - `ec2:GetSnapshotBlockPublicAccessState`, called only in regions with a public EBS
@@ -29,6 +29,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - `bedrock:GetInferenceProfile`, only with `--deep`, for an application inference profile
     whose logged calls pass bedrock-011's or bedrock-012's thresholds (once per profile and
     region): it names the model the profile invokes.
+  - `cloudtrail:ListEventDataStores`, in a region where no trail logs (cloudtrail-001): the
+    CloudTrail Lake event data stores that may record the account's events.
 - **Findings that change:** lb-001 says "No registered targets" ($16.43, $9.13 for a Gateway
   Load Balancer) for a
   load balancer whose targets are absent, stopped or draining, and a LOW "All targets unhealthy
@@ -341,7 +343,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     without non-ASCII characters, or the API id when none is left): an API named with
     non-ASCII characters is no longer reported unused while it serves requests.
   - Public exposure counts only the protections that hold (✓): a protection that is ✗ or
-    unknown counts as none, so a resource whose every entry is ✗ or unknown is CRITICAL "Exposed
+    unknown counts as none, so a resource whose every rated entry is ✗ or unknown is CRITICAL "Exposed
     & Unprotected": a world-readable S3 bucket (its only entry, "Account PublicAccessBlock ✗ /
     unknown"; 3.13.0: HIGH "Partially Protected"), an NLB listening on TCP 443 only without
     security groups (3.13.0: HIGH with "HTTPS ✗"; now "HTTPS unknown" and "SG unknown"). An API Gateway whose stages cannot be read is
@@ -376,8 +378,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     fine-grained access control. A REST API never deployed (no stage) is no longer reported
     (3.13.0: HIGH).
   - Public exposure reports a Lambda function URL with AuthType NONE only when the function's
-    (or alias's) resource-based policy grants `lambda:InvokeFunctionUrl` to everyone, CRITICAL
-    then (3.13.0: every NONE URL, HIGH "Partially Protected"). An AWS_IAM URL whose policy grants
+    (or alias's) resource-based policy grants `lambda:InvokeFunctionUrl` to everyone, or cannot
+    be read ("Auth NONE ✗", "Resource policy unknown (unreadable)"), CRITICAL then (3.13.0:
+    every NONE URL, HIGH "Partially Protected"). An AWS_IAM URL whose policy grants
     `lambda:InvokeFunctionUrl` to Principal `*` without a caller pinned (any principal of any AWS
     account may invoke it) is CRITICAL "Auth AWS_IAM (any AWS account allowed by the policy) ✗"
     (3.13.0: INFO "Auth AWS_IAM ✓"); one whose policy cannot be read is HIGH "Partially
@@ -391,6 +394,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     TCP_QUIC and for a protocol kosty does not know).
   - cloudtrail-001's risk text without a logging trail names the CloudTrail Event history (90
     days of management events, always on) instead of "blind to all API activity".
+  - cloudtrail-001 without a logging trail reads the region's CloudTrail Lake event data
+    stores: one ingesting read and write management events makes the finding MEDIUM (no trail
+    delivers them to S3 / CloudWatch Logs), read or write only HIGH, none CRITICAL as before;
+    its risk text no longer says "only the Event history" when it cannot know.
+  - Public exposure: a security-group rule admitting a public CIDR as wide as sg-005's "wide
+    CIDR" (IPv4 /16 or wider, IPv6 /48 or wider, such as 0.0.0.0/1) counts as open to the
+    internet: an RDS or Redshift group admitting one is "SG … open to wide public CIDR … ✗"
+    (3.13.0: "restricted ✓"), an EC2 instance carries "SG open ports: … ✗" (3.13.0: no
+    security-group entry), and a load balancer listener port it opens is public by design.
 - **Costs:**
   - bedrock-011 / bedrock-012 (`--deep`) query the right period: they passed milliseconds to
     CloudWatch Logs StartQuery, which wants seconds, so the window started in the year 58,893
@@ -647,6 +659,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `emr-containers:GetManagedEndpointSessionCredentials`, `gamelift:GetInstanceAccess` /
     `GetComputeAccess`, `ivs:GetStreamKey` / `BatchGetStreamKey`, and wildcards covering them
     (`glue:Get*`).
+  - iam-009 rates more Get actions returning secrets or stored data HIGH "sensitive reads"
+    (were LOW "read-only"): `elasticmapreduce:GetClusterSessionCredentials`,
+    `redshift:GetIdentityCenterAuthToken`, `gamelift:GetComputeAuthToken`,
+    `ebs:GetSnapshotBlock` and 46 others (lot 179).
+  - iam-008 and iam-018 without GetAccountAuthorizationDetails read the permissions boundary
+    (`iam:GetUser` / `iam:GetRole`, already granted by `iam:Get*`): an administrator within a
+    narrower boundary is no longer HIGH "Admin access without MFA" nor CRITICAL "full
+    administrator access", and the paths are judged as with the snapshot.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
@@ -1273,7 +1293,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `total_issues` and `total_savings` alike (it was keyed by the address of a temporary object:
   two such findings could share a key and their savings be counted once, while two profiles of
   one account counted one issue and both savings).
-- **Docs:** the upgrade notes above name the 14 IAM actions the 3.13.0 policy did not grant
+- **Docs:** the upgrade notes above name the 15 IAM actions the 3.13.0 policy did not grant
   (the 8 waf-001 actions were missing), and DOCUMENTATION.md no longer says a role built from
   an older policy keeps working; acm-001's description (`kosty acm check-expiring --help`,
   SERVICES.md) says it also reports expired certificates still in use; the `--profiles`
@@ -2749,6 +2769,61 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **Tests (lot 177):** rds-001's left-to-right cluster price is tested on the check (four
   members whose `sum()` and left-to-right sum round apart on Python 3.12+), not on its source
   text; the `--profiles` total is tested on lines whose two sums differ.
+- **iam-008 / iam-018: the permissions boundary without GetAccountAuthorizationDetails (lot 179):**
+  when that call is denied, the per-principal path never read the boundary: ListUsers and
+  ListRoles do not return it (IAM API Reference) and neither check asked GetUser / GetRole, so
+  AdministratorAccess within a read-only boundary was HIGH "Admin access without MFA" (iam-008)
+  and CRITICAL "full administrator access (every escalation path)" (iam-018), and a principal
+  allowed to delete its own boundary was not reported (lot 176 fixed iam-001 alone). Both read
+  it now, and iam-001 with them, applied as on the snapshot path (the boundary's own-policy
+  scopes, the policies an `iam:PermissionsBoundary` condition names). GetUser / GetRole are
+  asked only when the boundary can change the verdict: iam-008 for an administrator, iam-018 for
+  a principal with a path or an Allow of `iam:Delete/Put*PermissionsBoundary`,
+  `iam:CreatePolicyVersion`, `iam:SetDefaultPolicyVersion` or a NotAction. A boundary that cannot
+  be read is ignored, the error recorded, as on the snapshot path. That path reads no policy
+  versions and not who else holds a policy (each counts as held by another principal too), and
+  does not model rewriting or creating a named boundary before setting it.
+- **iam-009: Get actions that return secrets or stored data (lot 179):**
+  `elasticmapreduce:GetClusterSessionCredentials` (a cluster password),
+  `redshift:GetIdentityCenterAuthToken`, `gamelift:GetComputeAuthToken`, `ebs:GetSnapshotBlock`
+  (snapshot data) and others on every resource were LOW "grants read-only actions". Every Get /
+  BatchGet operation of botocore's models whose answer holds credentials, a password, token or
+  key, or a blob / stream, was reviewed against its API reference and the Service Authorization
+  Reference: those returning a secret (session endpoints and tokens, Lake Formation and S3
+  Access Grants temporary credentials, CodePipeline job credentials, DataZone credentials,
+  Amplify basic-auth, Glue job source-control tokens, IoT rule tokens ...) or stored data
+  (Glacier job output, MediaStore objects, Kinesis Video media, HealthOmics and HealthImaging
+  data, WorkMail messages, AppConfig configurations, IoT shadows, Athena result streams ...) are
+  HIGH "allows sensitive reads". Credentials of the caller itself (`sts:GetSessionToken`,
+  `ecr:GetAuthorizationToken` ...), generated values and metadata stay LOW (docs/SERVICES.md).
+- **cloudtrail-001 and CloudTrail Lake (lot 179):** without a logging trail the risk said "only
+  the 90-day Event history of management events remains", though a CloudTrail Lake event data
+  store may record them (kept up to 3,653 days). The check reads the region's event data stores
+  (`cloudtrail:ListEventDataStores`, added to the documented policy): ingesting (`ENABLED`) stores
+  selecting read and write management events (in one store or across several) make the finding
+  MEDIUM, naming them (no trail delivers the events to S3 or CloudWatch Logs: CloudTrail.1 still
+  wants a multi-region trail); read or write only, HIGH; none, CRITICAL, the text saying no trail
+  or event data store of the region records them (a multi-region store of another region is not
+  listed there); unreadable, CRITICAL, the error recorded and the text saying the stores could
+  not be read.
+- **Public exposure: wide public CIDRs (lot 179):** a security group admitting 0.0.0.0/1 (half of
+  the IPv4 internet) gave "SG restricted ✓". A rule admitting a public CIDR as wide as sg-005's
+  "wide CIDR" (IPv4 /16 or wider, IPv6 /48 or wider; the same helper, outside the private,
+  shared, loopback, link-local and unique-local blocks) now counts as open to the internet: EC2
+  "SG open ports: … (wide public CIDR …) ✗", RDS / Redshift "SG … open to wide public CIDR … ✗",
+  a load balancer listener port "open to internet … (public by design)" (not rated). The ports
+  it opens are added to those open to the whole internet.
+- **README public exposure coverage (lot 179):** "Map everything publicly exposed … ECR … and
+  snapshots": only ECR Public repositories are listed; private ECR repository policies and public
+  AMIs are not checked. The README and docs/SERVICES.md say so.
+- **Docs: public exposure rating (lot 179):** the upgrade note and SERVICES.md said a Lambda
+  URL with AuthType NONE is reported only when its policy grants it to everyone: one whose
+  policy cannot be read is reported too (CRITICAL, "Resource policy unknown (unreadable)").
+  CLI_REFERENCE.md said public exposure evaluates TLS and encryption, which are shown, not
+  rated; the README's rated list lacked VPC attachment and its not-rated list EKS's private
+  endpoint and absent or unreadable load balancer groups; a lot 175 upgrade note said "every
+  entry" for "every rated entry". README, SERVICES.md, CLI_REFERENCE.md and the notes now give
+  the same rated and not-rated entries.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

@@ -5,9 +5,9 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.iam._permissions import (  # noqa: F401  (re-exported)
-    _Permissions, _as_list, _extract, _extract_managed, _get_actions, _is_aws_managed, _is_broad_resource,
-    boundary_policy_scope, grants_everything, is_service_linked_role, may_write_policy, only_self_scope,
-    permissions_from_snapshot, requesting_boundary, shared_scope, with_admin_identity, without_boundary_policy,
+    _Permissions, _as_list, _extract, _extract_managed, _get_actions, _glob, _is_aws_managed, _is_broad_resource,
+    apply_boundary, boundary_arn_of, boundary_policy_scope, grants_everything, is_service_linked_role,
+    may_write_policy, only_self_scope, permissions_from_snapshot, requesting_boundary, shared_scope, with_admin_identity, without_boundary_policy,
     without_own_scope, without_self_scope,
 )
 from kosty.providers.aws.services.iam import _authz as authz
@@ -98,8 +98,13 @@ def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False
 
     for ptype, name, arn, detail in principals:
         try:
-            actions = (permissions_from_snapshot(snap, ptype, detail, iam) if detail is not None
-                       else _get_actions(iam, ptype, name, arn))
+            if detail is not None:
+                actions = permissions_from_snapshot(snap, ptype, detail, iam)
+            else:
+                actions = _get_actions(iam, ptype, name, arn)
+                if _boundary_may_matter(actions):
+                    # ListUsers / ListRoles omit the boundary: GetUser / GetRole (lot 179)
+                    apply_boundary(iam, actions, boundary_arn_of(iam, ptype, name))
             if not actions:
                 continue
             if grants_everything(actions):
@@ -136,6 +141,19 @@ def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False
             continue
 
     return findings
+
+
+def _boundary_may_matter(perms) -> bool:
+    """On the fallback path, before its boundary is read: a boundary can change
+    the verdict only when the principal, unbounded, has a finding (a boundary
+    only removes grants) or an Allow whose actions may include one that only
+    a boundary turns into a path (_BOUNDARY_ACTIONS; NotAction: any). GetUser /
+    GetRole are asked only then (lot 179)."""
+    if any(_granted(perms, p) for p in _NOT_OWN_BOUNDARY):   # (an administrator has them all)
+        return True
+    return any('NotAction' in stmt or any(_glob(action, str(a).lower()) for a in _as_list(stmt.get('Action', []))
+                                          for action in _BOUNDARY_ACTIONS)
+               for stmt in perms.allow_statements)
 
 
 def _matches(perms, pattern):
@@ -279,6 +297,12 @@ def _gains(after, before, patterns) -> bool:
 
 
 _NOT_OWN_BOUNDARY = [p for p in ESCALATION_PATTERNS.values() if not p.get('own_boundary')]
+# Removing or replacing one's boundary, and rewriting one's boundary policy (a
+# grant on it by its ARN counts only once it is known as the boundary): paths
+# only under a boundary (_boundary_may_matter).
+_BOUNDARY_ACTIONS = tuple(sorted({a.lower() for p in ESCALATION_PATTERNS.values() if p.get('own_boundary')
+                                  for group in p['actions'] for a in group}
+                                 | {'iam:createpolicyversion', 'iam:setdefaultpolicyversion'}))
 # The patterns the grants on one's boundary policy can change (the rest are
 # judged the same in both readings, so the second reading asks only these):
 # its rewrite (Create / SetDefaultPolicyVersion apply to it) and the writes

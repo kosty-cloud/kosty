@@ -4,9 +4,8 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.iam import _authz as authz
-from kosty.providers.aws.services.iam._permissions import (_context, _extract_attached, _get_actions,
-                                                           grants_everything, is_service_linked_role,
-                                                           permissions_from_snapshot)
+from kosty.providers.aws.services.iam._permissions import (_get_actions, apply_boundary, grants_everything,
+                                                           is_service_linked_role, permissions_from_snapshot)
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -69,11 +68,9 @@ def _is_admin(session, iam, role, detail, snapshot) -> bool:
     if listed is not None:
         return grants_everything(permissions_from_snapshot(snap, 'Role', listed, iam))
     perms = _get_actions(iam, 'Role', role['RoleName'], role.get('Arn'))
-    boundary_arn = (detail.get('PermissionsBoundary') or {}).get('PermissionsBoundaryArn')
-    if boundary_arn:
-        # read as the snapshot path reads it; unreadable (error recorded): ignored, as there
-        bounded = _context(perms.account, perms.user_path, perms.partition, None, perms.role_arn)
-        perms.boundary = bounded if _extract_attached(iam, boundary_arn, bounded) else None
+    # read as the snapshot path reads it (iam-008 and iam-018 too: lot 179);
+    # unreadable (error recorded): ignored, as there
+    apply_boundary(iam, perms, (detail.get('PermissionsBoundary') or {}).get('PermissionsBoundaryArn'))
     return grants_everything(perms)
 
 

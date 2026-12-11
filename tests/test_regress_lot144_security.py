@@ -546,11 +546,13 @@ def test_public_exposure_ec2_halves_in_two_groups():
     """Bug (audit 35): the instance was "Partially Protected" with no open SG port."""
     result, = _exposure_ec2(_instance((('sg-a', 'sg-b'), True, False)), HALF_A, HALF_B)
     assert 'SG open ports: 22 ✗' in result['Protections']                  # observed: absent
+    # lot 179: a public /1 (an sg-005 "wide CIDR") counts as the internet for the rating, on
+    # every port it opens: 128.0.0.0/1 on 0-65535 opens all ports (was "22")
     result, = _exposure_ec2(_instance((('sg-two',), True, False), instance_groups=('sg-two',)), TWO_RULES)
-    assert 'SG open ports: 22 ✗' in result['Protections']
-    # not on the same public interface: no open port
+    assert 'SG open ports: all (wide public CIDR 128.0.0.0/1) ✗' in result['Protections']
+    # not on the same public interface: the halves do not add up; each half is wide (lot 179)
     result, = _exposure_ec2(_instance((('sg-a',), True, False), (('sg-b',), False, False)), HALF_A)
-    assert not any(p.startswith('SG open ports') for p in result['Protections'])
+    assert 'SG open ports: 22 (wide public CIDR 0.0.0.0/1) ✗' in result['Protections']
     # halves on web ports only stay "web-only"
     web = (_group('sg-a', _rule(443, LOW)), _group('sg-b', _rule(443, HIGH)))
     result, = _exposure_ec2(_instance((('sg-a', 'sg-b'), True, False)), *web)
@@ -573,7 +575,9 @@ def test_public_exposure_ec2_open_ports_computed_once_per_interface_groups():
     assert computed.call_count == 3
     rated = {r['ResourceId']: r['Protections'] for r in results}
     assert all('SG open ports: 22 ✗' in rated[f'i-{n:017x}'] for n in range(40))
-    assert not any(p.startswith('SG open ports') for p in rated['i-other'] + rated['i-ipv6'])
+    # i-other: half the IPv4 internet, a wide CIDR, rated open (lot 179); i-ipv6: IPv4 rules only
+    assert 'SG open ports: 22 (wide public CIDR 0.0.0.0/1) ✗' in rated['i-other']
+    assert not any(p.startswith('SG open ports') for p in rated['i-ipv6'])
 
 
 def test_ec2_005_open_ports_computed_once_per_interface_groups():
@@ -593,8 +597,11 @@ def test_ec2_005_open_ports_computed_once_per_interface_groups():
 def test_public_exposure_rds_group_with_two_halves():
     """Groups rated one by one (RDS, EKS ...) see the halves of one group too."""
     from kosty.providers.aws.services.public_exposure.service import PublicExposureService
-    assert PublicExposureService._sg_protection('sg-two', TWO_RULES) == 'SG sg-two open to internet (ports 22) ✗'
-    assert PublicExposureService._sg_protection('sg-a', HALF_A) == 'SG sg-a restricted ✓'
+    # lot 179: each half is a wide public CIDR (sg-005), open for the rating on its own ports
+    assert PublicExposureService._sg_protection('sg-two', TWO_RULES) == \
+        'SG sg-two open to internet and wide public CIDR 128.0.0.0/1 (ports all) ✗'
+    assert PublicExposureService._sg_protection('sg-a', HALF_A) == \
+        'SG sg-a open to wide public CIDR 0.0.0.0/1 (ports 22) ✗'
 
 
 def test_eip_003_halves_in_two_groups():

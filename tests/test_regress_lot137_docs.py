@@ -647,6 +647,19 @@ CHANGES = [
     ('the dashboard writes every amount as the CLI does ($0.125: $0.12, it showed $0.13)',
      'Dashboard amounts as the CLI writes them (lot 177)', 'Reports',
      'a finding of $0.125\n    reads $0.12 in both'),
+    # lot 179 (audit 47)
+    ('iam-008 / iam-018 without the IAM snapshot read the permissions boundary (bounded admins not HIGH / CRITICAL)',
+     'iam-008 / iam-018: the permissions boundary without GetAccountAuthorizationDetails (lot 179)', 'Security',
+     'iam-008 and iam-018 without GetAccountAuthorizationDetails read the permissions boundary'),
+    ('iam-009: Get actions returning secrets or stored data are HIGH (were LOW)',
+     'iam-009: Get actions that return secrets or stored data (lot 179)', 'Security',
+     'iam-009 rates more Get actions returning secrets or stored data HIGH'),
+    ('cloudtrail-001: a CloudTrail Lake event data store makes the finding MEDIUM / HIGH (was CRITICAL)',
+     'cloudtrail-001 and CloudTrail Lake (lot 179)', 'Severity and scope',
+     "cloudtrail-001 without a logging trail reads the region's CloudTrail Lake event data stores"),
+    ('public exposure: a wide public CIDR (0.0.0.0/1) is open to the internet, not "SG restricted"',
+     'Public exposure: wide public CIDRs (lot 179)', 'Severity and scope',
+     'an RDS or Redshift group admitting one is "SG … open to wide public CIDR … ✗"'),
 ]
 
 
