@@ -527,6 +527,10 @@ CHANGES = [
      'ignored\n  `save_to_allow_outside: true`', 'Exit codes', '(`./output`) included,\n    checked before the scan'),
     ('a refused .sha256 after the report was written says "saved without its .sha256"',
      'saved without its .sha256: ...". A threshold', 'Exit codes', 'saved without its .sha256: ...".'),
+    # lot 170 (audit 44)
+    ('bedrock-011 / bedrock-012 query in seconds (they never found anything)',
+     'bedrock-011 / bedrock-012 never queried the right period', 'Costs',
+     'bedrock-011 / bedrock-012 (`--deep`) query the right period'),
 ]
 
 
