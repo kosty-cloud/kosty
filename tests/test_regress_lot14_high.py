@@ -225,6 +225,9 @@ def test_aws_managed_policy_read_on_the_per_resource_path():
         {"PolicyName": "IAMFullAccess", "PolicyArn": IAM_FULL}]}, {"UserName": "bob"})
     _aws_managed_answers(iam)
     iam.add_response("list_groups_for_user", {"Groups": []}, {"UserName": "bob"})
+    iam.add_response("get_user", {"User": {"UserName": "bob", "UserId": "AIDABOB0000000000001", "Path": "/",   # lot 179
+                                           "Arn": f"arn:aws:iam::{ACCOUNT_ID}:user/bob",
+                                           "CreateDate": "2020-01-01T00:00:00Z"}}, {"UserName": "bob"})
     with aws:
         findings = check_privilege_escalation(session=aws.session, region=aws.region)
     assert {f.resource_id for f in findings} == {"bob"}

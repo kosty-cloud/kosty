@@ -57,7 +57,10 @@ def test_iam_008_fallback_admin_through_a_group(group_policies, flagged):
         iam.add_response("get_policy_version", {"PolicyVersion": {"VersionId": "v1", "Document": json.dumps({
             "Statement": [{"Effect": "Allow", "Action": ["s3:Get*", "ec2:Describe*"], "Resource": "*"}]})}},
             {"PolicyArn": arn, "VersionId": "v1"})
-    if flagged:
+    if flagged:   # an admin: its boundary is read (lot 179), none here
+        iam.add_response("get_user", {"User": {"UserName": "bob", "UserId": "AIDAXXXXXXXXXXXXXXXXX", "Path": "/",
+                                               "Arn": f"arn:aws:iam::{ACCOUNT_ID}:user/bob", "CreateDate": NOW}},
+                         {"UserName": "bob"})
         iam.add_response("list_mfa_devices", {"MFADevices": []}, {"UserName": "bob"})
     with aws:
         findings = check_admin_no_mfa(session=aws.session, region=aws.region)

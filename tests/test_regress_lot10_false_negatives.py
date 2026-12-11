@@ -80,6 +80,7 @@ def test_admin_detection_by_policy_content_not_name():
         {"Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]})}, {"UserName": "bob", "PolicyName": "god"})
     iam.add_response("list_attached_user_policies", {"AttachedPolicies": []}, {"UserName": "bob"})
     iam.add_response("list_groups_for_user", {"Groups": []}, {"UserName": "bob"})
+    iam.add_response("get_user", {"User": _user()}, {"UserName": "bob"})   # an admin: its boundary (lot 179)
     iam.add_response("list_mfa_devices", {"MFADevices": []}, {"UserName": "bob"})
     with aws:
         assert [f.resource_id for f in check_admin_no_mfa(session=aws.session, region=aws.region)] == ["bob"]
