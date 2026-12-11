@@ -75,7 +75,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                 continue
             # Orderable answer unknown, or without this (previous-generation)
             # family: the family rule decides.
-            if smallest_of_family is None and _smallest_rds_size(instance_class):
+            if smallest_of_family is None and _smallest_rds_size(instance_class, engine):
                 continue
             candidates.append(db)
         # the readers of an Aurora global database's secondary cluster or of an
@@ -108,8 +108,9 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                     if avg < cpu_threshold:
                         # The difference with the next smaller class (25-50%), both
                         # instances of a Multi-AZ deployment.
-                        saving, target = downsize(instance_class, lambda klass: rds_monthly(
-                            klass, db.get('Engine'), db.get('LicenseModel')))
+                        def monthly(klass):
+                            return rds_monthly(klass, db.get('Engine'), db.get('LicenseModel'))
+                        saving, target = downsize(instance_class, monthly)
                         if not fits_burst_baseline(instance_class, target, avg):
                             continue  # above the smaller class's CPU baseline: surplus credits billed
                         writer = failover.get(db['DBInstanceIdentifier'])
@@ -139,7 +140,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                                  + (f" (Aurora failover target: not below writer {writer}'s {floor})"
                                     if writer else "")
                                  + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
-                                 + ("" if savings else f" (price unknown for {instance_class})"),
+                                 + ("" if savings else _no_saving_note(instance_class, target, monthly)),
                             arn=db['DBInstanceArn'],
                             monthly_savings=savings,
                             details={'instance_class': instance_class, 'avg_cpu': round(avg, 1)},
@@ -183,18 +184,40 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
     return findings
 
 
-def _smallest_rds_size(instance_class: str) -> bool:
+def _no_saving_note(instance_class, target, monthly) -> str:
+    """Why a downsize carries no saving: the class is not priced, kosty knows no
+    smaller class of its family (Oracle's db.r5.2xlarge.tpc2.mem4x ...), or the
+    smaller class is not priced."""
+    if not monthly(instance_class):
+        return f" (price unknown for {instance_class})"
+    if not target:
+        return " (no smaller class known in its family: no saving computed)"
+    return f" (price unknown for {target})"
+
+
+# Burstable families that start above micro, by engine (price list, us-east-1):
+# RDS for Oracle (BYOL and licence-included; its db.t2 has micro) and Db2 have no
+# db.t3.micro.
+_BURSTABLE_SMALLEST = (('oracle', 'db.t3', 'small'), ('db2', 'db.t3', 'small'))
+
+
+def _smallest_rds_size(instance_class: str, engine=None) -> bool:
     """Smallest size of an RDS family when the orderable options are unknown.
 
-    Burstable classes (db.t3, db.t4g) start at micro, the others at large,
-    except the families below. Every family of the price tables (_pricing
-    RDS_HOURLY / RDS_CLUSTER_HOURLY) must start where this says
-    (tests/test_regress_lot128_cost.py).
+    Burstable classes (db.t3, db.t4g) start at micro (Oracle's and Db2's
+    db.t3 at small), the others at large, except the families below. Every family
+    of the price tables (_pricing RDS_HOURLY / RDS_CLUSTER_HOURLY /
+    RDS_ORACLE_BYOL_HOURLY) must start where this says
+    (tests/test_regress_lot128_cost.py, tests/test_regress_lot178_cost.py).
     """
     family, _, size = str(instance_class).rpartition('.')
+    burstable = next((smallest for prefix, burstable_family, smallest in _BURSTABLE_SMALLEST
+                      if str(engine or '').lower().startswith(prefix) and family == burstable_family), 'micro')
     # memory families without a large size (RDS: db.x2iedn and db.x1e start at
-    # xlarge); db.c6gd (Multi-AZ DB clusters) starts at medium; the previous
+    # xlarge, Oracle's db.x2iezn at 2xlarge, db.x1 and db.x2idn at 16xlarge);
+    # db.c6gd (Multi-AZ DB clusters) starts at medium; the previous
     # generation db.m1 / db.m2 / db.m3 at small / xlarge / medium (price list)
     return size == {'db.x2iedn': 'xlarge', 'db.x1e': 'xlarge', 'db.x1': '16xlarge', 'db.c6gd': 'medium',
+                    'db.x2idn': '16xlarge', 'db.x2iezn': '2xlarge',
                     'db.m1': 'small', 'db.m2': 'xlarge', 'db.m3': 'medium'}.get(
-        family, 'micro' if family.startswith('db.t') else 'large')
+        family, burstable if family.startswith('db.t') else 'large')

@@ -664,6 +664,10 @@ CHANGES = [
     ('SQL Server bring-your-own-media and RDS Custom for Oracle get a "price differs" note',
      'SQL Server bring-your-own-media and RDS Custom for Oracle ("price differs"', 'Costs',
      'SQL Server bring-your-own-media and RDS Custom for Oracle say their price differs'),
+    # lot 178 review 2
+    ('rds-002 without orderable classes: Oracle / Db2 db.t3, db.x2idn, db.x2iezn start where AWS does',
+     'rds-002 smallest classes (lot 178)', 'Costs',
+     "rds-002 no longer downsizes Oracle's or Db2's `db.t3.small`"),
     ('every RDS class of the price list priced (122 said "price unknown")',
      'RDS classes priced (lot 178)', 'Costs',
      'every RDS class of the price list is priced'),

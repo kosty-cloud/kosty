@@ -472,9 +472,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     IOPS above 64,000 cost $0.03185 (was $0.032). RDS for PostgreSQL and Db2 are priced at
     their own rates (up to 9% above MySQL on the older families), Oracle bring-your-own-license
     too (up to 7% below), and every RDS class of the price list is priced (122 said "price
-    unknown"); SQL Server bring-your-own-media and RDS Custom for Oracle say their price differs
-    from the MySQL baseline shown. s3-001 no longer reports a bucket holding incomplete multipart uploads (fewer
-    findings).
+    unknown" beside the storage-optimized families above); SQL Server bring-your-own-media and
+    RDS Custom for Oracle say their price differs from the MySQL baseline shown. Without the
+    orderable classes, rds-002 no longer downsizes Oracle's or Db2's `db.t3.small`, a
+    `db.x2idn.16xlarge` or a `db.x2iezn.2xlarge` (fewer findings). s3-001 no longer reports a
+    bucket holding incomplete multipart uploads (fewer findings).
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -2782,18 +2784,21 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **RDS for Db2 and Oracle prices (lot 178):** Db2 (bring-your-own-license or AWS Marketplace,
   whose instance prices are PostgreSQL's: Standard Edition on every class, Advanced Edition
   but for 7 classes up to $0.003/hour apart) was priced at the MySQL rate, with no note for
-  bring-your-own-license: up to 7% low (a `db.r6i.2xlarge` $700.80/mo instead of $730.00), 36
-  classes unpriced in 3.13.0; Oracle bring-your-own-license too, with no note: up to 8% high
-  (`db.r5`, `db.r5b`, `db.r5d`, `db.r6i` ...), its `.metal` classes a third high (the family
-  scaling), 153 classes unpriced in 3.13.0 (`db.m8i`, `db.r5.2xlarge.tpc2.mem4x` ...). Both use their
+  bring-your-own-license: up to 7% low (a `db.m6i.2xlarge` $499.32/mo instead of $519.76), 61
+  of its 84 classes unpriced; Oracle bring-your-own-license too, with no note: up to 7% high
+  (`db.r5`, `db.r5b`, `db.r5d`, `db.r6i` ...: a `db.r6i.24xlarge` $8,760.00 instead of
+  $8,164.32), its `db.m6i.metal` / `db.r6i.metal` priced as a large size ($124.83 instead of
+  $5,991.84), 197 of its 256 classes unpriced (`db.m8i`, `db.x2idn`, `db.r5.2xlarge.tpc2.mem4x`
+  ...). Both use their
   own prices from the price list now (Oracle Standard Edition 2 and Enterprise Edition share
   them); the Db2 Marketplace licence is still said to be billed on top. The engines still
   priced at the MySQL baseline say so: Aurora and licence-included engines (higher, now
-  "usually higher": a few SQL Server Web classes, `db.m8a` / `db.r8a`, are 5% below), and,
+  "usually higher": SQL Server's `db.m8a` / `db.r8a` instance prices, whose licence is billed
+  apart, are 5% below), and,
   new, SQL Server bring-your-own-media and RDS Custom for Oracle ("price differs": 7% below
   to 75% above), which had no note.
-- **RDS classes priced (lot 178):** 122 Single-AZ classes of the price list were "price
-  unknown" (no saving): `db.m7i`, `db.r7i`, `db.m8g`, `db.r8g`, `db.m8a`, `db.r8a`, `db.m9g`,
+- **RDS classes priced (lot 178):** 122 Single-AZ classes of the price list were still "price
+  unknown" (no saving) after the storage-optimized families (213 in 3.13.0): `db.m7i`, `db.r7i`, `db.m8g`, `db.r8g`, `db.m8a`, `db.r8a`, `db.m9g`,
   `db.r9g`, `db.x2g`, `db.r5b`, `db.m6in`, `db.r6in` and the previous-generation `db.m1`,
   `db.m2`, `db.m3`, `db.r3`, `db.t1`; the family scaling mispriced 12 others (`db.m7g`
   above large, `db.r7g` from 4xlarge, `db.m4.4xlarge` and `db.m4.10xlarge`, by up to $11.68/mo). Every
@@ -2804,6 +2809,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   aborted; s3-002 reports those older than 7 days) was "Empty bucket ... Minimal cost".
   s3-001 lists the bucket's multipart uploads too (`s3:ListBucketMultipartUploads`, already in
   the documented policy for s3-002) and no longer reports it; s3-003 is unchanged.
+- **rds-002 smallest classes (lot 178):** when the orderable classes cannot be read, rds-002
+  takes the smallest size of each family from a rule: it now starts Oracle's and Db2's
+  `db.t3` at small, `db.x2idn` at 16xlarge and `db.x2iezn` at 2xlarge (price list), where it
+  advised a `db.t3.micro` that these engines do not have, or "a smaller class" with "price
+  unknown". A low-CPU class with
+  no smaller class kosty knows (Oracle's `db.r5.2xlarge.tpc2.mem4x` ...) says "no smaller class
+  known in its family", and a priced class whose smaller one is not priced names that one,
+  where both said "price unknown for" the class itself.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
