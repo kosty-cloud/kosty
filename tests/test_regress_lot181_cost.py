@@ -3,32 +3,35 @@
 1. SQL Server Developer Edition (`sqlserver-dev-ee`, created with the bring-your-own-license
    licence model: RDS User Guide, "Creating an RDS for SQL Server Developer Edition DB
    instance") was priced at the MySQL rate with no note: engine_price_note said nothing for
-   every bring-your-own-license engine (0.95x to 1.75x low, 51 of its 97 classes unpriced).
-   The SQL Server instance prices of the price list are used now: Developer Edition, SQL
-   Server bring-your-own-media and, on the families whose licence is billed apart
-   ("Unbundled Licensing"), licence-included SQL Server (with a note: the licence is not
-   included); Oracle Standard Edition 2 licence-included too. Every engine still priced at
-   the MySQL baseline says so (the engine x licence model matrix below);
+   every bring-your-own-license engine (it costs 1.1x to 1.75x that, 51 of its 97 classes unpriced).
+   The SQL Server prices of the price list are used now: Developer Edition, SQL Server
+   bring-your-own-media and, on the families whose licences are billed apart ("Unbundled
+   Licensing"), licence-included SQL Server, each with the licence fees per vCPU of that
+   offer (Windows for all, SQL Server for licence-included: review of lot 181); Oracle
+   Standard Edition 2 licence-included too. Every engine still priced at the MySQL baseline
+   says so (the engine x licence model matrix below);
 2. rds-002's smallest sizes per engine lacked `sqlserver-dev-se` (its db.x2m starts at xlarge);
 3. rds-002 said "price unknown for db.r6i.24xlarge" for an Oracle BYOL db.r6i.metal whose next
    smaller class is priced, the same as the metal one.
 
 Prices: AWS Price List, AmazonRDS us-east-1 bulk file (2026-12-10), OnDemand, Single-AZ instance
 rows ("InstanceUsage"); RDS Custom (Deployment Model "Custom") and Outposts rows left out.
+Licence fees: AmazonRDSOCPULicenseFees us-east-1 bulk file (version 20261120224014).
 """
 from unittest.mock import patch
 
 import pytest
 
 from kosty.providers.aws.services import _pricing
-from kosty.providers.aws.services._pricing import HOURS_PER_MONTH, engine_price_note, rds_monthly
+from kosty.providers.aws.services._pricing import (HOURS_PER_MONTH, engine_price_note, rds_monthly,
+                                                   rds_standby_monthly, sqlserver_vcpus)
 from tests.test_regress_lot178_cost import _db, _oversized, _rds
 
 # SQL Server instance prices without the licence ("Unbundled Licensing" TRUE rows): the same
 # price for every edition and licence model that offers the class. Class, $/hour, offered by
 # E = Enterprise Developer, S = Standard Developer, M = Enterprise bring-your-own-media,
 # N = Standard bring-your-own-media (licence-included Enterprise / Standard / Web on these
-# families: the same instance prices, the licence billed apart)
+# families: the same instance prices); the licence fees per vCPU come on top (FEES)
 SQLSERVER = """
 db.m7i.large 0.178 SN | db.m7i.xlarge 0.356 ESMN | db.m7i.2xlarge 0.712 ESMN | db.m7i.4xlarge 1.424 ESMN
 db.m7i.8xlarge 2.848 ESMN | db.m7i.12xlarge 4.272 ESMN | db.m7i.16xlarge 5.696 EM | db.m7i.24xlarge 8.544 EM
@@ -76,9 +79,37 @@ db.t2.xlarge 0.604 | db.t2.2xlarge 1.208 | db.t3.small 0.075 | db.t3.medium 0.15
 db.t3.xlarge 0.6 | db.t3.2xlarge 1.2 | db.x2iedn.4xlarge 16.74
 """
 
+# The price list's vCPU column for those classes: the vCPUs the licence fees are billed for
+# (RDS User Guide, "DB instance classes that support Optimize CPU": from 2xlarge, half the EC2
+# vCPUs). db.m8id.large and db.r8id.large say 4 here, 2 in the user guide (as every large).
+VCPUS = """
+db.m7i.large 2 | db.m7i.xlarge 4 | db.m7i.2xlarge 4 | db.m7i.4xlarge 8 | db.m7i.8xlarge 16
+db.m7i.12xlarge 24 | db.m7i.16xlarge 32 | db.m7i.24xlarge 48 | db.m7i.48xlarge 96 | db.m8a.large 2
+db.m8a.xlarge 4 | db.m8a.2xlarge 4 | db.m8a.4xlarge 8 | db.m8a.8xlarge 16 | db.m8a.12xlarge 24
+db.m8a.16xlarge 32 | db.m8i.large 2 | db.m8i.xlarge 4 | db.m8i.2xlarge 4 | db.m8i.4xlarge 8
+db.m8i.8xlarge 16 | db.m8i.12xlarge 24 | db.m8i.16xlarge 32 | db.m8i.24xlarge 48 | db.m8i.32xlarge 64
+db.m8i.48xlarge 96 | db.m8i.96xlarge 192 | db.m8id.large 4 | db.m8id.xlarge 4 | db.m8id.2xlarge 4
+db.m8id.4xlarge 8 | db.m8id.8xlarge 16 | db.m8id.12xlarge 24 | db.m8id.16xlarge 32 | db.m8id.24xlarge 48
+db.m8id.32xlarge 64 | db.m8id.48xlarge 96 | db.m8id.96xlarge 192 | db.r7i.large 2 | db.r7i.xlarge 4
+db.r7i.2xlarge 4 | db.r7i.4xlarge 8 | db.r7i.8xlarge 16 | db.r7i.12xlarge 24 | db.r7i.16xlarge 32
+db.r7i.24xlarge 48 | db.r7i.48xlarge 96 | db.r8a.large 2 | db.r8a.xlarge 4 | db.r8a.2xlarge 4
+db.r8a.4xlarge 8 | db.r8a.8xlarge 16 | db.r8a.12xlarge 24 | db.r8a.16xlarge 32 | db.r8i.large 2
+db.r8i.xlarge 4 | db.r8i.2xlarge 4 | db.r8i.4xlarge 8 | db.r8i.8xlarge 16 | db.r8i.12xlarge 24
+db.r8i.16xlarge 32 | db.r8i.24xlarge 48 | db.r8i.32xlarge 64 | db.r8i.48xlarge 96 | db.r8i.96xlarge 192
+db.r8id.large 4 | db.r8id.xlarge 4 | db.r8id.2xlarge 4 | db.r8id.4xlarge 8 | db.r8id.8xlarge 16
+db.r8id.12xlarge 24 | db.r8id.16xlarge 32 | db.r8id.24xlarge 48 | db.r8id.32xlarge 64 | db.r8id.48xlarge 96
+db.r8id.96xlarge 192 | db.x2m.xlarge 4 | db.x2m.2xlarge 4 | db.x2m.4xlarge 8 | db.x2m.8xlarge 16
+db.x2m.16xlarge 32 | db.x2m.24xlarge 48 | db.x2m.32xlarge 64
+"""
+# AmazonRDSOCPULicenseFees, us-east-1, $ per vCPU-hour: WindowsOSLicenseUsage for every edition
+# (Enterprise, Standard, Web, Enterprise / Standard Developer, Enterprise / Standard BYOM),
+# SQLServerLicenseUsage for licence-included Enterprise, Standard, Web
+WINDOWS = 0.046
+LICENCE = {"sqlserver-ee": 0.375, "sqlserver-se": 0.12, "sqlserver-web": 0.017}
+
 FLAGS = {"E": ("sqlserver-dev-ee", "bring-your-own-license"), "S": ("sqlserver-dev-se", "bring-your-own-license"),
          "M": ("sqlserver-ee", "bring-your-own-media"), "N": ("sqlserver-se", "bring-your-own-media")}
-UNBUNDLED = " (the SQL Server licence is billed apart, not included)"
+UNKNOWN_VCPUS = " (licence fees per vCPU not included: vCPU count unknown)"
 LI_BASELINE = " (MySQL baseline price: this engine's licence-included price is usually higher)"
 DIFFERS = " (MySQL baseline price: this engine's price differs)"
 
@@ -91,10 +122,31 @@ def _month(hourly):
     return round(float(hourly) * HOURS_PER_MONTH, 2)
 
 
+def _vcpus(klass):
+    """The billed vCPUs: the price list's, but 2 for db.m8id.large / db.r8id.large (user guide)."""
+    return 2 if klass in ("db.m8id.large", "db.r8id.large") else int(dict(_rows(VCPUS))[klass])
+
+
+def _expected(klass, hourly, engine, model=None, vcpus=None, multi_az=False):
+    """Instance + Windows per vCPU (each instance) + SQL Server licence per vCPU, 4 at least
+    (licence-included, the active instance only)."""
+    vcpus = _vcpus(klass) if vcpus is None else vcpus
+    licence = LICENCE.get(engine, 0.0) * max(vcpus, 4) if model in (None, "license-included") else 0.0
+    single = round(_month(hourly) + round((WINDOWS * vcpus + licence) * HOURS_PER_MONTH, 2), 2)
+    return round(2 * single - round(licence * HOURS_PER_MONTH, 2), 2) if multi_az else single
+
+
 def test_the_price_list_is_read():
     rows = _rows(SQLSERVER)
     assert len(rows) == 83 and len(_rows(DEV_EE)) == 16 and len(_rows(ORACLE_SE2_LI)) == 48
     assert [sum(flag in r[2] for r in rows) for flag in "ESMN"] == [81, 54, 75, 54]
+    assert [r[0] for r in _rows(VCPUS)] == [r[0] for r in rows]
+
+
+@pytest.mark.parametrize("klass", [r[0] for r in _rows(VCPUS)])
+def test_default_vcpus(klass):
+    assert sqlserver_vcpus(klass) == _vcpus(klass)
+    assert sqlserver_vcpus(klass, []) == _vcpus(klass)
 
 
 # --------------------------------------------------------------------------
@@ -104,10 +156,12 @@ def test_the_price_list_is_read():
 @pytest.mark.parametrize("klass,hourly,flags", _rows(SQLSERVER), ids=lambda v: v if v.startswith("db.") else "")
 def test_every_sqlserver_instance_class_is_priced(klass, hourly, flags):
     """Bug: SQL Server Developer Edition and bring-your-own-media at the MySQL rate (no note for
-    Developer Edition), db.m8i / db.m8id / db.r8i / db.r8id / db.x2m unpriced."""
+    Developer Edition), db.m8i / db.m8id / db.r8i / db.r8id / db.x2m unpriced. Review: plus the
+    Windows licence fee per vCPU (no SQL Server licence fee for them)."""
     for flag in flags:
         engine, model = FLAGS[flag]
-        assert rds_monthly(klass, engine, model) == _month(hourly), (engine, model)
+        assert rds_monthly(klass, engine, model) == _expected(klass, hourly, engine, model), (engine, model)
+        assert rds_monthly(klass, engine, model, multi_az=True) == round(2 * _expected(klass, hourly, engine, model), 2)
         assert engine_price_note(engine, model, klass) == ""
 
 
@@ -115,10 +169,12 @@ def test_every_sqlserver_instance_class_is_priced(klass, hourly, flags):
 @pytest.mark.parametrize("engine", ["sqlserver-ee", "sqlserver-se", "sqlserver-web"])
 @pytest.mark.parametrize("model", ["license-included", None])
 def test_licence_included_sqlserver_unbundled_families(klass, hourly, flags, engine, model):
-    """On the families whose SQL Server licence is billed apart, licence-included SQL Server
-    pays the same instance price, plus the licence: the instance price, and a note."""
-    assert rds_monthly(klass, engine, model) == _month(hourly)
-    assert engine_price_note(engine, model, klass) == UNBUNDLED
+    """On the families whose licences are billed apart, licence-included SQL Server pays the
+    same instance price, plus Windows and its edition's SQL Server licence per vCPU (4 at
+    least); Multi-AZ: the SQL Server licence for the active instance only."""
+    assert rds_monthly(klass, engine, model) == _expected(klass, hourly, engine, model)
+    assert rds_monthly(klass, engine, model, multi_az=True) == _expected(klass, hourly, engine, model, multi_az=True)
+    assert engine_price_note(engine, model, klass) == ""
 
 
 @pytest.mark.parametrize("klass,hourly", _rows(DEV_EE), ids=lambda v: v if v.startswith("db.") else "")
@@ -131,8 +187,9 @@ def test_every_developer_edition_class_is_priced(klass, hourly, model):
 @pytest.mark.parametrize("model", ["bring-your-own-license", "bring-your-own-media", "license-included", None])
 @pytest.mark.parametrize("engine", ["sqlserver-dev-ee", "sqlserver-dev-se"])
 def test_developer_edition_whatever_its_licence_model(model, engine):
-    """Developer Edition has no licence fee: its price whatever LicenseModel says, no note."""
-    assert rds_monthly("db.r8i.xlarge", engine, model) == _month(0.5)
+    """Developer Edition has no SQL Server licence fee: its price (and Windows's) whatever
+    LicenseModel says, no note."""
+    assert rds_monthly("db.r8i.xlarge", engine, model) == round(_month(0.5) + _month(0.046 * 4), 2)
     assert engine_price_note(engine, model, "db.r8i.xlarge") == ""
 
 
@@ -149,7 +206,8 @@ def test_every_oracle_se2_licence_included_class_is_priced(klass, hourly, engine
 @pytest.mark.parametrize("klass,engine,model,monthly", [
     # Developer Edition: no Enterprise Developer price on a Standard Developer class it lacks
     ("db.m6i.xlarge", "sqlserver-dev-se", "bring-your-own-license", 0.0),
-    # an unlisted size of a listed family: the family scales its own price
+    # an unlisted size of a listed family: the family scales its own price (vCPUs unknown:
+    # no licence fee, said by the note)
     ("db.m7i.32xlarge", "sqlserver-dev-ee", "bring-your-own-license", _month(0.356 * 32)),
     # bring-your-own-media is offered on the unbundled families only
     ("db.m6i.xlarge", "sqlserver-ee", "bring-your-own-media", 0.0),
@@ -184,7 +242,10 @@ def test_neighbours(klass, engine, model, monthly):
 @pytest.mark.parametrize("engine,model,klass,note", [
     ("sqlserver-ee", "license-included", "db.m6i.xlarge", LI_BASELINE),
     ("sqlserver-ee", None, None, LI_BASELINE),
-    ("sqlserver-web", "license-included", "db.m8a.large", UNBUNDLED),
+    ("sqlserver-web", "license-included", "db.m8a.large", ""),
+    ("sqlserver-dev-ee", "bring-your-own-license", "db.m7i.32xlarge", UNKNOWN_VCPUS),
+    ("sqlserver-ee", "license-included", "db.m7i.32xlarge", UNKNOWN_VCPUS),
+    ("sqlserver-ee", "bring-your-own-media", "db.r8i.metal-48xl", UNKNOWN_VCPUS),
     ("sqlserver-ex", "license-included", "db.t3.micro", LI_BASELINE),
     ("oracle-ee", "license-included", "db.m5.large", LI_BASELINE),
     ("oracle-se2", "license-included", "db.m5.large", ""),
@@ -206,7 +267,7 @@ def test_neighbours(klass, engine, model, monthly):
     ("sqlserver-ex", "bring-your-own-media", "db.m7i.large", DIFFERS),
     # names and licence models as written
     (" Aurora-MySQL", None, "db.r5.large", " (MySQL baseline price: the Aurora price is higher, I/O-Optimized more)"),
-    ("SQLServer-EE ", " License-Included ", "db.r8a.large", UNBUNDLED),
+    ("SQLServer-EE ", " License-Included ", "db.r8a.large", ""),
     ("SQLServer-SE ", " Bring-Your-Own-Media", "db.r8a.large", ""),
     (" DB2-AE", " Bring-Your-Own-License", "db.r6i.large", ""),
     ("Custom-Oracle-EE ", "bring-your-own-license", "db.r5.large",
@@ -263,12 +324,13 @@ def test_rds_002_developer_edition_repro():
 
 
 def test_rds_003_licence_included_unbundled_class():
+    """Multi-AZ: the instance and Windows twice, the SQL Server licence once (active node)."""
     [finding] = _rds("check_unused_read_replicas", _db("sqlserver-ee", "db.r8i.2xlarge", MultiAZ=True,
                                                         LicenseModel="license-included",
                                                         ReadReplicaSourceDBInstanceIdentifier="prod-db"))
-    assert finding.monthly_savings == 2 * 730.0
+    assert finding.monthly_savings == round(2 * (730.0 + 1229.32) - 1095.0, 2) == 2823.64
     assert finding.risk == ("A replica nobody reads from: its whole instance cost is the saving (Multi-AZ: both"
-                            " instances) (the SQL Server licence is billed apart, not included)")
+                            " instances)")
 
 
 def test_rds_004_oracle_se2_licence_included():
@@ -279,27 +341,168 @@ def test_rds_004_oracle_se2_licence_included():
 
 
 def test_rds_004_sqlserver_byom():
+    """The standby: its instance and its Windows licence (4 vCPUs)."""
     [finding] = _rds("check_multi_az_non_prod", _db("sqlserver-se", "db.m8i.xlarge", MultiAZ=True,
                                                      LicenseModel="bring-your-own-media"))
-    assert finding.monthly_savings == _month(0.356) and "MySQL" not in finding.risk
+    assert finding.monthly_savings == round(_month(0.356) + _month(0.046 * 4), 2) == 394.2
+    assert "MySQL" not in finding.risk
 
 
 def test_rds_001_licence_included_unbundled_class():
     [finding] = _rds("check_idle_instances", _db("sqlserver-web", "db.r8i.xlarge", LicenseModel="license-included"))
-    assert finding.monthly_savings == _month(0.5)
-    assert finding.risk == "Idle database: its whole cost is the saving" + UNBUNDLED
+    assert finding.monthly_savings == round(365.0 + _month(0.046 * 4 + 0.017 * 4), 2) == 548.96
+    assert finding.risk == "Idle database: its whole cost is the saving"
 
 
 def test_rds_002_licence_included_unbundled_class():
+    """db.m8i.2xlarge and db.m8i.xlarge both have 4 vCPUs: the same licence fees."""
     [finding] = _rds("check_oversized_instances", _db("sqlserver-ee", "db.m8i.2xlarge", LicenseModel="license-included"))
     assert finding.monthly_savings == round(_month(0.712) - _month(0.356), 2)
-    assert finding.risk == "Low CPU — downsize to db.m8i.xlarge" + UNBUNDLED
+    assert finding.risk == "Low CPU — downsize to db.m8i.xlarge"
 
 
 def test_rds_004_licence_included_unbundled_class():
+    """The standby pays no SQL Server licence: removing it saves its instance and Windows."""
     [finding] = _rds("check_multi_az_non_prod", _db("sqlserver-se", "db.x2m.xlarge", MultiAZ=True,
                                                      LicenseModel="license-included"))
-    assert finding.monthly_savings == _month(1.902) and finding.risk.endswith(UNBUNDLED)
+    assert finding.monthly_savings == round(_month(1.902) + _month(0.046 * 4), 2) == 1522.78
+    assert finding.risk == "The standby doubles the instance cost for dev/test HA: Single-AZ saves one instance"
+
+
+# Review of lot 181: the licence fees per vCPU (AmazonRDSOCPULicenseFees)
+
+def test_review_examples():
+    """The review's examples: a Developer Edition db.r7i.xlarge (4 vCPUs) showed $365.00/mo,
+    it costs $499.32 (Windows $0.046 per vCPU-hour); a licence-included Enterprise
+    db.m7i.large $129.94, it costs $1,292.10 (Windows for 2 vCPUs, SQL Server for 4)."""
+    [finding] = _rds("check_idle_instances", _db("sqlserver-dev-ee", "db.r7i.xlarge",
+                                                  LicenseModel="bring-your-own-license"))
+    assert finding.monthly_savings == 499.32 and finding.risk == "Idle database: its whole cost is the saving"
+    [finding] = _rds("check_idle_instances", _db("sqlserver-ee", "db.m7i.large", LicenseModel="license-included"))
+    assert finding.monthly_savings == 1292.1 and finding.risk == "Idle database: its whole cost is the saving"
+
+
+@pytest.mark.parametrize("engine,model,monthly", [
+    # db.m7i.large, 2 vCPUs: Windows for 2, the SQL Server licence for 4 (Microsoft's minimum)
+    ("sqlserver-ee", "license-included", round(_month(0.178) + _month(0.046 * 2 + 0.375 * 4), 2)),
+    ("sqlserver-se", "license-included", round(_month(0.178) + _month(0.046 * 2 + 0.12 * 4), 2)),
+    ("sqlserver-web", "license-included", round(_month(0.178) + _month(0.046 * 2 + 0.017 * 4), 2)),
+    ("sqlserver-se", "bring-your-own-media", round(_month(0.178) + _month(0.046 * 2), 2)),
+    ("sqlserver-dev-se", "bring-your-own-license", round(_month(0.178) + _month(0.046 * 2), 2)),
+])
+def test_each_edition_and_the_4_vcpu_minimum(engine, model, monthly):
+    assert rds_monthly("db.m7i.large", engine, model) == monthly
+
+
+PF = [{"Name": "coreCount", "Value": "4"}, {"Name": "threadsPerCore", "Value": "1"}]
+
+
+@pytest.mark.parametrize("klass,features,vcpus", [
+    ("db.m7i.4xlarge", None, 8), ("db.m7i.4xlarge", PF, 4),
+    ("db.m7i.4xlarge", [{"Name": "coreCount", "Value": "2"}], 2),
+    ("db.m7i.xlarge", [{"Name": "coreCount", "Value": "1"}], 2),            # 2 threads per core
+    ("db.m7i.xlarge", [{"Name": "threadsPerCore", "Value": "1"}], 2),       # its 2 cores
+    ("db.m8a.2xlarge", [{"Name": "coreCount", "Value": "8"}], 8),           # AMD: every core enabled
+    ("db.m8a.xlarge", [{"Name": "threadsPerCore", "Value": "1"}], 4),       # AMD: 4 cores, 1 thread
+    ("db.x2m.xlarge", [{"Name": "coreCount", "Value": "1"}], 2),
+    ("db.m7i.4xlarge", [{"Name": "coreCount", "Value": "x"}], None),
+    ("db.m7i.4xlarge", [{"Name": "coreCount", "Value": "0"}], None),
+    ("db.m7i.4xlarge", [{"Name": "threadsPerCore", "Value": None}], None),
+    ("db.m7i.4xlarge", [{"Name": "other", "Value": "3"}, "junk"], 8),
+    ("db.m7i.32xlarge", None, None), ("db.m6i.xlarge", None, None), ("", None, None),
+])
+def test_processor_features(klass, features, vcpus):
+    """Optimize CPU: DescribeDBInstances ProcessorFeatures, coreCount x threadsPerCore."""
+    assert sqlserver_vcpus(klass, features) == vcpus
+
+
+def test_processor_features_change_the_licence_fees():
+    full = round(_month(1.424) + _month(0.046 * 8 + 0.375 * 8), 2)
+    assert rds_monthly("db.m7i.4xlarge", "sqlserver-ee", "license-included") == full
+    assert rds_monthly("db.m7i.4xlarge", "sqlserver-ee", "license-included", PF) == round(
+        _month(1.424) + _month(0.046 * 4 + 0.375 * 4), 2)
+    # 2 vCPUs: Windows for 2, SQL Server for 4
+    assert rds_monthly("db.m7i.4xlarge", "sqlserver-ee", "license-included", [{"Name": "coreCount", "Value": "2"}]) \
+        == round(_month(1.424) + _month(0.046 * 2 + 0.375 * 4), 2)
+    # unreadable: the instance price, and the note
+    bad = [{"Name": "coreCount", "Value": "x"}]
+    assert rds_monthly("db.m7i.4xlarge", "sqlserver-ee", "license-included", bad) == _month(1.424)
+    assert engine_price_note("sqlserver-ee", "license-included", "db.m7i.4xlarge", bad) == UNKNOWN_VCPUS
+    # no fee anywhere else (Oracle has processor features too)
+    assert rds_monthly("db.r5.large", "oracle-ee", "bring-your-own-license", PF) == _month(0.233)
+
+
+def test_standby():
+    assert rds_standby_monthly("db.m7i.4xlarge", "sqlserver-ee", "license-included") == round(
+        _month(1.424) + _month(0.046 * 8), 2)
+    assert rds_standby_monthly("db.r5.large", "mysql") == _month(0.24)
+    assert rds_standby_monthly("db.zz9.large", "mysql") == 0.0
+
+
+def test_rds_001_processor_features():
+    [finding] = _rds("check_idle_instances", _db("sqlserver-ee", "db.m7i.4xlarge", LicenseModel="license-included",
+                                                  ProcessorFeatures=PF))
+    assert finding.monthly_savings == round(_month(1.424) + _month(0.046 * 4 + 0.375 * 4), 2)
+
+
+def test_rds_001_unknown_vcpus_says_so():
+    [finding] = _rds("check_idle_instances", _db("sqlserver-ee", "db.m7i.4xlarge", LicenseModel="license-included",
+                                                  ProcessorFeatures=[{"Name": "coreCount", "Value": "x"}]))
+    assert finding.monthly_savings == _month(1.424)
+    assert finding.risk == "Idle database: its whole cost is the saving" + UNKNOWN_VCPUS
+
+
+def test_rds_002_multi_az_counts_the_licence_once():
+    """db.m7i.4xlarge (8 vCPUs) to db.m7i.2xlarge (4): both instances' instance and Windows
+    prices, the SQL Server licence of the active one."""
+    [finding] = _rds("check_oversized_instances", _db("sqlserver-ee", "db.m7i.4xlarge", MultiAZ=True,
+                                                       LicenseModel="license-included"))
+    big = round(_month(1.424) + _month(0.046 * 8 + 0.375 * 8), 2)
+    small = round(_month(0.712) + _month(0.046 * 4 + 0.375 * 4), 2)
+    assert finding.monthly_savings == round((2 * big - _month(3.0)) - (2 * small - _month(1.5)), 2) == 2403.16
+    assert finding.risk == "Low CPU — downsize to db.m7i.2xlarge (Multi-AZ: both instances)"
+
+
+def test_rds_002_processor_features_of_the_instance_only():
+    """The instance's own vCPUs (4 of its 8 cores); the smaller class with its defaults (4)."""
+    [finding] = _rds("check_oversized_instances", _db("sqlserver-ee", "db.m7i.4xlarge", LicenseModel="license-included",
+                                                       ProcessorFeatures=PF))
+    assert finding.monthly_savings == round(_month(1.424) - _month(0.712), 2)
+
+
+def test_rds_002_smaller_class_with_its_default_vcpus():
+    """A db.m7i.8xlarge limited to 6 vCPUs moves to a db.m7i.4xlarge with its default 8: the
+    licence fees grow, the saving is the instance's minus them."""
+    six = [{"Name": "coreCount", "Value": "6"}, {"Name": "threadsPerCore", "Value": "1"}]
+    [finding] = _rds("check_oversized_instances", _db("sqlserver-ee", "db.m7i.8xlarge", LicenseModel="license-included",
+                                                       ProcessorFeatures=six))
+    assert finding.monthly_savings == round(round(_month(2.848) + _month(0.046 * 6 + 0.375 * 6), 2)
+                                            - round(_month(1.424) + _month(0.046 * 8 + 0.375 * 8), 2), 2) == 424.86
+
+
+BAD = [{"Name": "coreCount", "Value": "x"}]
+
+
+@pytest.mark.parametrize("check,extra", [("check_idle_instances", {}), ("check_oversized_instances", {}),
+                                         ("check_multi_az_non_prod", {"MultiAZ": True}),
+                                         ("check_unused_read_replicas", {"ReadReplicaSourceDBInstanceIdentifier": "p"})])
+def test_every_check_reads_the_processor_features(check, extra):
+    """Unreadable processor features: the note, on every check (and the fees of known ones)."""
+    [finding] = _rds(check, _db("sqlserver-ee", "db.m7i.4xlarge", LicenseModel="license-included",
+                                ProcessorFeatures=BAD, **extra))
+    assert finding.risk.endswith(UNKNOWN_VCPUS)
+    [finding] = _rds(check, _db("sqlserver-ee", "db.m7i.4xlarge", LicenseModel="license-included",
+                                ProcessorFeatures=PF, **extra))
+    expected = {"check_idle_instances": round(_month(1.424) + _month(0.046 * 4 + 0.375 * 4), 2),
+                "check_oversized_instances": round(_month(1.424) - _month(0.712), 2),
+                "check_multi_az_non_prod": round(_month(1.424) + _month(0.046 * 4), 2),
+                "check_unused_read_replicas": round(_month(1.424) + _month(0.046 * 4 + 0.375 * 4), 2)}[check]
+    assert finding.monthly_savings == expected and not finding.risk.endswith(")")
+
+
+def test_rds_002_multi_az_mysql_unchanged():
+    [finding] = _rds("check_oversized_instances", _db("mysql", "db.r5.2xlarge", MultiAZ=True))
+    assert finding.monthly_savings == round(2 * (_month(0.96) - _month(0.48)), 2)
 
 
 def test_rds_001_licence_included_older_family_keeps_the_baseline_note():

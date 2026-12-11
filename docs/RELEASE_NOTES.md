@@ -529,15 +529,23 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     bucket holding incomplete multipart uploads (fewer findings).
   - rds-001 to rds-004 price SQL Server Developer Edition (`sqlserver-dev-ee`,
     `sqlserver-dev-se`), SQL Server bring-your-own-media and Oracle Standard Edition 2
-    licence-included at their own prices, from the price list (3.13.0 used the MySQL rates:
-    Developer Edition 0.95x to 1.75x them, an idle `db.m6i.xlarge` $249.66/mo instead of
-    $438.00; Oracle SE2 licence-included 2x to 2.6x), and licence-included SQL Server on
-    `db.m7i`, `db.r7i`, `db.m8a`, `db.r8a`, `db.m8i`, `db.m8id`, `db.r8i`, `db.r8id` and `db.x2m`
-    at the instance price, whose risk says "the SQL Server licence is billed apart, not
-    included". Licence-included SQL Server on the older families (licence in the price, 1.2x to
-    8x the MySQL rate), Aurora and RDS Custom stay at the MySQL baseline and say so, as does
-    every other engine priced there (SQL Server's `db.x1`, `db.x1e` and `db.z1d` licence-included
-    classes, outside the MySQL price list, stay "price unknown"). Without the orderable classes,
+    licence-included at their own prices, from the price list (3.13.0 used the MySQL rates: an
+    idle Developer Edition `db.m6i.xlarge` $249.66/mo instead of $438.00; Oracle SE2
+    licence-included 2x to 2.6x them). On `db.m7i`, `db.r7i`, `db.m8a`, `db.r8a`, `db.m8i`,
+    `db.m8id`, `db.r8i`, `db.r8id` and `db.x2m` ("price unknown" in 3.13.0), where AWS bills the
+    licences per vCPU apart from the instance, SQL Server is priced with those fees: Windows
+    ($0.046 per vCPU-hour, every edition, Developer and bring-your-own-media included) and, for
+    licence-included SQL Server, its edition's licence (Enterprise $0.375, Standard $0.12, Web
+    $0.017 per vCPU-hour, for 4 vCPUs at least), on the instance's vCPUs (its
+    `ProcessorFeatures` when Optimize CPU set them): an idle Developer Edition `db.r7i.xlarge`
+    is $499.32/mo, a licence-included Enterprise `db.m7i.large` $1,292.10. Multi-AZ counts the
+    SQL Server licence once, for the active instance: rds-004 saves the standby's instance and
+    Windows fee. When the vCPUs are unknown (a class or `ProcessorFeatures` kosty cannot read),
+    the risk says the fees are not included. Licence-included SQL Server on the older families
+    (licence in the price, 1.2x to 8x the MySQL rate), Aurora and RDS Custom stay at the MySQL
+    baseline and say so, as does every other engine priced there (SQL Server's `db.x1`,
+    `db.x1e` and `db.z1d` licence-included classes, outside the MySQL price list, stay "price
+    unknown"). Without the orderable classes,
     rds-002 no longer downsizes a SQL Server Standard Developer `db.x2m.xlarge` (fewer findings);
     an Oracle bring-your-own-license `.metal` whose next smaller class (its 24xlarge) costs the
     same is reported with no saving, the risk saying so.
@@ -3013,16 +3021,27 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **SQL Server and Oracle licence prices (lot 181):** SQL Server Developer Edition
   (`sqlserver-dev-ee`, created with the `bring-your-own-license` licence model) was priced at
   the MySQL rate with no note (no bring-your-own-license instance got one, whatever its engine),
-  though the engines still priced at that baseline were to say so: 0.95x to 1.75x low (an idle
-  `db.m6i.xlarge` $249.66/mo instead of $438.00), 51 of its 97 classes "price unknown"
-  (`db.m8i`, `db.r8i`, `db.x2m` ...). rds-001 to rds-004 now use the SQL Server instance prices
-  of the price list, the same for every edition and licence model offering a class: the whole
-  price of Developer Edition (Enterprise and Standard Developer have no licence fee) and of
-  bring-your-own-media (the licence is the customer's; it got the MySQL rate, "price
-  differs"); licence-included SQL Server on `db.m7i`, `db.r7i`, `db.m8a`, `db.r8a`, `db.m8i`,
-  `db.m8id`, `db.r8i`, `db.r8id` and `db.x2m`, whose SQL Server licence the price list bills
-  apart ("Unbundled Licensing"), gets the same instance price and "the SQL Server licence is
-  billed apart, not included" (it got the MySQL price, up to 5% above, or "price unknown").
+  though the engines still priced at that baseline were to say so: it costs 1.1x to 1.75x that
+  rate (an idle `db.m6i.xlarge` $249.66/mo instead of $438.00), 51 of its 97 classes "price unknown"
+  (`db.m8i`, `db.r8i`, `db.x2m` ...). rds-001 to rds-004 now use the SQL Server prices of the
+  price list (AmazonRDS and, for the licence fees, AmazonRDSOCPULicenseFees). On `db.m7i`,
+  `db.r7i`, `db.m8a`, `db.r8a`, `db.m8i`, `db.m8id`, `db.r8i`, `db.r8id` and `db.x2m` the price
+  list bills the licences apart ("Unbundled Licensing"): the instance price, the same for every
+  edition and licence model offering the class, plus per vCPU of the instance the Windows
+  licence ($0.046 an hour, every edition: Developer Edition, which has no SQL Server licence
+  fee, and bring-your-own-media, whose SQL Server licence is the customer's, pay it too) and,
+  licence-included, the SQL Server licence (Enterprise $0.375, Standard $0.12, Web $0.017 an
+  hour, for 4 vCPUs at least: Microsoft's minimum). The vCPUs are the class's defaults (half
+  the EC2 vCPUs from 2xlarge: RDS disables simultaneous multithreading, or half the cores on
+  AMD) or the instance's `ProcessorFeatures` (Optimize CPU); when kosty cannot read them, the
+  risk says "licence fees per vCPU not included: vCPU count unknown". A Multi-AZ instance
+  counts the instance and Windows twice and the SQL Server licence once ("RDS optimizes to
+  reduce SQL Server software charges for only a single active node", AWS, 2025-12): rds-004
+  saves the standby's instance and Windows fee, rds-002 the difference of both. A Developer
+  Edition `db.r7i.xlarge` was $365.00/mo (MySQL rate, no note), it is $499.32; a
+  licence-included Enterprise `db.m7i.large` $129.94, it is $1,292.10; bring-your-own-media
+  got the MySQL rate and "price differs". Developer Edition's `db.m6i` / `db.r6i`, whose
+  licences are in the price, have their own prices too.
   Oracle Standard Edition 2 licence-included has its own prices too (2x to 2.6x the MySQL ones
   it had; 8 of its 48 classes were unpriced). Licence-included SQL Server on the older families,
   whose licence is in the price (1.2x to 8x the MySQL rate, and Multi-AZ not twice the

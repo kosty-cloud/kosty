@@ -57,8 +57,8 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
             try:
                 role, deployment = blue_green_role(db, blue_green)
                 if role not in ('source', 'target', 'unknown'):
-                    monthly = (rds_monthly(db.get('DBInstanceClass', ''), db.get('Engine'), db.get('LicenseModel'))
-                               * (2 if db.get('MultiAZ') else 1))
+                    monthly = rds_monthly(db.get('DBInstanceClass', ''), db.get('Engine'), db.get('LicenseModel'),
+                                          db.get('ProcessorFeatures'), multi_az=bool(db.get('MultiAZ')))
                     findings.append(Finding(
                         check_id="aws-rds-003", service="RDS",
                         resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
@@ -67,7 +67,8 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
                         risk="A replica nobody reads from: its whole instance cost is the saving"
                              + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
                              + (invalid_green_note(deployment) if role == 'invalid' else "")
-                             + engine_price_note(db.get('Engine'), db.get('LicenseModel'), db.get('DBInstanceClass'))
+                             + engine_price_note(db.get('Engine'), db.get('LicenseModel'), db.get('DBInstanceClass'),
+                                                 db.get('ProcessorFeatures'))
                              + ("" if monthly else f" (price unknown for {db.get('DBInstanceClass')})"),
                         arn=db['DBInstanceArn'], monthly_savings=monthly,
                     ))
