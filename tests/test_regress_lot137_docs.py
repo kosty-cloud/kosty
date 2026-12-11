@@ -527,6 +527,19 @@ CHANGES = [
      'ignored\n  `save_to_allow_outside: true`', 'Exit codes', '(`./output`) included,\n    checked before the scan'),
     ('a refused .sha256 after the report was written says "saved without its .sha256"',
      'saved without its .sha256: ...". A threshold', 'Exit codes', 'saved without its .sha256: ...".'),
+    # lot 171 (audit 44)
+    ('iam-018: a guarded Put*PermissionsBoundary counts a named policy the principal may rewrite or create',
+     'iam-018: a named boundary the principal may rewrite or create', 'Security',
+     'create it (`iam:CreatePolicy` on its ARN) when the\n    account has no such policy'),
+    ('iam-018: lifting a boundary that blocks a write on a shared boundary policy is a path',
+     'iam-018: lifting a boundary that blocks a write on a shared boundary policy', 'Security',
+     'unlocks a write on a\n    boundary policy another principal holds too'),
+    ('iam-018: identity and boundary grants whose resources cannot meet are no path (fewer findings)',
+     'iam-018: identity and boundary grants that meet no resource', 'Security',
+     'whose Resource patterns cannot match one same ARN'),
+    ('iam-018: an unreadable AWS-managed boundary is ignored, the error recorded (more findings)',
+     'iam-018: an unreadable AWS-managed boundary', 'Security',
+     '(3.13.0 read it as a boundary allowing nothing: more findings)'),
 ]
 
 

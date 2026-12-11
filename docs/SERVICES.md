@@ -430,19 +430,26 @@ grants). Removing or replacing one's own permissions boundary (`iam:Delete/Put*P
 on one's own ARN) or rewriting one's own customer-managed boundary policy is a path only when
 the identity policies alone give an escalation path the boundary blocks. Under a permissions
 boundary, the identity policies and the boundary must allow the action on the same resource
-(one's own ARN, that attached policy), and writing an admin policy onto oneself is a path only
+(one's own ARN, that attached policy; for other principals' resources, Resource patterns that
+can match one same ARN, and no Deny of either side on an account's roles), and writing an admin policy onto oneself is a path only
 when the boundary admits more than the principal has now (another escalation path,
 administrator access, or lifting the boundary): the boundary still caps what it writes, as the
 maximum permissions it sets. A gain inside the boundary that is no escalation path (data access
 such as `s3:*` or `bedrock:*`) is not reported. A policy another principal holds too (attached
 to another user, role or group, attached through a group, or another principal's boundary; or
-holders kosty cannot tell) is no write onto oneself only: writing it is a path. Known limit:
+holders kosty cannot tell) is no write onto oneself only: writing it is a path, and removing or
+replacing the boundary that blocks that write is one too. Known limit:
 paths are compared by pattern, so a write that only widens a path the principal already has
 (`iam:CreateAccessKey` on `user/team/*` now, on every user after the write) is not reported for
 itself; the principal is still reported CRITICAL for that path. `iam:Put*PermissionsBoundary`
 allowed only with an `iam:PermissionsBoundary` condition (StringEquals / StringLike / ArnEquals /
 ArnLike, literal ARNs) sets only the policies it names: a path when one of them admits what the
-current boundary blocks; a named policy kosty cannot read is not reported.
+current boundary blocks, as it is or as the principal may make it (it may rewrite it with
+`iam:CreatePolicyVersion`, make another of its versions the default, or create it with
+`iam:CreatePolicy` when the account has no such policy); a named policy kosty cannot read and
+the principal cannot change is not reported. A boundary kosty cannot read (a customer-managed
+policy missing from GetAccountAuthorizationDetails, an AWS-managed one whose `iam:GetPolicy`
+fails: the error is recorded, exit 4) is ignored: the paths are reported as without it.
 
 ---
 
