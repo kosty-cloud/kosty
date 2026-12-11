@@ -76,6 +76,10 @@ class _Permissions:
         # documents as boundaries ({arn: _Permissions or None}: unreadable)
         self.boundary_guards = set()
         self.boundary_candidates = {}
+        # Own policies (attached or boundary) that also apply to another
+        # principal, or whose holders are unknown: writing one is no write
+        # onto oneself only (lot 168 review)
+        self.shared_policies = set()
         # {own policy arn: Action patterns / NotAction sets} denied on that policy
         self.policy_self_denies = {}
         self.policy_self_not_action_denies = {}
@@ -269,8 +273,18 @@ def _stripped(perms, drop):
 def without_own_scope(perms):
     """A copy of *perms* without any grant on the principal itself (its own user
     or role, its attached policies, its boundary policy): the paths it has on
-    other principals' resources (lot 168)."""
-    return _stripped(perms, _is_own_scope)
+    other principals' resources (lot 168). A policy another principal holds
+    too (shared_scope) stays: writing it reaches that principal."""
+    shared = shared_scope(perms)
+    return _stripped(perms, lambda s: _is_own_scope(s) and s not in shared)
+
+
+def shared_scope(perms) -> set:
+    """The scopes of its own policies that another principal holds too (or
+    whose holders are unknown): attached to another user, role or group,
+    attached through a group, or another principal's boundary."""
+    return {f'iam/{kind}-{suffix}:{arn}' for arn in getattr(perms, 'shared_policies', ()) or ()
+            for kind in ('policy', 'boundary') for suffix in ('self', 'versions')}
 
 
 def only_self_scope(perms, marker):
@@ -300,7 +314,10 @@ def with_admin_identity(perms, keep_denies=True):
     identity Deny statements: a rewritten inline or managed policy may be the
     one holding them (kosty does not track which)."""
     other = copy.copy(perms)
-    other.grants = [('*', frozenset({'*'} | _self_markers(perms) | boundary_policy_scope(perms)))]
+    markers = {'*'} | _self_markers(perms) | boundary_policy_scope(perms)
+    for arn, versions in (getattr(perms, 'own_policies', {}) or {}).items():
+        markers |= {f'iam/policy-self:{arn}'} | ({f'iam/policy-versions:{arn}'} if versions else set())
+    other.grants = [('*', frozenset(markers))]
     other.not_action_grants = []
     other.named = {'*'}
     other.passrole_unlimited = True
@@ -677,6 +694,7 @@ def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissio
         perms.boundary = _boundary(snap, boundary_arn, iam, perms.account, perms.user_path, perms.partition,
                                    perms.user_arn, perms.role_arn, own, own_boundary)
     _resolve_own_policies(perms, own, own_boundary)
+    perms.shared_policies = _shared_policies(snap, detail, own, own_boundary)
     if perms.boundary is not None:
         # the boundaries an iam:PermissionsBoundary condition lets it set on
         # itself, read like its own (None: not in the snapshot, unreadable)
@@ -685,6 +703,57 @@ def permissions_from_snapshot(snap, ptype: str, detail, iam=None) -> "_Permissio
             name: _boundary(snap, name, iam, perms.account, perms.user_path, perms.partition, perms.user_arn,
                             perms.role_arn, own, {}) for name in sorted(names)}
     return perms
+
+
+def _policy_holders(snap):
+    """{policy arn: [(how, holder arn or group name)]} over every user, role and
+    group of the snapshot ('attach' or 'boundary'), None when the snapshot does
+    not list its principals. GetAccountAuthorizationDetails lists them all:
+    computed once per snapshot."""
+    holders = getattr(snap, '_kosty_policy_holders', None)
+    if holders is not None:
+        return holders
+    if not all(hasattr(snap, name) for name in ('users', 'roles', 'groups')):
+        return None
+    holders = {}
+    groups = snap.groups.values() if isinstance(snap.groups, dict) else snap.groups
+    for kind, items in (('User', snap.users), ('Role', snap.roles), ('Group', groups)):
+        for item in items or []:
+            who = item.get('Arn') or f"{kind}:{item.get('GroupName') or item.get('RoleName') or item.get('UserName')}"
+            for attached in item.get('AttachedManagedPolicies', []) or []:
+                holders.setdefault(attached.get('PolicyArn'), []).append(('attach', who))
+            bound = (item.get('PermissionsBoundary') or {}).get('PermissionsBoundaryArn')
+            if bound:
+                holders.setdefault(bound, []).append(('boundary', who))
+    try:
+        snap._kosty_policy_holders = holders
+    except AttributeError:
+        pass
+    return holders
+
+
+def _shared_policies(snap, detail, own, own_boundary) -> set:
+    """Its own customer-managed policies that apply to another principal too:
+    attached to another user, role or group (one attached through a group
+    applies to every member), or another principal's boundary; all of them
+    when the snapshot does not tell (conservative: a write there is not
+    judged as a write onto oneself only)."""
+    holders = _policy_holders(snap)
+    if holders is None:
+        return set(own) | set(own_boundary or {})
+    me = detail.get('Arn')
+    listed = getattr(snap, 'policies', None) or {}
+    shared = set()
+    for arn in own:
+        count = (listed.get(arn) or {}).get('AttachmentCount')
+        if (holders.get(arn, []) != [('attach', me)]   # also elsewhere, or only through a group
+                or (isinstance(count, int) and count > 1)):
+            shared.add(arn)
+    for arn in own_boundary or {}:
+        usage = (listed.get(arn) or {}).get('PermissionsBoundaryUsageCount')
+        if holders.get(arn, []) != [('boundary', me)] or (isinstance(usage, int) and usage > 1):
+            shared.add(arn)
+    return shared
 
 
 def _boundary(snap, arn, iam, account=None, user_path=None, partition=None, user_arn=None, role_arn=None,

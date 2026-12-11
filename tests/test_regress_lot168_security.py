@@ -442,3 +442,85 @@ def test_administrator_access_attached_reaches_an_attached_policy():
     role['AttachedManagedPolicies'].append({'PolicyName': 'AdministratorAccess',
                                             'PolicyArn': 'arn:aws:iam::aws:policy/AdministratorAccess'})
     assert ('app', 'CreatePolicyVersion') in _iam018([role], policies=[mine])
+
+
+# --- review: a policy of one's own that another principal holds too -----------------------------
+def _role_holding(name, *policies, boundary=None):
+    role = _app(_allow('s3:GetObject', '*'), name=name, boundary=boundary)
+    return _attached(role, *policies)
+
+
+def test_a_policy_attached_to_another_principal_too_is_no_write_onto_oneself_only():
+    """Review: app may write a version of `shared`, attached to it and to the unbounded role r it
+    may assume: r becomes administrator (3.13.0 / before this lot: CRITICAL; this lot: none)."""
+    shared = _managed('shared', _allow('s3:GetObject', '*'))
+    r = _role_holding('r', shared)
+    role, b = _bounded([_allow('iam:CreatePolicyVersion', shared['Arn']), _allow('sts:AssumeRole', r['Arn'])],
+                       _allow('iam:CreatePolicyVersion', shared['Arn']), _allow('sts:AssumeRole', r['Arn']))
+    role = _attached(role, shared)
+    assert _risks([role, r], [shared, b]) == [
+        ('app', 'CreatePolicyVersion', 'Can write an admin version of a policy attached to itself')]
+    # attached to app only: the write is capped by app's boundary, no path
+    assert _iam018([role], policies=[shared, b]) == []
+    # AttachmentCount says another principal holds it (not in this listing): shared
+    assert _iam018([role], policies=[dict(shared, AttachmentCount=2), b]) == [('app', 'CreatePolicyVersion')]
+
+
+def test_a_policy_attached_through_a_group_applies_to_every_member():
+    shared = _managed('team', _allow('s3:GetObject', '*'))
+    group = {'GroupName': 'devs', 'Arn': f'arn:aws:iam::{ACCOUNT_ID}:group/devs', 'Path': '/', 'GroupPolicyList': [],
+             'AttachedManagedPolicies': [{'PolicyName': 'team', 'PolicyArn': shared['Arn']}]}
+    b = _managed('b-user', _allow('iam:CreatePolicyVersion', shared['Arn']))
+    user = _user(_allow('iam:CreatePolicyVersion', shared['Arn']), boundary=b['Arn'])
+    user['GroupList'] = ['devs']
+    assert _iam018(users=[user], groups=[group], policies=[shared, b]) == [('alice', 'CreatePolicyVersion')]
+    # attached to the user directly and to nobody else: capped
+    user = _user(_allow('iam:CreatePolicyVersion', shared['Arn']), boundary=b['Arn'], attached=[shared])
+    assert _iam018(users=[user], policies=[shared, b]) == []
+
+
+def test_a_boundary_policy_another_principal_holds_too():
+    """Rewriting one's boundary policy also rewrites it for the other principals holding it
+    (attached as a permission policy, or their boundary): a path even when lifting one's own
+    boundary gains nothing."""
+    b_arn = f'arn:aws:iam::{ACCOUNT_ID}:policy/b-own'
+    role, b = _bounded([_allow(['s3:*', 'iam:CreatePolicyVersion'], b_arn), _allow('s3:*', '*')],
+                       _allow('s3:*', '*'), _allow('iam:CreatePolicyVersion', b_arn))
+    assert _iam018([role], policies=[b]) == []                       # its own only: no gain
+    other = _role_holding('r', b)
+    assert [f for f in _risks([role, other], [b]) if f[0] == 'app'] == [
+        ('app', 'CreatePolicyVersion', 'Can rewrite its own permissions boundary')]
+    bounded_other = _app(_allow('s3:GetObject', '*'), name='r', boundary=b_arn)
+    assert ('app', 'CreatePolicyVersion') in _iam018([role, bounded_other], policies=[b])
+    assert _iam018([role], policies=[dict(b, PermissionsBoundaryUsageCount=2)]) == [('app', 'CreatePolicyVersion')]
+
+
+def test_holders_unknown_count_every_own_policy_as_shared():
+    """A snapshot that does not list its principals cannot tell: no write is judged onto oneself only."""
+    from kosty.providers.aws.services.iam._permissions import _shared_policies
+
+    class Bare:
+        policies = {}
+
+    detail = {'Arn': f'arn:aws:iam::{ACCOUNT_ID}:role/app'}
+    assert _shared_policies(Bare(), detail, {POLICY: False}, {'arn:b': False}) == {POLICY, 'arn:b'}
+
+
+def test_after_a_write_onto_oneself_a_shared_policy_it_may_then_rewrite_is_a_gain():
+    shared = _managed('shared', _allow('s3:GetObject', '*'))
+    r = _role_holding('r', shared)
+    role, b = _bounded([_allow('iam:PutRolePolicy', OWN)], _allow('iam:PutRolePolicy', OWN),
+                       _allow('iam:CreatePolicyVersion', shared['Arn']))
+    role = _attached(role, shared)
+    assert [f for f in _iam018([role, r], policies=[shared, b]) if f[0] == 'app'] == [('app', 'PutRolePolicy')]
+    assert _iam018([role], policies=[shared, b]) == []   # attached to app only: still capped
+
+
+def test_a_policy_also_attached_to_a_group_one_is_not_in_and_set_default_version():
+    shared = _versions(_managed('team', _allow('s3:GetObject', '*')), 2)
+    others = {'GroupName': 'ops', 'Arn': f'arn:aws:iam::{ACCOUNT_ID}:group/ops', 'Path': '/', 'GroupPolicyList': [],
+              'AttachedManagedPolicies': [{'PolicyName': 'team', 'PolicyArn': shared['Arn']}]}
+    b = _managed('b-user', _allow('iam:SetDefaultPolicyVersion', shared['Arn']))
+    user = _user(_allow('iam:SetDefaultPolicyVersion', shared['Arn']), boundary=b['Arn'], attached=[shared])
+    assert _iam018(users=[user], policies=[shared, b]) == []
+    assert _iam018(users=[user], groups=[others], policies=[shared, b]) == [('alice', 'SetDefaultPolicyVersion')]
