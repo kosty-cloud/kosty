@@ -155,15 +155,15 @@ def test_ec2_001_without_adaptive_volume_unchanged():
     assert finding.risk == "EBS volumes still billed while instance is stopped"
 
 
-@pytest.mark.parametrize("vtype", ["gp3a", "io2a"])
-def test_ebs_007_no_smaller_copy_for_adaptive_volumes(vtype):
+@pytest.mark.parametrize("vtype,performance", [("gp3a", "IOPS and throughput"), ("io2a", "IOPS")])
+def test_ebs_007_no_smaller_copy_for_adaptive_volumes(vtype, performance):
     """Bug: "to make it smaller, copy the data to a new, smaller volume": an Adaptive volume is
-    billed for the data it holds, not its size."""
+    billed for the data it holds, not its size (gp3a for its provisioned throughput too, review)."""
     from tests.test_regress_lot135_cost import _ebs_007
     risk = _ebs_007(vtype, 500)
     assert risk == ("Little I/O: check its data is still needed. Adaptive volume: billed for the data it holds,"
                     " not its size (a smaller volume saves nothing; data deleted with TRIM stops being billed),"
-                    " and for its provisioned IOPS: lower them if they are not needed; cold data costs less"
+                    f" and for its provisioned {performance}: lower them if they are not needed; cold data costs less"
                     " on sc1 / st1 (HDD), except a boot volume (not supported). Volume of a stopped instance:"
                     " see ec2-001")
 
@@ -313,6 +313,106 @@ db.x2iedn.16xlarge 91.296 | db.x2iedn.24xlarge 136.944 | db.x2iedn.2xlarge 11.41
 db.x2iedn.32xlarge 182.592 | db.x2iedn.4xlarge 22.824 | db.x2iedn.8xlarge 45.648 | db.x2iedn.xlarge 5.706
 """
 
+# Db2 (bring-your-own-license = Marketplace instance price): class, Standard Edition, Advanced
+# Edition $/hour ("-": not offered in that edition)
+DB2 = """
+db.m6i.large 0.178 0.178 | db.m6i.xlarge 0.356 0.356 | db.m6i.2xlarge 0.712 0.712
+db.m6i.4xlarge 1.424 1.424 | db.m6i.8xlarge 2.848 2.848 | db.m6i.12xlarge - 4.272 | db.m6i.16xlarge - 5.696
+db.m6i.24xlarge - 8.544 | db.m6i.32xlarge - 11.392 | db.m6idn.large 0.295 - | db.m6idn.xlarge 0.59 -
+db.m6idn.2xlarge 1.18 1.18 | db.m6idn.4xlarge 2.36 2.36 | db.m6idn.8xlarge 4.72 4.72
+db.m6idn.12xlarge - 7.08 | db.m6idn.16xlarge - 9.44 | db.m6idn.24xlarge - 14.16 | db.m6idn.32xlarge - 18.88
+db.m6in.large 0.258 0.258 | db.m6in.xlarge 0.516 0.516 | db.m6in.2xlarge 1.033 1.032
+db.m6in.4xlarge 2.066 2.064 | db.m6in.8xlarge 4.131 4.128 | db.m6in.12xlarge - 6.197
+db.m6in.16xlarge - 8.262 | db.m6in.24xlarge - 12.394 | db.m6in.32xlarge - 16.525 | db.m7i.large 0.178 0.178
+db.m7i.xlarge 0.356 0.356 | db.m7i.2xlarge 0.712 0.712 | db.m7i.4xlarge 1.424 1.424
+db.m7i.8xlarge 2.848 2.848 | db.m7i.12xlarge - 4.272 | db.m7i.16xlarge - 5.696 | db.m7i.24xlarge - 8.544
+db.m7i.48xlarge - 17.088 | db.r6i.large 0.25 0.25 | db.r6i.xlarge 0.5 0.5 | db.r6i.2xlarge 1.0 1.0
+db.r6i.4xlarge 2.0 2.0 | db.r6i.8xlarge - 4.0 | db.r6i.12xlarge - 6.0 | db.r6i.16xlarge - 8.0
+db.r6i.24xlarge - 12.0 | db.r6i.32xlarge - 16.0 | db.r6idn.large 0.388 - | db.r6idn.xlarge 0.775 -
+db.r6idn.2xlarge 1.551 1.552 | db.r6idn.4xlarge 3.101 3.104 | db.r6idn.8xlarge - 6.203
+db.r6idn.12xlarge - 9.304 | db.r6idn.16xlarge - 12.405 | db.r6idn.24xlarge - 18.608
+db.r6idn.32xlarge - 24.81 | db.r6in.large 0.346 0.346 | db.r6in.xlarge 0.692 0.692
+db.r6in.2xlarge 1.384 1.384 | db.r6in.4xlarge 2.767 2.768 | db.r6in.8xlarge - 5.534
+db.r6in.12xlarge - 8.302 | db.r6in.16xlarge - 11.069 | db.r6in.24xlarge - 16.603
+db.r6in.32xlarge - 22.138 | db.r7i.large 0.25 0.25 | db.r7i.xlarge 0.5 0.5 | db.r7i.2xlarge 1.0 1.0
+db.r7i.4xlarge 2.0 2.0 | db.r7i.8xlarge - 4.0 | db.r7i.12xlarge - 6.0 | db.r7i.16xlarge - 8.0
+db.r7i.24xlarge - 12.0 | db.r7i.48xlarge - 24.0 | db.t3.small 0.036 0.036 | db.t3.medium 0.072 0.072
+db.t3.large 0.145 0.145 | db.t3.xlarge 0.29 0.29 | db.t3.2xlarge 0.579 0.58 | db.x2iedn.xlarge 1.902 1.902
+db.x2iedn.2xlarge - 3.804 | db.x2iedn.4xlarge - 7.608 | db.x2iedn.8xlarge - 15.216
+db.x2iedn.16xlarge - 30.432 | db.x2iedn.24xlarge - 45.648 | db.x2iedn.32xlarge - 60.864
+"""
+# Oracle bring-your-own-license, Enterprise Edition (Standard Edition 2: the same on its 151
+# classes but db.m8i / db.r8i.metal-96xl, under $0.001/hour apart): class, $/hour
+ORACLE_BYOL = """
+db.m3.medium 0.09 | db.m3.large 0.185 | db.m3.xlarge 0.37 | db.m3.2xlarge 0.74 | db.m4.large 0.175
+db.m4.xlarge 0.35 | db.m4.2xlarge 0.7 | db.m4.4xlarge 1.401 | db.m4.10xlarge 3.502 | db.m4.16xlarge 5.6064
+db.m5.large 0.171 | db.m5.xlarge 0.342 | db.m5.2xlarge 0.684 | db.m5.4xlarge 1.368 | db.m5.8xlarge 2.736
+db.m5.12xlarge 4.104 | db.m5.16xlarge 5.472 | db.m5.24xlarge 8.208 | db.m5d.large 0.201
+db.m5d.xlarge 0.403 | db.m5d.2xlarge 0.805 | db.m5d.4xlarge 1.61 | db.m5d.8xlarge 3.22
+db.m5d.12xlarge 4.83 | db.m5d.16xlarge 6.441 | db.m5d.24xlarge 9.661 | db.m6i.large 0.171
+db.m6i.xlarge 0.342 | db.m6i.2xlarge 0.684 | db.m6i.4xlarge 1.368 | db.m6i.8xlarge 2.736
+db.m6i.12xlarge 4.104 | db.m6i.16xlarge 5.472 | db.m6i.24xlarge 8.208 | db.m6i.32xlarge 10.944
+db.m6i.metal 8.208 | db.m6id.large 0.224 | db.m6id.xlarge 0.448 | db.m6id.2xlarge 0.896
+db.m6id.4xlarge 1.792 | db.m6id.8xlarge 3.584 | db.m6id.12xlarge 5.376 | db.m6id.16xlarge 7.168
+db.m6id.24xlarge 10.752 | db.m6id.32xlarge 14.336 | db.m6id.metal 10.752 | db.m6in.large 0.258
+db.m6in.xlarge 0.516 | db.m6in.2xlarge 1.032 | db.m6in.4xlarge 2.064 | db.m6in.8xlarge 4.128
+db.m6in.12xlarge 6.192 | db.m6in.16xlarge 8.256 | db.m6in.24xlarge 12.384 | db.m6in.32xlarge 16.512
+db.m6in.metal 12.384 | db.m7i.large 0.178 | db.m7i.xlarge 0.356 | db.m7i.2xlarge 0.712
+db.m7i.4xlarge 1.424 | db.m7i.8xlarge 2.848 | db.m7i.12xlarge 4.272 | db.m7i.16xlarge 5.696
+db.m7i.24xlarge 8.544 | db.m7i.metal-24xl 6.408 | db.m7i.48xlarge 17.088 | db.m7i.metal-48xl 12.816
+db.m8i.large 0.19 | db.m8i.xlarge 0.37 | db.m8i.2xlarge 0.75 | db.m8i.4xlarge 1.5 | db.m8i.8xlarge 2.99
+db.m8i.12xlarge 4.49 | db.m8i.16xlarge 5.98 | db.m8i.24xlarge 8.97 | db.m8i.32xlarge 11.96
+db.m8i.48xlarge 17.94 | db.m8i.metal-48xl 13.46 | db.m8i.metal-96xl 26.9136 | db.r3.large 0.24
+db.r3.xlarge 0.475 | db.r3.2xlarge 0.945 | db.r3.4xlarge 1.89 | db.r4.large 0.24 | db.r4.xlarge 0.48
+db.r4.2xlarge 0.96 | db.r4.4xlarge 1.92 | db.r4.8xlarge 3.84 | db.r4.16xlarge 7.68 | db.r5.large 0.233
+db.r5.large.tpc1.mem2x 0.466 | db.r5.xlarge 0.466 | db.r5.xlarge.tpc2.mem2x 0.932
+db.r5.xlarge.tpc2.mem4x 1.864 | db.r5.2xlarge 0.932 | db.r5.2xlarge.tpc1.mem2x 1.864
+db.r5.2xlarge.tpc2.mem4x 3.728 | db.r5.2xlarge.tpc2.mem8x 7.456 | db.r5.4xlarge 1.864
+db.r5.4xlarge.tpc2.mem2x 3.728 | db.r5.4xlarge.tpc2.mem3x 5.592 | db.r5.4xlarge.tpc2.mem4x 7.456
+db.r5.6xlarge.tpc2.mem4x 11.184 | db.r5.8xlarge 3.728 | db.r5.8xlarge.tpc2.mem3x 11.184
+db.r5.12xlarge 5.592 | db.r5.12xlarge.tpc2.mem2x 11.184 | db.r5.16xlarge 7.456 | db.r5.24xlarge 11.184
+db.r5b.large 0.276 | db.r5b.large.tpc1.mem2x 0.551 | db.r5b.xlarge 0.551 | db.r5b.xlarge.tpc2.mem2x 1.103
+db.r5b.xlarge.tpc2.mem4x 2.205 | db.r5b.2xlarge 1.103 | db.r5b.2xlarge.tpc1.mem2x 2.205
+db.r5b.2xlarge.tpc2.mem4x 4.41 | db.r5b.2xlarge.tpc2.mem8x 8.821 | db.r5b.4xlarge 2.205
+db.r5b.4xlarge.tpc2.mem2x 4.41 | db.r5b.4xlarge.tpc2.mem3x 6.615 | db.r5b.4xlarge.tpc2.mem4x 8.821
+db.r5b.6xlarge.tpc2.mem4x 13.231 | db.r5b.8xlarge 4.41 | db.r5b.8xlarge.tpc2.mem3x 13.231
+db.r5b.12xlarge 6.615 | db.r5b.16xlarge 8.821 | db.r5b.24xlarge 13.231 | db.r5d.large 0.266
+db.r5d.xlarge 0.533 | db.r5d.2xlarge 1.065 | db.r5d.4xlarge 2.131 | db.r5d.8xlarge 4.261
+db.r5d.12xlarge 6.392 | db.r5d.16xlarge 8.522 | db.r5d.24xlarge 12.783 | db.r6i.large 0.233
+db.r6i.large.tpc1.mem2x 0.466 | db.r6i.xlarge 0.466 | db.r6i.xlarge.tpc2.mem2x 0.932
+db.r6i.xlarge.tpc2.mem4x 1.864 | db.r6i.2xlarge 0.932 | db.r6i.2xlarge.tpc1.mem2x 1.864
+db.r6i.2xlarge.tpc2.mem4x 3.728 | db.r6i.2xlarge.tpc2.mem8x 7.456 | db.r6i.4xlarge 1.864
+db.r6i.4xlarge.tpc2.mem2x 3.728 | db.r6i.4xlarge.tpc2.mem3x 5.592 | db.r6i.4xlarge.tpc2.mem4x 7.456
+db.r6i.6xlarge.tpc2.mem4x 11.184 | db.r6i.8xlarge 3.728 | db.r6i.8xlarge.tpc2.mem3x 11.184
+db.r6i.8xlarge.tpc2.mem4x 14.912 | db.r6i.12xlarge 5.592 | db.r6i.16xlarge 7.456 | db.r6i.24xlarge 11.184
+db.r6i.32xlarge 14.912 | db.r6i.metal 11.184 | db.r6id.large 0.298 | db.r6id.xlarge 0.596
+db.r6id.2xlarge 1.192 | db.r6id.4xlarge 2.384 | db.r6id.8xlarge 4.768 | db.r6id.12xlarge 7.152
+db.r6id.16xlarge 9.536 | db.r6id.24xlarge 14.304 | db.r6id.32xlarge 19.072 | db.r6id.metal 14.304
+db.r6in.large 0.346 | db.r6in.xlarge 0.692 | db.r6in.2xlarge 1.384 | db.r6in.4xlarge 2.768
+db.r6in.8xlarge 5.536 | db.r6in.12xlarge 8.304 | db.r6in.16xlarge 11.072 | db.r6in.24xlarge 16.608
+db.r6in.32xlarge 22.144 | db.r6in.metal 16.608 | db.r7i.large 0.25 | db.r7i.xlarge 0.5
+db.r7i.xlarge.tpc2.mem2x 1.0 | db.r7i.xlarge.tpc2.mem4x 2.0 | db.r7i.2xlarge 1.0
+db.r7i.2xlarge.tpc2.mem4x 4.0 | db.r7i.2xlarge.tpc2.mem8x 8.0 | db.r7i.3xlarge.tpc2.mem4x 6.0
+db.r7i.4xlarge 2.0 | db.r7i.4xlarge.tpc2.mem2x 4.0 | db.r7i.4xlarge.tpc2.mem3x 6.0
+db.r7i.4xlarge.tpc2.mem4x 8.0 | db.r7i.6xlarge.tpc2.mem2x 6.0 | db.r7i.6xlarge.tpc2.mem4x 12.0
+db.r7i.8xlarge 4.0 | db.r7i.8xlarge.tpc2.mem2x 8.0 | db.r7i.8xlarge.tpc2.mem3x 12.0 | db.r7i.12xlarge 6.0
+db.r7i.16xlarge 8.0 | db.r7i.24xlarge 12.0 | db.r7i.metal-24xl 9.0 | db.r7i.48xlarge 24.0
+db.r7i.metal-48xl 18.0 | db.r8i.large 0.26 | db.r8i.xlarge 0.53 | db.r8i.2xlarge 1.05 | db.r8i.4xlarge 2.1
+db.r8i.8xlarge 4.2 | db.r8i.12xlarge 6.3 | db.r8i.16xlarge 8.4 | db.r8i.24xlarge 12.6
+db.r8i.32xlarge 16.8 | db.r8i.48xlarge 25.2 | db.r8i.metal-48xl 18.9 | db.r8i.metal-96xl 37.80136054
+db.t2.micro 0.017 | db.t2.small 0.034 | db.t2.medium 0.068 | db.t2.large 0.136 | db.t2.xlarge 0.272
+db.t2.2xlarge 0.544 | db.t3.small 0.034 | db.t3.medium 0.068 | db.t3.large 0.136 | db.t3.xlarge 0.272
+db.t3.2xlarge 0.544 | db.x1.16xlarge 11.2 | db.x1.32xlarge 22.4 | db.x1e.xlarge 1.4011
+db.x1e.2xlarge 2.8022 | db.x1e.4xlarge 5.6045 | db.x1e.8xlarge 11.209 | db.x1e.16xlarge 22.4179
+db.x1e.32xlarge 44.8358 | db.x2idn.16xlarge 11.2 | db.x2idn.24xlarge 16.8 | db.x2idn.32xlarge 22.4
+db.x2idn.metal 16.8 | db.x2iedn.xlarge 1.902 | db.x2iedn.2xlarge 3.804 | db.x2iedn.4xlarge 7.608
+db.x2iedn.8xlarge 15.216 | db.x2iedn.16xlarge 30.432 | db.x2iedn.24xlarge 45.648
+db.x2iedn.32xlarge 60.864 | db.x2iedn.metal 45.648 | db.x2iezn.2xlarge 3.036 | db.x2iezn.4xlarge 6.072
+db.x2iezn.6xlarge 9.107 | db.x2iezn.8xlarge 12.143 | db.x2iezn.12xlarge 18.215 | db.x2iezn.metal 13.661
+db.z1d.large 0.342 | db.z1d.xlarge 0.683 | db.z1d.2xlarge 1.368 | db.z1d.3xlarge 2.052
+db.z1d.6xlarge 4.104 | db.z1d.12xlarge 8.208
+"""
+
 
 def _rows(text):
     return [entry.split() for line in text.strip().splitlines() for entry in line.split("|")]
@@ -320,6 +420,7 @@ def _rows(text):
 
 def test_the_price_list_is_read():
     assert len(_rows(SINGLE_AZ)) == 305 and len(_rows(CLUSTER)) == 99
+    assert len(_rows(DB2)) == 84 and len(_rows(ORACLE_BYOL)) == 256
 
 
 @pytest.mark.parametrize("klass,mysql,postgres", _rows(SINGLE_AZ), ids=lambda v: v if v.startswith("db.") else "")
@@ -340,6 +441,89 @@ def test_every_cluster_class_is_priced(klass, hourly):
                                     "sqlserver-se", "", None])
 def test_other_engines_keep_the_mysql_baseline(engine):
     assert rds_monthly("db.r5.large", engine) == round(0.24 * HOURS_PER_MONTH, 2)
+
+
+@pytest.mark.parametrize("klass,standard,advanced", _rows(DB2), ids=lambda v: v if v.startswith("db.") else "")
+@pytest.mark.parametrize("model", ["bring-your-own-license", "marketplace-license"])
+def test_every_db2_class_is_priced(klass, standard, advanced, model):
+    """Review of lot 178: Db2 was priced at the MySQL rate (up to 7% low, no note for
+    bring-your-own-license)."""
+    for engine, hourly in (("db2-se", standard), ("db2-ae", advanced)):
+        if hourly != "-":
+            assert rds_monthly(klass, engine, model) == round(float(hourly) * HOURS_PER_MONTH, 2)
+
+
+@pytest.mark.parametrize("klass,hourly", _rows(ORACLE_BYOL), ids=lambda v: v if v.startswith("db.") else "")
+@pytest.mark.parametrize("engine", ["oracle-ee", "oracle-se2", "oracle-ee-cdb", "oracle-se2-cdb"])
+def test_every_oracle_byol_class_is_priced(klass, hourly, engine):
+    """Review of lot 178: Oracle bring-your-own-license was priced at the MySQL rate with no
+    note (up to 8% high, .metal a third high, 95 classes unpriced)."""
+    if engine.startswith("oracle-se2") and klass in ("db.m8i.metal-96xl", "db.r8i.metal-96xl"):
+        hourly = {"db.m8i.metal-96xl": "26.914", "db.r8i.metal-96xl": "37.801"}[klass]
+    expected = round(float(hourly) * HOURS_PER_MONTH, 2)
+    assert rds_monthly(klass, engine, "bring-your-own-license") == pytest.approx(expected, abs=0.3)
+    if not engine.startswith("oracle-se2"):
+        assert rds_monthly(klass, engine, "bring-your-own-license") == expected
+
+
+@pytest.mark.parametrize("engine,model", [("oracle-se2", "license-included"), ("oracle-se2", None),
+                                          ("custom-oracle-ee", "bring-your-own-license"),
+                                          ("sqlserver-ee", "bring-your-own-media"), ("mariadb", None)])
+def test_engines_without_own_prices_keep_the_mysql_table(engine, model):
+    assert rds_monthly("db.r5.large", engine, model) == round(0.24 * HOURS_PER_MONTH, 2)
+
+
+def test_oracle_byol_unknown_class_is_not_a_mysql_guess():
+    """A class Oracle does not offer (db.t4g, in the MySQL table) is "price unknown"."""
+    assert rds_monthly("db.t4g.micro", "oracle-ee", "bring-your-own-license") == 0.0
+    assert rds_monthly("db.r5.96xlarge", "oracle-ee", "bring-your-own-license") == pytest.approx(
+        round(0.233 * 192 * HOURS_PER_MONTH, 2), abs=0.02)
+
+
+@pytest.mark.parametrize("engine,model,note", [
+    ("db2-se", "bring-your-own-license", ""),
+    ("db2-ae", "marketplace-license", " (the Db2 Marketplace licence is billed on top)"),
+    ("db2-se", None, " (the Db2 Marketplace licence is billed on top)"),
+    ("oracle-ee", "bring-your-own-license", ""),
+    ("oracle-se2-cdb", "bring-your-own-license", ""),
+    ("custom-oracle-ee", "bring-your-own-license", " (MySQL baseline price: the RDS Custom for Oracle price differs)"),
+    ("custom-oracle-ee", None, " (MySQL baseline price: the RDS Custom for Oracle price differs)"),
+    ("sqlserver-ee", "bring-your-own-media", " (MySQL baseline price: this engine's price differs)"),
+    ("custom-sqlserver-ee", "bring-your-own-media", " (MySQL baseline price: this engine's price differs)"),
+    ("sqlserver-web", "license-included",
+     " (MySQL baseline price: this engine's licence-included price is usually higher)"),
+    ("oracle-se2", "license-included",
+     " (MySQL baseline price: this engine's licence-included price is usually higher)"),
+    ("custom-sqlserver-se", None, " (MySQL baseline price: this engine's licence-included price is usually higher)"),
+    ("postgres", "postgresql-license", ""), ("mysql", "general-public-license", ""), ("mariadb", None, ""),
+])
+def test_engine_price_notes(engine, model, note):
+    """Review of lot 178: every engine priced at the MySQL baseline says so; those with their
+    own prices (PostgreSQL, Db2, Oracle BYOL) do not."""
+    assert _pricing.engine_price_note(engine, model) == note
+
+
+def test_rds_004_db2_byol_repro():
+    """The review's repro: a Db2 bring-your-own-license db.r6i.2xlarge was $700.80, no note."""
+    [finding] = _rds("check_multi_az_non_prod", _db("db2-se", "db.r6i.2xlarge", MultiAZ=True,
+                                                     LicenseModel="bring-your-own-license"))
+    assert finding.monthly_savings == 730.0 and "MySQL baseline" not in finding.risk
+
+
+@pytest.mark.parametrize("check,monthly", [("check_multi_az_non_prod", round(0.233 * HOURS_PER_MONTH, 2)),
+                                           ("check_idle_instances", 2 * round(0.233 * HOURS_PER_MONTH, 2)),
+                                           ("check_unused_read_replicas", 2 * round(0.233 * HOURS_PER_MONTH, 2))])
+def test_rds_checks_price_oracle_byol(check, monthly):
+    extra = {"ReadReplicaSourceDBInstanceIdentifier": "prod-db"} if check == "check_unused_read_replicas" else {}
+    [finding] = _rds(check, _db("oracle-ee", "db.r5.large", MultiAZ=True, LicenseModel="bring-your-own-license",
+                                **extra))
+    assert finding.monthly_savings == monthly and "MySQL baseline" not in finding.risk
+
+
+def test_rds_002_prices_oracle_byol():
+    [finding] = _rds("check_oversized_instances", _db("oracle-ee", "db.r5.2xlarge",
+                                                       LicenseModel="bring-your-own-license"))
+    assert finding.monthly_savings == round((0.932 - 0.466) * HOURS_PER_MONTH, 2)
 
 
 def test_postgres_names_case_and_spaces():

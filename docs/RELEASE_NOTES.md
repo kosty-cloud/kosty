@@ -468,10 +468,12 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - ebs-001 / ec2-001 price EBS Adaptive volumes (`gp3a`, `io2a`) by their provisioned IOPS
     and throughput only (the data they hold is billed too, but DescribeVolumes does not give
     it: the risk says so; they were $0.10 per provisioned GB), and Multi-AZ gp3 / io2 volumes
-    at their Multi-AZ prices (twice the storage price); io2 IOPS above 64,000 cost $0.03185 (was
-    $0.032). RDS for PostgreSQL is priced at its own rates (4% to 9% above MySQL on the
-    older families), and every RDS class of the price list is priced (122 said "price
-    unknown"). s3-001 no longer reports a bucket holding incomplete multipart uploads (fewer
+    at their Multi-AZ prices (twice the single-AZ prices: storage, IOPS and throughput); io2
+    IOPS above 64,000 cost $0.03185 (was $0.032). RDS for PostgreSQL and Db2 are priced at
+    their own rates (up to 9% above MySQL on the older families), Oracle bring-your-own-license
+    too (up to 7% below), and every RDS class of the price list is priced (122 said "price
+    unknown"); SQL Server bring-your-own-media and RDS Custom for Oracle say their price differs
+    from the MySQL baseline shown. s3-001 no longer reports a bucket holding incomplete multipart uploads (fewer
     findings).
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
@@ -2770,12 +2772,26 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   Multi-AZ field: such a volume keeps the single-AZ price there. io2's IOPS above 64,000 cost
   $0.03185, the price list's figure (it was $0.032, as the pricing page rounds it). ebs-007
   (low I/O) no longer advises copying an Adaptive volume to a smaller one, which saves
-  nothing: it says what is billed and that unneeded provisioned IOPS can be lowered.
+  nothing: it says what is billed and that unneeded provisioned IOPS (and gp3a throughput)
+  can be lowered.
 - **RDS for PostgreSQL prices (lot 178):** rds-001 to rds-004 priced RDS for PostgreSQL at the
-  MySQL rate, with no note: 4% to 9% low on the `db.t2`, `db.t3`, `db.m4`, `db.m5`, `db.m6g`,
-  `db.m6i`, `db.r4`, `db.r5`, `db.r6g`, `db.r6i` and older classes (a `db.r5.2xlarge`
-  $700.80/mo instead of $730.00). They use PostgreSQL's own prices (the newer families cost
-  the same as MySQL).
+  MySQL rate, with no note, though PostgreSQL is 4% to 9% higher on the `db.t2`, `db.t3`,
+  `db.m4`, `db.m5`, `db.m6g`, `db.m6i`, `db.r4`, `db.r5`, `db.r6g`, `db.r6i` and older classes
+  (a `db.r5.2xlarge` $700.80/mo instead of $730.00). They use PostgreSQL's own prices (the
+  newer families cost the same as MySQL).
+- **RDS for Db2 and Oracle prices (lot 178):** Db2 (bring-your-own-license or AWS Marketplace,
+  whose instance prices are PostgreSQL's: Standard Edition on every class, Advanced Edition
+  but for 7 classes up to $0.003/hour apart) was priced at the MySQL rate, with no note for
+  bring-your-own-license: up to 7% low (a `db.r6i.2xlarge` $700.80/mo instead of $730.00), 36
+  classes unpriced in 3.13.0; Oracle bring-your-own-license too, with no note: up to 8% high
+  (`db.r5`, `db.r5b`, `db.r5d`, `db.r6i` ...), its `.metal` classes a third high (the family
+  scaling), 153 classes unpriced in 3.13.0 (`db.m8i`, `db.r5.2xlarge.tpc2.mem4x` ...). Both use their
+  own prices from the price list now (Oracle Standard Edition 2 and Enterprise Edition share
+  them); the Db2 Marketplace licence is still said to be billed on top. The engines still
+  priced at the MySQL baseline say so: Aurora and licence-included engines (higher, now
+  "usually higher": a few SQL Server Web classes, `db.m8a` / `db.r8a`, are 5% below), and,
+  new, SQL Server bring-your-own-media and RDS Custom for Oracle ("price differs": 7% below
+  to 75% above), which had no note.
 - **RDS classes priced (lot 178):** 122 Single-AZ classes of the price list were "price
   unknown" (no saving): `db.m7i`, `db.r7i`, `db.m8g`, `db.r8g`, `db.m8a`, `db.r8a`, `db.m9g`,
   `db.r9g`, `db.x2g`, `db.r5b`, `db.m6in`, `db.r6in` and the previous-generation `db.m1`,
