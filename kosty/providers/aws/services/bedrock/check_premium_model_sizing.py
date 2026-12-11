@@ -1,9 +1,8 @@
-from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.services.bedrock._logs_insights import run_query
+from kosty.providers.aws.services.bedrock._logs_insights import as_number, query_window, run_query
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -43,13 +42,18 @@ def check_premium_model_for_simple_tasks(session: 'boto3.Session', region: str, 
         if not log_group:
             return findings
 
-        end_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-        start_ms = int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp() * 1000)
+        start_s, end_s = query_window(days)
 
         rows = run_query(
             logs,
-            logGroupName=log_group, startTime=start_ms, endTime=end_ms,
-            queryString="fields modelId, input.inputTokenCount, output.outputTokenCount | stats avg(input.inputTokenCount) as avgIn, avg(output.outputTokenCount) as avgOut, count() as n by modelId | sort n desc | limit 20"
+            logGroupName=log_group, startTime=start_s, endTime=end_s,
+            # Prompt-cache tokens are logged apart from inputTokenCount (cacheReadInputTokenCount,
+            # cacheWriteInputTokenCount): a large cached context with short new turns is no
+            # "simple task", so they count as input (sums: a call without them adds nothing).
+            # The average is over the calls that logged a token count (nIn, "count(fieldName)
+            # counts all records that include the specified field name"): a throttled or failed
+            # call carries none and must not pull the average down.
+            queryString="stats sum(input.inputTokenCount) as sumIn, sum(input.cacheReadInputTokenCount) as sumCacheRead, sum(input.cacheWriteInputTokenCount) as sumCacheWrite, avg(output.outputTokenCount) as avgOut, count(input.inputTokenCount) as nIn, count() as n by modelId | sort n desc | limit 20"
         )
         if rows is None:
             return findings  # failed, cancelled or timed out (recorded by run_query): no partial guess
@@ -57,16 +61,20 @@ def check_premium_model_for_simple_tasks(session: 'boto3.Session', region: str, 
         for row in rows:
             d = {f['field']: f['value'] for f in row}
             model = d.get('modelId', '').lower()
-            avg_in = float(d.get('avgIn', 0) or 0)
-            avg_out = float(d.get('avgOut', 0) or 0)
-            n = int(d.get('n', 0) or 0)
+            n = int(as_number(d.get('n')))
+            n_in = as_number(d.get('nIn'))
+            if n_in <= 0:
+                continue   # no call of this model logged a token count: nothing to judge
+            avg_in = (as_number(d.get('sumIn')) + as_number(d.get('sumCacheRead'))
+                      + as_number(d.get('sumCacheWrite'))) / n_in
+            avg_out = as_number(d.get('avgOut'))
             if premium_model(model) and avg_in < 500 and avg_out < 150 and n > 100:
                 findings.append(Finding(
                     check_id="aws-bedrock-011", service="Bedrock",
                     resource_id=model, region=region, account_id=account_id,
                     issue=f"Premium model for simple tasks (avg {int(avg_in)} in / {int(avg_out)} out, {n} calls)",
                     severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                    risk="Short prompts and answers: a Haiku-class model costs a fraction of this one",
+                    risk="Short prompts and answers (input counts prompt-cache reads and writes): a Haiku-class model costs a fraction of this one",
                 ))
     except Exception as _exc:
         handle_check_error(_exc)
