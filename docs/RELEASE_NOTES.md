@@ -249,7 +249,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     escalation (not under a Deny that reaches that user, `NotResource` form included); a Deny
     on one region only no longer counts everywhere. Under a permissions boundary it is one only
     when the boundary allows that write on that user too and admits more than the user has
-    (another path, administrator access, or removing the boundary).
+    (another escalation path, administrator access, or removing the boundary): a gain inside the
+    boundary that is no escalation path (data access such as `s3:*`, `bedrock:*`) is not
+    reported.
   - iam-003 skips a root without password and access keys (centralized root access).
   - sagemaker-001 skips asynchronous endpoints; ebs-005 honours snapshot Block Public
     Access; lambda-003 flags `provided.al2`.
@@ -460,8 +462,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     attached to it (or to its groups), or `iam:SetDefaultPolicyVersion` on one with another
     version: both grant themselves administrator access (no finding in 3.13.0: more findings).
     Under a permissions boundary, only when the boundary allows the write on that same ARN or
-    policy and admits more than the principal has: the boundary still caps the admin policy it
-    writes.
+    policy and admits more than the principal has (another escalation path, administrator
+    access, or removing the boundary; not data access such as `s3:*`): the boundary still caps
+    the admin policy it writes. A policy another principal holds too (another user, role or
+    group, through a group, or another principal's boundary) is reported whatever the boundary
+    admits: writing it reaches that principal.
   - iam-018 has four more patterns (25; its description said 21): a user or role allowed to
     delete or replace its own permissions boundary (`iam:DeleteUserPermissionsBoundary`,
     `iam:PutUserPermissionsBoundary`, `iam:DeleteRolePermissionsBoundary`,
@@ -2101,9 +2106,16 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `iam:PutRolePolicy` on `*`, boundary allowing it on the role's own ARN only, was "Can write an
   admin inline policy on itself". Such a write is reported now when the boundary, as the only
   limit left, admits more than the principal has: a path on other principals' resources it
-  lacks, or removing, replacing or rewriting the boundary itself. The Deny statements of the
-  identity policies are kept for an attached policy and dropped for a written or rewritten one
-  (it may be the policy holding them). Without a boundary, unchanged.
+  lacks, or removing, replacing or rewriting the boundary itself; a gain inside the boundary
+  that is no escalation path (data access such as `s3:*`, `bedrock:*`) is not reported, the
+  boundary setting the maximum permissions. A policy that another principal holds too
+  (attached to another user, role or group, attached through a group, or another principal's
+  boundary, read from GetAccountAuthorizationDetails; or holders unknown) is not capped:
+  writing it reaches that principal. The Deny statements of the identity policies are kept for
+  an attached policy and dropped for a written or rewritten one (it may be the policy holding
+  them). Without a boundary, unchanged. Known limit: paths are compared by pattern, so a write
+  that only widens a path the principal already has is not reported for itself (the principal
+  is still reported for that path).
 - **iam-018: a boundary that may be set only to named policies:** `iam:PutUserPermissionsBoundary`
   / `PutRolePermissionsBoundary` on oneself allowed only with a positive `iam:PermissionsBoundary`
   condition (StringEquals, StringLike, ArnEquals, ArnLike, `...IfExists`; literal ARNs), the

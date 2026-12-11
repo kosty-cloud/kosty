@@ -7,7 +7,8 @@ from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.iam._permissions import (  # noqa: F401  (re-exported)
     _Permissions, _as_list, _extract, _extract_managed, _get_actions, _is_aws_managed, _is_broad_resource,
     boundary_policy_scope, grants_everything, is_service_linked_role, only_self_scope, permissions_from_snapshot,
-    requesting_boundary, with_admin_identity, without_boundary_policy, without_own_scope, without_self_scope,
+    requesting_boundary, shared_scope, with_admin_identity, without_boundary_policy, without_own_scope,
+    without_self_scope,
 )
 from kosty.providers.aws.services.iam import _authz as authz
 from typing import List, TYPE_CHECKING
@@ -151,8 +152,10 @@ def _matches(perms, pattern):
         return False
     if any(a.endswith('PolicyVersion') for group in pattern['actions'] for a in group) \
             and not _allowed(without_boundary_policy(perms), pattern):
-        # only on its own boundary policy: rewriting it lifts the boundary
-        return _boundary_gain(perms)
+        # only on its own boundary policy: rewriting it lifts the boundary, and
+        # changes the principals that hold that policy too (lot 168 review)
+        shared = boundary_policy_scope(perms) & shared_scope(perms)
+        return bool(shared and _allowed(only_self_scope(perms, shared), pattern)) or _boundary_gain(perms)
     write = _self_write(pattern)
     if write and getattr(perms, 'boundary', None) is not None and not _allowed(without_own_scope(perms), pattern):
         # Only on itself (its own ARN, a policy attached to it), under a

@@ -496,6 +496,10 @@ CHANGES = [
     ("iam-018: Put*PermissionsBoundary guarded by iam:PermissionsBoundary sets only the named policies",
      'iam-018: a boundary that may be set only to named policies', 'Security',
      'allowed only\n    with an `iam:PermissionsBoundary` condition naming some policies'),
+    # lot 168 review (audit 43)
+    ("iam-018: a policy another principal holds too is not capped by one's boundary",
+     'A policy that another principal holds too', 'Security',
+     'is reported whatever the boundary\n    admits'),
 ]
 
 
