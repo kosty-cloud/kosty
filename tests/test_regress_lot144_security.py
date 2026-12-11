@@ -113,7 +113,7 @@ def test_public_exposure_reports_a_bucket_behind_a_public_access_point():
     assert result['ResourceId'] == 'data' and result['Region'] == 'us-east-1'
     assert 'Access point(s) with a public policy: open-ap ✗' in result['Protections']
     assert 'Account PublicAccessBlock ✗' in result['Protections']
-    assert result['severity'] == 'high'
+    assert result['severity'] == 'critical'   # lot 175: no protection holds (was high)
 
 
 def test_public_exposure_names_every_public_access_point_and_skips_the_others():

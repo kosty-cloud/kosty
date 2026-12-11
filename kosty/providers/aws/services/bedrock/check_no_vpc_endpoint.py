@@ -3,7 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.services.bedrock._usage import bedrock_used, endpoint_service_names
+from kosty.providers.aws.services.bedrock._usage import bedrock_used, endpoint_service_names, usable_endpoints
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -19,9 +19,9 @@ def check_no_vpc_endpoint(session: 'boto3.Session', region: str, **kwargs) -> Li
     if not bedrock_used(session, region):
         return findings  # Bedrock unused in this region
     try:
-        eps = {'VpcEndpoints': list(iter_items(ec2, 'describe_vpc_endpoints', 'VpcEndpoints', Filters=[
-            {'Name': 'service-name', 'Values': endpoint_service_names(region, 'bedrock-runtime')}]))}
-        if not eps.get('VpcEndpoints', []):
+        eps = usable_endpoints(iter_items(ec2, 'describe_vpc_endpoints', 'VpcEndpoints', Filters=[
+            {'Name': 'service-name', 'Values': endpoint_service_names(region, 'bedrock-runtime')}]))
+        if not eps:
             findings.append(Finding(
                 check_id="aws-bedrock-005", service="Bedrock",
                 resource_id="bedrock-vpc-endpoint", region=region, account_id=account_id,

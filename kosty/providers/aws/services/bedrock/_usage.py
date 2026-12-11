@@ -83,8 +83,25 @@ def sagemaker_used(session, region: str) -> bool:
 
 
 def endpoint_service_names(region: str, service: str):
-    """VPC endpoint service names in every partition (China uses cn.com.amazonaws)."""
-    return [f'com.amazonaws.{region}.{service}', f'cn.com.amazonaws.{region}.{service}']
+    """VPC endpoint service names in every partition (China uses cn.com.amazonaws), the
+    FIPS endpoint service too: com.amazonaws.<region>.bedrock-runtime-fips (Bedrock User
+    Guide, "Use interface VPC endpoints"), sagemaker.api-fips (PrivateLink Guide, "AWS
+    services that integrate with AWS PrivateLink"). An account using only the FIPS one
+    (GovCloud) was told it had none (lot 175)."""
+    return [f'{prefix}.{region}.{name}' for name in (service, f'{service}-fips')
+            for prefix in ('com.amazonaws', 'cn.com.amazonaws')]
+
+
+# VpcEndpoint.State values (EC2 API Reference): Deleting, Deleted, Rejected, Failed and
+# Expired carry no traffic. Available, Pending (being created), PendingAcceptance and
+# Partial count, so does an endpoint without a state.
+_GONE_STATES = frozenset({'deleting', 'deleted', 'rejected', 'failed', 'expired'})
+
+
+def usable_endpoints(endpoints):
+    """The VPC endpoints of a DescribeVpcEndpoints listing that can carry traffic: one that
+    failed, was rejected or deleted is no endpoint (lot 175)."""
+    return [e for e in endpoints if str(e.get('State', '')).lower() not in _GONE_STATES]
 
 
 def clear_cache() -> None:
