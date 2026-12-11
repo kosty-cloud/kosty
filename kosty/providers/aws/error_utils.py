@@ -89,7 +89,19 @@ CREDENTIAL_ERROR_CODES = frozenset({
     "SSOError",
     "ProfileNotFound",               # AWS_PROFILE / aws_profile names a missing profile
     "RefreshWithMFAUnsupportedError",  # a ~/.aws/config MFA role whose credentials expired
+    # an `aws login` session that ended or cannot be refreshed (botocore credentials.py,
+    # LoginCredentialFetcher: LoginRefreshRequired, LoginInsufficientPermissions,
+    # LoginTokenLoadError, LoginAuthorizationCodeError are subclasses: matched by the class
+    # hierarchy, is_credential_type) (lot 182)
+    "LoginError",
+    "NoAuthTokenError",              # no bearer token for a token-authorized service
 })
+
+
+def is_credential_type(cls) -> bool:
+    """True when the exception class or one of its bases is a credentials error by name
+    (UnauthorizedSSOTokenError is an SSOError, LoginRefreshRequired a LoginError)."""
+    return any(base.__name__ in CREDENTIAL_ERROR_CODES for base in getattr(cls, '__mro__', ()))
 
 # The service could not be reached or is failing (exit code 5).
 UNAVAILABLE_ERROR_CODES = frozenset({
@@ -195,19 +207,23 @@ def is_credential_error(exc: BaseException) -> bool:
     failure (exit 3, the single run 1), and handle_check_error stopped the check on such an
     AWS answer as on expired credentials.
     """
-    from botocore.exceptions import BotoCoreError
+    from botocore.exceptions import BotoCoreError, WaiterError
     from kosty.core.exceptions import AWSUnavailableError, ConfigNotFoundError, ConfigValidationError
     if isinstance(exc, (ConfigValidationError, ConfigNotFoundError, AWSUnavailableError)):
         return False
-    if type(exc).__name__ in CREDENTIAL_ERROR_CODES or _error_code(exc) in CREDENTIAL_ERROR_CODES:
+    if is_credential_type(type(exc)) or _error_code(exc) in CREDENTIAL_ERROR_CODES:
         return True
+    if isinstance(exc, WaiterError):
+        # the AWS answer that stopped the waiter: its code, as the exit code reads it (lot 182)
+        return _waiter_code(exc) in CREDENTIAL_ERROR_CODES
     if isinstance(exc, BotoCoreError) or _error_code(exc):
         return False
-    # A message wrapping another error: an AWS answer it records by its code, as the exit
-    # code reads it (an organization scan denied by an SCP named ExpiredTokenGuard is no
-    # credentials failure of its --profiles profile), the rest by its text.
+    # Another type: read as the exit code reads its record ("<Type>: <message>", lot 182): a
+    # KeyError naming ExpiredTokenRotator is none; kosty's RuntimeError wrapping an aborted
+    # organization scan, by what it wraps (an AWS answer by its code, a botocore error by its
+    # type, else its text).
     from kosty.core.exit_codes import _credentials
-    return _credentials(str(exc))
+    return _credentials(f"{type(exc).__name__}: {exc}")
 
 
 class CheckErrors(list):
@@ -255,6 +271,13 @@ def collect_contained_errors(check_id: str, region: str) -> Iterator[_ContainedE
         yield collector
     finally:
         _current_check.reset(token)
+
+
+def _waiter_code(exc: BaseException) -> str:
+    """The error code of the AWS answer a botocore WaiterError recorded, or ''."""
+    response = getattr(exc, "last_response", None)
+    error = response.get("Error") if isinstance(response, dict) else None
+    return str(error.get("Code") or '') if isinstance(error, dict) else ''
 
 
 def _error_code(exc: BaseException) -> str:
