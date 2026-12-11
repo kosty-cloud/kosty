@@ -68,6 +68,51 @@ def _aws_max_attempts_set(session: Any) -> bool:
     return isinstance(value, (str, int)) and str(value).strip() != ''
 
 
+def retry_settings_problems(session: Any, config_manager: Any = None) -> list:
+    """The AWS retry settings botocore would refuse in kosty's clients of *session*, one
+    line each (empty when none): an invalid AWS_RETRY_MODE raised InvalidRetryModeError
+    when kosty set its client config, reported as a credentials failure (exit 3); an
+    invalid AWS_MAX_ATTEMPTS failed every client, so every check of a "completed" scan.
+
+    As build_boto_config reads them: the mode is AWS_RETRY_MODE, else the AWS profile's
+    retry_mode (kosty used to put `standard` silently in place of an invalid one, which
+    the AWS CLI refuses); the attempts are botocore's own (AWS_MAX_ATTEMPTS, else the
+    profile's max_attempts, an int of at least 1) unless kosty.yaml sets max_retries
+    explicitly, which replaces them (botocore Config: total_max_attempts). The values
+    allowed are the AWS SDKs and Tools Reference Guide's ("Retry behavior": retry_mode
+    legacy, standard or adaptive; max_attempts, the attempts in all).
+    """
+    import os
+    from kosty.core.config import _RETRY_MODES
+    try:
+        scoped = session._session.get_scoped_config()
+    except Exception:   # noqa: BLE001 - a missing profile fails as a credentials error
+        scoped = {}
+    where = f"in AWS profile '{getattr(session, 'profile_name', None) or 'default'}' (AWS config file)"
+    modes = ', '.join(_RETRY_MODES[:-1]) + ' or ' + _RETRY_MODES[-1]
+    problems = []
+    mode, name = os.environ.get('AWS_RETRY_MODE'), 'AWS_RETRY_MODE'
+    if not mode:   # empty: unset, as build_boto_config reads it
+        mode, name = scoped.get('retry_mode'), f"retry_mode {where}"
+    if isinstance(mode, str) and mode and mode not in _RETRY_MODES:
+        problems.append(f"{name} is {mode!r}: the retry modes are {modes} (as written, lower case)")
+    explicit = config_manager is not None and 'max_retries' in (getattr(config_manager, 'file_config', None) or {})
+    if not explicit and _aws_max_attempts_set(session):
+        # botocore reads the value then: the environment's when set, even empty
+        if 'AWS_MAX_ATTEMPTS' in os.environ:
+            value, name = os.environ['AWS_MAX_ATTEMPTS'], 'AWS_MAX_ATTEMPTS'
+        else:
+            value, name = scoped.get('max_attempts'), f"max_attempts {where}"
+        try:
+            valid = int(value) >= 1   # botocore: int(), then total_max_attempts >= 1
+        except (TypeError, ValueError):
+            valid = False
+        if not valid:
+            problems.append(f"{name} is {value!r}: it must be a whole number of attempts, 1 or more"
+                            " (or set max_retries in kosty.yaml)")
+    return problems
+
+
 def wrap_session(session: Any, config_manager: Any = None) -> Any:
     """Return a TimeoutClientSession wrapping session, idempotently.
 

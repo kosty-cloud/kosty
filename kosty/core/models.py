@@ -12,7 +12,7 @@ The Finding model is designed to be consumed by:
 
 import math
 from dataclasses import dataclass, field
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
 from enum import Enum
 
@@ -148,7 +148,13 @@ def deduplicated_savings(keyed_savings) -> float:
     return round(plain_sum(best.values()), 2)
 
 
-def attributed_cents(amounts, total: float) -> List[int]:
+# Whole cents of a headline from this many on are not all floats apart (2**53 is the first
+# integer a float skips past; 2**52 leaves room for the rows' floors), nor added exactly
+# by the dashboard: about $45 trillion a month.
+EXACT_CENTS = 2 ** 52
+
+
+def attributed_cents(amounts, total: float) -> Optional[List[int]]:
     """Whole cents of each exact amount of *amounts* (a list, in order) adding up exactly to
     *total*, the headline (deduplicated_savings: already rounded to cents).
 
@@ -158,16 +164,25 @@ def attributed_cents(amounts, total: float) -> List[int]:
     the rows add up to a cent more or less than the headline (four findings of $3.796 in three
     rows: $7.59 + $3.80 + $3.80 = $15.19 under a headline of $15.18). The dashboard
     (dashboard/index.html, attributedCents) does the same, operation for operation.
+
+    None when the figures are beyond exact cents (a headline of EXACT_CENTS cents or more,
+    infinite or not a number): the caller rounds each amount alone, as 3.13.0 did. The cents
+    left were handed out one pass of len(amounts) cents at a time: a headline of ~1e25 $/month
+    left ~1e16 cents, an endless loop. The passes are now counted (divmod), not run.
     """
+    if not total * 100 < EXACT_CENTS:   # inf and NaN too
+        return None
     # 7.59 * 100 is 758.9999999999999: 758 cents and a fraction of .99..., the largest, so its
     # cent comes back first
     floors = [math.floor(amount * 100) for amount in amounts]
     order = sorted(range(len(floors)), key=lambda i: (-(amounts[i] * 100 - floors[i]), i))
     left = round(total * 100) - sum(floors)
-    while left > 0 and order:
-        for i in order[:left]:
-            floors[i] += 1
-        left -= min(left, len(order))
+    if left > 0 and order:
+        # every amount gets one cent per full pass, the first `rest` in order one more
+        passes, rest = divmod(left, len(order))
+        for k, i in enumerate(order):
+            floors[i] += passes + (k < rest)
+        left = 0
     for i in reversed(order):
         if left >= 0:
             break
