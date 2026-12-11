@@ -168,7 +168,88 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     'medical-imaging:getimagesetmetadata', 'workmailmessageflow:getrawmessagecontent',
                     'athena:getqueryresultsstream', 'athena:getqueryresultstream',
                     'appconfig:getlatestconfiguration', 'appconfig:getconfiguration',
-                    'appconfig:gethostedconfigurationversion', 'iot:getthingshadow')
+                    'appconfig:gethostedconfigurationversion', 'iot:getthingshadow',
+                    # lot 182: a sweep of every Get / BatchGet operation of botocore 1.44.19 and 1.43.1
+                    # whose answer names a password, secret, credential, token, key, value, body,
+                    # content, data, code, environment, URL, certificate or user data, or holds a blob
+                    # / stream (docs/SERVICES.md, "aws-iam-009"), each checked against its API
+                    # reference. A secret of a resource, a third party or another identity: client
+                    # secrets (Amplify backend auth, Wickr, OpenTDF), API keys (API Gateway keys and
+                    # usage plan keys, read as apigateway:GET; Amplify Gen 3, credential broker, Data
+                    # Exchange, Pinpoint Baidu / FCM channels), stream keys and SRT passphrases (IVS),
+                    # tokens (AgentCore workload and payment tokens, a Route 53 Global Resolver access token,
+                    # a FHIR OAuth token, an appliance activation token), passwords, device private keys,
+                    # a pipeline's RTMP push URL, a profile entry's settings ("sensitive"). Not rated (lot
+                    # 182 review): cloudwatch:GetSpaceCredentialsForOrganization, which issues a member
+                    # account's space credentials to the management / delegated-admin account only (and
+                    # cloudwatch:Get* is in most monitoring roles), and invoicing:
+                    # GetProcurementPortalPreference, a beta API whose shared secret is unconfirmed; nor
+                    # macie2:GetSensitiveDataOccurrences, whose samples also need the discovery result, the
+                    # KMS key and, with user credentials, the S3 object, each rated on its own (Macie User
+                    # Guide, "Configuration options for retrieving sensitive data samples"; review 2):
+                    'amplifybackend:getbackendauth', 'amplifygen3:getapikey', 'apigateway:get',
+                    'backup-external:getactivationcredentials', 'bedrock-agentcore:getresourcepaymenttoken',
+                    'bedrock-agentcore:getworkloadaccesstoken', 'bedrock-agentcore:getworkloadaccesstokenforjwt',
+                    'bedrock-agentcore:getworkloadaccesstokenforuserid', 'chime:getmediapipeline',
+                    'cloudextensions:getprofileentry', 'credentialbroker:getapikey',
+                    'credentialbroker:getoauthtoken', 'dataexchange:getasset', 'dataexchange:getjob',
+                    'health-agent:getpatientinsightsjob', 'iotwireless:getwirelessdevice', 'ivs:getchannel', 'ivs:batchgetchannel', 'ivs:getstreamsession',
+                    'ivs:getingestconfiguration', 'lightsail:getrelationaldatabase', 'lightsail:getrelationaldatabases',
+                    'mobiletargeting:getbaiduchannel', 'mobiletargeting:getgcmchannel',
+                    'route53globalresolver:getaccesstoken', 'ssm:getmaintenancewindowtask', 'wickr:getoidcinfo',
+                    'wickr:getopentdfconfig',
+                    # ... environment variables returned in clear, as lambda:GetFunctionConfiguration
+                    # (CodeBuild "strongly discourage[s]" PLAINTEXT variables for sensitive values,
+                    # yet returns them):
+                    'appsync:getgraphqlapienvironmentvariables', 'bedrock-agentcore:getagentruntime',
+                    'cleanrooms-ml:gettrainedmodelinferencejob', 'codebuild:batchgetbuildbatches',
+                    'codebuild:batchgetbuilds', 'codebuild:batchgetprojects', 'codebuild:batchgetsandboxes',
+                    'codepipeline:getpipeline', 'devicefarm:getproject', 'devicefarm:getrun',
+                    'gameliftstreams:getstreamsession', 'gameliftstreams:getstreamurl',
+                    'greengrass:getfunctiondefinitionversion', 'lambda:getmicrovmimageversion',
+                    'lightsail:getcontainerservicedeployments', 'airflow-serverless:getworkflow',
+                    # ... code the account deploys, as lambda:GetFunction (functions, resolvers, flow
+                    # nodes, component recipes and artifacts, SSM documents, user data):
+                    'appsync:getfunction', 'appsync:getresolver', 'bedrock:getflow', 'bedrock:getflowversion',
+                    'cloudfront:getfunction', 'cloudfront:getconnectionfunction', 'greengrass:getcomponent',
+                    'greengrass:getcomponentversionartifact', 'imagebuilder:getcomponent', 'imagebuilder:getimage',
+                    'imagebuilder:getimagerecipe', 'ssm:getdocument',
+                    # ... stored data, as s3:GetObject: files, packages, messages, records, media,
+                    # documents, agent memory, query results, stream records, end users' requests:
+                    'aidevops:getassetcontent', 'aidevops:getassetfile', 'amplifygen3:getfile',
+                    'bedrock:getdocumentcontent', 'bedrock:getinvocationstep', 'bedrock-agentcore:getdataset',
+                    'bedrock-agentcore:getevent', 'bedrock-agentcore:getmemoryrecord', 'cases:getcase',
+                    'cassandra:getrecords', 'chime:getchannelmessage', 'clouddirectory:getlinkattributes',
+                    'clouddirectory:getobjectattributes', 'cloudfront-keyvaluestore:getkey',
+                    'codeartifact:getpackageversionasset', 'codecommit:getblobdifferences', 'connect:getattachedfile',
+                    'elasticloadbalancing:getproxyconfigurationcontents', 'frauddetector:geteventpredictionmetadata',
+                    'gamelift:getgamesessionlogurl', 'iot:getcommandexecution', 'iot:getretainedmessage',
+                    'iotsitewise:batchgetassetpropertyaggregates', 'iotsitewise:batchgetassetpropertyvalue',
+                    'iotsitewise:batchgetassetpropertyvaluehistory', 'iotsitewise:getassetpropertyaggregates',
+                    'iotsitewise:getassetpropertyvalue', 'iotsitewise:getassetpropertyvaluehistory',
+                    'iotsitewise:getcapturedata', 'iotsitewise:getinterpolatedassetpropertyvalues',
+                    'iottwinmaker:getpropertyvaluehistory', 'iotwireless:getresourceposition',
+                    'lambda:getdurableexecutionhistory', 'lex:getsession', 'logs:getqueryresults',
+                    'logs:getlogobject',   # no action of its own in the SAR yet: listed in case IAM names it so
+                    'neptune-db:getstreamrecords', 'osm:batchgetevent',
+                    'osm:getevent', 'osm:getmemory', 'profile:batchgetcalculatedattributeforprofile',
+                    'profile:batchgetintentforprofile', 'profile:getcalculatedattributeforprofile',
+                    'profile:getprofilehistoryrecord', 'profile:getprofilerecommendations',
+                    'rekognition:getfacelivenesssessionresults', 's3:getobjectannotation', 's3vectors:getvectors',
+                    'sdb:getattributes', 'security-ir:getcaseattachmentdownloadurl', 'ses:getarchivemessagecontent',
+                    'ses:getarchivemessage',   # a pre-signed link to the raw message (third pass: links)
+                    'states:getexecutionhistory', 'textract:getexpenseanalysis', 'textract:getlendinganalysis',
+                    # (their siblings returning the text of the other analyses, not hits of the sweep)
+                    'textract:getdocumentanalysis', 'textract:getdocumenttextdetection',
+                    'tnb:getsolfunctionpackagecontent',
+                    'waf:getsampledrequests', 'waf-regional:getsampledrequests', 'wafv2:getsampledrequests',
+                    'wisdom:getcontent', 'wisdom:getimportjob', 'wisdom:getnextmessage',
+                    # ... and, from a second pass over the members botocore marks "sensitive" whose name
+                    # holds token / key / secret / password: a bot's outgoing-endpoint token, a
+                    # connection's activation key, a Z-Wave device key, an activity task's input (its
+                    # poll also takes the task from the workers)
+                    'chime:getbot', 'interconnect:getconnection', 'iotmanagedintegrations:getmanagedthing',
+                    'states:getactivitytask')
 
 
 _LEVELS = {
@@ -230,6 +311,11 @@ def _on_every_resource(stmt) -> bool:
         if '*' in service or set(name) <= {'*', '/'}:
             return True
         if service.lower() != 's3' and _every_of_a_type(name, service):
+            return True
+        # every API key of API Gateway (`/apikeys`, `/apikeys/*`) or every usage plan with its keys
+        # (`/usageplans/*`: GetUsagePlanKey(s) return the key values): apigateway:GET there reads
+        # the key values, as on "*" (API Gateway resources are paths: lot 182 reviews)
+        if service.lower() == 'apigateway' and re.fullmatch(r'/apikeys(?:/\*)?|/usageplans/\*', name):
             return True
     return False
 

@@ -500,7 +500,8 @@ def test_iam_009_credential_issuing_reads(action):
 
 @pytest.mark.parametrize('action', ['glue:GetTables', 'redshift:DescribeClusters', 'lambda:GetLayerVersionPolicy',
                                     'redshift-serverless:GetWorkgroup', 'lightsail:GetInstances',
-                                    'gamelift:GetGameSession', 'ivs:GetChannel', 'connect:GetFederationToken'])
+                                    'gamelift:GetGameSession', 'ivs:GetPlaybackKeyPair', 'connect:GetFederationToken'])
+# (lot 182: ivs:GetChannel returns the channel's SRT passphrase: sensitive now)
 def test_iam_009_other_reads_stay_low(action):
     from kosty.providers.aws.services.iam.check_wildcard_policies import _wildcard_finding
     doc = {'Version': '2012-10-17', 'Statement': [{'Effect': 'Allow', 'Action': action, 'Resource': '*'}]}
@@ -523,9 +524,10 @@ def test_cloudtrail_001_risk_names_the_event_history(trails, stopped):
     (finding,), errors = _run(aws, lambda: check_not_enabled(session=aws.session, region=aws.region))
     assert errors == [] and finding.severity.value == 'critical'
     assert finding.risk == ('No trail or CloudTrail Lake event data store of this region records management events:'
-                            ' unless a multi-region event data store of another region does, only the 90-day Event'
-                            ' history of management events remains (no data events, nothing kept beyond 90 days or'
-                            ' delivered to S3 / CloudWatch Logs)')
+                            ' unless a multi-region event data store of another region or an organization event'
+                            ' data store (member accounts do not see it) does, only the 90-day Event history of'
+                            ' management events remains (no data events, nothing kept beyond 90 days or delivered'
+                            ' to S3 / CloudWatch Logs)')   # lot 182: the organization event data store
 
 
 # --- review of lot 176: load balancer security groups, CloudFront signed URLs ---------------------
