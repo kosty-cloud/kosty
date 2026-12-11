@@ -486,6 +486,23 @@ CHANGES = [
     ('rds-001 / rds-002: a Serverless v2 reader of tier 0 / 1 counts as its writer up to MaxCapacity',
      'up to "the maximum ACU value specified for the cluster"', 'Costs',
      "counts as its writer up to the cluster's `MaxCapacity`"),
+    # lot 169 (audit 43)
+    ('a report, CSV sibling or .sha256 that is a symbolic link is refused; every file is confined',
+     'Every report file is confined, none written through a symbolic link', 'Exit codes',
+     '1: a report, CSV or `.sha256` whose name is a symbolic link is not written'),
+    ('a kosty.yaml that exists but cannot be followed exits 1 (3.13.0: absent / not found)',
+     'A kosty.yaml that is there but cannot be followed', 'Config',
+     'A `kosty.yaml` that is there but cannot be followed'),
+    ('CSV cells starting with a full-width formula character get the leading quote',
+     'Full-width formula characters in CSV cells', 'Reports',
+     'A CSV cell starting with a full-width'),
+    ('--days above 455 (CloudWatch windows) / 36500 (ages) exits 2',
+     '`--days` has a maximum', 'Exit codes', '2: `--days` above its maximum'),
+    ('kosty.yaml day thresholds above their maximum exit 1',
+     'thresholds\n  `idle_days` (455)', 'Config', 'The kosty.yaml day thresholds have a maximum'),
+    ('rds-001 / rds-002: a Serverless v2 reader is at least its MinCapacity',
+     'Aurora Serverless v2 MinCapacity', 'Costs',
+     'a Serverless v2 reader of any tier is at least its\n    `MinCapacity`'),
 ]
 
 
