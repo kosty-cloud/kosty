@@ -21,7 +21,7 @@
 
 🌐 **External Attack Surface Mapping** — scan 17 resource types, classify exposure as unprotected / partially protected / protected
 
-🔐 **IAM Privilege Escalation Detection** — 21 known escalation patterns with optional `--deep` confirmation via SimulatePrincipalPolicy
+🔐 **IAM Privilege Escalation Detection** — 25 known escalation patterns with optional `--deep` confirmation via SimulatePrincipalPolicy
 
 🤖 **GenAI Security & Cost Audit** — Bedrock guardrails, shadow AI detection, SageMaker idle endpoints, prompt caching
 
@@ -47,7 +47,7 @@ kosty public-exposure --output console
 # AI/ML audit — Bedrock + SageMaker
 kosty ai audit --output console
 
-# IAM privilege escalation detection (21 patterns)
+# IAM privilege escalation detection (25 patterns)
 kosty iam check-privilege-escalation --deep
 
 # Organization-wide scan
@@ -101,7 +101,7 @@ Each finding is classified:
 
 105 security checks (151 checks in all, 46 of them cost checks). Highlights:
 
-- **IAM Privilege Escalation** — detects 21 known escalation patterns with optional `--deep` confirmation via SimulatePrincipalPolicy
+- **IAM Privilege Escalation** — detects 25 known escalation patterns with optional `--deep` confirmation via SimulatePrincipalPolicy
 - **WAF Hardening** — managed rules, rate limiting, bot control, logging, action mode
 - **API Gateway** — WAF association, authorization, throttling, TLS 1.2, CloudFront bypass detection, request validation
 - **Foundational** — CloudTrail, VPC Flow Logs, GuardDuty, AWS Config, KMS key rotation

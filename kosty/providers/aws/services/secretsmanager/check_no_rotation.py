@@ -7,6 +7,14 @@ from typing import List, TYPE_CHECKING
 if TYPE_CHECKING:  # annotations only
     import boto3
 
+# Secrets managed by another service ("Secrets managed by other AWS services", Secrets Manager
+# User Guide) are rotated by that service or not at all: "To update the secret, you must use
+# EventBridge rather than Secrets Manager" (events; appflow, datasync ... likewise). The services
+# offering managed rotation ("Managed rotation for AWS Secrets Manager secrets": RDS, Aurora and
+# DocumentDB master user secrets under `rds`, Redshift, Cognito, ECS Service Connect) rotate it
+# themselves, and the user sets its schedule with RotateSecret: still judged.
+_MANAGED_ROTATION = ('rds', 'redshift', 'cognito-idp', 'ecs-sc')
+
 
 @register_check(
     check_id="aws-secretsmanager-002",
@@ -25,6 +33,9 @@ def check_no_rotation(session: 'boto3.Session', region: str, **kwargs) -> List[F
         paginator = sm.get_paginator('list_secrets')
         for page in paginator.paginate():
             for secret in page['SecretList']:
+                owner = secret.get('OwningService')
+                if owner and owner not in _MANAGED_ROTATION:
+                    continue  # the managing service rotates it, or nobody can
                 if not secret.get('RotationEnabled', False):
                     findings.append(Finding(
                         check_id="aws-secretsmanager-002", service="SecretsManager",

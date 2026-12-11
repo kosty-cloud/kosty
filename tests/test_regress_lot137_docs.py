@@ -376,7 +376,8 @@ CHANGES = [
     # lot 162 (audit 41)
     ('the RDS checks judge Neptune / DocumentDB where the setting applies (public Neptune: rds-008)',
      'The RDS checks judge Neptune and DocumentDB where the setting applies', 'Findings that change',
-     'rds-007 /\n  rds-009 judge DocumentDB, rds-008 / rds-014 Neptune, rds-006 / rds-011 both'),
+     # (rds-009: both since lot 166)
+     'rds-007\n  judges DocumentDB, rds-008 / rds-014 Neptune, rds-006 / rds-009 / rds-011 both'),
     ('iam-012: a Deny on {"AWS": "*"} covers the AWS part of an Allow with other keys',
      'iam-012 and an Allow to `{"AWS": "*"}` with other keys', 'Security',
      'iam-012 and an Allow to `{"AWS": "*"}` with other keys (`"Service"`, `"Federated"`)'),
@@ -441,6 +442,23 @@ CHANGES = [
     ('a check calling sys.exit() fails alone',
      'check calling `sys.exit()` fails alone instead of ending the scan', 'Exit codes',
      'it ended the scan, with no report'),
+    # lot 166 (audit 42)
+    ('rds-009 judges Neptune on its DB cluster, one finding per cluster (3.13.0: per instance)',
+     "rds-009 reads a Neptune cluster's encryption", 'Findings that change',
+     "rds-009 reads a Neptune instance's encryption on\n  its DB cluster and reports an unencrypted Neptune cluster once"),
+    ('iam-018 reports a role writing its own policies, CreatePolicyVersion on an attached policy',
+     "iam-018: one's own role and attached policies", 'Security',
+     'iam-018 reports a role allowed `iam:PutRolePolicy` / `iam:AttachRolePolicy` on its own\n    ARN'),
+    ('secretsmanager-002 skips the secrets of services without managed rotation',
+     'secretsmanager-002 and secrets managed by another service', 'Findings that change',
+     'secretsmanager-002 skips the secrets another service manages'),
+    # lot 166 review
+    ('iam-018: four patterns for removing / replacing / rewriting one\'s own permissions boundary',
+     "iam-018: one's own permissions boundary, and `NotResource` Denies on oneself", 'Security',
+     'iam-018 has four more patterns (25; its description said 21)'),
+    ('iam-018: a Deny NotResource leaving out one\'s own user removes the own-user escalation',
+     'now removes the grants on oneself', 'Severity and scope',
+     'not under a Deny that reaches that user, `NotResource` form included'),
 ]
 
 
