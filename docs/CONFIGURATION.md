@@ -233,8 +233,16 @@ directory without `--save-to`, and the `audit --profiles` reports and summary (`
 default). The directory of each file is resolved and confined, and the file is opened without
 following a symbolic link at its name: a symbolic link planted there (`out/report.csv` pointing
 outside) is refused, even with `--allow-outside-cwd` ("Refusing to write through a symbolic
-link"; the report is not saved, exit 1). The `--save-to` value itself is your own path: a
-symbolic link given there is resolved, then confined. `~` and `~/…` are your home directory
+link"; the report is not saved, exit 1), and so is a hard link of another file ("it has other
+hard links") or anything that is not a regular file, a FIFO ("not a regular file"): an existing
+file is emptied only once checked. A report written whose `.sha256` is refused says "<report>
+saved without its .sha256". `audit --profiles` checks its directory (`./output`, or the
+save_to) before the scan, `save_to_allow_outside: true` included. The `--save-to` value itself
+is your own path: a symbolic link given there is resolved, then confined. On POSIX the file is
+created relative to the confined directory, opened once and checked to be the resolved path
+still; on Windows (no `dir_fd`), or in a directory kosty can search but not read, the file is
+opened by its full path, and a directory on the way swapped for a link between the check and
+the write is not detected there. `~` and `~/…` are your home directory
 (`~backup/…` is a folder named `~backup`; in kosty.yaml, quote it: an unquoted `save_to: ~` is
 YAML null, a configuration error, exit 1); an empty `save_to` (or one of invisible characters
 only, a zero-width space: it was a directory of that name) is a configuration error, and so is
@@ -489,15 +497,15 @@ Thresholds are resolved per check with this precedence: a per-service CLI flag
 hardcoded default shown above. Thresholds apply to the `kosty audit` scan path and to
 the per-service commands.
 
-Day counts have a maximum. A window read from CloudWatch metrics stops at 455 days, the
-retention of their hourly data points ("Data points with a period of 3600 seconds (1 hour)
-are available for 455 days (15 months)", CloudWatch User Guide): `idle_days` and the `--days`
-of the idle / oversized EC2 and RDS checks, the idle SageMaker endpoints and `kosty ec2 audit` /
-`cost-audit` (whose `--days` sets the idle window too). An age (`stopped_days`, `ami_days`,
-`old_snapshot_days`, and the `--days` of the stopped instance, AMI, backup, snapshot and
-Bedrock log checks) stops at 36500 days. Above it, `--days` exits 2 and a `kosty.yaml`
-threshold is a configuration error (exit 1); a value such as `--days 99999999` made every check
-"could not run" (exit 0).
+Day counts are at most 36500 (100 years): above it, `--days` exits 2 and a `kosty.yaml`
+day threshold (`idle_days`, `stopped_days`, `ami_days`, `old_snapshot_days`) is a configuration
+error (exit 1); a value such as `--days 99999999` made every check "could not run" (exit 0). A
+window read from CloudWatch metrics uses at most 455 days, the retention of their hourly data
+points ("Data points with a period of 3600 seconds (1 hour) are available for 455 days (15
+months)", CloudWatch User Guide): a larger `--days` of the idle / oversized EC2 and RDS checks,
+the idle SageMaker endpoints or `kosty ec2 audit` / `cost-audit`, or a larger `idle_days`, is
+clamped to 455 with one warning on stderr. On `ec2 audit` / `cost-audit`, `--days` also sets
+the stopped-instance age, which keeps the full value.
 
 ### Profile Threshold Overrides
 

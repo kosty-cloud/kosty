@@ -14,6 +14,7 @@ to avoid hanging indefinitely on unreachable mounts.
 """
 
 import os
+import stat
 import asyncio
 import threading
 import sys
@@ -59,7 +60,7 @@ def _refuse_outside_cwd(resolved: Path) -> None:
 
 
 def open_report_file(file_path: str, allow_outside_cwd: bool = False):
-    """The report file *file_path* opened for writing ('wb': created or truncated).
+    """The report file *file_path* opened for writing ('wb': created or emptied).
 
     Every file kosty writes goes through here: the report, the CSV next to an
     explicit report name (out/report.csv for --save-to out/report.json), each
@@ -72,19 +73,94 @@ def open_report_file(file_path: str, allow_outside_cwd: bool = False):
     (O_NOFOLLOW; an lstat check where the platform has no O_NOFOLLOW, Windows).
     A link at such a name is refused even with --allow-outside-cwd: a link
     planted in a shared directory is not where the user asked the report to go.
+
+    The file is opened without O_TRUNC and with O_NONBLOCK, then checked: an
+    existing file must be a regular file (a FIFO planted there blocked the write
+    forever) with no other hard link (one to a file outside was emptied and
+    rewritten); only then is it emptied. Where the platform allows (POSIX), the
+    confined directory is opened once (O_DIRECTORY | O_NOFOLLOW), checked to be
+    the resolved path still, and the file is created relative to it (dir_fd):
+    a directory swapped for a link after the check is not followed.
     """
-    target = Path(os.path.dirname(file_path) or '.').resolve() / os.path.basename(file_path)
+    directory = Path(os.path.dirname(file_path) or '.').resolve()
+    name = os.path.basename(file_path)
+    target = directory / name
     if not allow_outside_cwd:
         _refuse_outside_cwd(target)
     nofollow = getattr(os, 'O_NOFOLLOW', 0)
     if not nofollow and os.path.islink(target):
         raise _symlink_refused(target)
+    dir_fd = _open_directory(directory, nofollow)
+
+    def opener(path, flags):
+        flags = (flags & ~os.O_TRUNC) | nofollow | _NONBLOCK
+        fd = (os.open(name, flags, 0o666, dir_fd=dir_fd) if dir_fd is not None
+              else os.open(path, flags, 0o666))
+        try:
+            _regular_file_emptied(fd, target)
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
     try:
-        return open(target, 'wb', opener=lambda path, flags: os.open(path, flags | nofollow, 0o666))
+        return open(target, 'wb', opener=opener)
     except OSError:
         if os.path.islink(target):   # O_NOFOLLOW: ELOOP (EMLINK on FreeBSD)
             raise _symlink_refused(target) from None
+        try:
+            fifo = stat.S_ISFIFO(os.lstat(target).st_mode)
+        except OSError:
+            fifo = False
+        if fifo:   # O_NONBLOCK on a FIFO without a reader: ENXIO
+            raise _not_regular(target) from None
         raise
+    finally:
+        if dir_fd is not None:
+            os.close(dir_fd)
+
+
+_NONBLOCK = getattr(os, 'O_NONBLOCK', 0)
+
+
+def _open_directory(directory: Path, nofollow: int):
+    """A descriptor on the resolved, confined *directory* for os.open(dir_fd=), or None
+    where the platform has none (Windows) or the directory cannot be opened for reading
+    (search permission only): the full path is used then, as before."""
+    if os.open not in os.supports_dir_fd or not hasattr(os, 'O_DIRECTORY'):
+        return None
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | nofollow)
+    except PermissionError:
+        return None
+    try:
+        # the path still leads to that directory: no component swapped for a link since
+        # it was resolved and confined
+        if directory.resolve() != directory or not os.path.samestat(os.fstat(fd), os.stat(directory)):
+            raise SaveLocationError(f"Refusing to write to {directory}: it changed while being written")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _regular_file_emptied(fd: int, target: Path) -> None:
+    """Refuse what is not a regular file of one link, then leave blocking mode and empty it."""
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        raise _not_regular(target)
+    if info.st_nlink > 1:
+        raise SaveLocationError(
+            f"Refusing to write to {target}: it has other hard links (the same file under another "
+            f"name). Remove it, or save the report elsewhere.")
+    if _NONBLOCK:
+        import fcntl
+        fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~_NONBLOCK)
+    os.ftruncate(fd, 0)
+
+
+def _not_regular(target: Path) -> SaveLocationError:
+    return SaveLocationError(
+        f"Refusing to write to {target}: not a regular file. Remove it, or save the report elsewhere.")
 
 
 def _symlink_refused(target: Path) -> SaveLocationError:

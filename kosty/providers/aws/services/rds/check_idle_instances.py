@@ -11,7 +11,7 @@ from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, auror
                                                         cluster_arn, cluster_members, excluded_cluster_member,
                                                         invalid_green_note, multi_az_cluster_member, rds_only,
                                                         relay_replica, replica_note)
-from kosty.providers.aws.cloudwatch_utils import metric_values
+from kosty.providers.aws.cloudwatch_utils import metric_values, metric_window_days
 from kosty.providers.aws.services._age import created_after
 from kosty.providers.aws.services._pricing import rds_cluster_monthly, rds_monthly, engine_price_note
 from typing import List, TYPE_CHECKING
@@ -30,6 +30,7 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
     findings = []
     try:
         end = datetime.now(timezone.utc)
+        days = metric_window_days(days)   # at most the 455 days CloudWatch keeps
         start = end - timedelta(days=days)
         listed = list(rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')))
         members = cluster_members(listed)   # Multi-AZ DB clusters: judged as a whole

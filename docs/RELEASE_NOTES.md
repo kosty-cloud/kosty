@@ -103,9 +103,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     symbolic link kosty cannot follow"): 3.13.0 took `./kosty.yaml` for absent and ran without
     its `role_arn` / regions (the default credentials), and said "Config file not found" for
     `--config-file`. A dangling link is still no configuration file.
-  - The kosty.yaml day thresholds have a maximum (exit 1 above it): `idle_days` 455 (the days of
-    CloudWatch data it reads), `stopped_days`, `ami_days` and `old_snapshot_days` 36500; 3.13.0
-    accepted any positive value.
+  - The kosty.yaml day thresholds `idle_days`, `stopped_days`, `ami_days` and
+    `old_snapshot_days` (or its old name `snapshot_days`, named as written) are at most 36500
+    (exit 1 above it); 3.13.0 accepted any positive value (a huge one made the checks fail,
+    "could not run"). An `idle_days` above 455 is accepted, its CloudWatch window clamped (see
+    Costs).
   - `save_to: "~/reports"` is the `reports` directory of your home (3.13.0 wrote to a
     `./~/reports/` directory and the scan went on): outside the current directory, the save
     location is refused before the scan, exit 1, unless `--allow-outside-cwd` or
@@ -223,14 +225,17 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - 1: a profile name that is not UTF-8 text (a `"\udcff"` escape in kosty.yaml, `--profile`
     with bytes that are not UTF-8), before the credentials: `audit --profiles --output
     json|csv|all` crashed after the whole scan (UnicodeEncodeError traceback, no report).
-  - 2: `--days` above its maximum, 455 for a window read from CloudWatch metrics (the idle /
-    oversized EC2 and RDS checks, idle SageMaker endpoints, `ec2 audit` / `cost-audit`), 36500
-    for an age; 3.13.0 accepted any value (`--days 99999999`: every check "could not run", exit 0).
-  - 1: a report, CSV or `.sha256` whose name is a symbolic link is not written ("Refusing to write
-    through a symbolic link"), even with `--allow-outside-cwd`, and every file written is
-    confined to the current directory unless `--allow-outside-cwd`, the `audit --profiles`
-    directory (`./output`) included: 3.13.0 wrote through the link (a file outside the current
-    directory overwritten, exit 0) and wrote `--profiles` reports wherever `./output` resolved.
+  - 2: `--days` above 36500 (100 years); 3.13.0 accepted any value (`--days 99999999`: every
+    check "could not run", exit 0). 456 to 36500 are accepted as in 3.13.0.
+  - 1: a report, CSV or `.sha256` whose name is a symbolic link, a hard link of another file or
+    not a regular file (a FIFO) is not written ("Refusing to write through a symbolic link",
+    "it has other hard links", "not a regular file"), even with `--allow-outside-cwd`, and every
+    file written is confined to the current directory unless `--allow-outside-cwd` (or
+    `save_to_allow_outside: true`), the `audit --profiles` directory (`./output`) included,
+    checked before the scan: 3.13.0 wrote through the link (a file outside the current directory
+    overwritten, exit 0), wrote into the hard-linked file, blocked forever on a FIFO, and wrote
+    `--profiles` reports wherever `./output` resolved. A report written whose `.sha256` is
+    refused says "<report> saved without its .sha256: ...".
   - 1: a check calling `sys.exit()` or raising `GeneratorExit`, `asyncio.CancelledError`, its
     own `KeyboardInterrupt` or another `BaseException` fails alone ("the check called
     sys.exit(<code>)", "the check raised <exception>"; the report is written): it ended the scan, with no report. A real Ctrl-C / SIGTERM still stops
@@ -343,7 +348,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `db.t4g.medium` next to a `db.r6g.4xlarge`) is not one and is still judged; a Serverless v2
     reader of tier 0 or 1 counts as its writer up to the cluster's `MaxCapacity` (2 GiB per
     ACU), and with a provisioned writer a Serverless v2 reader of any tier is at least its
-    `MinCapacity`: a reader smaller than that is no target either. rds-001 /
+    `MinCapacity`: a reader smaller than that is no target either. A CloudWatch window above 455
+    days (`--days` of the idle / oversized EC2 and RDS checks, idle SageMaker endpoints, `ec2
+    audit` / `cost-audit`; `idle_days`) reads 455 days, the retention of the hourly data points,
+    with one warning on stderr: in 3.13.0 such a window left out the instances launched within it
+    (more of them are judged now). rds-001 /
     rds-003 skip the databases of an RDS Blue/Green deployment not switched over (`rds:DescribeBlueGreenDeployments`, under the documented
     `rds:Describe*`), rds-002 its green copies; an idle green copy of a deployment in
     `INVALID_CONFIGURATION` is reported, with the action. When the deployments cannot be read,
@@ -2116,13 +2125,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   interpreted as formulas in some locales (e.g., Japanese environments)". They get the leading
   quote of `=`, `+`, `-`, `@` now, in every CSV report.
 - **`--days` has a maximum:** `--days 99999999` was accepted and every check using it "could not
-  run" (an OverflowError), exit 0. A window read from CloudWatch metrics (the idle / oversized EC2
-  and RDS checks, idle SageMaker endpoints, `ec2 audit` / `cost-audit`) is at most 455 days, the
-  retention of their hourly data points ("Data points with a period of 3600 seconds (1 hour) are
-  available for 455 days", CloudWatch User Guide); an age (stopped instances, AMIs, backups,
-  snapshots, the Bedrock logs analyzed) at most 36500 days. Above it, exit 2; the kosty.yaml
-  thresholds `idle_days` (455), `stopped_days`, `ami_days`, `old_snapshot_days` (36500) are a
-  configuration error, exit 1.
+  run" (an OverflowError), exit 0. Every `--days` accepts 1 to 36500 (exit 2 above it), and so
+  do the kosty.yaml thresholds `idle_days`, `stopped_days`, `ami_days`, `old_snapshot_days`
+  (exit 1). A window read from CloudWatch metrics (the idle / oversized EC2 and RDS checks, idle
+  SageMaker endpoints, the idle part of `ec2 audit` / `cost-audit`, `idle_days`) is clamped to
+  455 days, the retention of their hourly data points ("Data points with a period of 3600
+  seconds (1 hour) are available for 455 days", CloudWatch User Guide), with one warning on
+  stderr; the stopped-instance age of `ec2 audit --days` keeps the full value.
 - **Aurora Serverless v2 MinCapacity:** rds-001 / rds-002 sized a Serverless v2 reader of tier 0
   or 1 as its writer (capped at `MaxCapacity`), ignoring `MinCapacity`: "Each Aurora serverless
   writer or reader can scale between the minimum and maximum capacity values" (Aurora User Guide,
@@ -2142,6 +2151,17 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **Docs:** CONFIGURATION.md named only `~/.kosty` or the directory of `--config-file` as the
   directory whose missing `x` permission exits 1 (HOME and the ancestors do too);
   ARCHITECTURE_V3.md said every IAM check is global (aws-iam-016 is regional).
+- **Report files, review:** `audit --profiles` without a save_to (`./output`) ignored
+  `save_to_allow_outside: true`, and an `./output` leading outside the current directory was
+  refused only after the whole scan, telling to set that option: the option counts now, and
+  `./output` is confined before the scan (exit 1, "Aborting scan"). A hard link of another file
+  or a FIFO at a report or `.sha256` name was emptied and rewritten, or blocked kosty forever:
+  the file is opened without `O_TRUNC`, with `O_NONBLOCK`, and must be a regular file with one
+  link before it is emptied ("not a regular file", "it has other hard links"). On POSIX the file
+  is created relative to the confined directory, opened once and checked to be the resolved
+  path still. A report written whose `.sha256` is refused said "JSON report not saved": it says
+  "<report> saved without its .sha256: ...". A threshold above its maximum written under the
+  old name `snapshot_days` was reported as `old_snapshot_days`.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

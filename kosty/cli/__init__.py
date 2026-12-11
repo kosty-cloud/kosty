@@ -176,6 +176,8 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         cli_save_to = save_to
         save_to = save_to or group_args(ctx).get('save_to') or runner.base_config.get('save_to')
         output_dir = 'output'
+        # The opt-out of kosty.yaml counts for the default ./output too, not only for a save_to.
+        allow_outside_cwd = allow_outside_cwd or bool(runner.base_config.get('save_to_allow_outside'))
         # Only when a file is written: console output saves nothing.
         if save_to and output in ('json', 'csv', 'all'):
             if (not save_to.endswith(('/', '\\'))
@@ -190,13 +192,23 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                       file=sys.stderr)
                 ctx.exit(1)
             from ..core.storage import StorageManager
-            allow_outside_cwd = allow_outside_cwd or bool(runner.base_config.get('save_to_allow_outside'))
             if not run_async(StorageManager().validate_save_location(
                     save_to, allow_outside_cwd=allow_outside_cwd)):
                 print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
                 ctx.exit(1)
             from ..core.storage import expand_home
             output_dir = expand_home(save_to)   # ~/reports, as single runs (lot 94)
+        elif output in ('json', 'csv', 'all'):
+            # ./output (no save_to) is confined before the scan as a save_to is by its
+            # validation: `output -> ../elsewhere` was refused only after the whole scan.
+            from ..core.storage import confine_local_path
+            from ..core.exceptions import SaveLocationError
+            try:
+                confine_local_path(output_dir, allow_outside_cwd=allow_outside_cwd)
+            except (SaveLocationError, OSError) as exc:
+                print(f"\n❌ Path access validation failed:\n   • {exc}", file=sys.stderr)
+                print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
+                ctx.exit(1)
         runner.run_parallel(dict(cli_args, debug=debug, deep=deep), max_parallel=max_parallel_profiles,
                             group_args=group_args(ctx))
         if output not in ['console', 'all'] and any(round(result.get('total_savings') or 0, 2) > 0

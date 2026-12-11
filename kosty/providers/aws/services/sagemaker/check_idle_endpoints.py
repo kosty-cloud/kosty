@@ -5,7 +5,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.sagemaker._endpoints import (endpoint_config_variants, is_gpu_instance, is_idle_free,
                                                                variant_instance_types)
-from kosty.providers.aws.cloudwatch_utils import metric_values
+from kosty.providers.aws.cloudwatch_utils import metric_values, metric_window_days
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -38,6 +38,7 @@ def check_idle_endpoints(session: 'boto3.Session', region: str, days=7, **kwargs
     findings = []
     try:
         end = datetime.now(timezone.utc)
+        days = metric_window_days(days)   # at most the 455 days CloudWatch keeps
         start = end - timedelta(days=days)
         pages = sm.get_paginator('list_endpoints').paginate(StatusEquals='InService')
         endpoints = []

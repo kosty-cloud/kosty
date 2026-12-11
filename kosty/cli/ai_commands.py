@@ -7,7 +7,6 @@ import click
 from ..core.models import PRICING_BASIS, PRICING_BASIS_LINE
 from .utils import (
     AGE_DAYS,
-    METRIC_DAYS,
     common_options,
     execute_engine_command,
     _ensure_plugins_loaded,
@@ -207,7 +206,7 @@ def ai_audit(ctx):
 # --- Top-level ai commands (runs both services) ---
 
 @ai_audit.command('audit')
-@click.option('--days', default=None, type=METRIC_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-455: CloudWatch keeps hourly data 455 days)')
+@click.option('--days', default=None, type=AGE_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def ai_full_audit(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -217,7 +216,7 @@ def ai_full_audit(ctx, days, profile, organization, region, max_workers, regions
 
 
 @ai_audit.command('cost-audit')
-@click.option('--days', default=None, type=METRIC_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-455: CloudWatch keeps hourly data 455 days)')
+@click.option('--days', default=None, type=AGE_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def ai_cost_audit(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -377,7 +376,7 @@ def sagemaker(ctx):
 
 
 @sagemaker.command('audit')
-@click.option('--days', default=None, type=METRIC_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-455: CloudWatch keeps hourly data 455 days)')
+@click.option('--days', default=None, type=AGE_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def sagemaker_audit(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -387,7 +386,7 @@ def sagemaker_audit(ctx, days, profile, organization, region, max_workers, regio
 
 
 @sagemaker.command('cost-audit')
-@click.option('--days', default=None, type=METRIC_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-455: CloudWatch keeps hourly data 455 days)')
+@click.option('--days', default=None, type=AGE_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def sagemaker_cost(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -405,7 +404,7 @@ def sagemaker_security(ctx, profile, organization, region, max_workers, regions,
 
 
 @sagemaker.command('check-idle-endpoints')
-@click.option('--days', default=None, type=METRIC_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-455: CloudWatch keeps hourly data 455 days)')
+@click.option('--days', default=None, type=AGE_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def sagemaker_check_idle(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
