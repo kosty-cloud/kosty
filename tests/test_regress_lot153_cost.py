@@ -225,7 +225,8 @@ def _profiles(savings):
     return runner
 
 
-def test_profiles_reports_and_summary_carry_the_price_basis(tmp_path, capsys):
+def test_profiles_reports_and_summary_carry_the_price_basis(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)   # reports are confined to the current directory (lot 169)
     runner = _profiles(16.43)
     files = runner.save_reports(output_format="json", output_dir=str(tmp_path))
     for name in files:

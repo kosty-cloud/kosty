@@ -107,7 +107,7 @@ def test_hung_mkdir_times_out(timeouts, released, share, monkeypatch):
     monkeypatch.setattr(pathlib.Path, 'mkdir', mkdir)
     start = time.monotonic()
     with pytest.raises(TimeoutError):
-        _runner().save_reports('json', share + '/reports')
+        _runner().save_reports('json', share + '/reports', allow_outside_cwd=True)
     assert time.monotonic() - start < 4 and timeouts == [30, 10]
 
 
@@ -116,14 +116,14 @@ def test_hung_report_write_times_out(timeouts, released, share, monkeypatch, cap
     from kosty.core import multi_profile_runner
     real = multi_profile_runner._write_with_hash
 
-    def write(content, filename):
+    def write(content, filename, **kwargs):
         if os.path.basename(filename).startswith(stuck):
             released.wait(8)
-        return real(content, filename)
+        return real(content, filename, **kwargs)
     monkeypatch.setattr(multi_profile_runner, '_write_with_hash', write)
     start = time.monotonic()
     with pytest.raises(TimeoutError):
-        _runner().save_reports('json', share + '/reports')
+        _runner().save_reports('json', share + '/reports', allow_outside_cwd=True)
     assert time.monotonic() - start < 4
     assert timeouts == ([30, 10, 30] if stuck == 'kosty_audit_a_' else [30, 10, 30, 30])
     assert ('JSON report' in capsys.readouterr().err) is (stuck == 'kosty_summary_')   # said once written
@@ -131,7 +131,7 @@ def test_hung_report_write_times_out(timeouts, released, share, monkeypatch, cap
 
 def test_reachable_share_written_under_the_timeouts(timeouts, share):
     """Every write (each report + sidecar, the summary) is timed; the files are all there."""
-    saved = _runner(('a', 'b')).save_reports('all', share + '/reports')
+    saved = _runner(('a', 'b')).save_reports('all', share + '/reports', allow_outside_cwd=True)
     assert timeouts == [30, 10] + [30] * 5   # resolve, mkdir, 2 JSON, 2 CSV, summary
     assert len(saved) == 5
     for name in saved:
@@ -145,11 +145,12 @@ def test_share_writes_run_off_the_main_thread(timeouts, share, tmp_path, monkeyp
     threads = []
     real = multi_profile_runner._write_with_hash
     monkeypatch.setattr(multi_profile_runner, '_write_with_hash',
-                        lambda content, filename: threads.append(threading.current_thread()) or real(content, filename))
-    _runner().save_reports('json', share + '/reports')
+                        lambda content, filename, **kwargs: threads.append(threading.current_thread())
+                        or real(content, filename, **kwargs))
+    _runner().save_reports('json', share + '/reports', allow_outside_cwd=True)
     assert threads and threading.main_thread() not in threads
     del threads[:], timeouts[:]
-    _runner().save_reports('json', str(tmp_path / 'local'))
+    _runner().save_reports('json', str(tmp_path / 'local'), allow_outside_cwd=True)
     assert threads == [threading.main_thread()] * 2 and timeouts == []
 
 
@@ -164,11 +165,11 @@ def test_local_directory_not_timed(timeouts, tmp_path, monkeypatch):
 def test_write_error_crosses_the_timeout_unchanged(timeouts, share, monkeypatch):
     from kosty.core import multi_profile_runner
 
-    def full(content, filename):
+    def full(content, filename, **kwargs):
         raise OSError(28, 'No space left on device')
     monkeypatch.setattr(multi_profile_runner, '_write_with_hash', full)
     with pytest.raises(OSError, match='No space left') as caught:
-        _runner().save_reports('json', share + '/reports')
+        _runner().save_reports('json', share + '/reports', allow_outside_cwd=True)
     assert not isinstance(caught.value, TimeoutError)
 
 
@@ -249,7 +250,7 @@ def test_cli_local_write_error_keeps_the_3130_message(tmp_path, monkeypatch, tim
     """Unchanged from 3.13.0: a write error that is no timeout (local directory)."""
     from kosty.core import multi_profile_runner
 
-    def full(content, filename):
+    def full(content, filename, **kwargs):
         raise OSError(28, 'No space left on device')
     monkeypatch.setattr(multi_profile_runner, '_write_with_hash', full)
     outcome = _profiles_cli(tmp_path, monkeypatch, 'rep/')

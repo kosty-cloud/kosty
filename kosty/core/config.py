@@ -18,6 +18,7 @@ configuration — role ARN, MFA serial, profile name — is part of the config.
 import io
 import os
 import re
+import stat
 import sys
 import threading
 import yaml
@@ -428,6 +429,21 @@ DEFAULT_THRESHOLDS = {
     'max_metrics': 50,
 }
 
+# Day counts. Without a maximum, `--days 99999999` reached timedelta()'s OverflowError: every
+# check "could not run", exit 0. --days and the day thresholds accept 1 to 100 years
+# (AGE_DAYS_MAX). A window read from CloudWatch metrics is clamped to METRIC_DAYS_MAX by the
+# checks (cloudwatch_utils.metric_window_days): "Data points with a period of 3600 seconds (1 hour)
+# are available for 455 days (15 months)" (CloudWatch User Guide, Metrics concepts, Metrics
+# retention); a larger value only read no more data in 3.13.0, it is not refused.
+METRIC_DAYS_MAX = 455
+AGE_DAYS_MAX = 36500
+THRESHOLD_MAXIMA = {
+    'stopped_days': AGE_DAYS_MAX,       # aws-ec2-001: an age
+    'idle_days': AGE_DAYS_MAX,          # aws-rds-001: its CloudWatch window clamped to 455 days
+    'old_snapshot_days': AGE_DAYS_MAX,  # aws-snapshots-001: an age
+    'ami_days': AGE_DAYS_MAX,           # aws-ec2-009: an age
+}
+
 # Older kosty.yaml files used different names for two thresholds. Read the old
 # name as a fallback so existing configs keep working after the rename.
 THRESHOLD_ALIASES = {
@@ -612,20 +628,52 @@ def _config_io(call, path: str):
             f"Config file {path}: not read, the network share does not answer ({exc})") from None
 
 
+def _unsearchable_directory(path: str) -> Optional[str]:
+    """The directory on the way to *path* that kosty cannot search, as the path names it
+    ('' for the current directory), or None when none is found. Each entry of the path is
+    lstat'ed from the outermost: the directory holding the first one refused (EACCES) is the
+    one without search permission (HOME for ~/.kosty/config.yaml under a HOME without x,
+    not ~/.kosty; the grandparent of --config-file, not its parent). A relative path is
+    walked relative to the current directory, as the lookup itself is (`sudo -u` from a
+    directory whose ancestors the user cannot search still reads ./kosty.yaml)."""
+    entries = []
+    head = os.path.dirname(path)
+    while head and head != os.path.dirname(head):
+        entries.append(head)
+        head = os.path.dirname(head)
+    holder = head   # '/' (an absolute path) or '' (the current directory)
+    for entry in entries[::-1] + [path]:
+        try:
+            os.lstat(entry)
+        except PermissionError:
+            return holder
+        except (OSError, ValueError):
+            return None
+        holder = entry
+    return None
+
+
 def _config_present(path: str, searched: bool = True, warn_only: bool = False) -> bool:
     """os.path.exists(*path*) that tells "absent" (no such file, a parent that is no
-    directory) from "cannot be looked for" (a directory on the way kosty cannot search):
-    a configuration error, not a run without the config file (its role_arn / regions
-    skipped: the default credentials' own account scanned). *searched*: one of the
+    directory, a dangling link) from "cannot be looked for" (a directory on the way kosty
+    cannot search): a configuration error, not a run without the config file (its role_arn /
+    regions skipped: the default credentials' own account scanned). *searched*: one of the
     places kosty looks in by itself (the error suggests --config-file). *warn_only*
     (./kosty.yaml): absent, as in 3.13.0 (cron or `sudo -u` from a directory of another
-    user, which never held a kosty.yaml, still run), with a warning once per directory."""
+    user, which never held a kosty.yaml, still run), with a warning once per directory.
+
+    An entry that is there (lstat answers) is present: a symbolic link kosty cannot follow
+    (to a directory it cannot search, a loop) is a configuration error naming it, not the
+    false "cannot search the current directory" and a run without its role_arn / regions."""
     if os.path.exists(path):
         return True
     try:
-        os.stat(path)
+        entry = os.lstat(path)
     except PermissionError:
-        where = os.path.dirname(path) or 'the current directory'
+        where = _unsearchable_directory(path)
+        if where is None:
+            where = os.path.dirname(path)
+        where = where or 'the current directory'
         if warn_only:
             message = f"⚠️  {path}: cannot search {where} (permission denied): no config file read from it"
             if ('unsearchable', where) not in _WARNED:
@@ -637,6 +685,16 @@ def _config_present(path: str, searched: bool = True, warn_only: bool = False) -
             f"denied){'; fix the permissions, or give --config-file' if searched else ''}") from None
     except (OSError, ValueError):
         return False   # as os.path.exists: absent
+    if not stat.S_ISLNK(entry.st_mode):
+        return True   # (os.path.exists said no a moment ago: the read decides)
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False   # a dangling link: absent, as os.path.exists (and 3.13.0)
+    except OSError as exc:
+        # EACCES: a directory on the link's way cannot be searched; ELOOP: a loop
+        raise ConfigValidationError(
+            f"Config file {path}: a symbolic link kosty cannot follow ({exc.strerror})") from None
     return True
 
 
@@ -1230,6 +1288,9 @@ class ConfigManager:
         for key, value in thresholds.items():
             if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 < value < float('inf'):
                 errors.append(f"Invalid threshold '{key}': {value}")   # (NaN and infinity too)
+            elif key in THRESHOLD_MAXIMA and value > THRESHOLD_MAXIMA[key]:
+                errors.append(f"Invalid threshold '{self._threshold_name(key)}': {value} "
+                              f"(at most {THRESHOLD_MAXIMA[key]} days)")
         
         if errors:
             # Printed once, by the CLI (load_config_or_exit), not here as well.
@@ -1253,6 +1314,22 @@ class ConfigManager:
                 thresholds.update(self._canonicalize_thresholds(profile_thresholds))
         
         return thresholds
+
+    def _threshold_name(self, key: str) -> str:
+        """The name the user wrote for threshold *key*: its legacy alias (snapshot_days) when
+        the block that sets it (the profile's, else the top level) has only that one."""
+        legacy = THRESHOLD_ALIASES.get(key)
+        if not legacy:
+            return key
+        blocks = [self.raw_config.get('thresholds') or {}]
+        if self.profile != 'default':
+            blocks.append(((self.raw_config.get('profiles') or {}).get(self.profile) or {}).get('thresholds') or {})
+        for block in reversed(blocks):
+            if isinstance(block, dict) and key in block:
+                return key
+            if isinstance(block, dict) and legacy in block:
+                return legacy
+        return key
 
     @staticmethod
     def _canonicalize_thresholds(raw: Dict[str, Any]) -> Dict[str, Any]:

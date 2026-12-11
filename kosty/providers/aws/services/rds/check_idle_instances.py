@@ -11,7 +11,7 @@ from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, auror
                                                         cluster_arn, cluster_members, excluded_cluster_member,
                                                         invalid_green_note, multi_az_cluster_member, rds_only,
                                                         relay_replica, replica_note)
-from kosty.providers.aws.cloudwatch_utils import metric_values
+from kosty.providers.aws.cloudwatch_utils import metric_values, metric_window_days
 from kosty.providers.aws.services._age import created_after
 from kosty.providers.aws.services._pricing import rds_cluster_monthly, rds_monthly, engine_price_note
 from typing import List, TYPE_CHECKING
@@ -30,6 +30,7 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
     findings = []
     try:
         end = datetime.now(timezone.utc)
+        days = metric_window_days(days)   # at most the 455 days CloudWatch keeps
         start = end - timedelta(days=days)
         listed = list(rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')))
         members = cluster_members(listed)   # Multi-AZ DB clusters: judged as a whole
@@ -48,12 +49,12 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                and not created_after(db.get('InstanceCreateTime'), start)]  # too new to judge  # Serverless v2 scales itself
         # the readers of an Aurora global database's secondary cluster or of an
         # Aurora replica cluster: disaster recovery too
-        aurora, max_acus = {}, {}
-        dr = aurora_dr_clusters(rds, dbs, members=aurora, max_acus=max_acus)
+        aurora, max_acus, min_acus = {}, {}, {}
+        dr = aurora_dr_clusters(rds, dbs, members=aurora, max_acus=max_acus, min_acus=min_acus)
         dbs = [db for db in dbs if db.get('DBClusterIdentifier') not in dr]
         # the reader a failover promotes is the standby of its writer
         # (_engines.aurora_failover_readers): not idle while the writer is used
-        failover = aurora_failover_readers(aurora, listed, max_acus)
+        failover = aurora_failover_readers(aurora, listed, max_acus, min_acus)
         cpu = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'CPUUtilization',
                                   [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
                                  for db in dbs], start, end, 3600, 'Average') if dbs else {}

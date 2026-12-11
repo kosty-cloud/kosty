@@ -1,5 +1,5 @@
 import click
-from .utils import check_overrides, common_options, execute_engine_command
+from .utils import AGE_DAYS, check_overrides, common_options, execute_engine_command
 
 @click.group()
 @click.pass_context
@@ -23,8 +23,8 @@ def _ec2_cost_overrides(days, cpu_threshold):
 
 
 @ec2.command('audit')
-@click.option('--days', type=click.IntRange(min=1), default=None,
-              help='Days threshold for stopped and idle instances (default: stopped_days in kosty.yaml for stopped, 7 for idle)')
+@click.option('--days', type=AGE_DAYS, default=None,
+              help='Days threshold for stopped and idle instances (default: stopped_days in kosty.yaml for stopped, 7 for idle; 1-36500, the idle window at most 455: CloudWatch keeps 455 days)')
 @click.option('--cpu-threshold', type=click.IntRange(min=1), default=None,
               help='CPU % below which an instance is oversized (default: ec2_cpu in kosty.yaml, else 20)')
 @common_options
@@ -35,8 +35,8 @@ def ec2_audit(ctx, days, cpu_threshold, profile, organization, region, max_worke
                            check_overrides=_ec2_cost_overrides(days, cpu_threshold))
 
 @ec2.command('cost-audit')
-@click.option('--days', type=click.IntRange(min=1), default=None,
-              help='Days threshold for stopped and idle instances (default: stopped_days in kosty.yaml for stopped, 7 for idle)')
+@click.option('--days', type=AGE_DAYS, default=None,
+              help='Days threshold for stopped and idle instances (default: stopped_days in kosty.yaml for stopped, 7 for idle; 1-36500, the idle window at most 455: CloudWatch keeps 455 days)')
 @click.option('--cpu-threshold', type=click.IntRange(min=1), default=None,
               help='CPU % below which an instance is oversized (default: ec2_cpu in kosty.yaml, else 20)')
 @common_options
@@ -47,8 +47,8 @@ def ec2_cost_audit(ctx, days, cpu_threshold, profile, organization, region, max_
                            check_overrides=_ec2_cost_overrides(days, cpu_threshold))
 
 @ec2.command('security-audit')
-@click.option('--days', type=click.IntRange(min=1), default=None,
-              help='AMI age threshold in days (default: ami_days in kosty.yaml, else 180)')
+@click.option('--days', type=AGE_DAYS, default=None,
+              help='AMI age threshold in days (default: ami_days in kosty.yaml, else 180) (1-36500)')
 @common_options
 @click.pass_context
 def ec2_security_audit(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -59,7 +59,7 @@ def ec2_security_audit(ctx, days, profile, organization, region, max_workers, re
 
 @ec2.command('check-oversized-instances')
 @click.option('--cpu-threshold', type=click.IntRange(min=1), default=None, help='CPU utilization threshold (default: ec2_cpu in kosty.yaml, else 20)')
-@click.option('--days', type=click.IntRange(min=1), default=None, help='Days to analyze (default: 14)')
+@click.option('--days', type=AGE_DAYS, default=None, help='Days to analyze (default: 14) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def ec2_check_oversized(ctx, cpu_threshold, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -67,7 +67,7 @@ def ec2_check_oversized(ctx, cpu_threshold, days, profile, organization, region,
     execute_engine_command(ctx, 'EC2', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-ec2-003', cpu_threshold=cpu_threshold, days=days)
 
 @ec2.command('check-stopped-instances')
-@click.option('--days', type=click.IntRange(min=1), default=None, help='Days threshold for stopped instances (default: stopped_days in kosty.yaml, else 7)')
+@click.option('--days', type=AGE_DAYS, default=None, help='Days threshold for stopped instances (default: stopped_days in kosty.yaml, else 7) (1-36500)')
 @common_options
 @click.pass_context
 def ec2_check_stopped(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -76,7 +76,7 @@ def ec2_check_stopped(ctx, days, profile, organization, region, max_workers, reg
 
 @ec2.command('check-idle-instances')
 @click.option('--cpu-threshold', type=click.IntRange(min=1), default=None, help='CPU utilization threshold (default: 5)')
-@click.option('--days', type=click.IntRange(min=1), default=None, help='Days to analyze (default: 7)')
+@click.option('--days', type=AGE_DAYS, default=None, help='Days to analyze (default: 7) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def ec2_check_idle(ctx, cpu_threshold, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -119,7 +119,7 @@ def ec2_check_public_non_web(ctx, profile, organization, region, max_workers, re
     execute_engine_command(ctx, 'EC2', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-ec2-008')
 
 @ec2.command('check-old-ami')
-@click.option('--days', type=click.IntRange(min=1), default=None, help='Days threshold for AMI age (default: ami_days in kosty.yaml, else 180)')
+@click.option('--days', type=AGE_DAYS, default=None, help='Days threshold for AMI age (default: ami_days in kosty.yaml, else 180) (1-36500)')
 @common_options
 @click.pass_context
 def ec2_check_old_ami(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -141,7 +141,7 @@ def ec2_check_unencrypted_ebs(ctx, profile, organization, region, max_workers, r
     execute_engine_command(ctx, 'EC2', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-ec2-011')
 
 @ec2.command('check-no-recent-backup')
-@click.option('--days', type=click.IntRange(min=1), default=None, help='Days threshold for backup age (default: 30)')
+@click.option('--days', type=AGE_DAYS, default=None, help='Days threshold for backup age (default: 30) (1-36500)')
 @common_options
 @click.pass_context
 def ec2_check_no_backup(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):

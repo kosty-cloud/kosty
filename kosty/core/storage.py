@@ -14,6 +14,7 @@ to avoid hanging indefinitely on unreachable mounts.
 """
 
 import os
+import stat
 import asyncio
 import threading
 import sys
@@ -43,15 +44,128 @@ def confine_local_path(file_path: str, allow_outside_cwd: bool = False) -> Path:
     are handled elsewhere and never reach this function.
     """
     resolved = Path(expand_home(file_path)).resolve()   # save_to: ~/reports, not ./~/reports
-    if allow_outside_cwd:
-        return resolved
+    if not allow_outside_cwd:
+        _refuse_outside_cwd(resolved)
+    return resolved
+
+
+def _refuse_outside_cwd(resolved: Path) -> None:
+    """SaveLocationError unless the resolved path *resolved* is in the current directory."""
     cwd = Path.cwd().resolve()
     if resolved != cwd and cwd not in resolved.parents:
         raise SaveLocationError(
             f"Refusing to write outside the current directory: {resolved}. "
             f"Pass --allow-outside-cwd (or set save_to_allow_outside: true) to override."
         )
-    return resolved
+
+
+def open_report_file(file_path: str, allow_outside_cwd: bool = False):
+    """The report file *file_path* opened for writing ('wb': created or emptied).
+
+    Every file kosty writes goes through here: the report, the CSV next to an
+    explicit report name (out/report.csv for --save-to out/report.json), each
+    .sha256 sidecar, the --profiles reports and summary. Only the --save-to
+    value used to be resolved and confined: a symbolic link planted at
+    out/report.csv or out/report.json.sha256 was followed by open(), and a file
+    outside the current directory was overwritten. Here the directory of each
+    file is resolved and confined (unless allow_outside_cwd), and the file is
+    opened without following a symbolic link at its last component
+    (O_NOFOLLOW; an lstat check where the platform has no O_NOFOLLOW, Windows).
+    A link at such a name is refused even with --allow-outside-cwd: a link
+    planted in a shared directory is not where the user asked the report to go.
+
+    The file is opened without O_TRUNC and with O_NONBLOCK, then checked: an
+    existing file must be a regular file (a FIFO planted there blocked the write
+    forever) with no other hard link (one to a file outside was emptied and
+    rewritten); only then is it emptied. Where the platform allows (POSIX), the
+    confined directory is opened once (O_DIRECTORY | O_NOFOLLOW), checked to be
+    the resolved path still, and the file is created relative to it (dir_fd):
+    a directory swapped for a link after the check is not followed.
+    """
+    directory = Path(os.path.dirname(file_path) or '.').resolve()
+    name = os.path.basename(file_path)
+    target = directory / name
+    if not allow_outside_cwd:
+        _refuse_outside_cwd(target)
+    nofollow = getattr(os, 'O_NOFOLLOW', 0)
+    if not nofollow and os.path.islink(target):
+        raise _symlink_refused(target)
+    dir_fd = _open_directory(directory, nofollow)
+
+    def opener(path, flags):
+        flags = (flags & ~os.O_TRUNC) | nofollow | _NONBLOCK
+        fd = (os.open(name, flags, 0o666, dir_fd=dir_fd) if dir_fd is not None
+              else os.open(path, flags, 0o666))
+        try:
+            _regular_file_emptied(fd, target)
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+    try:
+        return open(target, 'wb', opener=opener)
+    except OSError:
+        if os.path.islink(target):   # O_NOFOLLOW: ELOOP (EMLINK on FreeBSD)
+            raise _symlink_refused(target) from None
+        try:
+            fifo = stat.S_ISFIFO(os.lstat(target).st_mode)
+        except OSError:
+            fifo = False
+        if fifo:   # O_NONBLOCK on a FIFO without a reader: ENXIO
+            raise _not_regular(target) from None
+        raise
+    finally:
+        if dir_fd is not None:
+            os.close(dir_fd)
+
+
+_NONBLOCK = getattr(os, 'O_NONBLOCK', 0)
+
+
+def _open_directory(directory: Path, nofollow: int):
+    """A descriptor on the resolved, confined *directory* for os.open(dir_fd=), or None
+    where the platform has none (Windows) or the directory cannot be opened for reading
+    (search permission only): the full path is used then, as before."""
+    if os.open not in os.supports_dir_fd or not hasattr(os, 'O_DIRECTORY'):
+        return None
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | nofollow)
+    except PermissionError:
+        return None
+    try:
+        # the path still leads to that directory: no component swapped for a link since
+        # it was resolved and confined
+        if directory.resolve() != directory or not os.path.samestat(os.fstat(fd), os.stat(directory)):
+            raise SaveLocationError(f"Refusing to write to {directory}: it changed while being written")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _regular_file_emptied(fd: int, target: Path) -> None:
+    """Refuse what is not a regular file of one link, then leave blocking mode and empty it."""
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        raise _not_regular(target)
+    if info.st_nlink > 1:
+        raise SaveLocationError(
+            f"Refusing to write to {target}: it has other hard links (the same file under another "
+            f"name). Remove it, or save the report elsewhere.")
+    if _NONBLOCK:
+        import fcntl
+        fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~_NONBLOCK)
+    os.ftruncate(fd, 0)
+
+
+def _not_regular(target: Path) -> SaveLocationError:
+    return SaveLocationError(
+        f"Refusing to write to {target}: not a regular file. Remove it, or save the report elsewhere.")
+
+
+def _symlink_refused(target: Path) -> SaveLocationError:
+    return SaveLocationError(
+        f"Refusing to write through a symbolic link: {target}. Remove it, or save the report elsewhere.")
 
 
 # Extensions that make the last path part a file name (others are directories).
@@ -367,12 +481,15 @@ class StorageManager:
             final_path = path.with_suffix(f'.{file_format}') if file_format else path
 
         from .reporter import _write_with_hash
+        # Each file written (the CSV sibling and the .sha256 sidecars too) is confined
+        # again and opened without following a symbolic link (open_report_file).
         if is_network:
             await self._create_directory_with_timeout(final_path.parent)
-            await self._run_with_timeout(lambda: _write_with_hash(content, str(final_path)), 30)
+            await self._run_with_timeout(
+                lambda: _write_with_hash(content, str(final_path), allow_outside_cwd=allow_outside_cwd), 30)
         else:
             final_path.parent.mkdir(parents=True, exist_ok=True)
-            _write_with_hash(content, str(final_path))
+            _write_with_hash(content, str(final_path), allow_outside_cwd=allow_outside_cwd)
 
         return str(final_path)
 

@@ -336,7 +336,7 @@ kosty s3 audit --save-to ./reports/s3/
 - **Permission Validation**: Tests write access before starting scans
 - **Cross-Platform**: Works on Linux, macOS, and Windows
 - **Flexible Paths**: Support for both directory and specific file paths
-- **CWD Confinement**: Local `--save-to` paths are confined to the current working directory (and its subdirectories) by default; a destination resolving outside is rejected. Use `--allow-outside-cwd` (or set `save_to_allow_outside: true` in kosty.yaml) to opt out.
+- **CWD Confinement**: Local `--save-to` paths are confined to the current working directory (and its subdirectories) by default; a destination resolving outside is rejected. Use `--allow-outside-cwd` (or set `save_to_allow_outside: true` in kosty.yaml) to opt out. Every file written is confined (the CSV next to an explicit report name, each `.sha256` sidecar, the `audit --profiles` reports), and none is written through a symbolic link planted at its name (refused even with `--allow-outside-cwd`: the report is not saved, exit 1).
 
 ### Network Share Storage
 ```bash

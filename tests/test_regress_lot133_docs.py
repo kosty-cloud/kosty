@@ -183,7 +183,8 @@ def test_copy_outside_the_tree_keeps_every_source_folder(tiny_tree, tmp_path):
 # 3. docs/MULTI_PROFILE_GUIDE.md: the output tree is what --profiles writes
 # --------------------------------------------------------------------------
 
-def test_multi_profile_output_tree_lists_every_file_written(tmp_path):
+def test_multi_profile_output_tree_lists_every_file_written(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)   # reports are confined to the current directory (lot 169)
     from kosty.core.multi_profile_runner import MultiProfileRunner
     from kosty.core.reporter import CostOptimizationReporter
     guide = _read('docs', 'MULTI_PROFILE_GUIDE.md').split('\n## Output Structure', 1)[1]

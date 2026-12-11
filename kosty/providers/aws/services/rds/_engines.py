@@ -90,7 +90,7 @@ def cluster_arn(db) -> str:
     return db['DBInstanceArn'].rsplit(':db:', 1)[0] + f":cluster:{db['DBClusterIdentifier']}"
 
 
-def aurora_dr_clusters(rds, instances, members=None, max_acus=None) -> set:
+def aurora_dr_clusters(rds, instances, members=None, max_acus=None, min_acus=None) -> set:
     """Ids of the Aurora clusters of *instances* kept for disaster recovery:
     the secondary cluster of a global database (a DescribeGlobalClusters
     member with IsWriter false; IsWriter: "the primary cluster (that is, has
@@ -102,7 +102,8 @@ def aurora_dr_clusters(rds, instances, members=None, max_acus=None) -> set:
     recorded and skips nothing (the cluster is still judged). *members*, a
     dict, receives {cluster id: DBClusterMembers} of the other Aurora clusters
     of *instances* (aurora_failover_readers), from the same listing; *max_acus*,
-    a dict, their ServerlessV2ScalingConfiguration MaxCapacity when set."""
+    a dict, their ServerlessV2ScalingConfiguration MaxCapacity when set; *min_acus*,
+    a dict, their MinCapacity when set."""
     from kosty.providers.aws.error_utils import handle_check_error
     from kosty.providers.aws.pagination import iter_items
     aurora = [db for db in instances
@@ -127,14 +128,16 @@ def aurora_dr_clusters(rds, instances, members=None, max_acus=None) -> set:
                 dr.add(cluster['DBClusterIdentifier'])
             elif members is not None:
                 members[cluster['DBClusterIdentifier']] = cluster.get('DBClusterMembers') or []
-                if max_acus is not None and 'MaxCapacity' in (cluster.get('ServerlessV2ScalingConfiguration') or {}):
-                    max_acus[cluster['DBClusterIdentifier']] = cluster['ServerlessV2ScalingConfiguration']['MaxCapacity']
+                scaling = cluster.get('ServerlessV2ScalingConfiguration') or {}
+                for capacities, key in ((max_acus, 'MaxCapacity'), (min_acus, 'MinCapacity')):
+                    if capacities is not None and key in scaling:
+                        capacities[cluster['DBClusterIdentifier']] = scaling[key]
     except Exception as _exc:
         handle_check_error(_exc)
     return dr
 
 
-def aurora_failover_readers(members, instances, max_acus=None) -> dict:
+def aurora_failover_readers(members, instances, max_acus=None, min_acus=None) -> dict:
     """{cluster id: (targets, writer id)}: the readers of each Aurora cluster a
     failover may promote. "If the primary instance fails, Amazon RDS promotes
     the Aurora Replica with the highest priority" (promotion tier 0 the
@@ -163,9 +166,18 @@ def aurora_failover_readers(members, instances, max_acus=None) -> dict:
     MaxCapacity}, aurora_dr_clusters) gives it less memory than the writer
     (an ACU is "approximately 2 gibibytes (GiB) of memory, corresponding CPU"):
     the writer scaled down to MaxCapacity x 2 GiB then. Its MaxCapacity unknown,
-    it may be larger than the readers of its writer's family only. Same family and
-    size: AWS promotes an arbitrary one, the first identifier is kept (the
-    other is no standby)."""
+    it may be larger than the readers of its writer's family only. "Each Aurora
+    serverless writer or reader can scale between the minimum and maximum
+    capacity values" (Aurora User Guide, "How Aurora serverless works"): a
+    Serverless v2 reader of any tier has at least MinCapacity x 2 GiB (*min_acus*:
+    {cluster id: MinCapacity}, aurora_dr_clusters), with the vCPUs of the writer's
+    ratio, as for MaxCapacity. In tier 0 / 1, above the writer's memory, it is the
+    writer scaled up to MinCapacity (larger than any reader smaller than that); in
+    tiers 2-15 that floor only makes the readers smaller than it no target, its
+    own size above it staying unknown (always a possible target). The writer's
+    shape unknown (a Serverless v2 writer, bare metal), no floor is used. Same
+    family and size: AWS promotes an arbitrary one, the first identifier is kept
+    (the other is no standby)."""
     by_id = {db.get('DBInstanceIdentifier'): db for db in instances}
     readers = {}
     for cluster, cluster_members in members.items():
@@ -181,17 +193,31 @@ def aurora_failover_readers(members, instances, max_acus=None) -> dict:
         writer_class = (by_id.get(writer) or {}).get('DBInstanceClass')
         max_acu = (max_acus or {}).get(cluster)
         max_acu = max_acu if isinstance(max_acu, (int, float)) and not isinstance(max_acu, bool) else None
+        min_acu = (min_acus or {}).get(cluster)
+        min_acu = min_acu if isinstance(min_acu, (int, float)) and not isinstance(min_acu, bool) else None
+        writer_shape = class_shape(writer_class)
+
+        def scaled(acus):
+            # the writer's shape at *acus* ACUs ("approximately 2 GiB" each, "corresponding CPU")
+            return (writer_shape[0] * acus * 2 / writer_shape[1], acus * 2)
         largest = {}   # family (None: size unknown, each its own) -> (size, id)
         shapes = {}    # id -> (vCPUs, GiB, family, larger than another family's reader possible)
+        floors = {}    # id -> (vCPUs, GiB): at least that large, its size above unknown (tiers 2-15)
         for m in sorted((m for m in candidates if tier(m) == best), key=lambda m: m['DBInstanceIdentifier']):
             klass = (by_id.get(m['DBInstanceIdentifier']) or {}).get('DBInstanceClass')
             shape, any_family = class_shape(klass), True
             if klass == 'db.serverless' and best <= 1:
                 klass = writer_class   # follows the writer
-                shape, any_family = class_shape(klass), max_acu is not None
+                shape, any_family = writer_shape, max_acu is not None
                 if shape and max_acu is not None and max_acu * 2 < shape[1]:
                     # capped below the writer: the writer scaled down, of no family
-                    shape, klass = (shape[0] * max_acu * 2 / shape[1], max_acu * 2), None
+                    shape, klass = scaled(max_acu), None
+                if shape and min_acu is not None and min_acu * 2 > shape[1]:
+                    # held above the writer by MinCapacity: the writer scaled up, of no
+                    # family, at least that large whatever MaxCapacity (>= MinCapacity)
+                    shape, klass, any_family = scaled(min_acu), None, True
+            elif klass == 'db.serverless' and writer_shape and min_acu is not None:
+                floors[m['DBInstanceIdentifier']] = scaled(min_acu)
             size = size_units(klass)
             family = instance_family(klass) if size else None
             key = family or m['DBInstanceIdentifier']
@@ -199,12 +225,13 @@ def aurora_failover_readers(members, instances, max_acus=None) -> dict:
                 largest[key] = (size or 0, m['DBInstanceIdentifier'])
             if shape:
                 shapes[m['DBInstanceIdentifier']] = (shape[0], shape[1], family, any_family)
+        larger = list(shapes.values()) + [(cpus, memory, None, True) for cpus, memory in floors.values()]
         # "the replica that is largest in size": one with fewer vCPUs AND less
         # memory than another reader of the tier is not it, whatever its family
         readers[cluster] = (frozenset(name for _size, name in largest.values()
                                       if not any(cpus > shapes[name][0] and memory > shapes[name][1]
                                                  and (any_family or family == shapes[name][2])
-                                                 for cpus, memory, family, any_family in shapes.values()
+                                                 for cpus, memory, family, any_family in larger
                                                  if name in shapes)),
                             writer)
     return readers

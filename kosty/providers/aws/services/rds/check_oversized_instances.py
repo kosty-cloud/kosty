@@ -13,7 +13,7 @@ from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, auror
                                                         cluster_arn, cluster_members, excluded_cluster_member,
                                                         instance_family, multi_az_cluster_member, rds_only,
                                                         size_units)
-from kosty.providers.aws.cloudwatch_utils import metric_values
+from kosty.providers.aws.cloudwatch_utils import metric_values, metric_window_days
 from kosty.providers.aws.services._age import created_after
 from typing import List, TYPE_CHECKING
 
@@ -34,6 +34,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
     min_cache = {}
     try:
         end = datetime.now(timezone.utc)
+        days = metric_window_days(days)   # at most the 455 days CloudWatch keeps
         start = end - timedelta(days=days)
         candidates = []
         listed = list(rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')))
@@ -79,15 +80,15 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
             candidates.append(db)
         # the readers of an Aurora global database's secondary cluster or of an
         # Aurora replica cluster: DR, sized like their primary too
-        aurora, max_acus = {}, {}
-        dr = aurora_dr_clusters(rds, candidates, members=aurora, max_acus=max_acus)
+        aurora, max_acus, min_acus = {}, {}, {}
+        dr = aurora_dr_clusters(rds, candidates, members=aurora, max_acus=max_acus, min_acus=min_acus)
         candidates = [db for db in candidates if db.get('DBClusterIdentifier') not in dr]
         # The reader a failover promotes takes the writer's load
         # (_engines.aurora_failover_readers): never sized below the writer's
         # class, the one rds-002 suggests for the writer when it does (the
         # failover readers are judged last for that); sizes compare within one
         # family only (db.x2g has twice db.r6g's memory per size).
-        failover = {reader: writer for readers, writer in aurora_failover_readers(aurora, listed, max_acus).values()
+        failover = {reader: writer for readers, writer in aurora_failover_readers(aurora, listed, max_acus, min_acus).values()
                     for reader in readers}
         classes = {db['DBInstanceIdentifier']: db.get('DBInstanceClass') for db in listed}
         # RDS Blue/Green deployments (_engines.blue_green_members), read once
