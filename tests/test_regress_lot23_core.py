@@ -194,14 +194,21 @@ def test_cli_survives_a_non_utf8_stdout(tmp_path):
     # every service excluded and fake static keys: the scan banner is printed, no AWS call is made
     (tmp_path / "kosty.yaml").write_text("default:\n  regions: [us-east-1]\nexclude:\n  services: ["
                                          + ", ".join(sorted(_VALID_SERVICES)) + "]\n")
+    from tests.test_regress_lot132_core import _fake_aws
+    # the start-up STS check answered by a local fake STS (an unreachable STS now stops
+    # the run before the banner, exit 5: lot 183)
+    server, sts = _fake_aws('sts')
     env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONPATH=ROOT, HOME=str(tmp_path),
                AWS_ACCESS_KEY_ID="AKIAFAKE", AWS_SECRET_ACCESS_KEY="fake",
-               # no network: the start-up STS check hits a closed local port, once
-               AWS_ENDPOINT_URL_STS="http://127.0.0.1:9", AWS_MAX_ATTEMPTS="1",
+               AWS_ENDPOINT_URL_STS=sts, AWS_MAX_ATTEMPTS="1",
                AWS_CONFIG_FILE=str(tmp_path / "none"), AWS_SHARED_CREDENTIALS_FILE=str(tmp_path / "none"))
     env.pop("AWS_PROFILE", None)
-    out = subprocess.run([sys.executable, "-m", "kosty.cli", "audit"], cwd=tmp_path, env=env,
-                         capture_output=True, timeout=60)
+    try:
+        out = subprocess.run([sys.executable, "-m", "kosty.cli", "audit"], cwd=tmp_path, env=env,
+                             capture_output=True, timeout=60)
+    finally:
+        server.shutdown()
+        server.server_close()
     assert b"UnicodeEncodeError" not in out.stderr, out.stderr[-500:]
     assert b"KOSTY" in out.stdout
 

@@ -129,6 +129,28 @@ class _VerifiedSourceLoader(importlib.abc.Loader):
 _BLOCKER = _RefusedPluginBlocker()
 
 
+def native_plugins_dir() -> str:
+    """kosty/providers/aws/services, where the native checks live (a path inside
+    the archive when kosty is imported from a zip)."""
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'providers', 'aws', 'services'))
+
+
+def _archive_holding(path: str) -> Optional[str]:
+    """The file (a zip archive) that *path* lies inside, or None.
+
+    A module imported from a zip has a ``__file__`` such as
+    ``/x/kosty.pyz/kosty/core/loader.py``: the first existing ancestor of the
+    plugins directory is then a file, not a directory.
+    """
+    current = os.path.dirname(path)
+    while current and not os.path.exists(current):
+        parent = os.path.dirname(current)
+        if parent == current:
+            return None
+        current = parent
+    return current if current and os.path.isfile(current) else None
+
+
 def _within(filepath: str, directory: str) -> bool:
     """True when filepath is inside directory (or one of its subdirectories)."""
     directory = os.path.abspath(directory)
@@ -190,7 +212,19 @@ class PluginLoader:
     def _load_directory_locked(self, path, package_prefix, debug, strict) -> int:
         path = os.path.abspath(path)
         if not os.path.isdir(path):
-            self._errors.append(f"Directory not found: {path}")
+            archive = _archive_holding(path)
+            if archive:
+                # kosty imported from a zip (zipimport: a zipapp, a pex, a zip on
+                # sys.path): its checks were silently not loaded and the scan of
+                # nothing said "No issues found", exit 0. Not supported: the
+                # integrity check hashes each plugin file and runs the bytes it
+                # hashed, which needs them on disk.
+                self._errors.append(
+                    f"kosty cannot load its checks from {path}: it is inside the file {archive} (kosty run from a"
+                    f" zip archive, zipapp or pex); checks are loaded and integrity-checked only from a directory:"
+                    f" install kosty as a directory (pip install kosty)")
+            else:
+                self._errors.append(f"Directory not found: {path}")
             return 0
 
         if path in self._loaded_paths:
@@ -409,9 +443,18 @@ class PluginLoader:
             return True
 
         h = hashlib.sha256()
-        with open(filepath, 'rb') as f:
-            for chunk in iter(lambda: f.read(65536), b''):
-                h.update(chunk)
+        try:
+            with open(filepath, 'rb') as f:
+                for chunk in iter(lambda: f.read(65536), b''):
+                    h.update(chunk)
+        except OSError as e:
+            # A plugin that cannot be read (chmod 000, an I/O error) cannot be
+            # verified: refused like a tampered one (it raised a traceback that
+            # stopped every command, the scan included).
+            self._errors.append(
+                f"Unreadable plugin: {self._display_path(filepath)} ({e.strerror or type(e).__name__}): its checks"
+                f" are not loaded; fix its permissions or reinstall kosty")
+            return False
         actual = h.hexdigest()
 
         if actual != expected:
@@ -573,3 +616,15 @@ class PluginLoader:
     def loaded_count(self) -> int:
         """Number of modules successfully loaded."""
         return len(self._loaded_modules)
+
+    def require_checks(self, path: str, provider: str = 'aws') -> None:
+        """Record an error when no *provider* check is registered after loading *path*.
+
+        A scan that loaded no check ran nothing: it must not say "No issues
+        found" and exit 0 (an empty plugins directory, every file gone without
+        a manifest). Not repeated when the loader already said why.
+        """
+        from .registry import registry
+        if not registry.get_checks_by_provider(provider) and not self._errors:
+            self._errors.append(
+                f"No check loaded from {os.path.abspath(path)}: kosty cannot scan anything; reinstall kosty")

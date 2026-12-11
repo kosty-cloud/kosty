@@ -251,7 +251,12 @@ class MultiProfileRunner:
             if credentials is None:
                 raise AuthenticationError(f"profile '{profile}': no AWS credentials found")
             from kosty.providers.aws import session_utils
-            problem = session_utils.rejected_credentials(session)
+            from .exceptions import AWSUnavailableError
+            try:
+                problem = session_utils.rejected_credentials(session)
+            except AWSUnavailableError as exc:
+                # STS throttled / unreachable: this profile fails at once (5)
+                raise AWSUnavailableError(f"profile '{profile}': {exc}") from exc
             if problem:
                 # As for `kosty audit`: rejected keys or an expired SSO login
                 # stop the profile before its scan (exit 3).

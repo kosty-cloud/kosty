@@ -218,8 +218,10 @@ def test_assume_role_failing_with_a_5xx_is_not_a_refused_role():
     from kosty.providers.aws import session_utils
     error = ClientError({'Error': {'Code': 'InternalServerError', 'Message': 'x'},
                          'ResponseMetadata': {'HTTPStatusCode': 500, 'RequestId': 'r'}}, 'AssumeRole')
+    from kosty.core.exceptions import AWSUnavailableError
     with patch.object(session_utils, 'get_account_id', side_effect=error):
-        assert session_utils.rejected_credentials(object()) == ''
+        with pytest.raises(AWSUnavailableError):   # STS unavailable (exit 5, lot 183), not refused (3)
+            session_utils.rejected_credentials(object())
     refused = ClientError({'Error': {'Code': 'AccessDenied', 'Message': 'x'},
                            'ResponseMetadata': {'HTTPStatusCode': 403, 'RequestId': 'r'}}, 'AssumeRole')
     with patch.object(session_utils, 'get_account_id', side_effect=refused):

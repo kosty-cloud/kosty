@@ -170,10 +170,14 @@ def _reset_kosty_caches():
     _regions.clear_cache()
     _usage.clear_cache()
     _logs_insights.clear_cache()   # application inference profiles resolved (lot 173)
-    config._WARNED.clear()   # configuration warnings printed once per process
-    config._RETRY_MODE_WARNED.clear()   # ignored AWS profile retry_mode warnings (lot 177)
     from kosty.core import engine_scanner
-    engine_scanner._PRINTED_WARNINGS.clear()
+    from kosty.providers.aws import cloudwatch_utils
+    # Warnings printed once per process: a test would not see its warning when an
+    # earlier one printed the same (the same relative kosty.yaml, the same --days).
+    warned = (config._WARNED, config._RETRY_MODE_WARNED, config._DUPLICATES_WARNED,
+              cloudwatch_utils._CLAMP_WARNED, engine_scanner._PRINTED_WARNINGS)
+    for printed in warned:
+        printed.clear()
     yield
     session_utils._cache.clear()
     session_utils._partition_cache.clear()
@@ -181,8 +185,8 @@ def _reset_kosty_caches():
     _regions.clear_cache()
     _usage.clear_cache()
     _logs_insights.clear_cache()
-    config._WARNED.clear()
-    config._RETRY_MODE_WARNED.clear()
+    for printed in warned:
+        printed.clear()
 
 
 _LEAKY_AWS_VARIABLES = (
