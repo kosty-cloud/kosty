@@ -256,6 +256,8 @@ def test_s3_001_empty_bucket(contents, versions, flagged):
     if versions is not None:
         s3.add_response("list_object_versions", versions, {"Bucket": "b1", "MaxKeys": 1})
     if flagged:
+        # no incomplete multipart upload either (lot 178)
+        s3.add_response("list_multipart_uploads", {"Bucket": "b1"}, {"Bucket": "b1", "MaxUploads": 1})
         _location(s3)
     with aws, _clean():
         findings = check_empty_buckets(session=aws.session, region=aws.region)

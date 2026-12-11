@@ -75,7 +75,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                 continue
             # Orderable answer unknown, or without this (previous-generation)
             # family: the family rule decides.
-            if smallest_of_family is None and _smallest_rds_size(instance_class):
+            if smallest_of_family is None and _smallest_rds_size(instance_class, engine):
                 continue
             candidates.append(db)
         # the readers of an Aurora global database's secondary cluster or of an
@@ -108,7 +108,9 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                     if avg < cpu_threshold:
                         # The difference with the next smaller class (25-50%), both
                         # instances of a Multi-AZ deployment.
-                        saving, target = downsize(instance_class, rds_monthly)
+                        def monthly(klass):
+                            return rds_monthly(klass, db.get('Engine'), db.get('LicenseModel'))
+                        saving, target = downsize(instance_class, monthly)
                         if not fits_burst_baseline(instance_class, target, avg):
                             continue  # above the smaller class's CPU baseline: surplus credits billed
                         writer = failover.get(db['DBInstanceIdentifier'])
@@ -138,7 +140,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                                  + (f" (Aurora failover target: not below writer {writer}'s {floor})"
                                     if writer else "")
                                  + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
-                                 + ("" if savings else f" (price unknown for {instance_class})"),
+                                 + ("" if savings else _no_saving_note(instance_class, target, monthly)),
                             arn=db['DBInstanceArn'],
                             monthly_savings=savings,
                             details={'instance_class': instance_class, 'avg_cpu': round(avg, 1)},
@@ -182,16 +184,73 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
     return findings
 
 
-def _smallest_rds_size(instance_class: str) -> bool:
+def _no_saving_note(instance_class, target, monthly) -> str:
+    """Why a downsize carries no saving: the class is not priced, kosty knows no
+    smaller class of its family (Oracle's db.r5.2xlarge.tpc2.mem4x ...), or the
+    smaller class is not priced."""
+    if not monthly(instance_class):
+        return f" (price unknown for {instance_class})"
+    if not target:
+        return " (no smaller class known in its family: no saving computed)"
+    return f" (price unknown for {target})"
+
+
+# Families that start elsewhere for one engine than the rule below says: the
+# smallest Single-AZ / Multi-AZ class of each engine and family in the AmazonRDS
+# us-east-1 price list (2026-12-10; SQL Server editions with every licence model,
+# Oracle's with both, Aurora with I/O-Optimized), derived from the bulk file
+# (tests/test_regress_lot178_cost.py lists each). Oracle's db.t2 has a micro, its
+# db.t3 not; SQL Server Enterprise has no large on most families.
+_ENGINE_SMALLEST = {
+    'aurora': {'db.t2': 'small', 'db.t3': 'small', 'db.t4g': 'medium'},
+    'aurora-mysql': {'db.t2': 'small', 'db.t3': 'small', 'db.t4g': 'medium'},
+    'aurora-postgresql': {'db.r6gd': 'xlarge', 'db.r6id': '24xlarge', 'db.r8gd': 'xlarge', 'db.t3': 'medium',
+        'db.t4g': 'medium'},
+    'custom-oracle-ee': {'db.t3': 'medium'},
+    'custom-oracle-ee-cdb': {'db.t3': 'medium'},
+    'custom-oracle-se2': {'db.t3': 'medium'},
+    'custom-oracle-se2-cdb': {'db.t3': 'medium'},
+    'custom-sqlserver-dev': {'db.m5': 'xlarge', 'db.m6i': 'xlarge', 'db.r5': 'xlarge', 'db.r5b': 'xlarge',
+        'db.r6i': 'xlarge'},
+    'custom-sqlserver-ee': {'db.r5b': 'xlarge'},
+    'db2-ae': {'db.m6idn': '2xlarge', 'db.r6idn': '2xlarge', 'db.t3': 'small'},
+    'db2-ce': {'db.t3': 'small'},
+    'db2-se': {'db.t3': 'small'},
+    'oracle-ee': {'db.t3': 'small'},
+    'oracle-ee-cdb': {'db.t3': 'small'},
+    'oracle-se2': {'db.t3': 'small'},
+    'oracle-se2-cdb': {'db.t3': 'small'},
+    'sqlserver-dev-ee': {'db.m6i': 'xlarge', 'db.m7i': 'xlarge', 'db.r6i': 'xlarge', 'db.r7i': 'xlarge',
+        'db.x2m': 'xlarge'},
+    'sqlserver-ee': {'db.m4': 'xlarge', 'db.m5': 'xlarge', 'db.m5d': 'xlarge', 'db.m6i': 'xlarge',
+        'db.m7i': 'xlarge', 'db.m8a': 'xlarge', 'db.m8i': 'xlarge', 'db.m8id': 'xlarge', 'db.r4': 'xlarge',
+        'db.r5': 'xlarge', 'db.r5b': 'xlarge', 'db.r5d': 'xlarge', 'db.r6i': 'xlarge', 'db.r7i': 'xlarge',
+        'db.r8a': 'xlarge', 'db.r8i': 'xlarge', 'db.r8id': 'xlarge', 'db.t3': 'xlarge', 'db.x2m': 'xlarge',
+        'db.z1d': 'xlarge'},
+    'sqlserver-se': {'db.t3': 'xlarge', 'db.x2m': 'xlarge'},
+    'sqlserver-web': {'db.t2': 'small', 'db.t3': 'small'},
+}
+
+
+def _smallest_rds_size(instance_class: str, engine=None) -> bool:
     """Smallest size of an RDS family when the orderable options are unknown.
 
     Burstable classes (db.t3, db.t4g) start at micro, the others at large,
-    except the families below. Every family of the price tables (_pricing
-    RDS_HOURLY / RDS_CLUSTER_HOURLY) must start where this says
-    (tests/test_regress_lot128_cost.py).
+    except the families below and the engine's own (_ENGINE_SMALLEST: Oracle's
+    and Db2's db.t3 at small, SQL Server Enterprise at xlarge ...). Every family
+    of the price tables (_pricing RDS_HOURLY / RDS_CLUSTER_HOURLY /
+    RDS_ORACLE_BYOL_HOURLY) and of each engine in the price list must start
+    where this says (tests/test_regress_lot128_cost.py, tests/test_regress_lot178_cost.py).
     """
     family, _, size = str(instance_class).rpartition('.')
+    engine_smallest = _ENGINE_SMALLEST.get(str(engine or '').strip().lower(), {}).get(family)
+    if engine_smallest:
+        return size == engine_smallest
     # memory families without a large size (RDS: db.x2iedn and db.x1e start at
-    # xlarge); db.c6gd (Multi-AZ DB clusters) starts at medium
-    return size == {'db.x2iedn': 'xlarge', 'db.x1e': 'xlarge', 'db.x1': '16xlarge', 'db.c6gd': 'medium'}.get(
+    # xlarge, Oracle's db.x2iezn at 2xlarge, db.x1 and db.x2idn at 16xlarge);
+    # db.c6gd (Multi-AZ DB clusters) starts at medium; the previous
+    # generation db.m1 / db.m2 / db.m3 at small / xlarge / medium (price list)
+    return size == {'db.x2iedn': 'xlarge', 'db.x1e': 'xlarge', 'db.x1': '16xlarge', 'db.c6gd': 'medium',
+                    'db.x2idn': '16xlarge', 'db.x2iezn': '2xlarge',
+                    'db.m1': 'small', 'db.m2': 'xlarge', 'db.m3': 'medium'}.get(
         family, 'micro' if family.startswith('db.t') else 'large')
