@@ -79,8 +79,10 @@ def test_profiles_with_an_unusable_aws_profile_exit_3(aws_env):
 # --------------------------------------------------------------------------
 
 @pytest.mark.parametrize("code", ["Throttling", "ServiceUnavailable", "RequestLimitExceeded"])
-def test_transient_assume_role_error_is_left_to_the_scan(code):
-    """Bug: every error code on AssumeRole became exit 3 "check the trust policy"."""
+def test_transient_assume_role_error_is_not_a_refused_role(code):
+    """Bug: every error code on AssumeRole became exit 3 "check the trust policy". Since
+    lot 183 a transient one stops the run at startup as STS unavailable (exit 5)."""
+    from kosty.core.exceptions import AWSUnavailableError
     from kosty.providers.aws import session_utils
 
     class Session:
@@ -88,7 +90,8 @@ def test_transient_assume_role_error_is_left_to_the_scan(code):
 
     error = ClientError({"Error": {"Code": code, "Message": "Rate exceeded"}}, "AssumeRole")
     with patch.object(session_utils, "get_account_id", side_effect=error):
-        assert session_utils.rejected_credentials(Session()) == ""
+        with pytest.raises(AWSUnavailableError):
+            session_utils.rejected_credentials(Session())
 
 
 # --------------------------------------------------------------------------

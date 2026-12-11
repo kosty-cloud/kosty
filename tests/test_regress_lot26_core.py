@@ -98,11 +98,15 @@ def test_rejected_credentials_covers_expired_and_sso(exc):
         assert session_utils.rejected_credentials(_FakeSession())
 
 
-def test_network_failure_is_left_to_the_scan():
+def test_network_failure_is_not_a_credentials_problem():
+    """Throttling is not rejected credentials (3); since lot 183 it stops the run at
+    startup (AWSUnavailableError, exit 5) instead of being left to every check."""
+    from kosty.core.exceptions import AWSUnavailableError
     from kosty.providers.aws import session_utils
     exc = ClientError({"Error": {"Code": "Throttling", "Message": "slow down"}}, "GetCallerIdentity")
     with patch.object(session_utils, "get_account_id", _sts_raises(exc)):
-        assert session_utils.rejected_credentials(_FakeSession()) == ""
+        with pytest.raises(AWSUnavailableError):
+            session_utils.rejected_credentials(_FakeSession())
 
 
 # --------------------------------------------------------------------------

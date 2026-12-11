@@ -191,13 +191,17 @@ Full check list per service → [docs/SERVICES.md](https://github.com/kosty-clou
 # PyPI (recommended) — requires Python 3.10+
 pip install kosty
 
-# Docker — runs as your user so it reads ~/.aws (0600 files; writable so SSO /
-# aws login tokens can be refreshed) and writes reports to the current directory
+# Docker — runs as your user so it reads ~/.aws (0600 files; writable so SSO
+# tokens can be refreshed) and writes reports to the current directory
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v ~/.aws:/tmp/.aws \
   -v "$PWD:/work" -w /work ghcr.io/kosty-cloud/kosty:latest audit
 # or with environment credentials
 docker run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
   ghcr.io/kosty-cloud/kosty:latest audit
+# An `aws login` profile (login_session) needs botocore[crt], which the image does
+# not ship: export its credentials first, then use the command above
+#   eval "$(aws configure export-credentials --profile <name> --format env)"
+# (with pip: pip install "botocore[crt]" next to kosty)
 
 # From source
 git clone https://github.com/kosty-cloud/kosty.git && cd kosty && pip install -e .
