@@ -44,9 +44,13 @@ def run_query(logs: Any, timeout: int = 30, sleep=None, **params) -> Optional[Li
     The previous loops read whatever partial results a still-Running query had
     after 30 s, treated Failed/Cancelled like Complete, and never stopped the
     query, which kept running (and billing). Here only a Complete query yields
-    rows; a query this call started and that did not finish is stopped, whatever
-    ended the wait: the timeout, a GetQueryResults error, Ctrl-C (until 3.13.1 only
-    the timeout stopped it).
+    rows; a query this call started and that did not finish is stopped when the wait
+    times out or GetQueryResults raises (until 3.13.1 only the timeout stopped it), and
+    when the check's own thread is interrupted. Ctrl-C / SIGTERM of the kosty CLI do not
+    stop it: the CLI exits with os._exit() from the main thread while the check polls in
+    an engine worker, so this ``finally`` never runs there, and no AWS call is made on
+    the signal exit path; such a query is abandoned and AWS ends it ("Queries time out
+    after 60 minutes of runtime", CloudWatch Logs API reference, StartQuery).
 
     A query that does not complete is recorded on the running check (its
     results are incomplete: "check continued; results may be incomplete"), so

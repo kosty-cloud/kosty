@@ -12,8 +12,9 @@ rows, audit 45 found:
 3. bedrock-011 read a row without output token count as "0 out" (short answers);
 4. invocation logging delivered to Amazon S3 only: both checks returned a clean "no
    findings" though nothing was analysed;
-5. run_query left a started query running (billed) when GetQueryResults raised or the
-   user pressed Ctrl-C;
+5. run_query left a started query running (billed) when GetQueryResults raised (Ctrl-C /
+   SIGTERM of the CLI still abandon it: os._exit from the main thread; AWS ends a query
+   after 60 minutes of runtime);
 6. bedrock-011's `limit 20` (by call count) could hide a premium model below 20 busier ids.
 """
 import importlib
@@ -99,17 +100,28 @@ NO_BATCH = [
     f'arn:aws:bedrock:us-east-1:{ACCOUNT_ID}:provisioned-model/abc123',   # "isn't supported for provisioned models"
     'stability.sd3-5-large-v1:0', 'cohere.rerank-v3-5:0', 'cohere.command-r-plus-v1:0',
     'amazon.titan-text-express-v1', 'us.anthropic.claude-opus-4-1-20250805-v1:0',
-    'anthropic.claude-3-haiku-20240307-v1:0:200k',   # a provisioned-throughput context variant: not in the table
-    f'arn:aws:bedrock:us-east-1:{ACCOUNT_ID}:custom-model/amazon.titan-embed-image-v1:0/abcd',
+    'anthropic.claude-mythos-5',                      # absent from the AWS table
+]
+# Not judged (conservative), whether or not they support batch inference: the AWS table's
+# "Custom model support" column lists some custom models (amazon.titan-embed-image-v1).
+NOT_JUDGED = [
+    'anthropic.claude-3-haiku-20240307-v1:0:200k',   # a provisioned-throughput context variant
+    f'arn:aws:bedrock:us-east-1:{ACCOUNT_ID}:custom-model/amazon.titan-embed-image-v1/abcd',
     f'arn:aws:bedrock:us-east-1:{ACCOUNT_ID}:imported-model/xyz',
-    'm',                                              # unknown: no finding
-    'anthropic.claude-mythos-5', 'a1b2c3d4e5f6',      # not in the table / an opaque profile id
+    'm', 'a1b2c3d4e5f6',                              # an unknown id / an opaque profile id
 ]
 
 
 @pytest.mark.parametrize('model', NO_BATCH)
 def test_bedrock_012_skips_models_without_batch_inference(model):
     """Bug (audit 45): every one of these was "batch-eligible ... 50% cheaper"."""
+    found, errors, asked, _ = _run(BATCH, [dict(BURST, modelId=model)])
+    assert found == [] and errors == [] and asked == []
+
+
+@pytest.mark.parametrize('model', NOT_JUDGED)
+def test_bedrock_012_does_not_judge_custom_imported_or_unknown_models(model):
+    """Reported as batch-eligible by the audited code too; no finding now (not judged)."""
     found, errors, asked, _ = _run(BATCH, [dict(BURST, modelId=model)])
     assert found == [] and errors == [] and asked == []
 
@@ -417,7 +429,11 @@ def test_run_query_stops_the_query_when_polling_fails():
     logs.stop_query.assert_called_once_with(queryId='q')
 
 
-def test_run_query_stops_the_query_on_ctrl_c():
+def test_run_query_stops_the_query_when_its_thread_is_interrupted():
+    """An interrupt raised in the polling thread itself (a check called directly) runs the
+    ``finally``. Not the CLI's Ctrl-C / SIGTERM: the CLI exits with os._exit() from the main
+    thread while the check polls in an engine worker, which abandons the query (AWS ends it
+    after 60 minutes of runtime)."""
     logs = _logs(['Running', 'Running'])
 
     def sleep(seconds, calls=[]):

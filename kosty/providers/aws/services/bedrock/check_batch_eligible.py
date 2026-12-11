@@ -13,8 +13,10 @@ if TYPE_CHECKING:  # annotations only
 
 # Models that support batch inference, by model id: the table of the Bedrock user guide
 # page "Supported Regions and models for batch inference" (checked 2026-12). A model missing
-# from it (Stability, Cohere, Titan Text, Claude Opus 4.1, Claude Mythos ...), a context-length
-# variant (":200k") or an id kosty does not know is not reported: no batch, no finding.
+# from it (Stability, Cohere, Titan Text, Claude Opus 4.1, Claude Mythos ...) has no batch
+# inference: no finding. A context-length variant (":200k"), a custom or imported model
+# (model_ids gives none; the page's "Custom model support" column lists some) or an id kosty
+# does not know is not judged: no finding either (conservative).
 # Provisioned models are never reported ("Batch inference isn't supported for provisioned models",
 # page "Process multiple prompts with batch inference"). Regions are not checked: the risk
 # text says "where available".
