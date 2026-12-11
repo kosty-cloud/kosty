@@ -102,6 +102,7 @@ def test_iam_008_fallback_keeps_reading_after_one_denied_policy():
     iam.get_paginator.return_value.paginate.side_effect = lambda **kw: iter([{"Users": [user], "IsTruncated": False}])
     iam.get_user_policy.side_effect = ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "GetUserPolicy")
     iam.list_mfa_devices.return_value = {"MFADevices": []}
+    iam.get_user.return_value = {"User": user}   # no boundary (lot 179)
     session = MagicMock()
     session.client.return_value = iam
     with patch.object(_authz, "snapshot", return_value=None), \

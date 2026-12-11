@@ -5,7 +5,7 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.sg_utils import (covered_ports, describe_sources, format_ranges, is_world_open, port_sources_text,
-                                          rule_port_range, world_open_port_sources)
+                                          rule_port_range, wide_cidrs, world_open_port_sources)
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -65,18 +65,11 @@ def check_wide_cidr_rules(session: 'boto3.Session', region: str, **kwargs) -> Li
                 continue
             # One finding per group listing every wide range (IPv4 /16 or
             # wider, IPv6 /48 or wider); the internet itself is sg-001/002/004.
+            # (sg_utils.wide_cidrs: the public-exposure rating reads the same threshold)
             wide = []
             for rule in sg.get('IpPermissions', []):
-                for cidr, limit, world in (
-                        [(r.get('CidrIp', ''), 16, '0.0.0.0/0') for r in rule.get('IpRanges', []) or []]
-                        + [(r.get('CidrIpv6', ''), 48, '::/0') for r in rule.get('Ipv6Ranges', []) or []]):
-                    if '/' not in cidr or cidr == world or cidr in wide:
-                        continue
-                    try:
-                        prefix = int(cidr.split('/')[1])
-                    except ValueError:
-                        continue
-                    if prefix <= limit:
+                for cidr, _world in wide_cidrs(rule):
+                    if cidr not in wide:
                         wide.append(cidr)
             if wide:
                 findings.append(Finding(

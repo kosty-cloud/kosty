@@ -134,7 +134,37 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     # GameLift: "a user name and secret (password)" / "(RSA private key)", "temporary
                     # AWS credentials"; IVS: the stream key's value (API references) (lot 176 review 3)
                     'gamelift:getinstanceaccess', 'gamelift:getcomputeaccess',
-                    'ivs:getstreamkey', 'ivs:batchgetstreamkey')
+                    'ivs:getstreamkey', 'ivs:batchgetstreamkey',
+                    # lot 179: every Get / BatchGet operation of botocore's models whose answer
+                    # holds a credential, password, token or key, or stored content (a blob or
+                    # stream), checked against its API reference / Service Authorization
+                    # Reference (docs/SERVICES.md, "aws-iam-009"). A password / token / temporary
+                    # credentials of a cluster, session, connection or another identity:
+                    'elasticmapreduce:getclustersessioncredentials', 'elasticmapreduce:getsessionendpoint',
+                    'emr-serverless:getsessionendpoint', 'athena:getsessionendpoint', 'glue:getsessionendpoint',
+                    'redshift:getidentitycenterauthtoken', 'redshift-serverless:getidentitycenterauthtoken',
+                    'gamelift:getcomputeauthtoken', 'lakeformation:gettemporarygluetablecredentials',
+                    'lakeformation:gettemporarygluepartitioncredentials', 'lakeformation:getdataaccess',
+                    's3:getdataaccess', 'codepipeline:getjobdetails', 'codepipeline:getthirdpartyjobdetails',
+                    'datazone:getenvironmentcredentials', 'datazone:getconnection',
+                    'cognito-identity:getopenidtokenfordeveloperidentity', 'pca-connector-scep:getchallengepassword',
+                    'bedrock-agentcore:getresourceapikey', 'bedrock-agentcore:getresourceoauth2token',
+                    'finspace:getkxconnectionstring', 'acm:getacmeexternalaccountbindingcredentials',
+                    'kinesisvideo:geticeserverconfig',
+                    # ... a secret stored in a configuration (Amplify basic-auth user:password, a
+                    # Glue job's source-control token, an IoT rule's Salesforce token / InfluxDB key):
+                    'amplify:getapp', 'amplify:getbranch', 'glue:getjob', 'glue:getjobs', 'glue:batchgetjobs',
+                    'iot:gettopicrule', 'iot:gettopicruledestination',
+                    # ... stored data, like s3:GetObject: snapshot blocks, archives, objects, media,
+                    # genomic and medical images, e-mail, query results, configurations, shadows
+                    'ebs:getsnapshotblock', 'glacier:getjoboutput', 'mediastore:getobject',
+                    'kinesisvideo:getmedia', 'kinesisvideo:getclip', 'kinesisvideo:getmediaforfragmentlist',
+                    'kinesisvideo:gethlsstreamingsessionurl', 'kinesisvideo:getdashstreamingsessionurl',
+                    'omics:getreadset', 'omics:getreference', 'medical-imaging:getimageframe',
+                    'medical-imaging:getimagesetmetadata', 'workmailmessageflow:getrawmessagecontent',
+                    'lakeformation:getworkunitresults', 'athena:getqueryresultsstream', 'athena:getqueryresultstream',
+                    'appconfig:getlatestconfiguration', 'appconfig:getconfiguration',
+                    'appconfig:gethostedconfigurationversion', 'iot:getthingshadow')
 
 
 _LEVELS = {

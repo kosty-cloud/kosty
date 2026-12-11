@@ -2,6 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.pagination import iter_items
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -30,15 +31,12 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
                     if t.get('IsMultiRegionTrail') or t.get('HomeRegion') == region]
 
         if not covering:
+            severity, risk = _without_trail(ct)
             findings.append(Finding(
                 check_id="aws-cloudtrail-001", service="CloudTrail",
                 resource_id="cloudtrail", region=region, account_id=account_id,
                 issue="No CloudTrail trail configured",
-                severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                # Not "blind": the Event history keeps the last 90 days of management
-                # events of each region, always on, separate from any trail (CloudTrail
-                # User Guide, "Working with CloudTrail event history") (lot 176).
-                risk=_EVENT_HISTORY_ONLY,
+                severity=severity, finding_type=FindingType.SECURITY, risk=risk,
             ))
         else:
             logging = [t for t in covering if _is_logging(ct, t)]
@@ -56,13 +54,13 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
 
             indexes = range(len(logging))
             if not logging:
+                severity, risk = _without_trail(ct)
                 findings.append(Finding(
                     check_id="aws-cloudtrail-001", service="CloudTrail",
                     resource_id=covering[0].get('Name', 'cloudtrail'), region=region,
                     account_id=account_id,
                     issue="CloudTrail trail(s) exist but logging is stopped",
-                    severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                    risk=_EVENT_HISTORY_ONLY,
+                    severity=severity, finding_type=FindingType.SECURITY, risk=risk,
                     arn=covering[0].get('TrailARN', ''),
                 ))
             elif not any(complete(i) for i in indexes):
@@ -106,8 +104,55 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
     return findings
 
 
-_EVENT_HISTORY_ONLY = ("No trail records API activity: only the 90-day Event history of management events"
-                       " remains (no data events, nothing kept beyond 90 days or delivered to S3 / CloudWatch Logs)")
+# Not "blind": the Event history keeps the last 90 days of management events of each
+# region, always on, separate from any trail (CloudTrail User Guide, "Working with
+# CloudTrail event history") (lot 176). A CloudTrail Lake event data store records events
+# too, kept up to 3,653 days (CloudTrail User Guide, "Working with AWS CloudTrail Lake"),
+# but ListEventDataStores "returns information about all event data stores in the account,
+# in the current Region" (CloudTrail API Reference): a multi-region store of another
+# region is not seen from here (lot 179).
+_EVENT_HISTORY_ONLY = ("No trail or CloudTrail Lake event data store of this region records management events:"
+                       " unless a multi-region event data store of another region does, only the 90-day Event"
+                       " history of management events remains (no data events, nothing kept beyond 90 days or"
+                       " delivered to S3 / CloudWatch Logs)")
+_LAKE_UNKNOWN = ("No trail records API activity and the CloudTrail Lake event data stores could not be read:"
+                 " unless one records management events, only the 90-day Event history of them remains (no data"
+                 " events, nothing kept beyond 90 days or delivered to S3 / CloudWatch Logs)")
+
+
+def _without_trail(ct):
+    """(severity, risk) when no trail logs in the region, from the CloudTrail Lake
+    event data stores of the region that ingest (Status ENABLED) and select
+    management events (lot 179): read and write ones (in one store or across
+    several), MEDIUM (the events are kept and queryable; no trail delivers them
+    to S3 / CloudWatch Logs, which CloudTrail.1 wants); only read or only write
+    ones, HIGH; none, CRITICAL; unreadable (error recorded), CRITICAL, the text
+    saying it is unknown. A store without event selectors is not counted."""
+    try:
+        stores = [store for store in iter_items(ct, 'list_event_data_stores', 'EventDataStores')
+                  if store.get('Status') == 'ENABLED']
+    except Exception as exc:
+        handle_check_error(exc)
+        return Severity.CRITICAL, _LAKE_UNKNOWN
+    covered = [(store, _selected_management(store.get('AdvancedEventSelectors') or [])) for store in stores]
+    if any(read for _, (read, _write) in covered) and any(write for _, (_read, write) in covered):
+        # (read in one store, write in another: both are kept)
+        return Severity.MEDIUM, (
+            "No trail delivers API activity to S3 or CloudWatch Logs (CloudTrail.1 wants a multi-region trail);"
+            f" CloudTrail Lake event data store(s) {_names([store for store, kinds in covered if any(kinds)])}"
+            " record the read and write management events")
+    partial = [(store, 'read' if read else 'write') for store, (read, write) in covered if read or write]
+    if partial:
+        return Severity.HIGH, (
+            "No trail records API activity; CloudTrail Lake event data store(s) "
+            + ', '.join(f"{store.get('Name') or store.get('EventDataStoreArn')} ({kind} events only)"
+                        for store, kind in partial)
+            + " record part of the management events (CloudTrail.1: read and write)")
+    return Severity.CRITICAL, _EVENT_HISTORY_ONLY
+
+
+def _names(stores) -> str:
+    return ', '.join(str(store.get('Name') or store.get('EventDataStoreArn')) for store in stores)
 
 
 def _is_logging(ct, trail) -> bool:
@@ -147,6 +192,14 @@ def _management_coverage(ct, trail):
             mode = s.get('ReadWriteType', 'All')
             read = read or mode in ('All', 'ReadOnly')
             write = write or mode in ('All', 'WriteOnly')
+    advanced_read, advanced_write = _selected_management(advanced)
+    return read or advanced_read, write or advanced_write
+
+
+def _selected_management(advanced):
+    """(read, write): the management events these advanced event selectors (of
+    a trail or an event data store) select; none selected without selectors."""
+    read = write = False
     for selector in advanced:
         fields = selector.get('FieldSelectors') or []
         if not any(f.get('Field') == 'eventCategory' and 'Management' in (f.get('Equals') or []) for f in fields):

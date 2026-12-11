@@ -56,7 +56,7 @@ kosty audit --organization --verbose --output all
 ---
 
 #### `kosty public-exposure`
-External attack surface audit. Maps all publicly exposed resources across 17 resource types and evaluates protection layers (WAF, SG, TLS, auth, encryption).
+External attack surface audit. Maps publicly exposed resources across 17 resource types and rates the restrictions on who can reach or use them (security groups, CIDRs, VPC attachment, authentication, resource policies, Block Public Access, WAF, IMDSv2); encryption, HTTPS / TLS and the other hygiene entries are shown, not rated.
 
 **Usage:**
 ```bash

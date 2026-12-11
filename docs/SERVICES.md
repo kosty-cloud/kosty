@@ -452,6 +452,14 @@ current boundary blocks, as it is or as the principal may make it (it may rewrit
 the principal cannot change is not reported. A boundary kosty cannot read (a customer-managed
 policy missing from GetAccountAuthorizationDetails, an AWS-managed one whose `iam:GetPolicy`
 fails: the error is recorded, exit 4) is ignored: the paths are reported as without it.
+Without GetAccountAuthorizationDetails (the per-principal path), `aws-iam-018`, `aws-iam-008` and
+`aws-iam-001` read the boundary with `iam:GetUser` / `iam:GetRole` (ListUsers / ListRoles do not
+return it) and apply it the same way: iam-008 asks only for an administrator, iam-018 only for a
+principal with a path, or an Allow of an action only a boundary makes a path
+(`iam:Delete/Put*PermissionsBoundary`, `iam:CreatePolicyVersion`, `iam:SetDefaultPolicyVersion`,
+or a NotAction). A GetUser / GetRole that fails is recorded and the boundary ignored. That path
+reads no policy versions and not who else holds a policy (each of its own counts as held by
+another principal too), and does not model rewriting or creating a named boundary before setting it.
 Policy variables in a Resource or NotResource: `${aws:username}` is the user's name (a role's
 requests have none: such a pattern matches nothing), `${aws:userid}` is read as matching no
 resource (an `AIDA...` id is a valid name: not modelled), and another variable (a principal tag
@@ -461,6 +469,25 @@ with `"Version": "2012-10-17"` has variables: without it (or with 2008-10-17) `$
 the text itself. A named boundary that does not exist cannot be created when another policy of the
 account has its friendly name (under any path, in any case); deleting that policy first, then
 creating it, is not modelled.
+
+`aws-iam-009` rates an Allow of reads only (Describe, List, Get, BatchGet, Head, View, Lookup,
+Search) on every resource LOW "read-only", except sensitive reads, rated HIGH ("allows sensitive
+reads"): reads whose answer is a secret or stored data, not metadata. A Get / BatchGet action is
+one when its answer holds a password, token, key or temporary credentials of a cluster, a session,
+a connection or another identity (`redshift:GetClusterCredentials`,
+`elasticmapreduce:GetClusterSessionCredentials`, `lakeformation:GetTemporaryGlueTableCredentials`,
+`s3:GetDataAccess`, `codepipeline:GetJobDetails` ...), a secret kept in a configuration (the
+basic-auth `user:password` of `amplify:GetApp`, the source-control token of `glue:GetJob`, the
+Salesforce token of `iot:GetTopicRule`), or stored content (`s3:GetObject`, `ebs:GetSnapshotBlock`,
+`glacier:GetJobOutput`, `kinesisvideo:GetMedia`, `omics:GetReadSet`,
+`secretsmanager:GetSecretValue` ...). The list comes from a review, against the API references and
+the Service Authorization Reference, of every Get / BatchGet operation of botocore's service models
+whose name or answer names credentials, passwords, secrets, tokens, keys, or a blob / stream.
+Not sensitive: credentials of the caller itself with its own permissions (`sts:GetSessionToken`,
+`sts:GetFederationToken`, `ecr:GetAuthorizationToken`, `codeartifact:GetAuthorizationToken`,
+`connect:GetFederationToken`), a newly generated value (`secretsmanager:GetRandomPassword`), public
+keys and key metadata, and `secretsmanager:BatchGetSecretValue`, which also needs
+`secretsmanager:GetSecretValue` on each secret.
 
 `aws-bedrock-005` / `aws-sagemaker-005` count an interface endpoint of the runtime / API service
 or of its FIPS service (`bedrock-runtime-fips`, `sagemaker.api-fips`), in either partition's
@@ -483,7 +510,7 @@ naming, unless it is deleting, deleted, rejected, failed or expired (it carries 
 | Aurora cluster snapshots | restore=all | — (always critical) |
 | EBS Snapshots | createVolumePermission=all | — (always critical) |
 | API Gateway | public endpoint with a deployed stage (a REST API is invoked through a stage) | WAF, auth, resource policy restricting callers; throttling shown |
-| Lambda URLs | function URL with AuthType `AWS_IAM`, or `NONE` and a resource-based policy granting `lambda:InvokeFunctionUrl` to everyone (else every call answers 403) | auth type (`AWS_IAM` ✗ when the policy grants the URL to `*` unpinned: any AWS account; policy unreadable: "Resource policy unknown"), resource policy; CORS shown |
+| Lambda URLs | function URL with AuthType `AWS_IAM`, or `NONE` and a resource-based policy granting `lambda:InvokeFunctionUrl` to everyone (else every call answers 403) or that cannot be read | auth type (`AWS_IAM` ✗ when the policy grants the URL to `*` unpinned: any AWS account; policy unreadable: "Resource policy unknown"), resource policy; CORS shown |
 | CloudFront | enabled distribution | WAF, signed URLs / cookies (✓ only when every cache behavior requires them; on some only: shown, not rated; no entry when none does); HTTPS, TLS 1.2, geo restriction shown |
 | OpenSearch | no VPC attachment | VPC, access policy (none: IAM principals of the account only, ✓), fine-grained access control (without anonymous access); encryption, HTTPS shown |
 | Redshift | PubliclyAccessible=true | SG restrictions; encryption shown |
@@ -496,7 +523,9 @@ Only the entries that restrict who can reach or use the resource are rated: secu
 (EC2, RDS, Redshift: an open port is a missing restriction; load balancers: "SG restricted ✓" when
 no listener port is open to the internet over its transport (TCP; UDP for UDP / QUIC / GENEVE;
 both for TCP_UDP / TCP_QUIC), an open listener port being
-their purpose), public access CIDRs, VPC attachment, authentication (API Gateway methods, Lambda URL
+their purpose; a rule admitting a public CIDR as wide as `aws-sg-005`'s "wide CIDR", IPv4 /16 or
+wider and IPv6 /48 or wider outside the private, shared, loopback, link-local and unique-local
+blocks, such as 0.0.0.0/1, half of the IPv4 internet, counts as open to the internet), public access CIDRs, VPC attachment, authentication (API Gateway methods, Lambda URL
 auth type, OpenSearch fine-grained access control, CloudFront signed URLs / cookies), resource policies (S3 Block Public Access, Lambda URL and
 API Gateway policies, OpenSearch access policy), WAF, and IMDSv2 on EC2 (it keeps an SSRF from
 reading the instance's credentials). Encryption at rest, HTTPS / TLS, throttling, audit logging,
@@ -515,7 +544,9 @@ is critical (with its four settings on, the account block leaves no bucket publi
 Known limits: security-group sources given as prefix lists are not expanded (a customer-managed
 list may hold 0.0.0.0/0; the CloudFront origin-facing list admits any distribution); a Lambda alias
 URL is judged on the alias's policy only, and a Deny in a function policy is not read; API Gateway
-AWS_IAM methods behind a resource policy open to `*` (any AWS account) are rated "Auth ✓".
+AWS_IAM methods behind a resource policy open to `*` (any AWS account) are rated "Auth ✓"; private ECR
+repositories (their repository policy) and public AMIs are not checked (only ECR Public repositories
+and public RDS / Aurora / EBS snapshots are listed).
 
 A Condition pins the caller of a wildcard-principal statement only with values naming one account,
 organization or endpoint. With `StringLike`, a `*` or `?` before an ARN's account field crosses
