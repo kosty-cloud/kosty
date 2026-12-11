@@ -2876,7 +2876,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   whose instance prices are PostgreSQL's: Standard Edition on every class, Advanced Edition
   but for 7 classes up to $0.003/hour apart) was priced at the MySQL rate, with no note for
   bring-your-own-license: up to 6% low (a `db.m6i.2xlarge` $499.32/mo instead of $519.76), 61
-  of its 84 classes unpriced; Oracle bring-your-own-license too, with no note: up to 7% high
+  of its 84 classes unpriced; Oracle bring-your-own-license too, with no note: up to 7.3% high
   (`db.r5`, `db.r5b`, `db.r5d`, `db.r6i` ...: a `db.r6i.24xlarge` $8,760.00 instead of
   $8,164.32), its `db.m6i.metal` / `db.r6i.metal` priced as a large size ($124.83 instead of
   $5,991.84), 197 of its 256 classes unpriced (`db.m8i`, `db.x2idn`, `db.r5.2xlarge.tpc2.mem4x`
