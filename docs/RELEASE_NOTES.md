@@ -304,8 +304,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     exit 3.
   - 4 / 0: an AWS error whose message quotes a name containing a credentials error code (a
     service control policy `ExpiredTokenGuard` in an UnauthorizedOperation: 4; a tag value
-    `ExpiredTokenCleanup` in an InvalidParameterValue the check goes on past: 0): 3.13.0 exited
-    3, and stopped the check on the latter.
+    `ExpiredTokenCleanup` in an InvalidParameterValue the check goes on past: 0; with
+    `--profiles`, an organization scan denied that way: 4): 3.13.0 exited 3, and stopped the
+    check on the latter.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -2805,8 +2806,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   unavailability (5) are judged by their kind, and botocore's own errors by their type, never
   by their text, which quotes profile names, endpoints and values (a source profile named
   `ExpiredToken` without credentials now says "could not be loaded", exit 3 as before, not
-  "expired or unusable ... run `aws sso login`"). A message wrapping an error (an
-  organization scan that could not start) is read as before.
+  "expired or unusable ... run `aws sso login`").
 - **Docs (lot 180):** the lot 177 bullet and upgrade note said what 3.13.0 did with an invalid
   retry setting for the default chain and a plain `aws_profile` only: they now say it for
   kosty.yaml `role_arn` ("Failed to assume role", exit 3), an SSO profile, a ~/.aws/config
@@ -2817,7 +2817,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   a credentials error code was a credentials failure: an UnauthorizedOperation naming a
   service control policy `ExpiredTokenGuard` exited 3 (not 4), and an InvalidParameterValue
   quoting a tag value `ExpiredTokenCleanup` stopped its check as expired credentials would
-  and exited 3 (not 0), in single runs and `--profiles` alike. An AWS answer is a credentials
+  and exited 3 (not 0), in single runs and `--profiles` alike; with `--profiles`, a profile
+  whose organization scan could not start (Organizations AccessDenied naming
+  `ExpiredTokenGuard`) exited 3 where the single run exits 4. An AWS answer is a credentials
   error by its error code only (ExpiredToken, RequestExpired, SignatureDoesNotMatch ...), for
   the exit code and for the check that met it; errors without an AWS answer (no credentials,
   an expired SSO login, a failing credential_process) are read as before. Permission errors

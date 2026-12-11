@@ -203,8 +203,11 @@ def is_credential_error(exc: BaseException) -> bool:
         return True
     if isinstance(exc, BotoCoreError) or _error_code(exc):
         return False
-    text = str(exc)
-    return any(code in text for code in CREDENTIAL_ERROR_CODES)
+    # A message wrapping another error: an AWS answer it records by its code, as the exit
+    # code reads it (an organization scan denied by an SCP named ExpiredTokenGuard is no
+    # credentials failure of its --profiles profile), the rest by its text.
+    from kosty.core.exit_codes import _credentials
+    return _credentials(str(exc))
 
 
 class CheckErrors(list):
