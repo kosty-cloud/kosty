@@ -582,6 +582,27 @@ CHANGES = [
     ('savings totals added left to right on every Python (a cent off 3.13.0 on Python 3.12+)',
      'is added left to right as the dashboard adds it', 'Reports',
      'Every savings total is added left to right, on every Python and on the dashboard'),
+    # lot 175 (audit 45)
+    ('iam-018 reads policy variables in resources (more findings, ${*} literal: fewer)',
+     'iam-018: policy variables in resources (lot 175)', 'Security',
+     'iam-018 reads policy variables in resources'),
+    ('StringLike aws:SourceArn with a wildcard before the account pins nothing (more public findings)',
+     'StringLike on ARN keys (lot 175)', 'Security',
+     'no longer pins the caller (only S3 access\n    point, SNS topic and SQS queue ARNs keep it)'),
+    ('a named boundary whose friendly name another policy has is not creatable (fewer findings)',
+     'iam-018: a named boundary whose name is taken (lot 175)', 'Security',
+     '(no policy of that friendly name, under any path, in any case)'),
+    ('public exposure: no protection that holds is CRITICAL Exposed & Unprotected (was HIGH)',
+     'Public exposure rating (lot 175)', 'Severity and scope',
+     'Public exposure counts only the protections that hold'),
+    ('rds-014 skips RDS Custom (fewer findings)',
+     'rds-014 and RDS Custom (lot 175)', 'Severity and scope',
+     'rds-014 skips RDS Custom'),
+    ('bedrock-005 / sagemaker-005: FIPS endpoints count, unusable endpoints do not',
+     'bedrock-005 / sagemaker-005 endpoints (lot 175)', 'Severity and scope',
+     'bedrock-005 / sagemaker-005 count a FIPS endpoint'),
+    # lot 175 review (audit 45): variables only in Version 2012-10-17 documents is no change from
+    # 3.13.0 (which did not model own-user / own-policy grants): a bullet only, no upgrade note
 ]
 
 

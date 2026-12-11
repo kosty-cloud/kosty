@@ -379,6 +379,9 @@ def test_vpc_endpoint_names_cover_the_china_partition():
     _usage(aws, True)
     aws.stub("ec2").add_response("describe_vpc_endpoints", {"VpcEndpoints": [{"VpcEndpointId": "vpce-1"}]}, {
         "Filters": [{"Name": "service-name", "Values": ["com.amazonaws.cn-north-1.bedrock-runtime",
-                                                       "cn.com.amazonaws.cn-north-1.bedrock-runtime"]}]})
+                                                       "cn.com.amazonaws.cn-north-1.bedrock-runtime",
+                                                       # lot 175: the FIPS endpoint service too
+                                                       "com.amazonaws.cn-north-1.bedrock-runtime-fips",
+                                                       "cn.com.amazonaws.cn-north-1.bedrock-runtime-fips"]}]})
     with aws:
         assert check_no_vpc_endpoint(session=aws.session, region="cn-north-1") == []

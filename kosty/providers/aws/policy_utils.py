@@ -73,6 +73,10 @@ _NEGATED_OPERATORS = {
 # (aws:VpceAccount / VpceOrgID / VpceOrgPaths / SourceVpcArn are not in S3's
 # "meaning of public" list: S3 still calls such a policy public, so do we.)
 _ARN_KEYS = ('aws:principalarn', 'aws:sourcearn', 's3:dataaccesspointarn')
+# Services whose ARNs hold no ':' after the account field (access point names: lowercase
+# letters, numbers, hyphens; SNS topic and SQS queue names: letters, numbers, '-', '_',
+# '.fifo'): StringLike cannot move the account field of such an ARN (lot 175).
+_COLON_FREE_SERVICES = ('s3', 'sns', 'sqs')
 _ORG_PATH_KEYS = ('aws:principalorgpaths', 'aws:sourceorgpaths')
 _WORLDS = {4: '0.0.0.0/0', 6: '::/0'}
 
@@ -154,14 +158,24 @@ def _pinned(key: str, value: str, wildcard: bool, per_field: bool = True) -> boo
         if len(parts) != 6:
             return not has_wildcard
         if (parts[2].lower() == 's3' and parts[4] in ('', '*')
-                and not parts[5].lower().startswith(('accesspoint/', 'job/', 'storage-lens/'))):
+                and not parts[5].lower().startswith(('accesspoint/', 'job/', 'storage-lens/'))
+                and (per_field or (parts[0] == 'arn' and not _has_wildcard(parts[1]) and parts[2] == 's3'))):
             # arn:aws:s3:*:*:my-bucket (the S3 notification docs' form) names one
             # bucket, whatever its region and account fields: names are global.
+            # With StringLike only behind a literal "arn:<partition>:s3:": a wildcard
+            # there crosses ':' (arn:*:s3:::my-bucket matches a foreign alarm named
+            # x:s3:::my-bucket; lot 175 review)
             name = parts[5].split('/', 1)[0]
             return bool(name) and '*' not in name and '?' not in name
-        if not per_field and key == 'aws:principalarn' and any('*' in p or '?' in p for p in parts[:4]):
-            # StringLike: a principal's path may hold ':' (an access point,
-            # topic or queue name may not): the account field is not where it seems
+        if not per_field and any('*' in p or '?' in p for p in parts[:4]) and not (
+                parts[0] == 'arn' and not _has_wildcard(parts[1]) and parts[2] in _COLON_FREE_SERVICES):
+            # StringLike: a wildcard before the account field crosses ':', so the
+            # account written there may sit in the resource part of the matching
+            # ARN: an IAM path, a CloudWatch alarm name ("only UTF-8 characters",
+            # PutMetricAlarm) may hold ':' (arn:aws:cloudwatch:*:<own>:* matches an
+            # alarm of any account named x:<own>:y). Only a literal partition and a
+            # service whose names hold no ':' (S3 access point, SNS topic, SQS queue)
+            # keep it in place (lot 175: every other ARN key was read as pinned).
             return False
         if parts[4]:
             return bool(re.fullmatch(r'\d{12}', parts[4]))
@@ -170,6 +184,10 @@ def _pinned(key: str, value: str, wildcard: bool, per_field: bool = True) -> boo
     if key in _ORG_PATH_KEYS:
         return bool(re.fullmatch(r'o-[a-z0-9]+', value.split('/', 1)[0]))
     return not has_wildcard
+
+
+def _has_wildcard(text: str) -> bool:
+    return '*' in text or '?' in text
 
 
 def _restricting_values(operator: str, values: Any, key: str = '') -> bool:
