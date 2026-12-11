@@ -479,8 +479,10 @@ kept and queryable, but no trail delivers them to S3 or CloudWatch Logs (CloudTr
 them (read or write only, or a selector narrowed by `eventName`, `eventSource`, `eventType`,
 `userIdentity.arn`, `sessionCredentialFromConsole` or another operator) is HIGH; none (a store
 without selectors included) CRITICAL. A store or list that cannot be read is CRITICAL, "could not
-be read", unless the stores read take every management event. A multi-region store homed in
-another region is not listed in this one: the CRITICAL text says so. AWS closes CloudTrail Lake to
+be read", unless the stores read take every management event; one deleted between the list and
+its read is skipped. A store counts for the scanned region when it is multi-region
+(`MultiRegionEnabled`) or its ARN names that region. A multi-region store homed in another region
+is not listed in this one: the CRITICAL text says so. AWS closes CloudTrail Lake to
 new customers from May 31, 2026 (CloudTrail API Reference, ListEventDataStores).
 
 `aws-iam-009` rates an Allow of reads only (Describe, List, Get, BatchGet, Head, View, Lookup,
@@ -488,7 +490,7 @@ Search) on every resource LOW "read-only", except sensitive reads, rated HIGH ("
 reads"): reads whose answer is a secret or stored data, not metadata. A Get / BatchGet action is
 one when its answer holds a password, token, key or temporary credentials of a cluster, a session,
 a connection or another identity (`redshift:GetClusterCredentials`,
-`elasticmapreduce:GetClusterSessionCredentials`, `lakeformation:GetTemporaryGlueTableCredentials`,
+`elasticmapreduce:GetClusterSessionCredentials`,
 `codepipeline:GetJobDetails` ...), a secret kept in a configuration (the
 basic-auth `user:password` of `amplify:GetApp`, the source-control token of `glue:GetJob`, the
 Salesforce token of `iot:GetTopicRule`), or stored content (`s3:GetObject`, `ebs:GetSnapshotBlock`,
@@ -498,9 +500,10 @@ the Service Authorization Reference, of every Get / BatchGet operation of botoco
 whose name or answer names credentials, passwords, secrets, tokens, keys, or a blob / stream.
 Not sensitive: credentials of the caller itself with its own permissions (`sts:GetSessionToken`,
 `sts:GetFederationToken`, `ecr:GetAuthorizationToken`, `codeartifact:GetAuthorizationToken`,
-`connect:GetFederationToken`) or carrying its own Lake Formation / S3 Access Grants grants
+`connect:GetFederationToken`) or limited by its own Lake Formation / S3 Access Grants grants
 (`lakeformation:GetDataAccess`, allowed on `*` by AWS's suggested Lake Formation data analyst
-policy, and `s3:GetDataAccess`), a newly generated value (`secretsmanager:GetRandomPassword`), public
+policy, `lakeformation:GetTemporaryGlueTableCredentials` / `GetTemporaryGluePartitionCredentials` /
+`GetWorkUnitResults`, `s3:GetDataAccess`), a newly generated value (`secretsmanager:GetRandomPassword`), public
 keys and key metadata, and `secretsmanager:BatchGetSecretValue`, which also needs
 `secretsmanager:GetSecretValue` on each secret.
 
