@@ -15,7 +15,8 @@ import re
 from typing import Iterable
 
 from kosty.providers.aws.error_utils import (
-    CREDENTIAL_ERROR_CODES, NOT_AN_AWS_ANSWER, PERMISSION_ERROR_CODES, TRANSIENT_ERROR_CODES, UNAVAILABLE_ERROR_CODES,
+    BOTOCORE_CREDENTIAL_MESSAGES, CONTAINED_SUFFIX, CREDENTIAL_ERROR_CODES, NOT_AN_AWS_ANSWER, PERMISSION_ERROR_CODES,
+    TRANSIENT_ERROR_CODES, UNAVAILABLE_ERROR_CODES,
 )
 
 SUCCESS = 0
@@ -63,9 +64,17 @@ def _recorded_error(message: str):
         if recorded is None or (answer is not None and answer.start() < recorded.start()):
             return None, None, message
         name, rest = recorded.group(1), message[recorded.end():]
-        if name not in _WRAPPERS:
+        if name not in _WRAPPERS or _botocore_credentials_text(name, rest):
             return name, _botocore_class(name), rest
         message = rest
+
+
+def _botocore_credentials_text(name: str, rest: str) -> bool:
+    """A recorded plain exception botocore raises with a credentials meaning (a RuntimeError
+    "Credentials were refreshed, but the refreshed credentials are still expired." ...), by its
+    exact type and whole text (error_utils.BOTOCORE_CREDENTIAL_MESSAGES; lot 184)."""
+    text = rest[:-len(CONTAINED_SUFFIX)].rstrip() if rest.endswith(CONTAINED_SUFFIX) else rest
+    return (name, text) in BOTOCORE_CREDENTIAL_MESSAGES
 
 
 def _credentials(message: str) -> bool:
@@ -83,6 +92,9 @@ def _credentials(message: str) -> bool:
       AccessDenied quoting an ExpiredToken answer exited 3 where is_credential_error judges it by
       its own code: lot 182); the text before it (an organization or account prefix) counts;
     - kosty's AuthenticationError (the session could not be built) is one;
+    - a plain RuntimeError / ValueError of botocore's credentials module (credentials refreshed but
+      still expired, an invalid container authorization token) by its exact type and whole text
+      (lot 184): the RuntimeError was read as one of kosty's wrappers, exit 1;
     - another recorded type (KeyError, ValueError ...: a programming error quoting a name)
       by its name only;
     - a message recording no type (a bare "organization: access validation failed: ExpiredToken")
@@ -90,6 +102,8 @@ def _credentials(message: str) -> bool:
     """
     from kosty.providers.aws.error_utils import is_credential_type
     name, cls, rest = _recorded_error(message)
+    if name is not None and _botocore_credentials_text(name, rest):
+        return True
     if cls is not None:
         if cls.__name__ == 'WaiterError':
             answer = _WAITER_ANSWER.search(rest)

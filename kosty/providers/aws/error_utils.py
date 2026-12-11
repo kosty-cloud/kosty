@@ -98,6 +98,29 @@ CREDENTIAL_ERROR_CODES = frozenset({
 })
 
 
+# Plain exceptions botocore's credentials module raises with a credentials meaning: no AWS code and
+# no botocore type say so, only their exact (type, text) (botocore credentials.py, 1.43.1 to
+# 1.44.19). RefreshableCredentials: a refresh (credential_process, container, IMDS) that hands back
+# credentials already expired, mid-scan; ContainerProvider: an AWS_CONTAINER_AUTHORIZATION_TOKEN(_FILE)
+# value with a line break, read again at each refresh. At startup kosty already exits 3 on them (they
+# fail the credentials); mid-scan every check failed with them and the run exited 1 (lot 184).
+BOTOCORE_CREDENTIAL_MESSAGES = frozenset({
+    ('RuntimeError', 'Credentials were refreshed, but the refreshed credentials are still expired.'),
+    ('ValueError', 'Auth token value is not a legal header value'),
+})
+
+
+def _botocore_credentials_failure(exc: BaseException) -> bool:
+    """*exc*, of one of BOTOCORE_CREDENTIAL_MESSAGES, was raised from botocore's credentials module
+    (its innermost frame; the same text raised elsewhere is a programming error)."""
+    tb = exc.__traceback__
+    if tb is None:
+        return True   # not raised (built by a caller): its type and text decide, as for its record
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    return tb.tb_frame.f_globals.get('__name__') == 'botocore.credentials'
+
+
 def is_credential_type(cls) -> bool:
     """True when the exception class or one of its bases is a credentials error by name
     (UnauthorizedSSOTokenError is an SSOError, LoginRefreshRequired a LoginError)."""
@@ -211,6 +234,8 @@ def is_credential_error(exc: BaseException) -> bool:
     from kosty.core.exceptions import AWSUnavailableError, ConfigNotFoundError, ConfigValidationError
     if isinstance(exc, (ConfigValidationError, ConfigNotFoundError, AWSUnavailableError)):
         return False
+    if (type(exc).__name__, str(exc)) in BOTOCORE_CREDENTIAL_MESSAGES:
+        return _botocore_credentials_failure(exc)   # botocore's own text: by its origin (lot 184)
     if is_credential_type(type(exc)) or _error_code(exc) in CREDENTIAL_ERROR_CODES:
         return True
     if isinstance(exc, WaiterError):
