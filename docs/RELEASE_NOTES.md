@@ -89,9 +89,26 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   error).
   - An `AWS_RETRY_MODE` other than `legacy`, `standard` or `adaptive` (in lower case), or an
     `AWS_MAX_ATTEMPTS` / AWS profile `max_attempts` botocore reads that is not a whole number of
-    1 or more, is a configuration error (exit 1) before the scan; 3.13.0 scanned with every
-    check failing (exit 1). An AWS profile `retry_mode` that is no such mode is still replaced
-    by `standard` (exit code unchanged), now with a warning on stderr.
+    1 or more, is a configuration error (exit 1) before the scan and before any MFA code is
+    asked. An AWS profile `retry_mode` that is no such mode is replaced by `standard`, with a
+    warning on stderr, and the run goes on. What 3.13.0 did depended on the credentials (a
+    `--profiles` profile as a single run; an `AWS_RETRY_MODE` or attempts value containing an
+    error code name, such as `AWS_RETRY_MODE=ExpiredToken`, exited 3, "credentials are expired
+    or unusable", on every path):
+    - default chain or a plain `aws_profile` (keys, SSO): an invalid `AWS_RETRY_MODE` or
+      attempts scanned with every check failing (exit 1; `--organization` stopped at
+      "organization: access validation failed", exit 1); an invalid profile `retry_mode` was
+      replaced by `standard` silently (exit code unchanged), except with `--organization`,
+      which stopped there (exit 1) and now scans;
+    - kosty.yaml `role_arn` (its AssumeRole STS client read the settings): "Failed to assume
+      role", exit 3 (after the MFA code with `mfa_serial`), for an invalid `AWS_RETRY_MODE` or
+      attempts, and also for an invalid profile `retry_mode` (`[default]`'s or the
+      `aws_profile`'s) and for an invalid `AWS_MAX_ATTEMPTS` with kosty.yaml `max_retries`
+      (which replaces it): those two now scan;
+    - an `aws_profile` naming a ~/.aws/config role profile (`role_arn` + `source_profile`,
+      botocore's own STS client): every check failing, exit 1 (after botocore's MFA code with
+      `mfa_serial`; `--organization` stopped at its access validation, exit 1), an invalid
+      `retry_mode` of the profile included, which now scans.
   - `role_arn: ""`, `aws_profile: ""`, `cross_account_role: ""`, `external_id: ""` and
     `mfa_serial: ""` are a configuration error, exit 1 (a profile's empty `role_arn` scanned
     the ambient account); `null` still unsets a key.
@@ -273,6 +290,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     own `KeyboardInterrupt` or another `BaseException` fails alone ("the check called
     sys.exit(<code>)", "the check raised <exception>"; the report is written): it ended the scan, with no report. A real Ctrl-C / SIGTERM still stops
     the scan (1 / 143).
+  - 1: `audit --profiles`, a profile that fails on its configuration (every region excluded, a
+    refused retry setting) even when its message contains an error code name (a profile named
+    `ExpiredToken`, `AWS_RETRY_MODE=ExpiredToken`): 3.13.0 counted it as a credentials failure,
+    exit 3.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -2710,17 +2731,25 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   resource both price count it once, at most the sum of their lines (profiles of one account
   with $0.004 each, $0.003 of it shared, totalled $0.01 over lines of $0.00).
 - **Invalid retry settings (lot 177):** an `AWS_RETRY_MODE` such as `Adaptive` or `bogus`
-  raised botocore's InvalidRetryModeError when kosty set its client config, reported as a
-  credentials failure (exit 3, "default credential chain unusable", or "AWS profile ...
-  unusable" / "failed to assume" per profile); an invalid `AWS_MAX_ATTEMPTS` (or the AWS
-  profile's `max_attempts`) failed every check of a "completed" scan. Each is a configuration
-  error naming the setting and the values allowed, exit 1, before any AWS call, in single
-  runs, `--organization` and each `--profiles` profile using it. `AWS_MAX_ATTEMPTS` is not read
-  (nor checked) when kosty.yaml sets `max_retries`, as botocore does not read it then. An AWS
-  profile `retry_mode` that is no retry mode, which kosty replaced by `standard` silently (it
-  sets the mode itself, so botocore never sees it), still is, with a warning naming the
-  profile and the value; the run goes on. With `role_arn` and `mfa_serial`, a refused setting
-  is said before the MFA code is asked.
+  (botocore's InvalidRetryModeError), or an `AWS_MAX_ATTEMPTS` / AWS profile `max_attempts`
+  that is no whole number of 1 or more, failed every check of a "completed" scan (exit 1) with
+  the default chain or a plain `aws_profile`, and with an `aws_profile` naming a ~/.aws/config
+  role profile (after botocore's MFA code with `mfa_serial`); with kosty.yaml `role_arn`, the
+  AssumeRole STS client refused it: "Failed to assume role", exit 3 (after the MFA code with
+  `mfa_serial`); `--organization` without `role_arn` stopped at "organization: access
+  validation failed" (exit 1); and an `AWS_RETRY_MODE` or attempts value containing an error
+  code name (`AWS_RETRY_MODE=ExpiredToken`) was reported as expired credentials (exit 3).
+  Each is a configuration error naming the setting and the values allowed, exit 1, before any
+  AWS call and any MFA code, in single runs, `--organization` and each `--profiles` profile
+  using it.
+  `AWS_MAX_ATTEMPTS` is not read (nor checked) when kosty.yaml sets `max_retries`, as botocore
+  does not read it then (3.13.0's AssumeRole STS client read it: with `role_arn`, "Failed to
+  assume role", exit 3). An AWS profile `retry_mode` that is no retry mode is replaced by
+  `standard`, as 3.13.0 did silently for its check clients, now with a warning naming the
+  profile and the value; the run goes on. 3.13.0's other clients read that value and refused
+  it: with `role_arn` ("Failed to assume role", exit 3, for `[default]`'s or the
+  `aws_profile`'s `retry_mode`), with a ~/.aws/config role profile (every check failing, exit
+  1) and with `--organization` (its access validation, exit 1): these now scan.
 - **Cents beyond $45 trillion a month (lot 177):** the cents left after rounding each row down
   were handed out one per row per pass: figures of about 1e25 $/month left about 1e16 cents,
   a practically endless loop (CLI and dashboard). The passes are counted instead, and a total
@@ -2749,6 +2778,26 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **Tests (lot 177):** rds-001's left-to-right cluster price is tested on the check (four
   members whose `sum()` and left-to-right sum round apart on Python 3.12+), not on its source
   text; the `--profiles` total is tested on lines whose two sums differ.
+- **Retry setting of the credentials file (lot 180):** a `max_attempts` or `retry_mode` written
+  in the shared credentials file (`[p]` of `~/.aws/credentials`, which botocore merges over the
+  config file's `[profile p]`, its values winning) was said to be "in AWS profile 'p' (AWS
+  config file)" by the configuration error or the warning: they name the file botocore read it
+  from, "(AWS credentials file)".
+- **`--profiles`: configuration errors are not credential failures (lot 180):** a profile's
+  failure counted as a credentials failure (exit 3) when its message merely contained an error
+  code name: a refused retry setting quotes the value (`AWS_RETRY_MODE=ExpiredToken` exited 3,
+  a single run 1), a profile named `ExpiredToken` whose regions are all excluded exited 3, and
+  one whose STS could not be reached 3 rather than 5. kosty's configuration errors (1) and STS
+  unavailability (5) are judged by their kind, and botocore's own errors by their type, never
+  by their text, which quotes profile names, endpoints and values (a source profile named
+  `ExpiredToken` without credentials now says "could not be loaded", exit 3 as before, not
+  "expired or unusable ... run `aws sso login`"). An error AWS answered, and a message
+  wrapping one (an organization scan that could not start), are read as before.
+- **Docs (lot 180):** the lot 177 bullet and upgrade note said what 3.13.0 did with an invalid
+  retry setting for the default chain and a plain `aws_profile` only: they now say it for
+  kosty.yaml `role_arn` ("Failed to assume role", exit 3), a ~/.aws/config role profile and
+  `--organization`, where 3.13.0 also refused an invalid profile `retry_mode` (these now scan
+  with the warning), and for values containing an error code name (exit 3).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
