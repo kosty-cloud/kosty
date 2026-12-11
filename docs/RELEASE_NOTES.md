@@ -474,8 +474,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     too (up to 7% below), and every RDS class of the price list is priced (122 said "price
     unknown" beside the storage-optimized families above); SQL Server bring-your-own-media and
     RDS Custom for Oracle say their price differs from the MySQL baseline shown. Without the
-    orderable classes, rds-002 no longer downsizes Oracle's or Db2's `db.t3.small`, a
-    `db.x2idn.16xlarge` or a `db.x2iezn.2xlarge` (fewer findings). s3-001 no longer reports a
+    orderable classes, rds-002 no longer downsizes a class to one its engine does not offer
+    (each engine's smallest sizes come from the price list: a SQL Server Enterprise
+    `db.m5.xlarge`, Oracle's or Db2's `db.t3.small`, a `db.x2idn.16xlarge` ...; fewer findings). s3-001 no longer reports a
     bucket holding incomplete multipart uploads (fewer findings).
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
@@ -2810,10 +2811,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   s3-001 lists the bucket's multipart uploads too (`s3:ListBucketMultipartUploads`, already in
   the documented policy for s3-002) and no longer reports it; s3-003 is unchanged.
 - **rds-002 smallest classes (lot 178):** when the orderable classes cannot be read, rds-002
-  takes the smallest size of each family from a rule: it now starts Oracle's and Db2's
-  `db.t3` at small, `db.x2idn` at 16xlarge and `db.x2iezn` at 2xlarge (price list), where it
-  advised a `db.t3.micro` that these engines do not have, or "a smaller class" with "price
-  unknown". A low-CPU class with
+  takes the smallest size of each family from a rule, which knew no engine: it advised
+  classes the engine does not offer (a SQL Server Enterprise `db.m5.xlarge` "downsize to
+  db.m5.large", an Oracle or Db2 `db.t3.small` to `db.t3.micro`, an Aurora PostgreSQL
+  `db.t3.medium` to `db.t3.small`) or "a smaller class" with "price unknown" (`db.x2idn.16xlarge`,
+  `db.x2iezn.2xlarge`). Each engine's smallest size of each family now comes from the price
+  list (26 engines, 428 families; it differs from the rule for Aurora, RDS Custom, Db2, Oracle
+  and SQL Server: SQL Server Enterprise starts at xlarge on 20 families, Standard's `db.t3` at
+  xlarge, Web's `db.t2` / `db.t3` at small ...). A low-CPU class with
   no smaller class kosty knows (Oracle's `db.r5.2xlarge.tpc2.mem4x` ...) says "no smaller class
   known in its family", and a priced class whose smaller one is not priced names that one,
   where both said "price unknown for" the class itself.
