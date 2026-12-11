@@ -612,18 +612,26 @@ def _config_io(call, path: str):
             f"Config file {path}: not read, the network share does not answer ({exc})") from None
 
 
-def _config_present(path: str, searched: bool = True) -> bool:
+def _config_present(path: str, searched: bool = True, warn_only: bool = False) -> bool:
     """os.path.exists(*path*) that tells "absent" (no such file, a parent that is no
     directory) from "cannot be looked for" (a directory on the way kosty cannot search):
     a configuration error, not a run without the config file (its role_arn / regions
     skipped: the default credentials' own account scanned). *searched*: one of the
-    places kosty looks in by itself (the error suggests --config-file)."""
+    places kosty looks in by itself (the error suggests --config-file). *warn_only*
+    (./kosty.yaml): absent, as in 3.13.0 (cron or `sudo -u` from a directory of another
+    user, which never held a kosty.yaml, still run), with a warning once per directory."""
     if os.path.exists(path):
         return True
     try:
         os.stat(path)
     except PermissionError:
         where = os.path.dirname(path) or 'the current directory'
+        if warn_only:
+            message = f"⚠️  {path}: cannot search {where} (permission denied): no config file read from it"
+            if ('unsearchable', where) not in _WARNED:
+                _WARNED.add(('unsearchable', where))
+                print(message, file=sys.stderr)
+            return False
         raise ConfigValidationError(
             f"Config file {path}: cannot tell whether it exists ({where} cannot be searched: permission "
             f"denied){'; fix the permissions, or give --config-file' if searched else ''}") from None
@@ -859,7 +867,7 @@ class ConfigManager:
             raise ConfigNotFoundError(f"Config file not found: {self.config_file}")
         
         for filename in ['kosty.yaml', 'kosty.yml', '.kosty.yaml', '.kosty.yml']:
-            if _config_io(lambda: _config_present(filename), filename):
+            if _config_io(lambda: _config_present(filename, warn_only=True), filename):
                 return filename
 
         home_config = Path.home() / '.kosty' / 'config.yaml'

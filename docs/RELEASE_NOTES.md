@@ -84,13 +84,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - `regions: "us-east-1,eu-west-1"` is read as `--regions` reads it (it was refused as an
     invalid region); `regions: ""` is the "regions is empty" error of `regions: []`.
   - NaN / infinite thresholds and timeouts are refused (exit 1).
-  - A configuration file kosty cannot look for (`~/.kosty`, the current directory or the
-    directory of `--config-file` without `x` permission) is a configuration error, exit 1
-    ("cannot tell whether it exists (... cannot be searched: permission denied)"), before the
-    credentials. 3.13.0 took `./kosty.yaml` there for absent (the scan went on without it, with
-    the default credentials), said "Config file not found" for `--config-file`, and for
-    `~/.kosty` stopped with a PermissionError traceback (exit 1) on Python 3.10 to 3.13, took
-    it for absent on 3.14.
+  - A configuration file kosty cannot look for in `~/.kosty` or in the directory of
+    `--config-file` (no `x` permission) is a configuration error, exit 1 ("cannot tell whether
+    it exists (... cannot be searched: permission denied)"), before the credentials: for
+    `~/.kosty`, 3.13.0 stopped with a PermissionError traceback (exit 1) on Python 3.10 to 3.13
+    and ran without the file (default credentials) on 3.14; for `--config-file` it said "Config
+    file not found". A current directory kosty cannot search still holds no `./kosty.yaml`, as
+    in 3.13.0, now with a warning on stderr ("cannot search the current directory (permission
+    denied): no config file read from it").
   - `save_to: "~/reports"` is the `reports` directory of your home (3.13.0 wrote to a
     `./~/reports/` directory and the scan went on): outside the current directory, the save
     location is refused before the scan, exit 1, unless `--allow-outside-cwd` or
@@ -1951,15 +1952,18 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **A configuration file kosty cannot look for:** `~/.kosty/config.yaml` was looked for with
   `Path.exists()`, which raises PermissionError when `~/.kosty` has no `x` permission on Python
   3.10 to 3.13: a traceback, exit 1, on every command (3.13.0 too; Python 3.14 returns False:
-  no config). `./kosty.yaml` / `kosty.yml` / `.kosty.yaml` / `.kosty.yml` in a current directory
-  kosty cannot search were taken for absent: the scan ran without them, with the default
-  credentials' own account, and `--config-file` in a directory kosty cannot search said
-  "Config file not found". Each lookup now tells "absent" (no such file, a parent that is no
-  directory, a dangling link: no config file, as before) from "cannot be looked for" (permission
-  denied): "Config file <path>: cannot tell whether it exists (<directory> cannot be searched:
-  permission denied); fix the permissions, or give --config-file", a configuration error, exit 1,
-  before the credentials, on every Python. A `config.yaml` found but unreadable is still the
-  read's configuration error.
+  the run went on without the file, its `role_arn` / regions skipped, with the default
+  credentials). `--config-file` in a directory kosty cannot search said "Config file not found".
+  Both lookups now tell "absent" (no such file, a parent that is no directory, a dangling link:
+  no config file, as before) from "cannot be looked for" (permission denied): "Config file
+  <path>: cannot tell whether it exists (<directory> cannot be searched: permission denied)"
+  (for `~/.kosty`: "; fix the permissions, or give --config-file"), a configuration error, exit
+  1, before the credentials, on every Python. `./kosty.yaml` / `kosty.yml` / `.kosty.yaml` /
+  `.kosty.yml` in a current directory kosty cannot search are still taken for absent, as in
+  3.13.0 (a run from another user's directory, cron or `sudo -u`, never had one), now with one
+  warning on stderr: "kosty.yaml: cannot search the current directory (permission denied): no
+  config file read from it". A `config.yaml` found but unreadable is still the read's
+  configuration error.
 - **The largest Aurora reader of a tier is the failover target:** of the readers of the best
   promotion tier, rds-001 and rds-002 kept the largest of EACH instance family as a possible
   failover target: a `db.t4g.medium` reader next to a `db.r6g.4xlarge` one was never reported

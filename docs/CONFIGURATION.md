@@ -60,11 +60,13 @@ Kosty searches for configuration files in this order:
 3. **Home directory** (lowest priority)
    - `~/.kosty/config.yaml`
 
-If no configuration file is found, Kosty uses hardcoded defaults. A file kosty cannot look for
-(no `x` permission on the current directory, on `~/.kosty` or on the directory of
-`--config-file`) is a configuration error (exit 1, "cannot tell whether it exists"), not a run
-without it: fix the permissions, or name the file with `--config-file`. A configuration file
-found but unreadable is a configuration error too.
+If no configuration file is found, Kosty uses hardcoded defaults. `~/.kosty` or the directory
+of `--config-file` without `x` permission is a configuration error (exit 1, "cannot tell
+whether it exists"), not a run without the file: fix the permissions, or name another file with
+`--config-file`. A current directory kosty cannot search holds no `kosty.yaml` for it (a run
+from another user's directory, cron, `sudo -u`): it says so once on stderr ("cannot search the
+current directory (permission denied): no config file read from it") and goes on to
+`~/.kosty/config.yaml`. A configuration file found but unreadable is a configuration error.
 The file is looked for and read once: the "Config:" line printed with the credentials names the
 file read, without looking for it again.
 
