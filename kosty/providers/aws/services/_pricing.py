@@ -88,7 +88,7 @@ def is_accelerated(instance_type: str) -> bool:
     return bool(_ACCELERATED_FAMILY.match(str(instance_type).split('.')[0]))
 
 # RDS for MySQL Single-AZ on-demand, us-east-1, $/hour (the baseline of every engine but
-# PostgreSQL: RDS_POSTGRES_HOURLY)
+# PostgreSQL, Db2 and Oracle BYOL: RDS_POSTGRES_HOURLY, RDS_DB2_AE_HOURLY, RDS_ORACLE_BYOL_HOURLY)
 RDS_HOURLY: dict = {
     'db.t3.micro': 0.017, 'db.t3.small': 0.034, 'db.t3.medium': 0.068,
     'db.t3.large': 0.136, 'db.t3.xlarge': 0.272, 'db.t3.2xlarge': 0.544,
@@ -206,6 +206,93 @@ RDS_POSTGRES_HOURLY: dict = {
 }
 # the PostgreSQL table, the MySQL price where both are the same
 _RDS_POSTGRES_ALL: dict = {**RDS_HOURLY, **RDS_POSTGRES_HOURLY}
+
+# RDS for Db2 Single-AZ on-demand, us-east-1, $/hour (same bulk file; the AWS price,
+# without the IBM licence, the same for bring-your-own-license and Marketplace):
+# Standard Edition (db2-se) costs what PostgreSQL does on all its 42 classes,
+# Advanced Edition (db2-ae) too but on these 7 (up to $0.003/hour apart)
+RDS_DB2_AE_HOURLY: dict = {
+    'db.m6in.2xlarge': 1.032, 'db.m6in.4xlarge': 2.064, 'db.m6in.8xlarge': 4.128, 'db.r6idn.2xlarge': 1.552,
+    'db.r6idn.4xlarge': 3.104, 'db.r6in.4xlarge': 2.768, 'db.t3.2xlarge': 0.58,
+}
+_RDS_DB2_AE_ALL: dict = {**_RDS_POSTGRES_ALL, **RDS_DB2_AE_HOURLY}
+
+# RDS for Oracle bring-your-own-license Single-AZ on-demand, us-east-1, $/hour
+# (same bulk file, Enterprise Edition; Standard Edition 2 has the same prices on its
+# 151 classes, but for db.m8i / db.r8i.metal-96xl, under $0.001/hour apart). From 7%
+# below to about the MySQL price; RDS Custom for Oracle has other prices (not listed:
+# engine_price_note). Licence-included Oracle is priced at the MySQL rate, with a note.
+RDS_ORACLE_BYOL_HOURLY: dict = {
+    'db.m3.medium': 0.09, 'db.m3.large': 0.185, 'db.m3.xlarge': 0.37, 'db.m3.2xlarge': 0.74, 'db.m4.large': 0.175,
+    'db.m4.xlarge': 0.35, 'db.m4.2xlarge': 0.7, 'db.m4.4xlarge': 1.401, 'db.m4.10xlarge': 3.502,
+    'db.m4.16xlarge': 5.6064, 'db.m5.large': 0.171, 'db.m5.xlarge': 0.342, 'db.m5.2xlarge': 0.684,
+    'db.m5.4xlarge': 1.368, 'db.m5.8xlarge': 2.736, 'db.m5.12xlarge': 4.104, 'db.m5.16xlarge': 5.472,
+    'db.m5.24xlarge': 8.208, 'db.m5d.large': 0.201, 'db.m5d.xlarge': 0.403, 'db.m5d.2xlarge': 0.805,
+    'db.m5d.4xlarge': 1.61, 'db.m5d.8xlarge': 3.22, 'db.m5d.12xlarge': 4.83, 'db.m5d.16xlarge': 6.441,
+    'db.m5d.24xlarge': 9.661, 'db.m6i.large': 0.171, 'db.m6i.xlarge': 0.342, 'db.m6i.2xlarge': 0.684,
+    'db.m6i.4xlarge': 1.368, 'db.m6i.8xlarge': 2.736, 'db.m6i.12xlarge': 4.104, 'db.m6i.16xlarge': 5.472,
+    'db.m6i.24xlarge': 8.208, 'db.m6i.32xlarge': 10.944, 'db.m6i.metal': 8.208, 'db.m6id.large': 0.224,
+    'db.m6id.xlarge': 0.448, 'db.m6id.2xlarge': 0.896, 'db.m6id.4xlarge': 1.792, 'db.m6id.8xlarge': 3.584,
+    'db.m6id.12xlarge': 5.376, 'db.m6id.16xlarge': 7.168, 'db.m6id.24xlarge': 10.752, 'db.m6id.32xlarge': 14.336,
+    'db.m6id.metal': 10.752, 'db.m6in.large': 0.258, 'db.m6in.xlarge': 0.516, 'db.m6in.2xlarge': 1.032,
+    'db.m6in.4xlarge': 2.064, 'db.m6in.8xlarge': 4.128, 'db.m6in.12xlarge': 6.192, 'db.m6in.16xlarge': 8.256,
+    'db.m6in.24xlarge': 12.384, 'db.m6in.32xlarge': 16.512, 'db.m6in.metal': 12.384, 'db.m7i.large': 0.178,
+    'db.m7i.xlarge': 0.356, 'db.m7i.2xlarge': 0.712, 'db.m7i.4xlarge': 1.424, 'db.m7i.8xlarge': 2.848,
+    'db.m7i.12xlarge': 4.272, 'db.m7i.16xlarge': 5.696, 'db.m7i.24xlarge': 8.544, 'db.m7i.metal-24xl': 6.408,
+    'db.m7i.48xlarge': 17.088, 'db.m7i.metal-48xl': 12.816, 'db.m8i.large': 0.19, 'db.m8i.xlarge': 0.37,
+    'db.m8i.2xlarge': 0.75, 'db.m8i.4xlarge': 1.5, 'db.m8i.8xlarge': 2.99, 'db.m8i.12xlarge': 4.49,
+    'db.m8i.16xlarge': 5.98, 'db.m8i.24xlarge': 8.97, 'db.m8i.32xlarge': 11.96, 'db.m8i.48xlarge': 17.94,
+    'db.m8i.metal-48xl': 13.46, 'db.m8i.metal-96xl': 26.9136, 'db.r3.large': 0.24, 'db.r3.xlarge': 0.475,
+    'db.r3.2xlarge': 0.945, 'db.r3.4xlarge': 1.89, 'db.r4.large': 0.24, 'db.r4.xlarge': 0.48, 'db.r4.2xlarge': 0.96,
+    'db.r4.4xlarge': 1.92, 'db.r4.8xlarge': 3.84, 'db.r4.16xlarge': 7.68, 'db.r5.large': 0.233,
+    'db.r5.large.tpc1.mem2x': 0.466, 'db.r5.xlarge': 0.466, 'db.r5.xlarge.tpc2.mem2x': 0.932,
+    'db.r5.xlarge.tpc2.mem4x': 1.864, 'db.r5.2xlarge': 0.932, 'db.r5.2xlarge.tpc1.mem2x': 1.864,
+    'db.r5.2xlarge.tpc2.mem4x': 3.728, 'db.r5.2xlarge.tpc2.mem8x': 7.456, 'db.r5.4xlarge': 1.864,
+    'db.r5.4xlarge.tpc2.mem2x': 3.728, 'db.r5.4xlarge.tpc2.mem3x': 5.592, 'db.r5.4xlarge.tpc2.mem4x': 7.456,
+    'db.r5.6xlarge.tpc2.mem4x': 11.184, 'db.r5.8xlarge': 3.728, 'db.r5.8xlarge.tpc2.mem3x': 11.184,
+    'db.r5.12xlarge': 5.592, 'db.r5.12xlarge.tpc2.mem2x': 11.184, 'db.r5.16xlarge': 7.456, 'db.r5.24xlarge': 11.184,
+    'db.r5b.large': 0.276, 'db.r5b.large.tpc1.mem2x': 0.551, 'db.r5b.xlarge': 0.551,
+    'db.r5b.xlarge.tpc2.mem2x': 1.103, 'db.r5b.xlarge.tpc2.mem4x': 2.205, 'db.r5b.2xlarge': 1.103,
+    'db.r5b.2xlarge.tpc1.mem2x': 2.205, 'db.r5b.2xlarge.tpc2.mem4x': 4.41, 'db.r5b.2xlarge.tpc2.mem8x': 8.821,
+    'db.r5b.4xlarge': 2.205, 'db.r5b.4xlarge.tpc2.mem2x': 4.41, 'db.r5b.4xlarge.tpc2.mem3x': 6.615,
+    'db.r5b.4xlarge.tpc2.mem4x': 8.821, 'db.r5b.6xlarge.tpc2.mem4x': 13.231, 'db.r5b.8xlarge': 4.41,
+    'db.r5b.8xlarge.tpc2.mem3x': 13.231, 'db.r5b.12xlarge': 6.615, 'db.r5b.16xlarge': 8.821,
+    'db.r5b.24xlarge': 13.231, 'db.r5d.large': 0.266, 'db.r5d.xlarge': 0.533, 'db.r5d.2xlarge': 1.065,
+    'db.r5d.4xlarge': 2.131, 'db.r5d.8xlarge': 4.261, 'db.r5d.12xlarge': 6.392, 'db.r5d.16xlarge': 8.522,
+    'db.r5d.24xlarge': 12.783, 'db.r6i.large': 0.233, 'db.r6i.large.tpc1.mem2x': 0.466, 'db.r6i.xlarge': 0.466,
+    'db.r6i.xlarge.tpc2.mem2x': 0.932, 'db.r6i.xlarge.tpc2.mem4x': 1.864, 'db.r6i.2xlarge': 0.932,
+    'db.r6i.2xlarge.tpc1.mem2x': 1.864, 'db.r6i.2xlarge.tpc2.mem4x': 3.728, 'db.r6i.2xlarge.tpc2.mem8x': 7.456,
+    'db.r6i.4xlarge': 1.864, 'db.r6i.4xlarge.tpc2.mem2x': 3.728, 'db.r6i.4xlarge.tpc2.mem3x': 5.592,
+    'db.r6i.4xlarge.tpc2.mem4x': 7.456, 'db.r6i.6xlarge.tpc2.mem4x': 11.184, 'db.r6i.8xlarge': 3.728,
+    'db.r6i.8xlarge.tpc2.mem3x': 11.184, 'db.r6i.8xlarge.tpc2.mem4x': 14.912, 'db.r6i.12xlarge': 5.592,
+    'db.r6i.16xlarge': 7.456, 'db.r6i.24xlarge': 11.184, 'db.r6i.32xlarge': 14.912, 'db.r6i.metal': 11.184,
+    'db.r6id.large': 0.298, 'db.r6id.xlarge': 0.596, 'db.r6id.2xlarge': 1.192, 'db.r6id.4xlarge': 2.384,
+    'db.r6id.8xlarge': 4.768, 'db.r6id.12xlarge': 7.152, 'db.r6id.16xlarge': 9.536, 'db.r6id.24xlarge': 14.304,
+    'db.r6id.32xlarge': 19.072, 'db.r6id.metal': 14.304, 'db.r6in.large': 0.346, 'db.r6in.xlarge': 0.692,
+    'db.r6in.2xlarge': 1.384, 'db.r6in.4xlarge': 2.768, 'db.r6in.8xlarge': 5.536, 'db.r6in.12xlarge': 8.304,
+    'db.r6in.16xlarge': 11.072, 'db.r6in.24xlarge': 16.608, 'db.r6in.32xlarge': 22.144, 'db.r6in.metal': 16.608,
+    'db.r7i.large': 0.25, 'db.r7i.xlarge': 0.5, 'db.r7i.xlarge.tpc2.mem2x': 1.0, 'db.r7i.xlarge.tpc2.mem4x': 2.0,
+    'db.r7i.2xlarge': 1.0, 'db.r7i.2xlarge.tpc2.mem4x': 4.0, 'db.r7i.2xlarge.tpc2.mem8x': 8.0,
+    'db.r7i.3xlarge.tpc2.mem4x': 6.0, 'db.r7i.4xlarge': 2.0, 'db.r7i.4xlarge.tpc2.mem2x': 4.0,
+    'db.r7i.4xlarge.tpc2.mem3x': 6.0, 'db.r7i.4xlarge.tpc2.mem4x': 8.0, 'db.r7i.6xlarge.tpc2.mem2x': 6.0,
+    'db.r7i.6xlarge.tpc2.mem4x': 12.0, 'db.r7i.8xlarge': 4.0, 'db.r7i.8xlarge.tpc2.mem2x': 8.0,
+    'db.r7i.8xlarge.tpc2.mem3x': 12.0, 'db.r7i.12xlarge': 6.0, 'db.r7i.16xlarge': 8.0, 'db.r7i.24xlarge': 12.0,
+    'db.r7i.metal-24xl': 9.0, 'db.r7i.48xlarge': 24.0, 'db.r7i.metal-48xl': 18.0, 'db.r8i.large': 0.26,
+    'db.r8i.xlarge': 0.53, 'db.r8i.2xlarge': 1.05, 'db.r8i.4xlarge': 2.1, 'db.r8i.8xlarge': 4.2,
+    'db.r8i.12xlarge': 6.3, 'db.r8i.16xlarge': 8.4, 'db.r8i.24xlarge': 12.6, 'db.r8i.32xlarge': 16.8,
+    'db.r8i.48xlarge': 25.2, 'db.r8i.metal-48xl': 18.9, 'db.r8i.metal-96xl': 37.80136054, 'db.t2.micro': 0.017,
+    'db.t2.small': 0.034, 'db.t2.medium': 0.068, 'db.t2.large': 0.136, 'db.t2.xlarge': 0.272, 'db.t2.2xlarge': 0.544,
+    'db.t3.small': 0.034, 'db.t3.medium': 0.068, 'db.t3.large': 0.136, 'db.t3.xlarge': 0.272, 'db.t3.2xlarge': 0.544,
+    'db.x1.16xlarge': 11.2, 'db.x1.32xlarge': 22.4, 'db.x1e.xlarge': 1.4011, 'db.x1e.2xlarge': 2.8022,
+    'db.x1e.4xlarge': 5.6045, 'db.x1e.8xlarge': 11.209, 'db.x1e.16xlarge': 22.4179, 'db.x1e.32xlarge': 44.8358,
+    'db.x2idn.16xlarge': 11.2, 'db.x2idn.24xlarge': 16.8, 'db.x2idn.32xlarge': 22.4, 'db.x2idn.metal': 16.8,
+    'db.x2iedn.xlarge': 1.902, 'db.x2iedn.2xlarge': 3.804, 'db.x2iedn.4xlarge': 7.608, 'db.x2iedn.8xlarge': 15.216,
+    'db.x2iedn.16xlarge': 30.432, 'db.x2iedn.24xlarge': 45.648, 'db.x2iedn.32xlarge': 60.864,
+    'db.x2iedn.metal': 45.648, 'db.x2iezn.2xlarge': 3.036, 'db.x2iezn.4xlarge': 6.072, 'db.x2iezn.6xlarge': 9.107,
+    'db.x2iezn.8xlarge': 12.143, 'db.x2iezn.12xlarge': 18.215, 'db.x2iezn.metal': 13.661, 'db.z1d.large': 0.342,
+    'db.z1d.xlarge': 0.683, 'db.z1d.2xlarge': 1.368, 'db.z1d.3xlarge': 2.052, 'db.z1d.6xlarge': 4.104,
+    'db.z1d.12xlarge': 8.208,
+}
 
 # Multi-AZ DB cluster ("Multi-AZ (readable standbys)": one writer, two
 # readable standbys), MySQL / PostgreSQL on-demand, us-east-1, $/hour for the
@@ -716,25 +803,35 @@ def _tiered(iops: float, tiers) -> float:
 
 
 def engine_price_note(engine, license_model=None) -> str:
-    """RDS prices are the MySQL rate (PostgreSQL its own, rds_monthly): say so for
-    licence-included engines (2-4x more).
+    """Say when rds_monthly's price is not the engine's own: the MySQL baseline of
+    Aurora, licence-included engines (2-4x more), SQL Server bring-your-own-media and
+    RDS Custom for Oracle (each above or below it); the Db2 licence bought through
+    AWS Marketplace, billed on top of Db2's price.
 
     *license_model* is the instance's LicenseModel: with bring-your-own-license
     the licence is not in the AWS price, so there is nothing to add. RDS Custom
     for SQL Server is licence-included; RDS Custom for Oracle is BYOL only.
+    RDS for PostgreSQL, Db2 and Oracle BYOL have their own prices (rds_monthly).
     """
     engine = str(engine or '').lower()
     model = str(license_model or '').lower()
     if engine.startswith('aurora'):
         # Aurora instances cost more than RDS ones (I/O-Optimized even more)
         return " (MySQL baseline price: the Aurora price is higher, I/O-Optimized more)"
-    if engine.startswith('db2') and model == 'marketplace-license':
+    if engine.startswith('db2'):
         # Db2 through AWS Marketplace: "two charges", the licence and RDS.
-        return " (MySQL baseline price: the Db2 Marketplace licence is billed on top)"
-    if model == 'bring-your-own-license' or engine.startswith('custom-oracle'):
+        return '' if model == 'bring-your-own-license' else " (the Db2 Marketplace licence is billed on top)"
+    if engine.startswith('custom-oracle'):
+        # RDS Custom for Oracle (BYOL): 7% below to 20% above the MySQL price (price list)
+        return " (MySQL baseline price: the RDS Custom for Oracle price differs)"
+    if model == 'bring-your-own-license':
         return ''
-    if engine.startswith(('sqlserver', 'oracle', 'db2', 'custom-sqlserver')) and model in ('', 'license-included'):
-        return " (MySQL baseline price: this engine's licence-included price is higher)"
+    if engine.startswith(('sqlserver', 'custom-sqlserver')) and model == 'bring-your-own-media':
+        # SQL Server bring-your-own-media: 5% below to 75% above the MySQL price
+        return " (MySQL baseline price: this engine's price differs)"
+    if engine.startswith(('sqlserver', 'oracle', 'custom-sqlserver')) and model in ('', 'license-included'):
+        # higher but for a few SQL Server Web classes (db.m8a / db.r8a: 5% below)
+        return " (MySQL baseline price: this engine's licence-included price is usually higher)"
     return ''
 
 
@@ -745,16 +842,31 @@ def rds_cluster_monthly(instance_class: str) -> float:
     return round(hourly * HOURS_PER_MONTH, 2) if hourly else 0.0
 
 
-def rds_monthly(instance_class: str, engine=None) -> float:
+def _rds_table(engine, license_model) -> dict:
+    """The Single-AZ price table of an RDS engine (and LicenseModel)."""
+    engine = str(engine or '').strip().lower()
+    if engine == 'postgres':
+        return _RDS_POSTGRES_ALL
+    if engine == 'db2-ae':
+        return _RDS_DB2_AE_ALL
+    if engine.startswith('db2'):
+        return _RDS_POSTGRES_ALL   # Db2 Standard Edition: PostgreSQL's prices
+    if engine.startswith('oracle') and str(license_model or '').strip().lower() == 'bring-your-own-license':
+        return RDS_ORACLE_BYOL_HOURLY
+    return RDS_HOURLY
+
+
+def rds_monthly(instance_class: str, engine=None, license_model=None) -> float:
     """Return the monthly on-demand cost for an RDS instance class (Single-AZ).
 
-    RDS for PostgreSQL (*engine* 'postgres') at its own prices, every other
-    engine at the MySQL ones (MariaDB costs the same; engine_price_note says
-    when the engine's price is higher). Multi-AZ is roughly 2x, but
+    RDS for PostgreSQL (*engine* 'postgres'), Db2 and Oracle bring-your-own-license
+    (*license_model*) at their own prices, every other engine at the MySQL ones
+    (MariaDB costs the same; engine_price_note says when the engine's price
+    differs). Multi-AZ is roughly 2x, but
     we report the single-AZ figure and let the user apply their own
     multiplier based on their actual deployment option.
     """
-    table = _RDS_POSTGRES_ALL if str(engine or '').strip().lower() == 'postgres' else RDS_HOURLY
+    table = _rds_table(engine, license_model)
     hourly = table.get(instance_class)
     if hourly:
         return round(hourly * HOURS_PER_MONTH, 2)

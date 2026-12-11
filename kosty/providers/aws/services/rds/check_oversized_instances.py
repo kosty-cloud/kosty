@@ -108,7 +108,8 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                     if avg < cpu_threshold:
                         # The difference with the next smaller class (25-50%), both
                         # instances of a Multi-AZ deployment.
-                        saving, target = downsize(instance_class, lambda klass: rds_monthly(klass, db.get('Engine')))
+                        saving, target = downsize(instance_class, lambda klass: rds_monthly(
+                            klass, db.get('Engine'), db.get('LicenseModel')))
                         if not fits_burst_baseline(instance_class, target, avg):
                             continue  # above the smaller class's CPU baseline: surplus credits billed
                         writer = failover.get(db['DBInstanceIdentifier'])

@@ -57,7 +57,8 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
             try:
                 role, deployment = blue_green_role(db, blue_green)
                 if role not in ('source', 'target', 'unknown'):
-                    monthly = rds_monthly(db.get('DBInstanceClass', ''), db.get('Engine')) * (2 if db.get('MultiAZ') else 1)
+                    monthly = (rds_monthly(db.get('DBInstanceClass', ''), db.get('Engine'), db.get('LicenseModel'))
+                               * (2 if db.get('MultiAZ') else 1))
                     findings.append(Finding(
                         check_id="aws-rds-003", service="RDS",
                         resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
