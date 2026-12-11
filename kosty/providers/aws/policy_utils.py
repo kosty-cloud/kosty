@@ -158,9 +158,13 @@ def _pinned(key: str, value: str, wildcard: bool, per_field: bool = True) -> boo
         if len(parts) != 6:
             return not has_wildcard
         if (parts[2].lower() == 's3' and parts[4] in ('', '*')
-                and not parts[5].lower().startswith(('accesspoint/', 'job/', 'storage-lens/'))):
+                and not parts[5].lower().startswith(('accesspoint/', 'job/', 'storage-lens/'))
+                and (per_field or (parts[0] == 'arn' and not _has_wildcard(parts[1]) and parts[2] == 's3'))):
             # arn:aws:s3:*:*:my-bucket (the S3 notification docs' form) names one
             # bucket, whatever its region and account fields: names are global.
+            # With StringLike only behind a literal "arn:<partition>:s3:": a wildcard
+            # there crosses ':' (arn:*:s3:::my-bucket matches a foreign alarm named
+            # x:s3:::my-bucket; lot 175 review)
             name = parts[5].split('/', 1)[0]
             return bool(name) and '*' not in name and '?' not in name
         if not per_field and any('*' in p or '?' in p for p in parts[:4]) and not (
