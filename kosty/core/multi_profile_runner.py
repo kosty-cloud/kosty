@@ -325,7 +325,8 @@ class MultiProfileRunner:
                 'profile': profile,
                 'status': 'error',
                 'error': str(e),
-                # exit code 3 (credentials) rather than 1 (failed profile)
+                # exit code 3 (credentials) rather than 1 (failed profile); a configuration
+                # error or STS unavailable never is, whatever its text (is_credential_error)
                 'credentials': isinstance(e, AuthenticationError) or is_credential_error(e),
                 # STS throttled / unreachable: exit 5 (retry later)
                 'unavailable': isinstance(e, AWSUnavailableError),

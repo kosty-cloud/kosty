@@ -183,9 +183,24 @@ def handle_check_error(exc: Exception) -> None:
 
 
 def is_credential_error(exc: BaseException) -> bool:
-    """True for missing / expired credentials (exit code 3)."""
+    """True for missing / expired credentials (exit code 3).
+
+    The error code or the exception type decide; the text only for an error that has
+    neither, a message wrapping another error ("organization: access validation failed:
+    ExpiredToken ..."). Never for kosty's configuration errors and AWSUnavailableError (exit
+    5), nor from the text of botocore's own errors: they quote the user's values and names
+    (AWS_RETRY_MODE=ExpiredToken, a profile or source profile named ExpiredToken, an endpoint
+    URL), and `audit --profiles` made such a configuration error a credentials failure (exit
+    3, the single run 1).
+    """
+    from botocore.exceptions import BotoCoreError
+    from kosty.core.exceptions import AWSUnavailableError, ConfigNotFoundError, ConfigValidationError
+    if isinstance(exc, (ConfigValidationError, ConfigNotFoundError, AWSUnavailableError)):
+        return False
     if type(exc).__name__ in CREDENTIAL_ERROR_CODES or _error_code(exc) in CREDENTIAL_ERROR_CODES:
         return True
+    if isinstance(exc, BotoCoreError):
+        return False
     text = str(exc)
     return any(code in text for code in CREDENTIAL_ERROR_CODES)
 

@@ -647,6 +647,25 @@ CHANGES = [
     ('the dashboard writes every amount as the CLI does ($0.125: $0.12, it showed $0.13)',
      'Dashboard amounts as the CLI writes them (lot 177)', 'Reports',
      'a finding of $0.125\n    reads $0.12 in both'),
+    # lot 180 (audit 47)
+    ('role_arn: an invalid AWS_RETRY_MODE / attempts was "Failed to assume role", exit 3 in 3.13.0',
+     'AssumeRole STS client refused it: "Failed to assume role", exit 3', 'Config',
+     'kosty.yaml `role_arn` (its AssumeRole STS client read the settings): "Failed to assume role", exit 3'),
+    ('role_arn: an invalid profile retry_mode, or AWS_MAX_ATTEMPTS under max_retries, now scans (3.13.0: exit 3)',
+     "for `[default]`'s or the `aws_profile`'s `retry_mode`", 'Config',
+     '(which replaces it): those two now scan'),
+    ('a ~/.aws/config role profile: an invalid retry_mode now scans (3.13.0: every check failing, exit 1)',
+     'with a ~/.aws/config role profile (every check failing, exit 1)', 'Config',
+     'an invalid `retry_mode` of the profile included, which now scans'),
+    ('--organization: an invalid profile retry_mode now scans (3.13.0: access validation failed, exit 1)',
+     'and with `--organization` (its access validation, exit 1): these now scan', 'Config',
+     'except with `--organization`, which stopped there (exit 1) and now scans'),
+    ('an error code name in AWS_RETRY_MODE / attempts: exit 3 in 3.13.0 ("expired or unusable")',
+     'was reported as expired credentials (exit 3)', 'Config',
+     'such as `AWS_RETRY_MODE=ExpiredToken`, exited 3, "credentials are expired or unusable", on every path'),
+    ('--profiles: a configuration error naming an error code exits 1, not 3',
+     '`--profiles`: configuration errors are not credential failures (lot 180)', 'Exit codes',
+     'a profile that fails on its configuration (every region excluded, a refused retry setting)'),
 ]
 
 
