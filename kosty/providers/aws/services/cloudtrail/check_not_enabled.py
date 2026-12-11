@@ -1,7 +1,7 @@
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.error_utils import handle_check_error, is_absent_resource_error
 from kosty.providers.aws.pagination import iter_items
 from typing import List, TYPE_CHECKING
 
@@ -31,7 +31,7 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
                     if t.get('IsMultiRegionTrail') or t.get('HomeRegion') == region]
 
         if not covering:
-            severity, risk = _without_trail(ct)
+            severity, risk = _without_trail(ct, region)
             findings.append(Finding(
                 check_id="aws-cloudtrail-001", service="CloudTrail",
                 resource_id="cloudtrail", region=region, account_id=account_id,
@@ -54,7 +54,7 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
 
             indexes = range(len(logging))
             if not logging:
-                severity, risk = _without_trail(ct)
+                severity, risk = _without_trail(ct, region)
                 findings.append(Finding(
                     check_id="aws-cloudtrail-001", service="CloudTrail",
                     resource_id=covering[0].get('Name', 'cloudtrail'), region=region,
@@ -120,7 +120,7 @@ _LAKE_UNKNOWN = ("No trail records API activity and the CloudTrail Lake event da
                  " events, nothing kept beyond 90 days or delivered to S3 / CloudWatch Logs)")
 
 
-def _without_trail(ct):
+def _without_trail(ct, region):
     """(severity, risk) when no trail logs in the region, from the CloudTrail Lake
     event data stores of the region that ingest (Status ENABLED) and select
     management events (lot 179): every read and write one (in one store or
@@ -129,20 +129,28 @@ def _without_trail(ct):
     of them (read or write only, or narrowed by event name, source, user ...),
     HIGH; none, CRITICAL; a store that cannot be read (error recorded),
     CRITICAL, the text saying they could not be read, unless the others record
-    them all. ListEventDataStores no longer returns a store's Status nor its
+    them all; one deleted meanwhile (EventDataStoreNotFoundException) is
+    skipped. ListEventDataStores no longer returns a store's Status nor its
     selectors (botocore's model: "no longer returned by ListEventDataStores"):
-    each store listed is read with GetEventDataStore. A store listed in the
-    region is homed there and records it, multi-region or not."""
+    each store listed is read with GetEventDataStore. A store counts for
+    *region* when MultiRegionEnabled is true or its ARN names *region*: the
+    store "includes events from all Regions, or only from the Region in which
+    the event data store is created" (CloudTrail API Reference,
+    CreateEventDataStore, MultiRegionEnabled)."""
     stores, unreadable = [], False
     try:
         for listed in iter_items(ct, 'list_event_data_stores', 'EventDataStores'):
             try:
                 store = ct.get_event_data_store(EventDataStore=listed.get('EventDataStoreArn') or listed['Name'])
             except Exception as exc:
+                if is_absent_resource_error(exc):
+                    continue   # deleted since it was listed: records nothing
                 handle_check_error(exc)
                 unreadable = True
                 continue
-            if store.get('Status') == 'ENABLED':
+            if store.get('Status') == 'ENABLED' and (
+                    store.get('MultiRegionEnabled') is True
+                    or _arn_region(store.get('EventDataStoreArn')) == region):
                 stores.append(store)
     except Exception as exc:
         handle_check_error(exc)
@@ -164,6 +172,12 @@ def _without_trail(ct):
             + ', '.join(f"{_names([store])} ({kind})" for store, kind in partial)
             + " record part of the management events (CloudTrail.1: read and write)")
     return Severity.CRITICAL, _EVENT_HISTORY_ONLY
+
+
+def _arn_region(arn) -> str:
+    """The region field of *arn* ('' when it is no ARN)."""
+    parts = str(arn or '').split(':', 5)
+    return parts[3] if len(parts) == 6 and parts[0] == 'arn' else ''
 
 
 def _names(stores) -> str:

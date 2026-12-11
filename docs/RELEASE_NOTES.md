@@ -664,11 +664,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - iam-009 rates more Get actions returning secrets or stored data HIGH "sensitive reads"
     (were LOW "read-only"): `elasticmapreduce:GetClusterSessionCredentials`,
     `redshift:GetIdentityCenterAuthToken`, `gamelift:GetComputeAuthToken`,
-    `ebs:GetSnapshotBlock` and 44 others (lot 179). So do the wildcards covering them on every
+    `ebs:GetSnapshotBlock` and 41 others (lot 179). So do the wildcards covering them on every
     resource (`acm:Get*`, `amplify:Get*`, `appconfig:Get*`, `bedrock-agentcore:Get*`,
     `codepipeline:Get*`, `cognito-identity:Get*`, `datazone:Get*`, `ebs:Get*`,
     `elasticmapreduce:Get*`, `emr-serverless:Get*`, `finspace:Get*`, `glacier:Get*`, `iot:Get*`,
-    `kinesisvideo:Get*`, `lakeformation:Get*`, `mediastore:Get*`, `medical-imaging:Get*`,
+    `kinesisvideo:Get*`, `mediastore:Get*`, `medical-imaging:Get*`,
     `omics:Get*`, `pca-connector-scep:Get*`, `workmailmessageflow:Get*`, `glue:BatchGet*`) and
     eight AWS-managed policies: AmazonGlacierReadOnlyAccess, AWSElementalMediaStoreReadOnly,
     AWSHealthImagingReadOnlyAccess, AmazonKinesisVideoStreamsReadOnlyAccess,
@@ -2800,14 +2800,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   (snapshot data) and others on every resource were LOW "grants read-only actions". Every Get /
   BatchGet operation of botocore's models whose answer holds credentials, a password, token or
   key, or a blob / stream, was reviewed against its API reference and the Service Authorization
-  Reference: those returning a secret (session endpoints and tokens, Lake Formation table and
-  partition temporary credentials, CodePipeline job credentials, DataZone credentials,
+  Reference: those returning a secret (session endpoints and tokens, CodePipeline job
+  credentials, DataZone credentials,
   Amplify basic-auth, Glue job source-control tokens, IoT rule tokens ...) or stored data
   (Glacier job output, MediaStore objects, Kinesis Video media, HealthOmics and HealthImaging
   data, WorkMail messages, AppConfig configurations, IoT shadows, Athena result streams ...) are
   HIGH "allows sensitive reads". Credentials of the caller itself (`sts:GetSessionToken`,
-  `ecr:GetAuthorizationToken` ...) or carrying its own grants (`lakeformation:GetDataAccess`,
-  which AWS's suggested Lake Formation data analyst policy allows on `*`, `s3:GetDataAccess`),
+  `ecr:GetAuthorizationToken` ...) or limited by its own grants (`lakeformation:GetDataAccess`,
+  which AWS's suggested Lake Formation data analyst policy allows on `*`, Lake Formation's
+  temporary Glue table / partition credentials and work unit results, `s3:GetDataAccess`),
   generated values and metadata stay LOW (docs/SERVICES.md).
 - **cloudtrail-001 and CloudTrail Lake (lot 179):** without a logging trail the risk said "only
   the 90-day Event history of management events remains", though a CloudTrail Lake event data
@@ -2823,6 +2824,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   event data store of the region records them (a multi-region store of another region is not
   listed there); a list or store that cannot be read, CRITICAL (unless the stores read record
   every management event), the error recorded and the text saying the stores could not be read.
+  A store counts for the scanned region when it is multi-region (`MultiRegionEnabled`) or its
+  ARN names that region; one deleted between the list and its read is skipped.
   AWS closes CloudTrail Lake to new customers from May 31, 2026 (CloudTrail API Reference,
   ListEventDataStores); existing stores keep working.
 - **Public exposure: wide public CIDRs (lot 179):** a security group admitting 0.0.0.0/1 (half of

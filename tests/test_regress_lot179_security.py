@@ -378,8 +378,7 @@ NEW_SENSITIVE = [
     'elasticmapreduce:GetClusterSessionCredentials', 'elasticmapreduce:GetSessionEndpoint',
     'emr-serverless:GetSessionEndpoint', 'athena:GetSessionEndpoint', 'glue:GetSessionEndpoint',
     'redshift:GetIdentityCenterAuthToken', 'redshift-serverless:GetIdentityCenterAuthToken',
-    'gamelift:GetComputeAuthToken', 'lakeformation:GetTemporaryGlueTableCredentials',
-    'lakeformation:GetTemporaryGluePartitionCredentials',
+    'gamelift:GetComputeAuthToken',
     'codepipeline:GetJobDetails', 'codepipeline:GetThirdPartyJobDetails', 'datazone:GetEnvironmentCredentials',
     'datazone:GetConnection', 'cognito-identity:GetOpenIdTokenForDeveloperIdentity',
     'pca-connector-scep:GetChallengePassword', 'bedrock-agentcore:GetResourceApiKey',
@@ -390,7 +389,7 @@ NEW_SENSITIVE = [
     'kinesisvideo:GetMedia', 'kinesisvideo:GetClip', 'kinesisvideo:GetMediaForFragmentList',
     'kinesisvideo:GetHLSStreamingSessionURL', 'kinesisvideo:GetDASHStreamingSessionURL', 'omics:GetReadSet',
     'omics:GetReference', 'medical-imaging:GetImageFrame', 'medical-imaging:GetImageSetMetadata',
-    'workmailmessageflow:GetRawMessageContent', 'lakeformation:GetWorkUnitResults', 'athena:GetQueryResultsStream',
+    'workmailmessageflow:GetRawMessageContent', 'athena:GetQueryResultsStream',
     'athena:GetQueryResultStream', 'appconfig:GetLatestConfiguration', 'appconfig:GetConfiguration',
     'appconfig:GetHostedConfigurationVersion', 'iot:GetThingShadow',
     'ebs:Get*', 'kinesisvideo:GetM*', 'omics:Get*',
@@ -416,8 +415,9 @@ def test_iam_009_secret_and_data_returning_reads(action):
     'lightsail:GetBucketAccessKeys', 'amplify:ListApps', 'glue:GetTables', 'ebs:ListSnapshotBlocks',
     'kinesisvideo:GetDataEndpoint', 'omics:GetReadSetMetadata', 'appconfig:GetApplication', 'iot:GetPolicy',
     'athena:GetQueryExecution', 'codepipeline:GetPipeline', 'datazone:GetDomain', 'lakeformation:GetDataLakeSettings',
-    # review of lot 179: credentials carrying the caller's own Lake Formation / S3 Access Grants grants
-    'lakeformation:GetDataAccess', 's3:GetDataAccess',
+    # reviews of lot 179: credentials / data limited by the caller's own Lake Formation / S3 Access Grants grants
+    'lakeformation:GetDataAccess', 's3:GetDataAccess', 'lakeformation:GetTemporaryGlueTableCredentials',
+    'lakeformation:GetTemporaryGluePartitionCredentials', 'lakeformation:GetWorkUnitResults', 'lakeformation:Get*',
 ])
 def test_iam_009_metadata_reads_stay_low(action):
     assert _iam_009(action) == ('low', 'grants read-only actions on Resource:*')
@@ -439,15 +439,15 @@ def test_iam_009_lake_formation_data_analyst_stays_low():
 TRAIL_ARN = f'arn:aws:cloudtrail:us-east-1:{ACCOUNT_ID}:trail/t'
 
 
-def _store(name, status='ENABLED', read=None, category='Management', narrow=None):
+def _store(name, status='ENABLED', read=None, category='Management', narrow=None, region='us-east-1', multi=True):
     """A GetEventDataStore answer; *narrow*: one more field selector."""
     fields = [{'Field': 'eventCategory', 'Equals': [category]}]
     if read is not None:
         fields.append({'Field': 'readOnly', 'Equals': [read]})
     if narrow:
         fields.append(narrow)
-    return {'EventDataStoreArn': f'arn:aws:cloudtrail:us-east-1:{ACCOUNT_ID}:eventdatastore/{name}', 'Name': name,
-            'Status': status, 'MultiRegionEnabled': True, 'OrganizationEnabled': False, 'RetentionPeriod': 2557,
+    return {'EventDataStoreArn': f'arn:aws:cloudtrail:{region}:{ACCOUNT_ID}:eventdatastore/{name}', 'Name': name,
+            'Status': status, 'MultiRegionEnabled': multi, 'OrganizationEnabled': False, 'RetentionPeriod': 2557,
             'AdvancedEventSelectors': [{'Name': 'm', 'FieldSelectors': fields}]}
 
 
@@ -457,7 +457,7 @@ def _listed(stores):
     return [{'EventDataStoreArn': store['EventDataStoreArn'], 'Name': store['Name']} for store in stores]
 
 
-def _cloudtrail(stores, stopped=False, error=None, pages=None, unreadable=()):
+def _cloudtrail(stores, stopped=False, error=None, pages=None, unreadable=(), deleted=()):
     from kosty.providers.aws.services.cloudtrail.check_not_enabled import check_not_enabled
     aws = StubbedAWS()
     ct = aws.stub('cloudtrail')
@@ -471,6 +471,8 @@ def _cloudtrail(stores, stopped=False, error=None, pages=None, unreadable=()):
             params = {'EventDataStore': store['EventDataStoreArn']}
             if store['Name'] in unreadable:
                 ct.add_client_error('get_event_data_store', 'AccessDeniedException', expected_params=params)
+            elif store['Name'] in deleted:
+                ct.add_client_error('get_event_data_store', 'EventDataStoreNotFoundException', expected_params=params)
             else:
                 ct.add_response('get_event_data_store', store, params)
     if error:
@@ -534,6 +536,12 @@ LOGIN = {'Field': 'eventName', 'Equals': ['ConsoleLogin']}
       _store('going', status='PENDING_DELETION')], 'critical', NONE),
     ([_store('data', category='Data'), _store('config', category='ConfigurationItem')], 'critical', NONE),
     ([dict(_store('bare'), AdvancedEventSelectors=[])], 'critical', NONE),
+    # review 2 of lot 179: a store counts for the region it is in, or every region when multi-region
+    ([_store('here', multi=False)], 'medium', LAKE_FULL.format('here')),
+    ([_store('there', region='eu-west-1', multi=False)], 'critical', NONE),
+    ([_store('there', region='eu-west-1', multi=False, read='true'), _store('all', region='eu-west-1', read='false')],
+     'high', _part('all (all write events)')),
+    ([{k: v for k, v in _store('unsaid', region='eu-west-1').items() if k != 'MultiRegionEnabled'}], 'critical', NONE),
 ])
 def test_cloudtrail_001_reads_cloudtrail_lake(stores, severity, risk, stopped):
     issue, level, text, errors = _cloudtrail(stores, stopped)
@@ -560,6 +568,17 @@ def test_cloudtrail_001_lake_unreadable_is_unknown():
 def test_cloudtrail_001_lake_store_unreadable(stores, unreadable, severity, risk):
     issue, level, text, errors = _cloudtrail(stores, unreadable=unreadable)
     assert (level, text) == (severity, risk) and 'AccessDenied' in ' '.join(errors)
+
+
+@pytest.mark.parametrize('stores,severity,risk', [
+    # review 2 of lot 179: observed (3a8fa62) CRITICAL "could not be read", no error recorded
+    ([_store('gone')], 'critical', NONE),
+    ([_store('gone'), _store('lake')], 'medium', LAKE_FULL.format('lake')),
+    ([_store('gone'), _store('reads', read='true')], 'high', _part('reads (all read events)')),
+])
+def test_cloudtrail_001_lake_store_deleted_meanwhile_is_skipped(stores, severity, risk):
+    issue, level, text, errors = _cloudtrail(stores, deleted=('gone',))
+    assert (level, text, errors) == (severity, risk, [])
 
 
 def test_cloudtrail_001_logging_trail_reads_no_lake():
@@ -733,7 +752,7 @@ def test_lambda_url_none_with_unreadable_policy_is_documented():
 
 WIDENED = ['acm:Get*', 'amplify:Get*', 'appconfig:Get*', 'bedrock-agentcore:Get*', 'codepipeline:Get*',
            'cognito-identity:Get*', 'datazone:Get*', 'ebs:Get*', 'elasticmapreduce:Get*', 'emr-serverless:Get*',
-           'finspace:Get*', 'glacier:Get*', 'iot:Get*', 'kinesisvideo:Get*', 'lakeformation:Get*', 'mediastore:Get*',
+           'finspace:Get*', 'glacier:Get*', 'iot:Get*', 'kinesisvideo:Get*', 'mediastore:Get*',
            'medical-imaging:Get*', 'omics:Get*', 'pca-connector-scep:Get*', 'workmailmessageflow:Get*',
            'glue:BatchGet*']
 
@@ -754,4 +773,6 @@ def test_cloudtrail_lake_docs():
     assert ('AWS closes CloudTrail Lake to new customers from May 31, 2026 (CloudTrail API Reference,'
             ' ListEventDataStores)') in services
     assert 'a selector narrowed by `eventName`, `eventSource`, `eventType`' in services
+    assert ('one deleted between the list and its read is skipped. A store counts for the scanned region when it is'
+            ' multi-region (`MultiRegionEnabled`) or its ARN names that region') in services
     assert '"cloudtrail:GetEventDataStore",' in _doc_text('docs', 'DOCUMENTATION.md')

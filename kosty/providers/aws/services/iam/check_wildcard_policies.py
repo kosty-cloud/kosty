@@ -142,12 +142,13 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     # credentials of a cluster, session, connection or another identity (not
                     # lakeformation:GetDataAccess nor s3:GetDataAccess: their credentials carry the
                     # caller's own Lake Formation / S3 Access Grants grants, and AWS's suggested Lake
-                    # Formation personas allow GetDataAccess on "*": lot 179 review):
+                    # Formation personas allow GetDataAccess on "*"; nor Lake Formation's temporary
+                    # Glue table / partition credentials and work unit results, limited by the
+                    # caller's own Lake Formation grants likewise: lot 179 reviews):
                     'elasticmapreduce:getclustersessioncredentials', 'elasticmapreduce:getsessionendpoint',
                     'emr-serverless:getsessionendpoint', 'athena:getsessionendpoint', 'glue:getsessionendpoint',
                     'redshift:getidentitycenterauthtoken', 'redshift-serverless:getidentitycenterauthtoken',
-                    'gamelift:getcomputeauthtoken', 'lakeformation:gettemporarygluetablecredentials',
-                    'lakeformation:gettemporarygluepartitioncredentials',
+                    'gamelift:getcomputeauthtoken',
                     'codepipeline:getjobdetails', 'codepipeline:getthirdpartyjobdetails',
                     'datazone:getenvironmentcredentials', 'datazone:getconnection',
                     'cognito-identity:getopenidtokenfordeveloperidentity', 'pca-connector-scep:getchallengepassword',
@@ -165,7 +166,7 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     'kinesisvideo:gethlsstreamingsessionurl', 'kinesisvideo:getdashstreamingsessionurl',
                     'omics:getreadset', 'omics:getreference', 'medical-imaging:getimageframe',
                     'medical-imaging:getimagesetmetadata', 'workmailmessageflow:getrawmessagecontent',
-                    'lakeformation:getworkunitresults', 'athena:getqueryresultsstream', 'athena:getqueryresultstream',
+                    'athena:getqueryresultsstream', 'athena:getqueryresultstream',
                     'appconfig:getlatestconfiguration', 'appconfig:getconfiguration',
                     'appconfig:gethostedconfigurationversion', 'iot:getthingshadow')
 
