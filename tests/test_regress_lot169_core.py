@@ -155,15 +155,14 @@ def test_hard_link_at_a_derived_name_is_refused(planted):
 def _within(seconds):
     """Fail (not hang) when the block takes longer than *seconds*: a write that blocks on a FIFO
     (a regression of O_NONBLOCK) is interrupted by SIGALRM (lot 172)."""
+    from tests.test_regress_lot101_core import _keeping_outer_alarm
+
     def expired(signum, frame):
         raise AssertionError(f'blocked for more than {seconds}s')
-    previous = signal.signal(signal.SIGALRM, expired)
-    signal.alarm(seconds)
-    try:
+    with _keeping_outer_alarm():   # an alarm set around pytest is kept (lot 174)
+        signal.signal(signal.SIGALRM, expired)
+        signal.alarm(seconds)
         yield
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous)
 
 
 @needs_symlinks
