@@ -8,7 +8,7 @@ from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.cloudwatch_utils import metric_values
+from kosty.providers.aws.cloudwatch_utils import metric_values, metric_window_days
 from kosty.providers.aws.services._age import created_after
 from kosty.providers.aws.services._pricing import fits_burst_baseline, is_accelerated, is_smallest_size
 from typing import List, TYPE_CHECKING
@@ -27,6 +27,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
     findings = []
     try:
         end = datetime.now(timezone.utc)
+        days = metric_window_days(days)   # at most the 455 days CloudWatch keeps
         start = end - timedelta(days=days)
         instances = [inst for res in iter_items(ec2, 'describe_instances', 'Reservations',
                                                 Filters=[{'Name': 'instance-state-name', 'Values': ['running']}])

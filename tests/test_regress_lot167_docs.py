@@ -7,7 +7,7 @@
    3.13.0 already skipped those without a target group; "No registered targets ($16.43)" is
    $9.13 for a Gateway Load Balancer.
 3. (D3) The 3.13.0 column of tests/test_regress_lot164_docs.py skipped in CI: the checkout
-   fetched one commit and no tag.
+   fetched one commit and no tag (the release workflows' test jobs too: lot 169).
 """
 
 import os
@@ -46,20 +46,32 @@ def test_lb001_prices_in_the_note_are_the_checks():
     assert (LB_MONTHLY['application'], LB_MONTHLY['network'], LB_MONTHLY['gateway']) == (16.43, 16.43, 9.13)
 
 
+def _workflow(name):
+    with open(os.path.join(ROOT, '.github', 'workflows', name), encoding='utf-8') as fh:
+        return yaml.safe_load(fh)
+
+
 def test_ci_test_jobs_fetch_the_release_tags():
     """The jobs running pytest check out the history and tags (the v3.13.0 column runs), with
-    actions/checkout still pinned by SHA and the job timeouts kept."""
-    jobs = _tests_workflow()['jobs']
-    runs_pytest = [name for name, job in jobs.items()
-                   if any('pytest' in str(step.get('run', '')) for step in job['steps'])]
-    assert sorted(runs_pytest) == ['minimum-versions', 'test']
-    for name in runs_pytest:
-        job = jobs[name]
-        checkout = [step for step in job['steps'] if str(step.get('uses', '')).startswith('actions/checkout@')]
-        assert len(checkout) == 1, name
-        assert re.fullmatch(r'actions/checkout@[0-9a-f]{40}', checkout[0]['uses']), name
-        assert checkout[0].get('with', {}).get('fetch-depth') == 0, name
-        assert job['timeout-minutes'] == 20, name
+    actions/checkout still pinned by SHA and the job timeouts kept. Every workflow (lot 169:
+    the test jobs of publish.yml and docker-publish.yml, run before a release is published,
+    skipped the v3.13.0 column too)."""
+    names = sorted(os.listdir(os.path.join(ROOT, '.github', 'workflows')))
+    assert names == ['docker-publish.yml', 'publish.yml', 'tests.yml']
+    found = {}
+    for workflow in names:
+        jobs = _workflow(workflow)['jobs']
+        runs_pytest = [name for name, job in jobs.items()
+                       if any('pytest' in str(step.get('run', '')) for step in job['steps'])]
+        found[workflow] = sorted(runs_pytest)
+        for name in runs_pytest:
+            job = jobs[name]
+            checkout = [step for step in job['steps'] if str(step.get('uses', '')).startswith('actions/checkout@')]
+            assert len(checkout) == 1, (workflow, name)
+            assert re.fullmatch(r'actions/checkout@[0-9a-f]{40}', checkout[0]['uses']), (workflow, name)
+            assert checkout[0].get('with', {}).get('fetch-depth') == 0, (workflow, name)
+            assert job['timeout-minutes'] == 20, (workflow, name)
+    assert found == {'docker-publish.yml': ['test'], 'publish.yml': ['test'], 'tests.yml': ['minimum-versions', 'test']}
     # the image build needs no history
-    docker = jobs['docker-build']['steps'][0]
+    docker = _tests_workflow()['jobs']['docker-build']['steps'][0]
     assert docker['uses'].startswith('actions/checkout@') and 'with' not in docker

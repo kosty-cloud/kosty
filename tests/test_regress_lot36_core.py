@@ -113,6 +113,7 @@ def test_sha256_sidecar_is_utf8_whatever_the_locale(tmp_path, monkeypatch):
         return real_open(file, mode, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "open", latin1_open)
+    monkeypatch.chdir(tmp_path)   # reports are confined to the current directory (lot 169)
     target = tmp_path / "kosty_audit_审计_x.json"
     _write_with_hash("{}", str(target))
     assert (tmp_path / "kosty_audit_审计_x.json.sha256").read_bytes().decode("utf-8").endswith("kosty_audit_审计_x.json\n")

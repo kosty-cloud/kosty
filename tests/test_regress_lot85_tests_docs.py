@@ -88,7 +88,8 @@ def test_api_gateway_waf_association_in_govcloud():
 # 4. --profiles reports of profiles differing only by case (end to end)
 # --------------------------------------------------------------------------
 
-def test_profiles_differing_by_case_write_two_reports(tmp_path):
+def test_profiles_differing_by_case_write_two_reports(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)   # reports are confined to the current directory (lot 169)
     from kosty.core.multi_profile_runner import MultiProfileRunner
     runner = MultiProfileRunner.__new__(MultiProfileRunner)
     reporter = MagicMock()

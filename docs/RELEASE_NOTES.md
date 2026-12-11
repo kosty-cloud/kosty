@@ -98,6 +98,16 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     file not found". A current directory kosty cannot search still holds no `./kosty.yaml`, as
     in 3.13.0, now with a warning on stderr ("cannot search the current directory (permission
     denied): no config file read from it").
+  - A `kosty.yaml` that is there but cannot be followed (a symbolic link to a directory kosty
+    cannot search, a link loop) is a configuration error, exit 1, before the credentials ("a
+    symbolic link kosty cannot follow"): 3.13.0 took `./kosty.yaml` for absent and ran without
+    its `role_arn` / regions (the default credentials), and said "Config file not found" for
+    `--config-file`. A dangling link is still no configuration file.
+  - The kosty.yaml day thresholds `idle_days`, `stopped_days`, `ami_days` and
+    `old_snapshot_days` (or its old name `snapshot_days`, named as written) are at most 36500
+    (exit 1 above it); 3.13.0 accepted any positive value (a huge one made the checks fail,
+    "could not run"). An `idle_days` above 455 is accepted, its CloudWatch window clamped (see
+    Costs).
   - `save_to: "~/reports"` is the `reports` directory of your home (3.13.0 wrote to a
     `./~/reports/` directory and the scan went on): outside the current directory, the save
     location is refused before the scan, exit 1, unless `--allow-outside-cwd` or
@@ -215,6 +225,17 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - 1: a profile name that is not UTF-8 text (a `"\udcff"` escape in kosty.yaml, `--profile`
     with bytes that are not UTF-8), before the credentials: `audit --profiles --output
     json|csv|all` crashed after the whole scan (UnicodeEncodeError traceback, no report).
+  - 2: `--days` above 36500 (100 years); 3.13.0 accepted any value (`--days 99999999`: every
+    check "could not run", exit 0). 456 to 36500 are accepted as in 3.13.0.
+  - 1: a report, CSV or `.sha256` whose name is a symbolic link, a hard link of another file or
+    not a regular file (a FIFO) is not written ("Refusing to write through a symbolic link",
+    "it has other hard links", "not a regular file"), even with `--allow-outside-cwd`, and every
+    file written is confined to the current directory unless `--allow-outside-cwd` (or
+    `save_to_allow_outside: true`), the `audit --profiles` directory (`./output`) included,
+    checked before the scan: 3.13.0 wrote through the link (a file outside the current directory
+    overwritten, exit 0), wrote into the hard-linked file, blocked forever on a FIFO, and wrote
+    `--profiles` reports wherever `./output` resolved. A report written whose `.sha256` is
+    refused says "<report> saved without its .sha256: ...".
   - 1: a check calling `sys.exit()` or raising `GeneratorExit`, `asyncio.CancelledError`, its
     own `KeyboardInterrupt` or another `BaseException` fails alone ("the check called
     sys.exit(<code>)", "the check raised <exception>"; the report is written): it ended the scan, with no report. A real Ctrl-C / SIGTERM still stops
@@ -222,6 +243,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
+  - A CSV cell starting with a full-width `＝`, `＋`, `－` or `＠` gets the leading quote of `=`,
+    `+`, `-`, `@` (OWASP: they "may be interpreted as formulas in some locales"); 3.13.0 wrote
+    it as is.
 - **Severity:** sagemaker-001 (idle endpoint) is HIGH (was CRITICAL, the only CRITICAL cost check).
 - **Messages:** "N check(s) could not complete" counts checks, not messages; the closing
   banner of `kosty audit` no longer says "✅ completed" when checks failed;
@@ -327,7 +351,12 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     largest in size", so a reader with fewer vCPUs and less memory than another of its tier (a
     `db.t4g.medium` next to a `db.r6g.4xlarge`) is not one and is still judged; a Serverless v2
     reader of tier 0 or 1 counts as its writer up to the cluster's `MaxCapacity` (2 GiB per
-    ACU). rds-001 /
+    ACU), and with a provisioned writer a Serverless v2 reader of any tier is at least its
+    `MinCapacity`: a reader smaller than that is no target either. A CloudWatch window above 455
+    days (`--days` of the idle / oversized EC2 and RDS checks, idle SageMaker endpoints, `ec2
+    audit` / `cost-audit`; `idle_days`) reads 455 days, the retention of the hourly data points,
+    with one warning on stderr: in 3.13.0 such a window left out the instances launched within it
+    (more of them are judged now). rds-001 /
     rds-003 skip the databases of an RDS Blue/Green deployment not switched over (`rds:DescribeBlueGreenDeployments`, under the documented
     `rds:Describe*`), rds-002 its green copies; an idle green copy of a deployment in
     `INVALID_CONFIGURATION` is reported, with the action. When the deployments cannot be read,
@@ -2127,6 +2156,70 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   before (a conditional Allow counts), and so are the other actions of a guarded statement
   (`iam:AttachUserPolicy`, `iam:PutUserPolicy` with the same condition, which names the target
   user's boundary).
+- **Every report file is confined, none written through a symbolic link:** only the `--save-to`
+  value was resolved and confined to the current directory. The CSV next to an explicit report
+  name (`out/report.csv` for `--save-to out/report.json`), each `.sha256` sidecar, the reports
+  written to the current directory and the `audit --profiles` files were opened with a plain
+  `open()`, which follows a symbolic link planted at that name (`out/report.csv ->
+  ../../outside/victim`): a file outside the current directory was overwritten and kosty said
+  "CSV report saved", exit 0. Each file's directory is now resolved and confined (unless
+  `--allow-outside-cwd`), and the file is opened without following a symbolic link at its name
+  (`O_NOFOLLOW`; an lstat check where there is none, Windows): "Refusing to write through a
+  symbolic link: <path>", the report not saved, exit 1, also with `--allow-outside-cwd`. The
+  `audit --profiles` directory (`./output` by default) is confined the same way. The `--save-to`
+  value itself is still resolved, then confined.
+- **A kosty.yaml that is there but cannot be followed:** `./kosty.yaml` as a symbolic link to a
+  directory kosty cannot search, or a link loop, was skipped with the false warning "cannot
+  search the current directory" and the run went on without its `role_arn` / regions (exit 0);
+  with `--config-file` the message named the current directory. An entry that exists (lstat
+  answers) is present now: "Config file kosty.yaml: a symbolic link kosty cannot follow
+  (Permission denied)" (or "Too many levels of symbolic links"), a configuration error, exit 1,
+  before the credentials. A dangling link is still no configuration file, and the warning is
+  kept for a current directory that cannot itself be searched. The "cannot be searched" message
+  names the directory without search permission: HOME (not `~/.kosty`) when HOME has no `x`, an
+  ancestor of `--config-file` (not its directory).
+- **Full-width formula characters in CSV cells:** a cell starting with `＝`, `＋`, `－` or `＠`
+  was written as is; OWASP ("CSV Injection") lists these full-width forms, which "may be
+  interpreted as formulas in some locales (e.g., Japanese environments)". They get the leading
+  quote of `=`, `+`, `-`, `@` now, in every CSV report.
+- **`--days` has a maximum:** `--days 99999999` was accepted and every check using it "could not
+  run" (an OverflowError), exit 0. Every `--days` accepts 1 to 36500 (exit 2 above it), and so
+  do the kosty.yaml thresholds `idle_days`, `stopped_days`, `ami_days`, `old_snapshot_days`
+  (exit 1). A window read from CloudWatch metrics (the idle / oversized EC2 and RDS checks, idle
+  SageMaker endpoints, the idle part of `ec2 audit` / `cost-audit`, `idle_days`) is clamped to
+  455 days, the retention of their hourly data points ("Data points with a period of 3600
+  seconds (1 hour) are available for 455 days", CloudWatch User Guide), with one warning on
+  stderr; the stopped-instance age of `ec2 audit --days` keeps the full value.
+- **Aurora Serverless v2 MinCapacity:** rds-001 / rds-002 sized a Serverless v2 reader of tier 0
+  or 1 as its writer (capped at `MaxCapacity`), ignoring `MinCapacity`: "Each Aurora serverless
+  writer or reader can scale between the minimum and maximum capacity values" (Aurora User Guide,
+  "How Aurora serverless works"). Writer `db.r6g.large`, `MinCapacity` 64 ACUs: the Serverless
+  v2 reader has at least 128 GiB, yet an idle `db.r6g.xlarge` reader (32 GiB) of its tier was
+  kept as the failover target, never reported. `MinCapacity` (DescribeDBClusters
+  `ServerlessV2ScalingConfiguration`, already read) is a lower bound now: above the writer's
+  memory, a tier 0 / 1 reader is the writer scaled up to it; in tiers 2-15 it is a floor (the
+  readers smaller than it are no target, the Serverless v2 reader still may be). No floor
+  without a provisioned writer to take the vCPUs from.
+- **Tests:** iam-018 with a Deny on `role/APP` keeps role `app`'s own-ARN escalation (ARNs match
+  case-sensitively); the "(N patterns)" of iam-018's description, README.md, DOCUMENTATION.md
+  and SERVICES.md is checked against the code's pattern count.
+- **CI:** the test jobs of the release workflows (`publish.yml`, `docker-publish.yml`) checked
+  out one commit without tags, so the 3.13.0 comparison skipped there too: they fetch the
+  history and tags (`fetch-depth: 0`).
+- **Docs:** CONFIGURATION.md named only `~/.kosty` or the directory of `--config-file` as the
+  directory whose missing `x` permission exits 1 (HOME and the ancestors do too);
+  ARCHITECTURE_V3.md said every IAM check is global (aws-iam-016 is regional).
+- **Report files, review:** `audit --profiles` without a save_to (`./output`) ignored
+  `save_to_allow_outside: true`, and an `./output` leading outside the current directory was
+  refused only after the whole scan, telling to set that option: the option counts now, and
+  `./output` is confined before the scan (exit 1, "Aborting scan"). A hard link of another file
+  or a FIFO at a report or `.sha256` name was emptied and rewritten, or blocked kosty forever:
+  the file is opened without `O_TRUNC`, with `O_NONBLOCK`, and must be a regular file with one
+  link before it is emptied ("not a regular file", "it has other hard links"). On POSIX the file
+  is created relative to the confined directory, opened once and checked to be the resolved
+  path still. A report written whose `.sha256` is refused said "JSON report not saved": it says
+  "<report> saved without its .sha256: ...". A threshold above its maximum written under the
+  old name `snapshot_days` was reported as `old_snapshot_days`.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

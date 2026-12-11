@@ -262,10 +262,11 @@ def test_validate_save_location_reports_timeout(tmp_path, monkeypatch):
     assert asyncio.run(manager._validate_local_path(str(tmp_path / "out/"), allow_outside_cwd=True)) is False
 
 
-def test_sidecar_hash_matches_the_bytes_on_disk(tmp_path):
+def test_sidecar_hash_matches_the_bytes_on_disk(tmp_path, monkeypatch):
     """Bug: the file was written in text mode (locale encoding, CRLF on Windows)
     while the digest hashed content.encode('utf-8'), so sha256sum -c failed."""
     from kosty.core.reporter import _write_with_hash
+    monkeypatch.chdir(tmp_path)   # reports are confined to the current directory (lot 169)
     target = tmp_path / "r.csv"
     content = "a,b\r\nnaïve,€\r\n"
     _write_with_hash(content, str(target))

@@ -11,12 +11,17 @@ import json
 import os
 import re
 from datetime import datetime, timezone
-from ..core.config import (ConfigManager, DEFAULT_MAX_WORKERS, blank, config_save_to_problem, save_to_problem,
+from ..core.config import (AGE_DAYS_MAX, ConfigManager, DEFAULT_MAX_WORKERS, blank,
+                           config_save_to_problem, save_to_problem,
                            resolve_run_settings)
 from ..core.models import PRICING_BASIS, PRICING_BASIS_LINE
 
 # Bounds shared by every --max-workers option (kosty.yaml enforces the same).
 MAX_WORKERS_RANGE = click.IntRange(1, 200)
+# --days (exit 2 out of range): 1 to 100 years (config.AGE_DAYS_MAX, kosty.yaml thresholds the same);
+# a window read from CloudWatch metrics is clamped to their 455-day retention by the checks
+# (cloudwatch_utils.metric_window_days), as `ec2 audit --days` also sets the stopped-instance age.
+AGE_DAYS = click.IntRange(1, AGE_DAYS_MAX)
 
 
 def _debug_callback(ctx, param, value):
@@ -742,6 +747,9 @@ def not_saved_line(kind, error) -> str:
     stopped answering (TimeoutError: "operation timed out after 30s"), the write abandoned may
     have left the report cut short or without its .sha256, as `audit --profiles` says."""
     hint = "; a report being written may be incomplete or lack its .sha256" if isinstance(error, TimeoutError) else ""
+    from ..core.exceptions import SidecarNotSaved
+    if isinstance(error, SidecarNotSaved):
+        return f"\n❌ {kind} report {error}"   # written, its .sha256 refused
     return f"\n❌ {kind} report not saved: {error}{hint}"
 
 

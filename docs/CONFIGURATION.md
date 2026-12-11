@@ -60,13 +60,17 @@ Kosty searches for configuration files in this order:
 3. **Home directory** (lowest priority)
    - `~/.kosty/config.yaml`
 
-If no configuration file is found, Kosty uses hardcoded defaults. `~/.kosty` or the directory
-of `--config-file` without `x` permission is a configuration error (exit 1, "cannot tell
-whether it exists"), not a run without the file: fix the permissions, or name another file with
-`--config-file`. A current directory kosty cannot search holds no `kosty.yaml` for it (a run
-from another user's directory, cron, `sudo -u`): it says so once on stderr ("cannot search the
-current directory (permission denied): no config file read from it") and goes on to
-`~/.kosty/config.yaml`. A configuration file found but unreadable is a configuration error.
+If no configuration file is found, Kosty uses hardcoded defaults. A directory on the way to
+`~/.kosty/config.yaml` or to `--config-file` without `x` (search) permission — `~/.kosty`,
+the home directory itself, the directory of `--config-file` or one of its ancestors — is a
+configuration error (exit 1, "cannot tell whether it exists", naming that directory), not a
+run without the file: fix the permissions, or name another file with `--config-file`. A
+current directory kosty cannot search holds no `kosty.yaml` for it (a run from another user's
+directory, cron, `sudo -u`): it says so once on stderr ("cannot search the current directory
+(permission denied): no config file read from it") and goes on to `~/.kosty/config.yaml`. A
+`kosty.yaml` that is there but cannot be read is a configuration error, a symbolic link kosty
+cannot follow included (to a directory it cannot search, a loop: "a symbolic link kosty cannot
+follow"); a symbolic link to a file that does not exist is no configuration file.
 The file is looked for and read once: the "Config:" line printed with the credentials names the
 file read, without looking for it again.
 
@@ -222,7 +226,23 @@ scan error rather than crashing the run.
 By default `--save-to` with a local path confines report writes to the current
 working directory (and its subdirectories). A destination that resolves outside is
 rejected. Set `save_to_allow_outside: true` (or pass `--allow-outside-cwd`) to write
-elsewhere. `s3://` destinations are unaffected. `~` and `~/…` are your home directory
+elsewhere. `s3://` destinations are unaffected. The rule holds for every file kosty writes,
+not only the `--save-to` value: the CSV next to an explicit report name (`out/report.csv` for
+`--save-to out/report.json`), each `.sha256` sidecar, the reports written to the current
+directory without `--save-to`, and the `audit --profiles` reports and summary (`./output` by
+default). The directory of each file is resolved and confined, and the file is opened without
+following a symbolic link at its name: a symbolic link planted there (`out/report.csv` pointing
+outside) is refused, even with `--allow-outside-cwd` ("Refusing to write through a symbolic
+link"; the report is not saved, exit 1), and so is a hard link of another file ("it has other
+hard links") or anything that is not a regular file, a FIFO ("not a regular file"): an existing
+file is emptied only once checked. A report written whose `.sha256` is refused says "<report>
+saved without its .sha256". `audit --profiles` checks its directory (`./output`, or the
+save_to) before the scan, `save_to_allow_outside: true` included. The `--save-to` value itself
+is your own path: a symbolic link given there is resolved, then confined. On POSIX the file is
+created relative to the confined directory, opened once and checked to be the resolved path
+still; on Windows (no `dir_fd`), or in a directory kosty can search but not read, the file is
+opened by its full path, and a directory on the way swapped for a link between the check and
+the write is not detected there. `~` and `~/…` are your home directory
 (`~backup/…` is a folder named `~backup`; in kosty.yaml, quote it: an unquoted `save_to: ~` is
 YAML null, a configuration error, exit 1); an empty `save_to` (or one of invisible characters
 only, a zero-width space: it was a directory of that name) is a configuration error, and so is
@@ -476,6 +496,16 @@ Thresholds are resolved per check with this precedence: a per-service CLI flag
 (`--cpu-threshold`, `--days`) wins, then the value from `kosty.yaml`, then the
 hardcoded default shown above. Thresholds apply to the `kosty audit` scan path and to
 the per-service commands.
+
+Day counts are at most 36500 (100 years): above it, `--days` exits 2 and a `kosty.yaml`
+day threshold (`idle_days`, `stopped_days`, `ami_days`, `old_snapshot_days`) is a configuration
+error (exit 1); a value such as `--days 99999999` made every check "could not run" (exit 0). A
+window read from CloudWatch metrics uses at most 455 days, the retention of their hourly data
+points ("Data points with a period of 3600 seconds (1 hour) are available for 455 days (15
+months)", CloudWatch User Guide): a larger `--days` of the idle / oversized EC2 and RDS checks,
+the idle SageMaker endpoints or `kosty ec2 audit` / `cost-audit`, or a larger `idle_days`, is
+clamped to 455 with one warning on stderr. On `ec2 audit` / `cost-audit`, `--days` also sets
+the stopped-instance age, which keeps the full value.
 
 ### Profile Threshold Overrides
 
