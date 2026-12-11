@@ -1038,7 +1038,7 @@ def test_rds001_cluster_share_uses_the_left_fold(values):
                        DBInstanceArn=f'arn:aws:rds:us-east-1:123456789012:db:orders-{i}') for i in range(4)]
     prices = {f'db.test{i}.large': value for i, value in enumerate(values)}
     with patch.object(mod, 'rds_cluster_monthly', return_value=0.0), \
-            patch.object(mod, 'rds_monthly', side_effect=lambda klass: prices[klass]):
+            patch.object(mod, 'rds_monthly', side_effect=lambda klass, engine=None: prices[klass]):
         [finding] = _cluster('check_idle_instances', members)
     monthly = _left(values)
     share = round(monthly / 4, 2)

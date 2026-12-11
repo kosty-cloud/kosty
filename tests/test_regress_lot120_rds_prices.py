@@ -53,7 +53,7 @@ def test_oversized_cluster_saves_the_cluster_difference():
 
 def test_unlisted_cluster_class_keeps_the_instance_sum():
     [finding] = _cluster("check_idle_instances", _members("db.r5.2xlarge"))
-    assert finding.monthly_savings == pytest.approx(3 * rds_monthly("db.r5.2xlarge"), abs=0.05)
+    assert finding.monthly_savings == pytest.approx(3 * rds_monthly("db.r5.2xlarge", "postgres"), abs=0.05)
 
 
 def test_cluster_counted_once_in_totals():

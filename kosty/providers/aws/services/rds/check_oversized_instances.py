@@ -108,7 +108,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                     if avg < cpu_threshold:
                         # The difference with the next smaller class (25-50%), both
                         # instances of a Multi-AZ deployment.
-                        saving, target = downsize(instance_class, rds_monthly)
+                        saving, target = downsize(instance_class, lambda klass: rds_monthly(klass, db.get('Engine')))
                         if not fits_burst_baseline(instance_class, target, avg):
                             continue  # above the smaller class's CPU baseline: surplus credits billed
                         writer = failover.get(db['DBInstanceIdentifier'])
@@ -192,6 +192,8 @@ def _smallest_rds_size(instance_class: str) -> bool:
     """
     family, _, size = str(instance_class).rpartition('.')
     # memory families without a large size (RDS: db.x2iedn and db.x1e start at
-    # xlarge); db.c6gd (Multi-AZ DB clusters) starts at medium
-    return size == {'db.x2iedn': 'xlarge', 'db.x1e': 'xlarge', 'db.x1': '16xlarge', 'db.c6gd': 'medium'}.get(
+    # xlarge); db.c6gd (Multi-AZ DB clusters) starts at medium; the previous
+    # generation db.m1 / db.m2 / db.m3 at small / xlarge / medium (price list)
+    return size == {'db.x2iedn': 'xlarge', 'db.x1e': 'xlarge', 'db.x1': '16xlarge', 'db.c6gd': 'medium',
+                    'db.m1': 'small', 'db.m2': 'xlarge', 'db.m3': 'medium'}.get(
         family, 'micro' if family.startswith('db.t') else 'large')

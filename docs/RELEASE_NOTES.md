@@ -465,6 +465,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     the error is recorded and no RDS for MySQL, MariaDB or PostgreSQL DB instance or Aurora
     database is reported idle, unused or oversized (Oracle, SQL Server, Db2, RDS Custom and the
     instances of a Multi-AZ DB cluster, which have no Blue/Green deployment, still are).
+  - ebs-001 / ec2-001 price EBS Adaptive volumes (`gp3a`, `io2a`) by their provisioned IOPS
+    and throughput only (the data they hold is billed too, but DescribeVolumes does not give
+    it: the risk says so; they were $0.10 per provisioned GB), and Multi-AZ gp3 / io2 volumes
+    at their Multi-AZ prices (twice the storage price); io2 IOPS above 64,000 cost $0.03185 (was
+    $0.032). RDS for PostgreSQL is priced at its own rates (4% to 9% above MySQL on the
+    older families), and every RDS class of the price list is priced (122 said "price
+    unknown"). s3-001 no longer reports a bucket holding incomplete multipart uploads (fewer
+    findings).
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -2749,6 +2757,37 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **Tests (lot 177):** rds-001's left-to-right cluster price is tested on the check (four
   members whose `sum()` and left-to-right sum round apart on Python 3.12+), not on its source
   text; the `--profiles` total is tested on lines whose two sums differ.
+- **EBS Adaptive and Multi-AZ volumes (lot 178):** ebs-001 (detached volume) and ec2-001
+  (stopped instance) priced a `gp3a` / `io2a` volume (EBS Adaptive volumes, billed for the data
+  they hold) at $0.10 per provisioned GB with its IOPS unbilled (a detached 1,000 GiB io2a with
+  20,000 IOPS: $100.00/mo, where its IOPS alone are $1,300), and a Multi-AZ (`multi-az-1`) gp3
+  / io2 volume at the single-AZ prices (half). DescribeVolumes does not give the data an
+  Adaptive volume holds: its provisioned IOPS and throughput are priced (gp3a has no free
+  baseline: $0.005 per IOPS and $0.04 per MiB/s; io2a has io2's IOPS tiers) and the risk says
+  "the data it holds is billed too, not included". Multi-AZ volumes have their own prices (gp3
+  $0.16 per GB-month, $0.010 per IOPS above 3,000, $0.080 per MB/s above 125; io2 $0.25 per
+  GB-month, IOPS $0.13 / $0.091 / $0.0637 by tier). botocore 1.43.1 (the minimum) drops the
+  Multi-AZ field: such a volume keeps the single-AZ price there. io2's IOPS above 64,000 cost
+  $0.03185, the price list's figure (it was $0.032, as the pricing page rounds it). ebs-007
+  (low I/O) no longer advises copying an Adaptive volume to a smaller one, which saves
+  nothing: it says what is billed and that unneeded provisioned IOPS can be lowered.
+- **RDS for PostgreSQL prices (lot 178):** rds-001 to rds-004 priced RDS for PostgreSQL at the
+  MySQL rate, with no note: 4% to 9% low on the `db.t2`, `db.t3`, `db.m4`, `db.m5`, `db.m6g`,
+  `db.m6i`, `db.r4`, `db.r5`, `db.r6g`, `db.r6i` and older classes (a `db.r5.2xlarge`
+  $700.80/mo instead of $730.00). They use PostgreSQL's own prices (the newer families cost
+  the same as MySQL).
+- **RDS classes priced (lot 178):** 122 Single-AZ classes of the price list were "price
+  unknown" (no saving): `db.m7i`, `db.r7i`, `db.m8g`, `db.r8g`, `db.m8a`, `db.r8a`, `db.m9g`,
+  `db.r9g`, `db.x2g`, `db.r5b`, `db.m6in`, `db.r6in` and the previous-generation `db.m1`,
+  `db.m2`, `db.m3`, `db.r3`, `db.t1`; the family scaling mispriced 12 others (`db.m7g`
+  above large, `db.r7g` from 4xlarge, `db.m4.4xlarge` and `db.m4.10xlarge`, by up to $11.68/mo). Every
+  Single-AZ class of the MySQL / PostgreSQL price list (305, us-east-1) is listed, at its
+  price; the Multi-AZ DB cluster classes already were.
+- **s3-001 and incomplete multipart uploads (lot 178):** a bucket whose only content is
+  incomplete multipart uploads (their parts are billed until the upload is completed or
+  aborted; s3-002 reports those older than 7 days) was "Empty bucket ... Minimal cost".
+  s3-001 lists the bucket's multipart uploads too (`s3:ListBucketMultipartUploads`, already in
+  the documented policy for s3-002) and no longer reports it; s3-003 is unchanged.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
