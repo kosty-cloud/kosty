@@ -8,7 +8,6 @@ execution, and output in one place so individual command files stay thin.
 from ..core.interrupts import run_async
 import click
 import json
-import os
 import re
 from datetime import datetime, timezone
 from ..core.config import (AGE_DAYS_MAX, ConfigManager, DEFAULT_MAX_WORKERS, blank,
@@ -211,7 +210,12 @@ def session_or_exit(ctx, config_manager, region=None):
               " Configure credentials or set aws_profile / role_arn in kosty.yaml.", file=sys.stderr)
         ctx.exit(3)
     from kosty.providers.aws import session_utils
-    problem = session_utils.rejected_credentials(session)
+    try:
+        problem = session_utils.rejected_credentials(session)
+    except AWSUnavailableError as exc:
+        # STS throttled / unreachable after its retries: retry later (5), at once
+        print(f"\n❌ {exc}", file=sys.stderr)
+        ctx.exit(5)
     if problem:
         # Wrong keys used to surface per check as "permission denied" (exit 4),
         # an expired SSO login as 148 failed checks (exit 1), with a "0 issues" report.
@@ -468,6 +472,8 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
     strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
     plugin_errors = _ensure_plugins_loaded(strict=strict_plugins, debug=debug)
 
+    if not check_id:
+        service_checks_or_exit(ctx, [service_name])
     if check_id:
         from ..core.registry import registry
         entry = registry.get_check(check_id)
@@ -611,20 +617,36 @@ def _ensure_plugins_loaded(strict: bool = False, debug: bool = False):
     global _PLUGIN_LOAD_ERRORS
     if registry.count > 0 and _PLUGIN_LOAD_ERRORS is not None and not strict:
         return list(_PLUGIN_LOAD_ERRORS)
-    from ..core.loader import PluginLoader
-    loader = PluginLoader()
-    plugins_dir = os.path.join(os.path.dirname(__file__), '..', 'providers', 'aws', 'services')
-    plugins_dir = os.path.abspath(plugins_dir)
-    if os.path.isdir(plugins_dir):
-        loader.load_directory(plugins_dir, strict=strict, debug=debug)
-        for warning in loader.warnings:
-            print(f"⚠️  plugin loader: {warning}", file=sys.stderr)
-        for error in loader.errors:
-            print(f"❌ plugin loader: {error}", file=sys.stderr)
-        for warning in registry.warnings:
-            print(f"⚠️  registry: {warning}", file=sys.stderr)
+    from ..core import loader as loader_module
+    loader = loader_module.PluginLoader()
+    plugins_dir = loader_module.native_plugins_dir()
+    # Not skipped when it is no directory (kosty run from a zip): the loader
+    # says so, exit 1, instead of "No issues found" from 0 checks.
+    loader.load_directory(plugins_dir, strict=strict, debug=debug)
+    loader.require_checks(plugins_dir)
+    for warning in loader.warnings:
+        print(f"⚠️  plugin loader: {warning}", file=sys.stderr)
+    for error in loader.errors:
+        print(f"❌ plugin loader: {error}", file=sys.stderr)
+    for warning in registry.warnings:
+        print(f"⚠️  registry: {warning}", file=sys.stderr)
     _PLUGIN_LOAD_ERRORS = list(loader.errors)
     return list(_PLUGIN_LOAD_ERRORS)
+
+
+def service_checks_or_exit(ctx, services) -> None:
+    """Exit 1 when a service to scan has no check loaded (its plugins missing or refused).
+
+    Its scan would run nothing and say "No issues found", exit 0. A cost / security
+    filter that leaves no check of a loaded service is not this case.
+    """
+    import sys
+    from ..core.registry import registry
+    missing = [service for service in services if service and not registry.get_checks_by_service(service)]
+    if missing:
+        print(f"❌ No {', '.join(missing)} check is available (its plugins are missing or were refused; see the"
+              f" messages above): nothing would be scanned", file=sys.stderr)
+        ctx.exit(1)
 
 
 # Errors of the first plugin load in this process (None = not loaded yet).

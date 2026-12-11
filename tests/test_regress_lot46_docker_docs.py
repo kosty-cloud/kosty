@@ -46,8 +46,11 @@ def test_smoke_test_runs_the_checks(workflow, job, step):
     a tampered plugin, a missing manifest or a plugin import error passed."""
     run = next(s["run"] for s in _steps(workflow, job) if s.get("name") == step)
     assert "--network none" in run and "AWS_ACCESS_KEY_ID=" in run
-    assert 'test "$code" -eq 5' in run                  # checks ran and could not reach AWS
-    assert "could not complete" in run and "plugin loader" in run and "Refused" in run
+    # STS unreachable stops before the scan (exit 5, lot 183): the plugins are loaded on
+    # their own, strict (verified against plugins.sha256), and must all load
+    assert 'test "$code" -eq 5' in run and "AWS STS could not be reached" in run
+    assert "_ensure_plugins_loaded(strict=True)" in run and "registry.count < 100" in run
+    assert "plugin loader" in run and "Refused" in run
     assert "find_spec" in run                            # no pip / setuptools in the image
 
 

@@ -138,8 +138,7 @@ jobs:
             code=$?
             set -e
             test "$code" -eq 3
-            # fake credentials, no network: the plugins load and the checks run (exit 5,
-            # AWS unreachable); a refused or broken plugin shows in the loader output
+            # fake credentials, no network: STS cannot be reached, exit 5 before the scan
             set +e
             docker run --rm --network none -e AWS_ACCESS_KEY_ID=AKIAFAKEFAKEFAKE -e AWS_SECRET_ACCESS_KEY=fake \
               -e AWS_MAX_ATTEMPTS=1 -e AWS_EC2_METADATA_DISABLED=true "$image" ec2 audit > smoke.log 2>&1
@@ -147,8 +146,12 @@ jobs:
             set -e
             cat smoke.log
             test "$code" -eq 5
-            grep -q "could not complete" smoke.log
-            if grep -qE "plugin loader|Refused" smoke.log; then exit 1; fi
+            grep -q "AWS STS could not be reached" smoke.log
+            # every plugin loads, verified against plugins.sha256 (strict): a refused or
+            # broken plugin, a missing manifest or no check at all fails (loader output)
+            docker run --rm --network none --entrypoint python3 "$image" -c "import sys; from kosty.cli.utils import _ensure_plugins_loaded; from kosty.core.registry import registry; errors = _ensure_plugins_loaded(strict=True); print(registry.count, 'checks'); sys.exit(1 if errors or registry.count < 100 else 0)" > plugins.log 2>&1 || { cat plugins.log; exit 1; }
+            cat plugins.log
+            if grep -qE "plugin loader|Refused" plugins.log; then exit 1; fi
           done
 
       - name: Build and push

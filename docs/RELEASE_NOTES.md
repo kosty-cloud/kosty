@@ -9,7 +9,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 ### Upgrade notes (behaviour changes)
 - **Dependencies:** boto3 / botocore 1.43.1 at least (was 1.41.2): the first botocore whose
   SageMaker model has `ProductionVariant.InstancePools`; older ones drop the field, and
-  sagemaker-001 / -008 never saw a variant's instance pools there.
+  sagemaker-001 / -008 never saw a variant's instance pools there. The Docker image ships
+  boto3 / botocore 1.44.19 (3.13.0's: 1.44.15): botocore reads Multi-AZ EBS volumes from
+  1.44.16 on; with an older one (the 1.43.1 minimum included) a Multi-AZ volume is priced as a
+  single-AZ one, a lower bound.
 - **New IAM permissions:** 16 actions the 3.13.0 policy did not grant (added to the
   documented policy). A role built from the 3.13.0 policy needs them: without them, the
   checks record an AccessDenied and the run exits 4.
@@ -310,6 +313,18 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `ExpiredTokenCleanup` in an InvalidParameterValue the check goes on past: 0; with
     `--profiles`, an organization scan denied that way: 4): 3.13.0 exited 3, and stopped the
     check on the latter.
+  - 1: kosty run from a zip archive (zipapp, pex, a zip on `PYTHONPATH`): "kosty cannot load
+    its checks from ...: install kosty as a directory"; 3.13.0 loaded no check and said "No
+    issues found", exit 0. So does a scan that loaded no check at all, and a per-service command
+    (or `kosty ai audit`) whose service has no check loaded ("No SNS check is available").
+  - 1 without a traceback: a plugin file kosty cannot read (chmod 000, an I/O error) is
+    "Unreadable plugin: <file>", its checks are not loaded and the others run; 3.13.0 stopped
+    every command with a PermissionError traceback (exit 1).
+  - 5 before the scan: AWS STS throttled, failing or unreachable at startup with default-chain,
+    access-key, SSO or `aws_profile` credentials, after the startup call's own retries (a few
+    seconds), as with `role_arn`: 3.13.0 left it to the scan, where every check asked STS
+    again (exit 5 after about 10 minutes for `kosty audit`, about 45 s for `kosty ec2 audit`); with
+    no network at all no check runs.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -2846,8 +2861,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   baseline: $0.005 per IOPS and $0.04 per MiB/s; io2a has io2's IOPS tiers) and the risk says
   "the data it holds is billed too, not included". Multi-AZ volumes have their own prices (gp3
   $0.16 per GB-month, $0.010 per IOPS above 3,000, $0.080 per MB/s above 125; io2 $0.25 per
-  GB-month, IOPS $0.13 / $0.091 / $0.0637 by tier). botocore 1.43.1 (the minimum) drops the
-  Multi-AZ field: such a volume keeps the single-AZ price there. io2's IOPS above 64,000 cost
+  GB-month, IOPS $0.13 / $0.091 / $0.0637 by tier). botocore before 1.44.16 (the 1.43.1 minimum
+  included) drops the Multi-AZ field: such a volume keeps the single-AZ price there. io2's IOPS above 64,000 cost
   $0.03185, the price list's figure (it was $0.032, as the pricing page rounds it). ebs-007
   (low I/O) no longer advises copying an Adaptive volume to a smaller one, which saves
   nothing: it says what is billed and that unneeded provisioned IOPS (and gp3a throughput)
@@ -2995,6 +3010,47 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   an expired SSO login, a failing credential_process) are read as before. Permission errors
   are still found in the text: an InvalidParameterValue quoting a name with `AccessDenied`
   in it still exits 4.
+- **kosty run from a zip archive (lot 183):** imported from a zip (a zipapp, a pex, a zip on
+  `PYTHONPATH`), kosty skipped its plugins directory, which is no directory there: no check was
+  loaded and every command said "No issues found" or scanned "0" services, exit 0 (as in
+  3.13.0). The checks are loaded and integrity-checked (plugins.sha256) only from files on disk,
+  so a zip is refused rather than read: "kosty cannot load its checks from <path>: it is inside
+  the file <archive> ...: install kosty as a directory (pip install kosty)", exit 1. A scan that
+  loaded no check at all is a loader error too ("No check loaded from ...", exit 1), and a
+  per-service command or `kosty ai audit` whose service has no check loaded (its files gone
+  without a plugins.sha256 to name them) exits 1, "No SNS check is available", instead of "No
+  issues found".
+- **Unreadable plugin file (lot 183):** a plugin file kosty could not read (chmod 000, an I/O
+  error) stopped every command with a PermissionError traceback (as in 3.13.0), though a broken
+  plugin is documented to be reported while the scan goes on. It is refused like a tampered
+  one: "Unreadable plugin: ec2/check_old_ami.py (Permission denied)", its checks are not loaded,
+  the others run, exit 1; an unreadable package `__init__.py` refuses its package.
+- **STS throttled at startup (lot 183):** with default-chain, access-key, SSO or `aws_profile`
+  credentials, a throttled, failing or unreachable STS at startup was left to the scan;
+  GetCallerIdentity is cached only once it answers, so every check asked it again with its
+  retries: `kosty audit` exited 5 after about 10 minutes (`kosty ec2 audit` after 53 s,
+  `--profiles` after over 7 minutes), where a `role_arn` profile stopped at once. The startup
+  call now stops the run after its own retries: "AWS STS could not be reached or is throttling
+  (...); retry later.", exit 5 in a few seconds; with `--profiles` that profile fails (exit 5).
+  Every check needs the account id, so none could have run. Rejected or expired credentials
+  still exit 3. The CI's Docker smoke test, whose offline run now stops before the plugins are
+  loaded, loads them on its own (strict mode, at least 100 checks).
+- **Docker image (lot 183):** the README said `~/.aws` is mounted writable so "SSO / aws login
+  tokens" can be refreshed, but an `aws login` profile (`login_session`) cannot be used in the
+  image: botocore's login provider needs `botocore[crt]` (awscrt), which the image does not
+  ship (MissingDependencyException, exit 3). The README says so and gives the way round
+  (`aws configure export-credentials --profile <name> --format env`, then the
+  environment-credentials command; with pip, `pip install "botocore[crt]"`). awscrt is not
+  added to the image (a native extension per architecture in the hash-locked image, for one
+  login method), nor as a kosty extra (botocore's own `crt` extra pins the matching awscrt).
+  The image's boto3 / botocore go from 1.44.15 to 1.44.19: 1.44.15 drops DescribeVolumes'
+  `MultiAvailabilityZoneConfiguration` (added in botocore 1.44.16), so the image priced a
+  100 GiB Multi-AZ gp3 volume $8.00/mo instead of $16.00 (the lot 178 bullet named the 1.43.1
+  minimum only).
+- **Tests (lot 183):** the test fixtures also clear the warned-once sets
+  `config._DUPLICATES_WARNED` and `cloudwatch_utils._CLAMP_WARNED` (and
+  `engine_scanner._PRINTED_WARNINGS` after each test too): a test reading the same relative
+  kosty.yaml as an earlier one saw no duplicate-key warning.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
