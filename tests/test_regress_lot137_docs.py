@@ -672,6 +672,9 @@ CHANGES = [
     ('--profiles: a configuration error naming an error code exits 1, not 3',
      '`--profiles`: configuration errors are not credential failures (lot 180)', 'Exit codes',
      'a profile that fails on its configuration (every region excluded, a refused retry setting)'),
+    ('an AWS error message quoting ExpiredTokenGuard / ExpiredTokenCleanup: 4 / 0, not 3',
+     'Names in AWS error messages (lot 180)', 'Exit codes',
+     'service control policy `ExpiredTokenGuard` in an UnauthorizedOperation: 4'),
 ]
 
 

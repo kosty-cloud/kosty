@@ -302,6 +302,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     refused retry setting) even when its message contains an error code name (a profile named
     `ExpiredToken`, `AWS_RETRY_MODE=ExpiredToken`): 3.13.0 counted it as a credentials failure,
     exit 3.
+  - 4 / 0: an AWS error whose message quotes a name containing a credentials error code (a
+    service control policy `ExpiredTokenGuard` in an UnauthorizedOperation: 4; a tag value
+    `ExpiredTokenCleanup` in an InvalidParameterValue the check goes on past: 0): 3.13.0 exited
+    3, and stopped the check on the latter.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -2801,14 +2805,24 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   unavailability (5) are judged by their kind, and botocore's own errors by their type, never
   by their text, which quotes profile names, endpoints and values (a source profile named
   `ExpiredToken` without credentials now says "could not be loaded", exit 3 as before, not
-  "expired or unusable ... run `aws sso login`"). An error AWS answered, and a message
-  wrapping one (an organization scan that could not start), are read as before.
+  "expired or unusable ... run `aws sso login`"). A message wrapping an error (an
+  organization scan that could not start) is read as before.
 - **Docs (lot 180):** the lot 177 bullet and upgrade note said what 3.13.0 did with an invalid
   retry setting for the default chain and a plain `aws_profile` only: they now say it for
   kosty.yaml `role_arn` ("Failed to assume role", exit 3), an SSO profile, a ~/.aws/config
   role profile and `--organization`, where 3.13.0 also refused an invalid profile `retry_mode`
   and invalid attempts kosty.yaml `max_retries` replaces (these now scan), and for values
   containing an error code name (exit 3).
+- **Names in AWS error messages (lot 180):** an AWS error whose message quoted a name containing
+  a credentials error code was a credentials failure: an UnauthorizedOperation naming a
+  service control policy `ExpiredTokenGuard` exited 3 (not 4), and an InvalidParameterValue
+  quoting a tag value `ExpiredTokenCleanup` stopped its check as expired credentials would
+  and exited 3 (not 0), in single runs and `--profiles` alike. An AWS answer is a credentials
+  error by its error code only (ExpiredToken, RequestExpired, SignatureDoesNotMatch ...), for
+  the exit code and for the check that met it; errors without an AWS answer (no credentials,
+  an expired SSO login, a failing credential_process) are read as before. Permission errors
+  are still found in the text: an InvalidParameterValue quoting a name with `AccessDenied`
+  in it still exits 4.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
