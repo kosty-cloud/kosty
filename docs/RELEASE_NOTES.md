@@ -539,9 +539,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     $0.017 per vCPU-hour, for 4 vCPUs at least), on the instance's vCPUs (its
     `ProcessorFeatures` when Optimize CPU set them): an idle Developer Edition `db.r7i.xlarge`
     is $499.32/mo, a licence-included Enterprise `db.m7i.large` $1,292.10. Multi-AZ counts the
-    SQL Server licence once, for the active instance: rds-004 saves the standby's instance and
-    Windows fee. When the vCPUs are unknown (a class or `ProcessorFeatures` kosty cannot read),
-    the risk says the fees are not included. Licence-included SQL Server on the older families
+    licence fees once, for the active instance (whether the standby's Windows fee is billed is
+    not documented; the risk gives its amount, "if billed, not included"): rds-004 saves the
+    standby's instance price (a licence-included Enterprise `db.m7i.xlarge`: $259.88). rds-002
+    prices the smaller class with the instance's vCPUs when Optimize CPU lowered them, and
+    never reports a negative saving ("costs more ...: no saving"). When the vCPUs are unknown
+    (a class or `ProcessorFeatures` kosty cannot read), the risk says the fees are not
+    included. Licence-included SQL Server on the older families
     (licence in the price, 1.2x to 8x the MySQL rate), Aurora and RDS Custom stay at the MySQL
     baseline and say so, as does every other engine priced there (SQL Server's `db.x1`,
     `db.x1e` and `db.z1d` licence-included classes, outside the MySQL price list, stay "price
@@ -2883,7 +2887,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **RDS for Db2 and Oracle prices (lot 178):** Db2 (bring-your-own-license or AWS Marketplace,
   whose instance prices are PostgreSQL's: Standard Edition on every class, Advanced Edition
   but for 7 classes up to $0.003/hour apart) was priced at the MySQL rate, with no note for
-  bring-your-own-license: up to 6% low (a `db.m6i.2xlarge` $499.32/mo instead of $519.76), 61
+  bring-your-own-license: up to 6.2% low (a `db.m6i.2xlarge` $499.32/mo instead of $519.76), 61
   of its 84 classes unpriced; Oracle bring-your-own-license too, with no note: up to 7.3% high
   (`db.r5`, `db.r5b`, `db.r5d`, `db.r6i` ...: a `db.r6i.24xlarge` $8,760.00 instead of
   $8,164.32), its `db.m6i.metal` / `db.r6i.metal` priced as a large size ($124.83 instead of
@@ -3035,9 +3039,16 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   the EC2 vCPUs from 2xlarge: RDS disables simultaneous multithreading, or half the cores on
   AMD) or the instance's `ProcessorFeatures` (Optimize CPU); when kosty cannot read them, the
   risk says "licence fees per vCPU not included: vCPU count unknown". A Multi-AZ instance
-  counts the instance and Windows twice and the SQL Server licence once ("RDS optimizes to
-  reduce SQL Server software charges for only a single active node", AWS, 2025-12): rds-004
-  saves the standby's instance and Windows fee, rds-002 the difference of both. A Developer
+  counts the instance twice and the licence fees once: the SQL Server licence is billed for the
+  active instance ("RDS optimizes to reduce SQL Server software charges for only a single
+  active node", AWS, 2025-12), and whether the standby's Windows fee is billed is not
+  documented, so it is left out and its amount given ("the standby's Windows licence fee,
+  $134.32/mo if billed, not included"): rds-004 saves the standby's instance price, rds-002
+  the difference of the totals. rds-002 prices the smaller class with as many vCPUs as the
+  instance has when Optimize CPU set them, up to what that class allows (with its defaults, a
+  licence-included Enterprise `db.m7i.48xlarge` cut to 4 vCPUs got -$7,285.40/mo "downsize to
+  db.m7i.24xlarge"), and no RDS check reports a negative saving: a dearer smaller class is
+  "costs more than ...: no saving". A Developer
   Edition `db.r7i.xlarge` was $365.00/mo (MySQL rate, no note), it is $499.32; a
   licence-included Enterprise `db.m7i.large` $129.94, it is $1,292.10; bring-your-own-media
   got the MySQL rate and "price differs". Developer Edition's `db.m6i` / `db.r6i`, whose

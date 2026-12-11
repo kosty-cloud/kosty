@@ -2,8 +2,9 @@ from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.services._pricing import (downsize, engine_price_note, fits_burst_baseline, rds_cluster_monthly,
-                                                    rds_monthly)
+from kosty.providers.aws.services._pricing import (downsize, downsized_processor_features, engine_price_note,
+                                                    fits_burst_baseline, rds_cluster_monthly, rds_monthly,
+                                                    standby_windows_monthly, standby_windows_note)
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
@@ -109,12 +110,17 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                         # The difference with the next smaller class (25-50%), both
                         # instances of a Multi-AZ deployment. The instance's own processor
                         # features (SQL Server's licence fees per vCPU); the smaller class
-                        # with its defaults.
+                        # with as many vCPUs as it allows, up to the instance's (Optimize
+                        # CPU), else its defaults.
+                        def features(klass):
+                            if klass == instance_class:
+                                return db.get('ProcessorFeatures')
+                            return downsized_processor_features(instance_class, klass, db.get('ProcessorFeatures'))
+
                         def monthly(klass, multi_az=False):
-                            return rds_monthly(klass, db.get('Engine'), db.get('LicenseModel'),
-                                               db.get('ProcessorFeatures') if klass == instance_class else None,
-                                               multi_az)
+                            return rds_monthly(klass, db.get('Engine'), db.get('LicenseModel'), features(klass), multi_az)
                         saving, target = downsize(instance_class, monthly)
+                        saving = max(saving, 0.0)   # a dearer smaller class saves nothing (_no_saving_note)
                         if not fits_burst_baseline(instance_class, target, avg):
                             continue  # above the smaller class's CPU baseline: surplus credits billed
                         writer = failover.get(db['DBInstanceIdentifier'])
@@ -128,8 +134,14 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                                 blue_green.append(blue_green_members(rds))
                             if blue_green_role(db, blue_green[0])[0] in ('target', 'invalid', 'unknown'):
                                 continue  # green copy (or deployments unreadable: error recorded)
-                        savings = (downsize(instance_class, lambda klass: monthly(klass, True))[0]
+                        savings = (max(downsize(instance_class, lambda klass: monthly(klass, True))[0], 0.0)
                                    if db.get('MultiAZ') else saving)
+                        # Multi-AZ: the standby's Windows licence fee is not counted (rds_monthly)
+                        windows = (round(standby_windows_monthly(instance_class, db.get('Engine'), db.get('LicenseModel'),
+                                                                 features(instance_class))
+                                         - standby_windows_monthly(target, db.get('Engine'), db.get('LicenseModel'),
+                                                                   features(target)), 2)
+                                   if db.get('MultiAZ') and target and savings else 0.0)
                         if multi_az_cluster_member(db):
                             # its instances cannot be modified alone: the cluster is
                             # reported once every member is oversized
@@ -146,6 +158,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                                     if writer else "")
                                  + engine_price_note(db.get('Engine'), db.get('LicenseModel'), db['DBInstanceClass'],
                                                      db.get('ProcessorFeatures'))
+                                 + standby_windows_note(windows, lower=True)
                                  + ("" if savings else _no_saving_note(instance_class, target, monthly)),
                             arn=db['DBInstanceArn'],
                             monthly_savings=savings,
@@ -194,14 +207,17 @@ def _no_saving_note(instance_class, target, monthly) -> str:
     """Why a downsize carries no saving: the class is not priced, kosty knows no
     smaller class of its family (Oracle's db.r5.2xlarge.tpc2.mem4x ...), the
     smaller class is not priced, or it costs the same (Oracle BYOL's db.r6i.metal
-    and db.r6i.24xlarge, price list). Like the other zero-saving cases, the low CPU
-    is still reported, the note says why nothing is saved."""
+    and db.r6i.24xlarge, price list) or more (never a negative saving). Like the
+    other zero-saving cases, the low CPU is still reported, the note says why
+    nothing is saved."""
     if not monthly(instance_class):
         return f" (price unknown for {instance_class})"
     if not target:
         return " (no smaller class known in its family: no saving computed)"
     if not monthly(target):
         return f" (price unknown for {target})"
+    if monthly(target) > monthly(instance_class):
+        return f" ({target} costs more than {instance_class}: no saving)"
     return f" ({target} costs the same as {instance_class}: no saving)"
 
 
