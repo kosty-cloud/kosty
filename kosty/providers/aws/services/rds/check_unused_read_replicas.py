@@ -7,7 +7,8 @@ from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.rds._engines import (blue_green_capable, blue_green_members, blue_green_role,
                                                         invalid_green_note, rds_only, relay_replica)
-from kosty.providers.aws.services._pricing import engine_price_note, rds_monthly
+from kosty.providers.aws.services._pricing import (engine_price_note, rds_monthly, standby_windows_monthly,
+                                                    standby_windows_note)
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from typing import List, TYPE_CHECKING
@@ -57,8 +58,8 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
             try:
                 role, deployment = blue_green_role(db, blue_green)
                 if role not in ('source', 'target', 'unknown'):
-                    monthly = (rds_monthly(db.get('DBInstanceClass', ''), db.get('Engine'), db.get('LicenseModel'))
-                               * (2 if db.get('MultiAZ') else 1))
+                    monthly = rds_monthly(db.get('DBInstanceClass', ''), db.get('Engine'), db.get('LicenseModel'),
+                                          db.get('ProcessorFeatures'), multi_az=bool(db.get('MultiAZ')))
                     findings.append(Finding(
                         check_id="aws-rds-003", service="RDS",
                         resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
@@ -67,7 +68,11 @@ def check_unused_read_replicas(session: 'boto3.Session', region: str, days=7, **
                         risk="A replica nobody reads from: its whole instance cost is the saving"
                              + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
                              + (invalid_green_note(deployment) if role == 'invalid' else "")
-                             + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
+                             + engine_price_note(db.get('Engine'), db.get('LicenseModel'), db.get('DBInstanceClass'),
+                                                 db.get('ProcessorFeatures'))
+                             + (standby_windows_note(standby_windows_monthly(
+                                 db.get('DBInstanceClass'), db.get('Engine'), db.get('LicenseModel'),
+                                 db.get('ProcessorFeatures'))) if db.get('MultiAZ') else "")
                              + ("" if monthly else f" (price unknown for {db.get('DBInstanceClass')})"),
                         arn=db['DBInstanceArn'], monthly_savings=monthly,
                     ))

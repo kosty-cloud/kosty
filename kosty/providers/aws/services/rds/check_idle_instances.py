@@ -13,7 +13,8 @@ from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, auror
                                                         relay_replica, replica_note)
 from kosty.providers.aws.cloudwatch_utils import metric_values, metric_window_days
 from kosty.providers.aws.services._age import created_after
-from kosty.providers.aws.services._pricing import rds_cluster_monthly, rds_monthly, engine_price_note
+from kosty.providers.aws.services._pricing import (rds_cluster_monthly, rds_monthly, engine_price_note,
+                                                    standby_windows_monthly, standby_windows_note)
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -87,8 +88,8 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                 kept, writer = failover.get(db.get('DBClusterIdentifier'), ((), None))
                 names = ', '.join(sorted(kept))
                 avg = sum(values) / len(values)
-                monthly = (rds_monthly(db['DBInstanceClass'], db.get('Engine'), db.get('LicenseModel'))
-                           * (2 if db.get('MultiAZ') else 1))
+                monthly = rds_monthly(db['DBInstanceClass'], db.get('Engine'), db.get('LicenseModel'),
+                                      db.get('ProcessorFeatures'), multi_az=bool(db.get('MultiAZ')))
                 if multi_az_cluster_member(db):
                     # its instances cannot be deleted alone: the cluster is
                     # reported once every member is idle (each member is one
@@ -114,7 +115,11 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                           + (f" (Aurora writer: deleting it fails the cluster over to"
                              f" {', '.join(sorted(set(kept) - idle_ids))}, not idle)"
                              if writer == db['DBInstanceIdentifier'] and set(kept) - idle_ids else "")
-                          + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
+                          + engine_price_note(db.get('Engine'), db.get('LicenseModel'), db['DBInstanceClass'],
+                                              db.get('ProcessorFeatures'))
+                          + (standby_windows_note(standby_windows_monthly(
+                              db['DBInstanceClass'], db.get('Engine'), db.get('LicenseModel'),
+                              db.get('ProcessorFeatures'))) if db.get('MultiAZ') else "")
                           + ("" if monthly else f" (price unknown for {db['DBInstanceClass']})")),
                     arn=db['DBInstanceArn'],
                     monthly_savings=round(monthly, 2),

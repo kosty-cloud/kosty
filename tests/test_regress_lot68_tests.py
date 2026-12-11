@@ -33,7 +33,8 @@ def test_rds_checks_pass_the_licence_model(check):
             _rds_001([0.0])
         else:
             _rds_002("db.r5.4xlarge", "mysql", ["db.r5.large", "db.r5.4xlarge"])
-    assert calls and all(len(args) == 2 for args in calls)
+    # engine, LicenseModel and (lot 181) the instance class and its processor features
+    assert calls and all(len(args) == 4 and args[2] == "db.r5.4xlarge" for args in calls)
 
 
 # --------------------------------------------------------------------------
