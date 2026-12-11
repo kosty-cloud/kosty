@@ -10,6 +10,7 @@ from .utils import (
     common_options,
     execute_engine_command,
     _ensure_plugins_loaded,
+    service_checks_or_exit,
     _resolve_scan_params,
     _run_scan,
     check_overrides,
@@ -75,6 +76,8 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
     strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
     validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=session)
     plugin_errors = _ensure_plugins_loaded(strict=strict_plugins, debug=debug)
+    service_checks_or_exit(ctx, [name for name in ('Bedrock', 'SageMaker')
+                                 if not (config_manager and config_manager.should_exclude_service(name))])
 
     finding_type_filter = None
     if method == 'cost_audit':

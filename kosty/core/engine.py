@@ -143,6 +143,10 @@ class ScanEngine:
         """
         return self._loader.load_directory(path, debug=debug, strict=strict)
 
+    def require_checks(self, path: str, provider: str = "aws") -> None:
+        """A loader error when no *provider* check is registered (PluginLoader.require_checks)."""
+        self._loader.require_checks(path, provider)
+
 
     def run(
         self,

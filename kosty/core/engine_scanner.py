@@ -33,7 +33,6 @@ Notes on temporary credential lifecycle:
     in memory for the duration of the scan.
 """
 
-import os
 import sys
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -147,20 +146,20 @@ class EngineScanner:
         Loader warnings (e.g. a plugin missing from the manifest) are routed
         to stderr so they surface outside --debug.
         """
-        plugins_dir = os.path.join(
-            os.path.dirname(__file__), '..', 'providers', 'aws', 'services'
-        )
-        plugins_dir = os.path.abspath(plugins_dir)
-        if os.path.isdir(plugins_dir):
-            self._engine.load_plugins(plugins_dir, debug=self.debug, strict=self.strict_plugins)
-            # --profiles loads the plugins once per profile: each warning once.
-            messages = ([f"❌ plugin loader: {e}" for e in self._engine.loader_errors]
-                        + [f"⚠️  plugin loader: {w}" for w in self._engine.loader_warnings]
-                        + [f"⚠️  registry: {w}" for w in registry.warnings])
-            for message in messages:   # a refused plugin is named, not only counted
-                if message not in _PRINTED_WARNINGS:
-                    _PRINTED_WARNINGS.add(message)
-                    print(message, file=sys.stderr)
+        from . import loader
+        plugins_dir = loader.native_plugins_dir()
+        # Not skipped when it is no directory (kosty run from a zip): the loader
+        # says so, a loader error (exit 1), instead of a clean scan of 0 checks.
+        self._engine.load_plugins(plugins_dir, debug=self.debug, strict=self.strict_plugins)
+        self._engine.require_checks(plugins_dir)
+        # --profiles loads the plugins once per profile: each warning once.
+        messages = ([f"❌ plugin loader: {e}" for e in self._engine.loader_errors]
+                    + [f"⚠️  plugin loader: {w}" for w in self._engine.loader_warnings]
+                    + [f"⚠️  registry: {w}" for w in registry.warnings])
+        for message in messages:   # a refused plugin is named, not only counted
+            if message not in _PRINTED_WARNINGS:
+                _PRINTED_WARNINGS.add(message)
+                print(message, file=sys.stderr)
 
     async def run_comprehensive_scan(self) -> CostOptimizationReporter:
         """Run all registered checks and return a populated reporter."""

@@ -765,6 +765,25 @@ CHANGES = [
     ('rds-001 / rds-002: db.m6g / db.r6g / db.r6i / db.t4g prices up to 6.5% lower than 3.13.0',
      '**Costs:** db.m6g / db.r6g / db.r6i / db.t4g prices', 'Costs',
      '26 `db.m6g` / `db.r6g` / `db.r6i` / `db.t4g` classes'),
+    # lot 183 (audit 48)
+    ('kosty run from a zip exits 1 (3.13.0: no check loaded, "No issues found", exit 0)',
+     'kosty run from a zip archive (lot 183)', 'Exit codes',
+     '1: kosty run from a zip archive (zipapp, pex, a zip on `PYTHONPATH`)'),
+    ('a scan / service with no check loaded exits 1, not "No issues found"',
+     'A scan that loaded no check at all is a loader error too', 'Exit codes',
+     'a per-service command (or `kosty ai audit`) whose service has no check loaded'),
+    ('an unreadable plugin file: a loader error, the scan runs (3.13.0: traceback)',
+     'Unreadable plugin file (lot 183)', 'Exit codes',
+     '1 without a traceback: a plugin file kosty cannot read'),
+    ('STS throttled / unreachable at startup: exit 5 before the scan (3.13.0: after it)',
+     'STS throttled at startup (lot 183)', 'Exit codes',
+     '5 before the scan: AWS STS throttled, failing or unreachable at startup'),
+    ('a startup STS throttling burst beyond the configured retries exits 5 (3.13.0 scanned on)',
+     'A throttling burst that outlasts\n  the configured retries', 'Exit codes',
+     '5: a short STS throttling burst at startup that outlasts the configured retries'),
+    ('Docker image botocore 1.44.19: Multi-AZ EBS volumes priced as such in the image',
+     'The image\'s boto3 / botocore go from 1.44.15 to 1.44.19', 'Dependencies',
+     'The Docker image ships boto3 / botocore 1.44.19 (3.13.0\'s: 1.44.15)'),
 ]
 
 

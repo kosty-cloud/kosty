@@ -855,7 +855,7 @@ def ebs_monthly(size_gb: float) -> float:
 
 
 def is_multi_az_volume(volume) -> bool:
-    """True for a Multi-AZ EBS volume (botocore 1.44+ reads the field; older
+    """True for a Multi-AZ EBS volume (botocore 1.44.16+ reads the field; older
     versions drop it: the volume is then priced single-AZ, a lower bound)."""
     config = (volume or {}).get('MultiAvailabilityZoneConfiguration') or {}
     return config.get('ConfigurationType') == 'multi-az-1'

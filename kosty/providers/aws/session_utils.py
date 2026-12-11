@@ -122,9 +122,12 @@ def rejected_credentials(session: Any) -> str:
 
     One GetCallerIdentity (cached and reused by every check). Rejected keys
     and expired or unusable credentials (ExpiredToken, an expired SSO login)
-    return their error code or name; other failures (network, throttling)
-    are left to the scan, which reports them.
+    return their error code or name. STS throttled, failing or unreachable
+    after its retries raises AWSUnavailableError (exit 5 before the scan, as
+    for a role_arn); other failures are left to the scan, which reports them.
     """
+    from kosty.core.config import _sts_unavailable
+    from kosty.core.exceptions import AWSUnavailableError
     from kosty.providers.aws.error_utils import error_code, is_credential_error, is_unavailable_error
     try:
         get_account_id(session)
@@ -141,6 +144,13 @@ def rejected_credentials(session: Any) -> str:
             return f"{code} on {operation}"
         if is_credential_error(exc):
             return code or type(exc).__name__
+        if _sts_unavailable(exc):
+            # Left to the scan, every check called GetCallerIdentity again (it
+            # is cached only once it answers) with its retries: a throttled
+            # STS made `kosty audit` exit 5 after about 10 minutes. Every
+            # check needs the account id (ARNs, findings), so nothing can be
+            # scanned without it.
+            raise AWSUnavailableError(describe_credentials_error(exc)[1]) from exc
     return ''
 
 
