@@ -9,7 +9,6 @@ import hashlib
 import http.server
 import os
 import shutil
-import subprocess
 import sys
 import threading
 import zipfile
@@ -379,8 +378,9 @@ def test_rejected_credentials_other_answers_unchanged(exc, expected):
 
 
 class _StsThrottled(http.server.BaseHTTPRequestHandler):
-    """STS answering Throttling to everything; counts the calls."""
+    """STS answering Throttling (to the first *burst* calls, every call when None); counts the calls."""
     calls = []
+    burst = None
 
     def log_message(self, *args):
         pass
@@ -388,6 +388,13 @@ class _StsThrottled(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode('utf-8', 'replace')
         type(self).calls.append(body)
+        if self.burst is not None and len(self.calls) > self.burst:
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/xml')
+            self.send_header('Content-Length', str(len(STS_OK)))
+            self.end_headers()
+            self.wfile.write(STS_OK)
+            return
         payload = (b'<ErrorResponse><Error><Type>Sender</Type><Code>Throttling</Code><Message>Rate exceeded'
                    b'</Message></Error><RequestId>r</RequestId></ErrorResponse>')
         self.send_response(400)
@@ -416,6 +423,7 @@ class _Recording(http.server.BaseHTTPRequestHandler):
 @pytest.fixture
 def throttled_sts():
     servers = []
+    _StsThrottled.burst = None
     for handler in (_StsThrottled, _Recording):
         handler.calls = []
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
@@ -445,6 +453,44 @@ def test_throttled_sts_at_startup_exits_5_at_once(kosty, throttled_sts, command)
         assert "[a] ✗ Failed: profile 'a': AWS STS could not be reached or is throttling" in result.stderr
     assert _Recording.calls == []
     assert 'Traceback' not in result.stderr
+
+
+@pytest.mark.parametrize('attempts, code', [('2', 5), ('3', 0)])
+def test_throttling_burst_beyond_the_configured_retries(kosty, fake_aws, throttled_sts, attempts, code):
+    """Review: two throttled GetCallerIdentity calls with one retry configured now stop the run
+    (exit 5; fea2347 / 3.13.0 scanned on, the checks' calls answered); a third attempt absorbs them."""
+    sts, _others = throttled_sts
+    _StsThrottled.burst = 2
+    result = kosty(['ec2', 'audit'], endpoint=fake_aws['ok'], AWS_ENDPOINT_URL_STS=sts, AWS_MAX_ATTEMPTS=attempts)
+    assert result.returncode == code, result.stderr[-2000:]
+    assert ('AWS STS could not be reached or is throttling' in result.stderr) == (code == 5)
+    if code == 0:
+        assert 'No issues found' in result.stdout
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX paths')
+def test_image_smoke_script_runs_the_checks_offline(tmp_path):
+    """Review: the Docker smoke test's offline run stopped at STS (no check ran); the
+    smoke script answers STS on 127.0.0.1 so `ec2 audit` loads and runs its checks, every
+    other endpoint unreachable: exit 5, "could not complete". Run here from the source tree
+    with every other endpoint on a closed local port (and the lot 132 socket guard)."""
+    import subprocess
+    (tmp_path / 'guard').mkdir()
+    (tmp_path / 'guard' / 'sitecustomize.py').write_text(GUARD)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('AWS_', 'KOSTY_', 'PYTHON'))}
+    env.update(HOME=str(tmp_path), AWS_CONFIG_FILE=str(tmp_path / 'none'),
+               AWS_SHARED_CREDENTIALS_FILE=str(tmp_path / 'none'), AWS_EC2_METADATA_DISABLED='true',
+               AWS_ACCESS_KEY_ID='AKIAFAKEFAKEFAKEFAKE', AWS_SECRET_ACCESS_KEY='fake',
+               AWS_MAX_ATTEMPTS='1', AWS_ENDPOINT_URL='http://127.0.0.1:9',
+               PYTHONPATH=os.pathsep.join([str(tmp_path / 'guard'), ROOT]),
+               KOSTY_TEST_GUARD_LOG=str(tmp_path / 'blocked.log'))
+    result = subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'smoke_image_checks.py')],
+                            cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=240)
+    output = result.stdout + result.stderr
+    assert result.returncode == 5, output[-2000:]
+    assert 'could not complete' in output and 'AWS STS could not be reached' not in output
+    assert 'plugin loader' not in output and 'Refused' not in output
+    assert not (tmp_path / 'blocked.log').exists()
 
 
 def test_session_or_exit_exits_5(tmp_path, monkeypatch):
