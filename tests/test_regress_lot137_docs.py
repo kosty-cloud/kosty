@@ -603,6 +603,13 @@ CHANGES = [
      'bedrock-005 / sagemaker-005 count a FIPS endpoint'),
     # lot 175 review (audit 45): variables only in Version 2012-10-17 documents is no change from
     # 3.13.0 (which did not model own-user / own-policy grants): a bullet only, no upgrade note
+    # lot 177 (audit 46)
+    ('--profiles: profiles pricing no resource in common total the sum of their lines',
+     '`audit --profiles` total and lines (lot 177)', 'Reports',
+     'Profiles that price no resource in common are added\n    as in 3.13.0'),
+    ('invalid AWS_RETRY_MODE / AWS_MAX_ATTEMPTS / profile retry settings: exit 1 before the scan',
+     'Invalid retry settings (lot 177)', 'Config',
+     'is a configuration error (exit 1) before\n    the scan'),
 ]
 
 

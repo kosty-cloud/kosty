@@ -287,14 +287,20 @@
             // rounded to cents): largest remainder, as the CLI (kosty/core/models.py
             // attributed_cents, operation for operation). Each group rounded on its
             // own made the cards add up to a cent more or less than the total.
+            // null beyond exact cents (a total of 2 ** 52 cents or more, infinite): each rounded
+            // alone. The cents left are handed out by counting the passes (a total of ~1e25
+            // left ~1e16 cents, one per amount per pass: an endless loop).
             const attributedCents = (amounts, total) => {
+                if (!(total * 100 < 2 ** 52)) return null;
                 const floors = amounts.map(amount => Math.floor(amount * 100));
                 const order = floors.map((_, i) => i).sort((i, j) =>
                     (amounts[j] * 100 - floors[j]) - (amounts[i] * 100 - floors[i]) || i - j);
                 let left = Math.round(total * 100) - floors.reduce((a, b) => a + b, 0);
-                while (left > 0 && order.length) {
-                    order.slice(0, left).forEach(i => { floors[i] += 1; });
-                    left -= Math.min(left, order.length);
+                if (left > 0 && order.length) {
+                    // one cent per full pass to every amount, the first `rest` in order one more
+                    const passes = Math.floor(left / order.length), rest = left % order.length;
+                    order.forEach((i, k) => { floors[i] += passes + (k < rest ? 1 : 0); });
+                    left = 0;
                 }
                 for (const i of order.slice().reverse()) {
                     if (left >= 0) break;
@@ -319,11 +325,11 @@
                 // dedupSavings of the same values, in the same order
                 const total = roundCents(Object.values(best).reduce((a, [value]) => a + value, 0));
                 const out = {};
-                if (!Number.isFinite(total * 100)) {   // an infinite figure: each rounded alone, as the CLI
-                    owned.forEach((value, group) => { out[group] = Math.round(value * 100) / 100; });
+                const cents = attributedCents([...owned.values()], total);
+                if (cents === null) {   // infinite or beyond exact cents: each rounded alone, as the CLI
+                    owned.forEach((value, group) => { out[group] = roundCents(value); });
                     return out;
                 }
-                const cents = attributedCents([...owned.values()], total);
                 [...owned.keys()].forEach((group, i) => { out[group] = cents[i] / 100; });
                 return out;
             };

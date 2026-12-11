@@ -34,7 +34,6 @@ from .interrupts import run_async
 import hashlib
 import json
 import csv
-import math
 import os
 from datetime import datetime, timezone
 from io import StringIO
@@ -211,10 +210,11 @@ class CostOptimizationReporter:
         # the same values in the same order); each rounded on its own, the rows and the
         # account totals could be a cent off the headline.
         headline = deduplicated_savings((key, value) for key, (value, _owner) in best.items())
-        if math.isfinite(headline * 100):
-            figures = {owner: cents / 100 for owner, cents in
-                       zip(owned, attributed_cents(list(owned.values()), headline))}
-        else:   # an infinite figure (a corrupt price): each row rounded alone, as 3.13.0 did ($inf)
+        cents = attributed_cents(list(owned.values()), headline)
+        if cents is not None:
+            figures = {owner: share / 100 for owner, share in zip(owned, cents)}
+        else:   # an infinite figure (a corrupt price) or beyond exact cents (~$45 trillion):
+            # each row rounded alone, as 3.13.0 did
             figures = {owner: round(value, 2) for owner, value in owned.items()}
         for account_id, account_data in self.results.items():
             for service, service_data in account_data.items():

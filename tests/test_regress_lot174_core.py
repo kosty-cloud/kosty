@@ -1026,12 +1026,24 @@ def test_nan_savings_skipped():
     assert reporter.results['1']['ec2']['a']['monthly_savings'] == 1.25
 
 
-def test_rds001_cluster_share_uses_the_left_fold():
+@pytest.mark.parametrize('values', [values for values in COMPENSATED if len(values) == 4], ids=str)
+def test_rds001_cluster_share_uses_the_left_fold(values):
     """Review of lot 174: rds-001 split an unrounded sum() into per-instance shares; with four
     different amounts the share could differ between Python 3.10 and 3.12+. It adds left to
-    right like every other savings total."""
-    import inspect
+    right like every other savings total (audit 46: tested on the check, not on its source).
+    A cluster of four idle members of four classes with no cluster price: the instances' sum."""
     from kosty.providers.aws.services.rds import check_idle_instances as mod
-    source = inspect.getsource(mod)
-    assert 'plain_sum(m for _db, _avg, m in idle)' in source
-    assert 'or sum(m for' not in source
+    from tests.test_regress_lot112_diff import _cluster, _member
+    members = [_member('postgres', DBInstanceIdentifier=f'orders-{i}', DBInstanceClass=f'db.test{i}.large',
+                       DBInstanceArn=f'arn:aws:rds:us-east-1:123456789012:db:orders-{i}') for i in range(4)]
+    prices = {f'db.test{i}.large': value for i, value in enumerate(values)}
+    with patch.object(mod, 'rds_cluster_monthly', return_value=0.0), \
+            patch.object(mod, 'rds_monthly', side_effect=lambda klass: prices[klass]):
+        [finding] = _cluster('check_idle_instances', members)
+    monthly = _left(values)
+    share = round(monthly / 4, 2)
+    assert finding.monthly_savings == round(monthly, 2)
+    assert finding.details['priced_instances'] == {
+        'orders-0': share, 'orders-1': share, 'orders-2': share, 'orders-3': round(monthly - share * 3, 2)}
+    if sys.version_info >= (3, 12):   # sum() would say otherwise (the corpus)
+        assert (finding.monthly_savings, share) != (round(sum(values), 2), round(sum(values) / 4, 2))
