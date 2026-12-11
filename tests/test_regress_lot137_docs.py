@@ -727,7 +727,7 @@ CHANGES = [
      'more data reads (DynamoDB GetRecords, Lambda configuration, log records) as sensitive', 'Security',
      '`kinesis:` GetRecords'),
     ('iam-009: AWS-managed read-only policies newly HIGH', 'iam-009: the Get sweep redone (lot 182)',
-     'Security', 'AmazonMacieReadOnlyAccess, AmazonOmicsReadOnlyAccess'),
+     'Security', 'AmazonKinesisVideoStreamsReadOnlyAccess, AmazonOmicsReadOnlyAccess'),
     ('cloudtrail-001: the risk text names an organization event data store',
      "cloudtrail-001 in an organization's member account (lot 182)", 'Severity and scope',
      'it names an organization\n    event data store, which member accounts cannot see'),

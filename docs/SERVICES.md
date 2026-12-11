@@ -504,15 +504,18 @@ deployed code (`lambda:GetFunction`, `cloudfront:GetFunction`, `appsync:GetResol
 `kinesisvideo:GetMedia`, `iot:GetRetainedMessage`, `codeartifact:GetPackageVersionAsset`,
 `logs:GetQueryResults`, `states:GetExecutionHistory`, `wafv2:GetSampledRequests`, the values of an
 IoT SiteWise series and their aggregates, `secretsmanager:GetSecretValue` ...). API Gateway reads are
-`apigateway:GET` on resource paths: on `*`, `arn:aws:apigateway:*::/apikeys` or `/apikeys/*` it
-reads every API key's value. The list comes from a sweep of botocore 1.44.19 and 1.43.1
+`apigateway:GET` on resource paths: on `*`, `arn:aws:apigateway:*::/apikeys`, `/apikeys/*` or
+`/usageplans/*` it reads every API key's value.
+The list comes from a sweep of botocore 1.44.19 and 1.43.1
 on 2026-12-11 (lot 182): every Get / BatchGet operation whose answer has a member named after a
 password, secret, credential, private key, session / access / refresh / ID token, API key,
 connection string, presigned or signed URL, passphrase, key material, key, value, user data,
 environment, body, content, payload, data, blob, certificate, code, download URL or URL, or holds
 a blob / stream (1,008 operations), then the members botocore marks "sensitive" whose name holds
-token, key, secret, password, credential, passphrase or private; each was classified from its API
-reference and mapped to its action with the Service Authorization Reference. Describe, List and
+token, key, secret, password, credential, passphrase or private, then (a third pass) the string
+members named after a link, presigned or signed URL, or download (`ses:GetArchiveMessage`'s
+pre-signed link to the raw message); each was classified from its API reference and mapped to its
+action with the Service Authorization Reference. Describe, List and
 other read prefixes were not swept, nor members named otherwise (`states:DescribeExecution` returns
 an execution's input and stays read-only).
 Not sensitive: credentials of the caller itself with its own permissions (`sts:GetSessionToken`,
@@ -528,7 +531,10 @@ references of secrets (a masked secret too: `cloudextensions:GetProfile`), publi
 keys, AWS-provided content, monitoring UI links, figures AWS computes about the account (costs,
 usage, its metrics and counts) and findings (the resource details of Security Hub findings, which
 may copy a function's environment, are not rated), and `secretsmanager:BatchGetSecretValue`, which
-also needs `secretsmanager:GetSecretValue` on each secret. Known limits, not rated: in an
+also needs `secretsmanager:GetSecretValue` on each secret, nor `macie2:GetSensitiveDataOccurrences`,
+whose samples also need the sensitive data discovery result, its KMS key and, with user credentials,
+the S3 object, each rated on its own (Macie User Guide, "Configuration options for retrieving
+sensitive data samples"). Known limits, not rated: in an
 organization's management or delegated-admin account, `cloudwatch:GetSpaceCredentialsForOrganization`
 issues member-account credentials (`cloudwatch:Get*` is in most monitoring roles); the beta
 `invoicing:GetProcurementPortalPreference` names a procurement portal shared secret, but botocore

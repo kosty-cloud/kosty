@@ -183,7 +183,10 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     # 182 review): cloudwatch:GetSpaceCredentialsForOrganization, which issues a member
                     # account's space credentials to the management / delegated-admin account only (and
                     # cloudwatch:Get* is in most monitoring roles), and invoicing:
-                    # GetProcurementPortalPreference, a beta API whose shared secret is unconfirmed:
+                    # GetProcurementPortalPreference, a beta API whose shared secret is unconfirmed; nor
+                    # macie2:GetSensitiveDataOccurrences, whose samples also need the discovery result, the
+                    # KMS key and, with user credentials, the S3 object, each rated on its own (Macie User
+                    # Guide, "Configuration options for retrieving sensitive data samples"; review 2):
                     'amplifybackend:getbackendauth', 'amplifygen3:getapikey', 'apigateway:get',
                     'backup-external:getactivationcredentials', 'bedrock-agentcore:getresourcepaymenttoken',
                     'bedrock-agentcore:getworkloadaccesstoken', 'bedrock-agentcore:getworkloadaccesstokenforjwt',
@@ -228,12 +231,13 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     'iottwinmaker:getpropertyvaluehistory', 'iotwireless:getresourceposition',
                     'lambda:getdurableexecutionhistory', 'lex:getsession', 'logs:getqueryresults',
                     'logs:getlogobject',   # no action of its own in the SAR yet: listed in case IAM names it so
-                    'macie2:getsensitivedataoccurrences', 'neptune-db:getstreamrecords', 'osm:batchgetevent',
+                    'neptune-db:getstreamrecords', 'osm:batchgetevent',
                     'osm:getevent', 'osm:getmemory', 'profile:batchgetcalculatedattributeforprofile',
                     'profile:batchgetintentforprofile', 'profile:getcalculatedattributeforprofile',
                     'profile:getprofilehistoryrecord', 'profile:getprofilerecommendations',
                     'rekognition:getfacelivenesssessionresults', 's3:getobjectannotation', 's3vectors:getvectors',
                     'sdb:getattributes', 'security-ir:getcaseattachmentdownloadurl', 'ses:getarchivemessagecontent',
+                    'ses:getarchivemessage',   # a pre-signed link to the raw message (third pass: links)
                     'states:getexecutionhistory', 'textract:getexpenseanalysis', 'textract:getlendinganalysis',
                     # (their siblings returning the text of the other analyses, not hits of the sweep)
                     'textract:getdocumentanalysis', 'textract:getdocumenttextdetection',
@@ -308,9 +312,10 @@ def _on_every_resource(stmt) -> bool:
             return True
         if service.lower() != 's3' and _every_of_a_type(name, service):
             return True
-        # every API key of API Gateway (`/apikeys`, `/apikeys/*`): apigateway:GET there reads the
-        # key values, as on "*" (API Gateway resources are paths: lot 182 review)
-        if service.lower() == 'apigateway' and re.fullmatch(r'/apikeys(?:/\*)?', name):
+        # every API key of API Gateway (`/apikeys`, `/apikeys/*`) or every usage plan with its keys
+        # (`/usageplans/*`: GetUsagePlanKey(s) return the key values): apigateway:GET there reads
+        # the key values, as on "*" (API Gateway resources are paths: lot 182 reviews)
+        if service.lower() == 'apigateway' and re.fullmatch(r'/apikeys(?:/\*)?|/usageplans/\*', name):
             return True
     return False
 
