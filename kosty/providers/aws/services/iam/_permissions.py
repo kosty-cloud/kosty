@@ -15,8 +15,19 @@ import re
 
 def _glob(name, pattern) -> bool:
     """IAM wildcard matching: * and ? only. '[' is a literal character in IAM
-    (fnmatch reads [a-z] as a character class)."""
-    return fnmatch.fnmatchcase(str(name), str(pattern).replace('[', '[[]'))
+    (fnmatch reads [a-z] as a character class). The special characters ${*},
+    ${?} and ${$} (read by _normalized_resources) match the literal character."""
+    return fnmatch.fnmatchcase(str(name), str(pattern).replace('[', '[[]').replace(_LITERAL_STAR, '[*]')
+                               .replace(_LITERAL_QUESTION, '[?]').replace(_LITERAL_DOLLAR, '$'))
+
+
+# IAM's predefined special characters (IAM User Guide, "IAM policy elements: Variables and
+# tags", "Special characters"): ${*}, ${?} and ${$} stand for a literal *, ? and $, never a
+# wildcard nor a variable. Read as private-use characters no ARN holds (no IAM name or path
+# holds * or ?: a role/${*} pattern names no role), which _glob matches as the character.
+_LITERAL_STAR, _LITERAL_QUESTION, _LITERAL_DOLLAR = '\ue02a', '\ue03f', '\ue024'
+_SPECIAL_CHARACTER = re.compile(r'\$\{([*?$])\}')
+_LITERALS = {'*': _LITERAL_STAR, '?': _LITERAL_QUESTION, '$': _LITERAL_DOLLAR}
 
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.policy_utils import statements
@@ -323,6 +334,7 @@ def _read_resource_patterns(statements, action, name):
             if name is not None:
                 text = _USERNAME_VARIABLE.sub(name, text)   # the user's own name (aws:username)
             text = re.sub(r'\$\{[^}]*\}', '*', text)          # any other value: unknown
+            text = text.replace(_LITERAL_DOLLAR, '$')          # ${$}: a plain '$' once substituted
             if text.startswith('arn:'):
                 parts = text.split(':', 5)
                 text = ':'.join([part.lower() for part in parts[:5]] + parts[5:])
@@ -582,9 +594,45 @@ def _self_markers(perms) -> set:
     return {'iam/user-self'} if getattr(perms, 'user_arn', None) else set()
 
 
-def _covers_arn(pattern, arn) -> bool:
-    """An Allow resource pattern matching *arn* (no policy variable)."""
-    return '${' not in str(pattern) and _glob(arn, pattern)
+def _covers_arn(pattern, arn, perms) -> bool:
+    """An Allow resource pattern (or a Deny's NotResource exception) that may match
+    *arn*: ${aws:username} read as the user's name, another variable as any value
+    (_resolved: the reading that keeps a grant, lot 175)."""
+    text = _resolved(pattern, perms, '*')
+    return text is not None and _glob(arn, text)
+
+
+_VARIABLE = re.compile(r'\$\{[^}]*\}')
+_USERID_VARIABLE = re.compile(r'\$\{aws:userid\}', re.IGNORECASE)
+_UNIQUE_ID = '\ue000:'   # matches no IAM name (none holds ':')
+
+
+def _resolved(pattern, perms, unknown):
+    """*pattern* (a Resource / NotResource value) with its policy variables replaced, or
+    None when it matches no resource. ${aws:username} is the user's name: the key is in
+    every request of an IAM user and in no request of a role ("Request information that
+    you can use for policy variables", IAM User Guide), and a Resource / NotResource
+    holding a variable with no value "will not match any resource" ("Policy variables with
+    no value", same page). Any other variable (a principal tag ...) is *unknown*: '*'
+    where a match keeps a path (an Allow, a Deny's exception), None where it would remove
+    one (a Deny): never a reading that loses a path (lot 175; they were all skipped, an
+    Allow on policy/${aws:username}-boundary covered no policy). ${aws:userid} is a
+    unique ID: AIDA... for a user, role-id:session-name for a role (same page): no IAM
+    user, role or policy name the model compares it with (no IAM name or path holds ':';
+    a user or policy named after the caller's own unique ID is not read)."""
+    text = str(pattern)
+    if '${' not in text:
+        return text
+    text = _USERID_VARIABLE.sub(lambda _m: _UNIQUE_ID, text)
+    if _USERNAME_VARIABLE.search(text):
+        if getattr(perms, 'user_arn', None):
+            name = str(perms.user_arn).rsplit('/', 1)[-1]
+            text = _USERNAME_VARIABLE.sub(lambda _m: name, text)
+        elif getattr(perms, 'role_arn', None):
+            return None
+    if '${' in text:
+        return None if unknown is None else _VARIABLE.sub(unknown, text)
+    return text
 
 
 def _only_markers(entries, keep):
@@ -914,8 +962,16 @@ def _rewrite_state(snap, arn, perms, context):
     # read only when the principal may write it (_named_boundaries)
     anything = functools.partial(_bounded_by, {'Version': '2012-10-17', 'Statement': [dict(_ADMIN_STATEMENT)]},
                                  *context)
-    policy = (getattr(snap, 'policies', None) or {}).get(arn)
+    policies = getattr(snap, 'policies', None) or {}
+    policy = policies.get(arn)
     if not policy:
+        # "IAM user, group, role, and policy names must be unique within the account. Names
+        # are not distinguished by case" (IAM API Reference, CreatePolicy): a policy of that
+        # friendly name under another path makes CreatePolicy fail (lot 175)
+        name = parts[5].rsplit('/', 1)[-1].lower()
+        if any(str(other).split(':', 5)[-1].rsplit('/', 1)[-1].lower() == name for other in policies
+               if str(other).split(':', 5)[4:5] == [perms.account]):
+            return None
         return True, False, anything, []
     listed = policy.get('PolicyVersionList') or []
     others = [_bounded_by(version.get('Document'), *context) for version in listed
@@ -1499,34 +1555,38 @@ def _complete_arn(resource):
     return resource
 
 
-def _pattern_matches_own_user(resource, perms) -> bool:
+def _pattern_matches_own_user(resource, perms, unknown=None) -> bool:
     """A Deny resource pattern (user/alice*, user/?) that matches the user's
     own ARN: it removes the own-user grants too. The same for a role and its
-    own ARN (role/app, role/a*)."""
-    if perms.role_arn:
-        return '${' not in str(resource) and _glob(perms.role_arn, resource)
-    if not perms.user_arn:
+    own ARN (role/app, role/a*). Only ${aws:username} is the user's name
+    (${aws:userid} is AIDA..., never a name); another variable is *unknown*
+    (_resolved: '*' for an Allow or a Deny's exception, None for a Deny)."""
+    own = perms.role_arn or perms.user_arn
+    if not own:
         return False
-    # only ${aws:username} is the user's name (${aws:userid} is AIDA..., never a name)
-    pattern = _USERNAME_VARIABLE.sub(perms.user_arn.rsplit('/', 1)[-1], str(resource))
-    return '${' not in pattern and _glob(perms.user_arn, pattern)
+    pattern = _resolved(resource, perms, unknown)
+    return pattern is not None and _glob(own, pattern)
 
 
-def _excepts_arn(resource, arn) -> bool:
-    """A NotResource exception covering *arn*, as written or with the service
-    field lower-cased (arn:aws:IAM::*:* excepts every IAM resource there)."""
-    parts = str(resource).split(':', 5)
-    lowered = ':'.join(parts[:2] + [parts[2].lower()] + parts[3:]) if len(parts) > 2 else str(resource)
-    return '${' not in str(resource) and (_glob(arn, resource) or _glob(arn, lowered))
+def _excepts_arn(resource, arn, perms) -> bool:
+    """An Allow's NotResource exception covering *arn*, as written or with the service
+    field lower-cased (arn:aws:IAM::*:* excepts every IAM resource there). A variable
+    other than ${aws:username} excepts nothing (the grant stays: _resolved)."""
+    text = _resolved(resource, perms, None)
+    if text is None:
+        return False
+    parts = text.split(':', 5)
+    lowered = ':'.join(parts[:2] + [parts[2].lower()] + parts[3:]) if len(parts) > 2 else text
+    return _glob(arn, text) or _glob(arn, lowered)
 
 
-def _excepts_self(resource, perms) -> bool:
+def _excepts_self(resource, perms, unknown=None) -> bool:
     """A NotResource exception covering the principal's own ARN, as written or
     with the service field lower-cased (the case the rest of the model reads it
     in: `arn:aws:IAM::*:role/*` excepts every role there)."""
     parts = str(resource).split(':', 5)
     lowered = ':'.join(parts[:2] + [parts[2].lower()] + parts[3:]) if len(parts) > 2 else str(resource)
-    return _pattern_matches_own_user(resource, perms) or _pattern_matches_own_user(lowered, perms)
+    return _pattern_matches_own_user(resource, perms, unknown) or _pattern_matches_own_user(lowered, perms, unknown)
 
 
 def _names_own_user(value, user_arn) -> bool:
@@ -1554,6 +1614,9 @@ def _normalized_resources(stmt, perms):
         values = []
         for value in _as_list(stmt[key]):
             value = _complete_arn(value)
+            if isinstance(value, str) and '${' in value:
+                # ${*} / ${?} / ${$}: the literal characters (one pass, as IAM substitutes)
+                value = _SPECIAL_CHARACTER.sub(lambda m: _LITERALS[m.group(1)], value)
             if perms.user_arn and _names_own_user(value, perms.user_arn):
                 parts = value.split(':', 5)
                 value = ':'.join(parts[:5]) + ':user' + (perms.user_path or '/') + '${aws:username}'
@@ -1603,7 +1666,7 @@ def _extract(doc, perms):
                    or _pattern_matches_own_user(r, perms)
                    for r in _as_list(stmt.get('Resource', []))) or (
                     'NotResource' in stmt and (perms.user_arn or perms.role_arn)
-                    and not any(_excepts_self(r, perms) for r in _as_list(stmt['NotResource']))):
+                    and not any(_excepts_self(r, perms, '*') for r in _as_list(stmt['NotResource']))):
                 # A Deny listing one's own user (alone or with other ARNs), or
                 # a Deny ... NotResource whose exceptions leave out one's own
                 # user or role (lot 166 review): removes the own part of the grants.
@@ -1630,13 +1693,13 @@ def _extract(doc, perms):
             services = _resource_services(_as_list(stmt.get('Resource', [])), perms.account, perms.user_path,
                                           perms.partition)
             resources = _as_list(stmt.get('Resource', []))
-            if perms.role_arn and any(_names_own_user(r, perms.role_arn) or _covers_arn(r, perms.role_arn)
+            if perms.role_arn and any(_names_own_user(r, perms.role_arn) or _covers_arn(r, perms.role_arn, perms)
                                       for r in resources):
                 # the role's own ARN as written (role<path><name>): one resource,
                 # but the one whose policies apply to the caller (lot 166); a
                 # pattern covering it (role/*, *) reaches it too
                 services.add('iam/role-self')
-            elif perms.user_arn and any(_pattern_matches_own_user(r, perms) for r in resources):
+            elif perms.user_arn and any(_pattern_matches_own_user(r, perms, '*') for r in resources):
                 # user/*, *, user/${aws:username}*: one's own user among them (its name
                 # put for the variable: lot 168, the boundary must meet a grant there)
                 services.add('iam/user-self')
@@ -1661,9 +1724,14 @@ def _extract(doc, perms):
                 perms.iam_type_actions.setdefault(kind, set()).update(
                     str(a).lower() for a in _as_list(stmt.get('Action', [])))
         if effect == 'Deny' and 'NotResource' in stmt and perms.role_arn and any(
-                '${' not in str(r) and _glob(perms.role_arn, r) for r in _as_list(stmt['NotResource'])):
+                _covers_arn(r, perms.role_arn, perms) for r in _as_list(stmt['NotResource'])):
             # Deny ... NotResource <the role's own ARN>: not denied on oneself (lot 166 review)
             frozen = frozen | {'+iam/role-self'}
+        elif effect == 'Deny' and 'NotResource' in stmt and perms.user_arn and any(
+                _excepts_self(r, perms, '*') and not _excepts_self(r, perms) for r in _as_list(stmt['NotResource'])):
+            # an exception that may be the user only through an unknown variable
+            # (user/${aws:PrincipalTag/name}): not denied on oneself either (lot 175)
+            frozen = frozen | {'+iam/user-self'}
         if 'NotAction' in stmt:
             target = perms.not_action_grants if effect == 'Allow' else perms.not_action_denies
             start = len(target)
@@ -1699,7 +1767,7 @@ def _mark_policies(perms, kinds) -> None:
     for stmt, target, start, end in perms.not_resource_denies:
         excepted = [str(r) for r in _as_list(stmt['NotResource'])]
         markers = {f'+iam/{kind}-{suffix}:{arn}' for arn, _versions, kind in kinds for suffix in ('self', 'versions')
-                   if any('${' not in r and _glob(arn, r) for r in excepted)}
+                   if any(_covers_arn(r, arn, perms) for r in excepted)}
         for i in range(start, end):
             target[i] = (target[i][0], frozenset(target[i][1]) | markers)
     for stmt in perms.allow_statements:
@@ -1707,9 +1775,10 @@ def _mark_policies(perms, kinds) -> None:
             if 'NotResource' in stmt:
                 # every resource but the exceptions: the policy unless one covers it
                 # (its service read lower-cased too, as _excepts_self does)
-                if any(_excepts_arn(r, arn) for r in _as_list(stmt['NotResource'])):
+                if any(_excepts_arn(r, arn, perms) for r in _as_list(stmt['NotResource'])):
                     continue
-            elif not any(_names_own_user(r, arn) or _covers_arn(r, arn) for r in _as_list(stmt.get('Resource', []))):
+            elif not any(_names_own_user(r, arn) or _covers_arn(r, arn, perms)
+                         for r in _as_list(stmt.get('Resource', []))):
                 continue   # named as written (lot 166), or a pattern covering it (policy/*, *: lot 168)
             markers = frozenset({f'iam/{kind}-self:{arn}'} | ({f'iam/{kind}-versions:{arn}'} if versions else set()))
             if 'NotAction' in stmt:
@@ -1719,7 +1788,7 @@ def _mark_policies(perms, kinds) -> None:
     for stmt in perms.policy_statements:   # Deny statements naming policies
         resources = [str(r) for r in _as_list(stmt['Resource'])]
         for arn in {arn for arn, _versions, _kind in kinds}:
-            if not any('${' not in r and _glob(arn, r) for r in resources):
+            if not any((text := _resolved(r, perms, None)) is not None and _glob(arn, text) for r in resources):
                 continue
             if 'NotAction' in stmt:
                 perms.policy_self_not_action_denies.setdefault(arn, []).append(

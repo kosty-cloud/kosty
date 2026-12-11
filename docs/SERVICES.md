@@ -360,7 +360,9 @@ so does `aws-rds-001`; an idle primary with read replicas is reported with a not
 promotes them to standalone instances (a cross-Region PostgreSQL replica stops replicating
 instead). `aws-rds-007` skips the instances where Performance Insights cannot be enabled (RDS for
 Db2; RDS Custom; MySQL / MariaDB on db.t2 / db.t3 / db.t4g micro and small; Aurora MySQL on
-db.t2, db.t3, db.t4g micro and small).
+db.t2, db.t3, db.t4g micro and small). `aws-rds-014` skips RDS Custom (`custom-oracle-*`,
+`custom-sqlserver-*`), which AWS requires to have automatic minor version upgrades off (it is
+patched through custom engine versions).
 
 DescribeDBInstances also returns Neptune and DocumentDB instances. An RDS check judges them only
 where the setting it reads applies to them as to RDS: `aws-rds-008` judges Neptune (public
@@ -450,6 +452,16 @@ current boundary blocks, as it is or as the principal may make it (it may rewrit
 the principal cannot change is not reported. A boundary kosty cannot read (a customer-managed
 policy missing from GetAccountAuthorizationDetails, an AWS-managed one whose `iam:GetPolicy`
 fails: the error is recorded, exit 4) is ignored: the paths are reported as without it.
+Policy variables in a Resource or NotResource: `${aws:username}` is the user's name (a role's
+requests have none: such a pattern matches nothing), `${aws:userid}` a unique ID no IAM name
+is, and another variable (a principal tag ...) any value where that keeps a path (an Allow, a
+Deny's NotResource exception) and none where it would remove one (a Deny); `${*}`, `${?}` and
+`${$}` are the literal characters. A named boundary that does not exist cannot be created when
+another policy of the account has its friendly name (under any path, in any case).
+
+`aws-bedrock-005` / `aws-sagemaker-005` count an interface endpoint of the runtime / API service
+or of its FIPS service (`bedrock-runtime-fips`, `sagemaker.api-fips`), in either partition's
+naming, unless it is deleting, deleted, rejected, failed or expired (it carries no traffic).
 
 ---
 
@@ -476,3 +488,15 @@ fails: the error is recorded, exit 4) is ignored: the paths are reported as with
 | ECR Public | public repository | — (always flagged) |
 | SNS | wildcard Allow without Condition | — |
 | SQS | wildcard Allow without Condition | — |
+
+Only the protections that hold (✓) count: a resource with none (every entry ✗ or unknown, or
+no entry) is 🔴 Exposed & Unprotected (critical), one with some 🟡 Exposed & Partially Protected
+(high), one whose every entry holds 🟢 Exposed & Protected (info). A public S3 bucket's
+"Account PublicAccessBlock ✗ / unknown" entry is no protection: such a bucket is critical.
+
+A Condition pins the caller of a wildcard-principal statement only with values naming one
+account, organization or endpoint. With `StringLike`, a `*` or `?` before an ARN's account
+field crosses `:`: `arn:aws:cloudwatch:*:111122223333:*` matches an alarm of any account whose
+name holds `:111122223333:`; only `ArnLike` / `ArnEquals` compare the six fields separately.
+Such a value pins the account only for S3 access points, SNS topics and SQS queues (names
+without `:`) behind a literal partition and service.

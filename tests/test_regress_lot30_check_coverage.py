@@ -530,7 +530,7 @@ def _distribution(enabled, protected):
 
 
 @pytest.mark.parametrize("enabled,protected,expected", [
-    (True, False, [("high", ["WAF ✗", "HTTPS ✗", "TLS 1.2 ✗"])]),
+    (True, False, [("critical", ["WAF ✗", "HTTPS ✗", "TLS 1.2 ✗"])]),   # lot 175: no protection holds: critical
     (True, True, [("info", ["WAF ✓", "HTTPS ✓", "TLS 1.2 ✓"])]),
     (False, False, []),                                   # disabled: serves nothing
 ])
@@ -567,8 +567,8 @@ def _domain(vpc, protected):
 
 
 @pytest.mark.parametrize("vpc,protected,expected", [
-    (False, False, [("high", ["VPC ✗ (public endpoint)", "Access Policy ✗ (wildcard)", "Encryption ✗",
-                              "HTTPS enforced ✗"])]),
+    (False, False, [("critical", ["VPC ✗ (public endpoint)", "Access Policy ✗ (wildcard)", "Encryption ✗",
+                                  "HTTPS enforced ✗"])]),   # lot 175: no protection holds: critical
     (False, True, [("high", ["VPC ✗ (public endpoint)", "Access Policy ✓", "Encryption ✓", "HTTPS enforced ✓"])]),
     (True, False, []),                                    # VPC domain: no public endpoint
 ])
@@ -588,7 +588,7 @@ def test_public_exposure_opensearch(vpc, protected, expected):
 
 
 @pytest.mark.parametrize("public,cidr,encrypted,expected", [
-    (True, "0.0.0.0/0", False, [("high", ["SG open to internet (ports 5439) ✗", "Encrypted ✗"])]),
+    (True, "0.0.0.0/0", False, [("critical", ["SG open to internet (ports 5439) ✗", "Encrypted ✗"])]),   # lot 175: no protection holds: critical
     (True, "10.0.0.0/16", True, [("info", ["SG restricted ✓", "Encrypted ✓"])]),
     (False, "0.0.0.0/0", False, []),                      # not publicly accessible
 ])
@@ -617,7 +617,7 @@ def test_public_exposure_redshift(public, cidr, encrypted, expected):
 
 @pytest.mark.parametrize("vpc_config,audit,expected", [
     ({"endpointPublicAccess": True, "endpointPrivateAccess": False, "publicAccessCidrs": ["0.0.0.0/0"]}, False,
-     [("high", ["Private endpoint ✗", "Public CIDR 0.0.0.0/0 ✗", "Audit logging ✗"])]),
+     [("critical", ["Private endpoint ✗", "Public CIDR 0.0.0.0/0 ✗", "Audit logging ✗"])]),   # lot 175: no protection holds: critical
     ({"endpointPublicAccess": True, "endpointPrivateAccess": True, "publicAccessCidrs": ["203.0.113.0/24"]}, True,
      [("info", ["Private endpoint ✓", "Public CIDR restricted ✓", "Audit logging ✓"])]),
     ({"endpointPublicAccess": False, "endpointPrivateAccess": True}, True, []),   # private endpoint only

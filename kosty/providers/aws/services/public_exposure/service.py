@@ -109,8 +109,13 @@ class PublicExposureService:
         return protected
 
     def _classify(self, protections: List[str]) -> dict:
-        """Classify exposure level based on protections found"""
-        if not protections:
+        """Classify exposure level on the protections that hold (✓). A ✗ entry is a
+        protection missing and an 'unknown' one a protection not read: neither protects,
+        so a resource with no ✓ is "Exposed & Unprotected" ("no protections"; "Partially
+        Protected" means "some protections in place, gaps remain"). Counting them as
+        protections made every public S3 bucket, which always carries its account Block
+        Public Access entry (✗ or unknown), "Partially Protected" (lot 175)."""
+        if not any(_passes(p) for p in protections):
             return {'level': 'critical', 'label': 'Exposed & Unprotected', 'emoji': '🔴'}
         all_good = all(_passes(p) for p in protections)
         if all_good:

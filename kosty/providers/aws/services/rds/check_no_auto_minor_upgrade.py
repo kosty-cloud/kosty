@@ -26,6 +26,12 @@ def check_no_auto_minor_upgrade(session: 'boto3.Session', region: str, **kwargs)
         for db in rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances'), judged=('neptune',)):
             if excluded_by_tags(db, kwargs):
                 continue
+            if str(db.get('Engine', '')).lower().startswith('custom-'):
+                # RDS Custom (custom-oracle-*, custom-sqlserver-*): "If you create an RDS
+                # Custom DB instance, you must set AutoMinorVersionUpgrade to false"
+                # (RDS API Reference, CreateDBInstance); it is patched through custom
+                # engine versions, not reported (lot 175)
+                continue
             if not db.get('AutoMinorVersionUpgrade', True) and _neptune_judged(rds, db, writers):
                 findings.append(Finding(
                     check_id="aws-rds-014", service="RDS",
