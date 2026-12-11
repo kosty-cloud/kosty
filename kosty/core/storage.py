@@ -242,8 +242,8 @@ def _changed(directory: Path) -> SaveLocationError:
 def report_name_taken(file_path: str) -> bool:
     """True when something (a file, a link, a directory) is at *file_path*: an lstat by its path
     from the current directory, the name itself not followed. Nothing is ever removed."""
-    _directory, name, local_dir = _as_opened(file_path)
-    try:
+    try:   # the resolve() in _as_opened too: a removed current directory is "nothing known"
+        _directory, name, local_dir = _as_opened(file_path)
         os.lstat(os.path.join(local_dir, name))
     except OSError:   # ENOENT, ENOTDIR, ENAMETOOLONG ...: nothing known there
         return False
