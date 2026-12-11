@@ -365,7 +365,8 @@ db.t2, db.t3, db.t4g micro and small).
 DescribeDBInstances also returns Neptune and DocumentDB instances. An RDS check judges them only
 where the setting it reads applies to them as to RDS: `aws-rds-008` judges Neptune (public
 endpoints are a Neptune instance setting; DocumentDB has none), `aws-rds-011` both (security
-groups), `aws-rds-009` DocumentDB (a Neptune instance's encryption is its cluster's),
+groups), `aws-rds-009` both (a Neptune instance's encryption is its cluster's: read on the DB
+cluster, DescribeDBClusters, and reported once per cluster under the cluster ARN),
 `aws-rds-007` DocumentDB outside the GovCloud Regions (Neptune has no Performance Insights),
 `aws-rds-006` both, once per cluster (it reads a cluster member's retention on its DB cluster,
 DescribeDBClusters), and `aws-rds-014` the writer of a Neptune cluster on engine
@@ -400,6 +401,20 @@ over: its idle green copy is reported, with the action "delete the deployment wi
 DeleteBlueGreenDeployment --delete-target". After switchover, the old blue (`-old1`) is judged as
 any database. If the deployments cannot be read, the error is recorded and no database of those
 engines is reported idle, unused or oversized; the others are judged as usual.
+
+`aws-secretsmanager-002` skips, as `aws-secretsmanager-001` does, the secrets another AWS service
+manages (`OwningService`: EventBridge, AppFlow, DataSync ...): only that service updates them.
+The secrets of the services with managed rotation (`rds` for RDS, Aurora and DocumentDB master
+users, `redshift`, `cognito-idp`, `ecs-sc`) are still reported when their rotation is off: the
+service rotates them on a schedule the user sets (`RotateSecret`).
+
+`aws-iam-018` counts what a principal may do on itself: a user's own ARN
+(`user/${aws:username}` or written out), a role's own ARN as written (path included,
+case-sensitive; `iam:PutRolePolicy` / `iam:AttachRolePolicy` on it), and the customer-managed
+policies attached to the principal or its groups (`iam:CreatePolicyVersion` on them;
+`iam:SetDefaultPolicyVersion` when the policy has another version). Another role's ARN or a
+policy not attached to it stays one specific resource, not counted (the patterns read broad
+grants).
 
 ---
 
