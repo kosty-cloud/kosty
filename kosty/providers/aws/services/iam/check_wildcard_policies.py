@@ -130,7 +130,11 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     'redshift:getclustercredentials', 'redshift:getclustercredentialswithiam',
                     'redshift-serverless:getcredentials', 'glue:getconnection', 'glue:getconnections',
                     'lightsail:getinstanceaccessdetails', 'lightsail:getrelationaldatabasemasteruserpassword',
-                    'emr-containers:getmanagedendpointsessioncredentials', 'lambda:getlayerversion')
+                    'emr-containers:getmanagedendpointsessioncredentials', 'lambda:getlayerversion',
+                    # GameLift: "a user name and secret (password)" / "(RSA private key)", "temporary
+                    # AWS credentials"; IVS: the stream key's value (API references) (lot 176 review 3)
+                    'gamelift:getinstanceaccess', 'gamelift:getcomputeaccess',
+                    'ivs:getstreamkey', 'ivs:batchgetstreamkey')
 
 
 _LEVELS = {
