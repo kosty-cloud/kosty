@@ -439,8 +439,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - iam-018 has four more patterns (25; its description said 21): a user or role allowed to
     delete or replace its own permissions boundary (`iam:DeleteUserPermissionsBoundary`,
     `iam:PutUserPermissionsBoundary`, `iam:DeleteRolePermissionsBoundary`,
-    `iam:PutRolePermissionsBoundary` on its own ARN) when its identity policies grant more
-    than the boundary (administrator access or another path); `iam:CreatePolicyVersion` /
+    `iam:PutRolePermissionsBoundary` on its own ARN) when its identity policies give it an
+    escalation path the boundary blocks; `iam:CreatePolicyVersion` /
     `iam:SetDefaultPolicyVersion` on its own customer-managed boundary policy count on the same
     condition. No finding in 3.13.0: more findings.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
@@ -1963,9 +1963,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   boundary") and the User ones, and the boundary policy rewrite ("Can rewrite its own
   permissions boundary") are reported when the action is allowed on the principal's own ARN
   (or boundary policy), by its policies and its boundary, and the identity policies alone
-  would make it administrator or give it a path it lacks within the boundary; an
-  administrator boundary, or identity policies granting nothing more, is no path. A `Deny ...
-  NotResource` naming one's own role or an attached or boundary policy denied it there too (a
+  would give it an escalation path the boundary blocks; a boundary leaving every path open,
+  or withholding only what no path uses, is no path. An Allow reaches one's own ARN when its
+  `Resource` covers it (`*`, `role/*`) or its `NotResource` exceptions leave it in, and the
+  AWS-managed AdministratorAccess (read without a call) reaches it as an inline `Allow *`
+  does. A `Deny ... NotResource` naming one's own role or an attached or boundary policy denied it there too (a
   role allowed `iam:PutRolePolicy` on itself under `Deny iam:* NotResource <its ARN>` had no
   finding since the fix reading a role's own ARN; none in 3.13.0, which read neither): the
   grants on oneself now remain. A `Deny ... NotResource` whose exceptions leave out one's own
