@@ -199,14 +199,13 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             from ..core.storage import expand_home
             output_dir = expand_home(save_to)   # ~/reports, as single runs (lot 94)
         elif output in ('json', 'csv', 'all'):
-            # ./output (no save_to) is confined before the scan as a save_to is by its
-            # validation: `output -> ../elsewhere` was refused only after the whole scan.
-            from ..core.storage import confine_local_path
-            from ..core.exceptions import SaveLocationError
-            try:
-                confine_local_path(output_dir, allow_outside_cwd=allow_outside_cwd)
-            except (SaveLocationError, OSError) as exc:
-                print(f"\n❌ Path access validation failed:\n   • {exc}", file=sys.stderr)
+            # ./output (no save_to) is validated before the scan as a save_to is: confined
+            # (`output -> ../elsewhere` was refused only after the whole scan), created if
+            # absent and written to (a read-only current directory or ./output failed after
+            # the whole scan; a link loop at its name raised a traceback on Python 3.10-3.12).
+            from ..core.storage import StorageManager
+            if not run_async(StorageManager().validate_save_location(
+                    output_dir, allow_outside_cwd=allow_outside_cwd)):
                 print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
                 ctx.exit(1)
         runner.run_parallel(dict(cli_args, debug=debug, deep=deep), max_parallel=max_parallel_profiles,

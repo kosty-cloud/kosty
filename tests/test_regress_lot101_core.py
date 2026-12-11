@@ -1,6 +1,7 @@
 """Regression tests for lot 101 (3.13.1, 26th audit): core findings."""
 
 import asyncio
+import contextlib
 import json
 import signal
 import threading
@@ -25,6 +26,25 @@ def test_off_main_thread_returns_and_raises():
         _off_main_thread(engine, lambda: (_ for _ in ()).throw(ValueError("x")))
 
 
+@contextlib.contextmanager
+def _keeping_outer_alarm():
+    """The SIGALRM handler and the ITIMER_REAL alarm set before the block, put back after it
+    (the alarm minus the time spent; at once when that is over). A block arming its own alarm
+    used to end with alarm(0) / setitimer(0): an alarm set before pytest started (the gate's
+    `perl -e 'alarm 2400; exec pytest'`, kept across exec) was cancelled (lot 174)."""
+    handler = signal.getsignal(signal.SIGALRM)
+    remaining, interval = signal.getitimer(signal.ITIMER_REAL)
+    started = time.monotonic()
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        if handler is not None:   # None: not set from Python, left as it is
+            signal.signal(signal.SIGALRM, handler)
+        if remaining > 0:
+            signal.setitimer(signal.ITIMER_REAL, max(remaining - (time.monotonic() - started), 0.001), interval)
+
+
 @pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="POSIX timers")
 def test_ctrl_c_cancels_the_engine_without_hanging():
     """Bug: a KeyboardInterrupt inside the engine's lock acquires (a future's,
@@ -35,8 +55,8 @@ def test_ctrl_c_cancels_the_engine_without_hanging():
     class Meta:
         def __init__(self, i):
             self.check_id, self.service = f"aws-x-{i:03d}", "X"
-    previous = signal.signal(signal.SIGALRM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt))
-    try:
+    with _keeping_outer_alarm():
+        signal.signal(signal.SIGALRM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt))
         for _ in range(40):
             engine = ScanEngine(max_workers=8)
             engine._timed_check = lambda check, session, region, **kw: (time.sleep(0.001), ([], [], 0.0))[1]
@@ -50,9 +70,6 @@ def test_ctrl_c_cancels_the_engine_without_hanging():
             while any(t.name == "kosty-engine" and t.is_alive() for t in threading.enumerate()):
                 assert time.monotonic() < deadline, "engine thread still running 10 s after Ctrl-C"
                 time.sleep(0.01)
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
 
 
 def test_per_service_scan_uses_the_worker_thread():

@@ -554,10 +554,20 @@ CHANGES = [
      '1, before the scan: with an explicit report name'),
     ('a .sha256 failing after its report says "saved without its .sha256", a stale one named',
      'Any failure of the `.sha256`\n  after its report now says', 'Exit codes',
-     'left there does not match it" when something is at that name (kosty deletes nothing)'),
+     'adding what is left at\n    that name'),
     ('audit --profiles tries every file and lists each failure',
      'Every file is\n  tried now and each failure listed', 'Exit codes',
      'no longer\n    stops the other writes'),
+    # lot 174 (audit 45)
+    ('a .sha256 left in place is said to still match, not to match, or not rewritten',
+     'the note says\n  "still matches it"', 'Exit codes',
+     '"the <name>.sha256 left there still matches it" (the report rewritten byte for\n    byte)'),
+    ('per-command savings are whole cents adding up to the total (a row may change by a cent)',
+     'The cents are now attributed by largest remainder', 'Reports',
+     'are whole cents adding up exactly to the total'),
+    ('audit --profiles validates ./output (writable) before the scan; a link loop exits 1',
+     '`./output` is validated as a save_to is now', 'Exit codes',
+     '`audit --profiles` without save_to validates `./output` as a save_to\n    is'),
 ]
 
 

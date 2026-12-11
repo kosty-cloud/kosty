@@ -261,16 +261,51 @@
                 const resource = item.ResourceId || item.resource_id || Math.random().toString(36);
                 return [[`${account}|${region}|${service}|${resource}`, Number(item.monthly_savings) || 0]];
             };
+            // Python's round(x, 2), as the CLI's totals (models.deduplicated_savings): the
+            // nearest cent to the exact value of x, a tie to the even cent. Math.round(x * 100)
+            // rounded x * 100, itself rounded (10.045 is 10.04499..., x * 100 is 1004.5): the
+            // dashboard total could be a cent above the CLI's.
+            const roundCents = (x) => {
+                if (x >= 1e21) return x;   // a whole number, written in exponent form
+                if (!Number.isFinite(x) || x < 0) return Math.round(x * 100) / 100;   // not a saving
+                const exact = x.toFixed(100);   // the exact decimal value of x
+                const cut = exact.indexOf('.') + 3;
+                const down = Number(exact.slice(0, cut));
+                const rest = exact.slice(cut);
+                const up = Number(((Math.round(down * 100) + 1) / 100).toFixed(2));
+                if (/^50*$/.test(rest)) return Math.round(down * 100) % 2 === 0 ? down : up;
+                return rest[0] >= '5' ? up : down;
+            };
             const dedupSavings = (items) => {
                 const best = {};
                 items.forEach(item => savingsEntries(item).forEach(([key, value]) => {
                     if (value > (best[key] || 0)) best[key] = value;
                 }));
-                return Math.round(Object.values(best).reduce((a, b) => a + b, 0) * 100) / 100;
+                return roundCents(Object.values(best).reduce((a, b) => a + b, 0));
+            };
+            // Whole cents of each exact amount adding up to total (the headline,
+            // rounded to cents): largest remainder, as the CLI (kosty/core/models.py
+            // attributed_cents, operation for operation). Each group rounded on its
+            // own made the cards add up to a cent more or less than the total.
+            const attributedCents = (amounts, total) => {
+                const floors = amounts.map(amount => Math.floor(amount * 100));
+                const order = floors.map((_, i) => i).sort((i, j) =>
+                    (amounts[j] * 100 - floors[j]) - (amounts[i] * 100 - floors[i]) || i - j);
+                let left = Math.round(total * 100) - floors.reduce((a, b) => a + b, 0);
+                while (left > 0 && order.length) {
+                    order.slice(0, left).forEach(i => { floors[i] += 1; });
+                    left -= Math.min(left, order.length);
+                }
+                for (const i of order.slice().reverse()) {
+                    if (left >= 0) break;
+                    if (floors[i] > 0) { floors[i] -= 1; left += 1; }
+                }
+                return floors;
             };
             // Savings per group (service card, chart bar) that add up to
             // dedupSavings: a resource priced by several findings counts once,
-            // in the group of its largest saving (like the CLI reports).
+            // in the group of its largest saving (like the CLI reports), in
+            // whole cents adding up to the total of those savings.
             const attributedSavings = (items, groupOf) => {
                 const best = {};
                 items.forEach(item => {
@@ -279,9 +314,13 @@
                         if (value > 0 && value > (best[key] ? best[key][0] : 0)) best[key] = [value, group];
                     });
                 });
+                const owned = new Map();
+                Object.values(best).forEach(([value, group]) => { owned.set(group, (owned.get(group) || 0) + value); });
+                // dedupSavings of the same values, in the same order
+                const total = roundCents(Object.values(best).reduce((a, [value]) => a + value, 0));
+                const cents = attributedCents([...owned.values()], total);
                 const out = {};
-                Object.values(best).forEach(([value, group]) => { out[group] = (out[group] || 0) + value; });
-                Object.keys(out).forEach(group => { out[group] = Math.round(out[group] * 100) / 100; });
+                [...owned.keys()].forEach((group, i) => { out[group] = cents[i] / 100; });
                 return out;
             };
             const serviceOf = (item) => (item.Service || item.service || 'unknown').toUpperCase();

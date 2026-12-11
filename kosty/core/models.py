@@ -10,6 +10,7 @@ The Finding model is designed to be consumed by:
 - The future kosty-compliance module (CIS/PCI/GDPR mapping)
 """
 
+import math
 from dataclasses import dataclass, field
 from typing import List, Dict, Any
 from datetime import datetime, timezone
@@ -134,6 +135,35 @@ def deduplicated_savings(keyed_savings) -> float:
         if savings > best.get(key, 0):
             best[key] = savings
     return round(sum(best.values()), 2)
+
+
+def attributed_cents(amounts, total: float) -> List[int]:
+    """Whole cents of each exact amount of *amounts* (a list, in order) adding up exactly to
+    *total*, the headline (deduplicated_savings: already rounded to cents).
+
+    Largest remainder: each amount gets its cents rounded down, then the cents left go one
+    each to the largest fractions of a cent (the earlier on a tie); were the floors above the
+    total, the smallest fractions give one back. Each amount rounded to cents on its own made
+    the rows add up to a cent more or less than the headline (four findings of $3.796 in three
+    rows: $7.59 + $3.80 + $3.80 = $15.19 under a headline of $15.18). The dashboard
+    (dashboard/index.html, attributedCents) does the same, operation for operation.
+    """
+    # 7.59 * 100 is 758.9999999999999: 758 cents and a fraction of .99..., the largest, so its
+    # cent comes back first
+    floors = [math.floor(amount * 100) for amount in amounts]
+    order = sorted(range(len(floors)), key=lambda i: (-(amounts[i] * 100 - floors[i]), i))
+    left = round(total * 100) - sum(floors)
+    while left > 0 and order:
+        for i in order[:left]:
+            floors[i] += 1
+        left -= min(left, len(order))
+    for i in reversed(order):
+        if left >= 0:
+            break
+        if floors[i] > 0:
+            floors[i] -= 1
+            left += 1
+    return floors
 
 
 def savings_entries(item: Any):
