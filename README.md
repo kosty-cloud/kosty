@@ -93,7 +93,7 @@ kosty public-exposure --output console
 ```
 
 Each finding is classified:
-- 🔴 **Exposed & Unprotected** — no protections, immediate action
+- 🔴 **Exposed & Unprotected** — no protection in place (a protection that is ✗ or unknown counts as none), immediate action
 - 🟡 **Exposed & Partially Protected** — gaps remain
 - 🟢 **Exposed & Protected** — all protections verified
 

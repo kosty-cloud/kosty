@@ -334,6 +334,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - apigateway-001 reads each REST API's traffic under its CloudWatch `ApiName` (the name
     without non-ASCII characters, or the API id when none is left): an API named with
     non-ASCII characters is no longer reported unused while it serves requests.
+  - Public exposure counts only the protections that hold (✓): a protection that is ✗ or
+    unknown counts as none, so a resource whose every entry is ✗ or unknown is CRITICAL "Exposed
+    & Unprotected" (3.13.0: HIGH "Partially Protected"): a world-readable S3 bucket (its only
+    entry, "Account PublicAccessBlock ✗ / unknown"), an NLB listening on TCP 443 only ("HTTPS
+    unknown"), an API Gateway whose stages and methods cannot be read.
+  - rds-014 skips RDS Custom (`custom-oracle-*`, `custom-sqlserver-*`), which must have
+    automatic minor version upgrades off. bedrock-005 / sagemaker-005 count a FIPS endpoint
+    (`bedrock-runtime-fips`, `sagemaker.api-fips`: fewer findings) and no longer count an
+    endpoint that is deleting, deleted, rejected, failed or expired (more findings).
 - **Costs:**
   - bedrock-011 / bedrock-012 (`--deep`) query the right period: they passed milliseconds to
     CloudWatch Logs StartQuery, which wants seconds, so the window started in the year 58,893
@@ -552,9 +561,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     guardrail) counts only when one of them admits a path the current boundary blocks, as it
     is or as the principal may make it: rewrite it (`iam:CreatePolicyVersion` on it), make
     another of its versions the default, or create it (`iam:CreatePolicy` on its ARN) when the
-    account has no such policy; one kosty cannot read and the principal cannot change is not
-    reported. Removing or replacing the boundary also counts when it unlocks a write on a
-    boundary policy another principal holds too.
+    account has no such policy (no policy of that friendly name, under any path, in any case);
+    one kosty cannot read and the principal cannot change is not reported. Removing or
+    replacing the boundary also counts when it unlocks a write on a boundary policy another
+    principal holds too.
   - iam-018 under a permissions boundary: an identity grant and a boundary grant on other
     principals' resources whose Resource patterns cannot match one same ARN (identity on
     `user/dev/*`, boundary on `user/team/*`), or an AssumeRole into an account whose roles the
@@ -564,6 +574,17 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     (3.13.0 read it as a boundary allowing nothing: more findings). The same boundary no longer
     hides an administrator from iam-008 (admin without MFA) nor an AI grant from bedrock-004
     (shadow AI): more findings there too.
+  - `StringLike` on `aws:SourceArn` / `s3:DataAccessPointArn` with a `*` or `?` before the
+    account field (`arn:aws:cloudwatch:*:<own>:*`) no longer pins the caller (only S3 access
+    point, SNS topic and SQS queue ARNs keep it): public exposure (SNS, SQS, S3), s3-009,
+    lambda-002 and bedrock-010 report such policies as public, and a "Deny unless"
+    `StringNotLike` of that form no longer protects (more findings; `ArnLike` unchanged).
+  - iam-018 reads policy variables in resources: `${aws:username}` as the user's name
+    (nothing for a role), another variable (a principal tag) as any value on an Allow or a
+    Deny's exception, none on a Deny: an own-user / own-role write through
+    `user/${aws:PrincipalTag/name}` counts, so does a rewrite of a named boundary through
+    `policy/${aws:username}-boundary` (more findings); `${*}`, `${?}`, `${$}` are the literal
+    characters (`role/${*}` is no wildcard: fewer findings).
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
@@ -1221,7 +1242,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   respected); it was never read.
 - **StringLike on aws:PrincipalArn:** `StringLike aws:PrincipalArn "arn:*:iam::111122223333:role/*"`
   pins no account (with StringLike a `*` crosses `:`, and an IAM path may hold `:`); `ArnLike`
-  still does, and so do other ARN keys (access point, topic, queue names hold no `:`).
+  still does. (Corrected by lot 175: other ARN keys pin with such a value only for S3 access
+  points, SNS topics and SQS queues, whose names hold no `:`; a CloudWatch alarm name may.)
 - **bedrock-004:** `bedrock:InvokeFlow`, `CreateModelInvocationJob`,
   `sagemaker:InvokeEndpointAsync`, `InvokeEndpointWithResponseStream` and
   `bedrock-agentcore:InvokeAgentRuntime` / `InvokeAgentRuntimeForUser` count as AI use; **iam-018:** `iam:PassedToService`
@@ -2468,6 +2490,54 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   alarm set around pytest (the merge gate's timeout); the alarm is put back, minus the time
   spent (with the default action when the handler before was not set from Python). The IAM wildcard intersection (`_patterns_meet`) is tested on pairs whose literal
   ends agree, so that the automaton decides (`?a?` and `?b?` meet nowhere).
+- **iam-018: policy variables in resources (lot 175):** every Resource / NotResource holding a
+  policy variable was skipped, so a guarded `iam:Put*PermissionsBoundary` naming
+  `policy/dev-boundary` was missed when the user may rewrite (`iam:CreatePolicyVersion`) or
+  create (`iam:CreatePolicy`) it through `policy/${aws:username}-boundary`. `${aws:username}` is
+  now the user's name (a role's requests have none: the pattern matches nothing, IAM User
+  Guide "Policy variables with no value"), `${aws:userid}` is read as matching no resource (an
+  `AIDA...` id is a valid name: not modelled), and any
+  other variable any value where that keeps a path (an Allow, a Deny's NotResource exception)
+  and none where it would remove one (a Deny); the same reading on one's own user or role
+  (`user/${aws:PrincipalTag/name}`) and its Deny exceptions. A Deny on
+  `policy/${aws:username}-boundary` now closes the rewrite it named. Only in a document with
+  `"Version": "2012-10-17"`: without it (or with 2008-10-17), "variables like ${aws:username} are
+  treated as literal strings" (IAM User Guide, "Using variables in policies"); a review of this
+  lot found such a Deny applied to the user's own policy, and earlier 3.13.1 builds read
+  `user/${aws:username}` in such a document as one's own user. No change from 3.13.0, which did
+  not model grants on one's own user or own policies.
+- **`${*}`, `${?}`, `${$}` (lot 175):** IAM's special characters were read as wildcards
+  (`role/${*}` as `role/*`: AttachRolePolicy, AssumeRoleWildcard); they are the literal
+  characters (IAM User Guide, "Special characters"), and no IAM name holds `*` or `?`.
+- **iam-018: a named boundary whose name is taken (lot 175):** a named boundary absent from
+  the account was assumed creatable even when another policy has its friendly name under
+  another path; IAM names are unique per account, not distinguished by case (CreatePolicy):
+  CreatePolicy would fail, and the path is no longer reported. Deleting that other policy
+  first (`iam:DeletePolicy`), then creating the named one, is not modelled.
+- **StringLike on ARN keys (lot 175):** `StringLike aws:SourceArn "arn:aws:cloudwatch:*:<own>:*"`
+  was read as pinned to the account; StringLike's `*` (or a run of `?`) crosses `:`, and a
+  CloudWatch alarm name may hold `:` ("only UTF-8 characters", PutMetricAlarm): another
+  account's alarm `x:<own>:y` matches. A wildcard before the account field now pins nothing,
+  except behind a literal partition for S3 access point, SNS topic and SQS queue ARNs (names
+  without `:`); the bucket-name reading (`arn:aws:s3:::my-bucket`) also needs a literal
+  `arn:<partition>:s3:` (`arn:*:s3:::my-bucket` matches an alarm named `x:s3:::my-bucket`).
+  Public exposure (SNS, SQS, S3), s3-009, lambda-002, bedrock-010 and "Deny unless"
+  `StringNotLike` read it so; `ArnLike` / `ArnEquals` (per field) are unchanged.
+- **rds-014 and RDS Custom (lot 175):** RDS Custom instances were reported MEDIUM "Auto minor
+  version upgrade disabled", a setting AWS requires there ("If you create an RDS Custom DB
+  instance, you must set `AutoMinorVersionUpgrade` to `false`", CreateDBInstance); they are
+  skipped, as rds-007 does. The other RDS checks already skip RDS Custom or apply to it.
+- **bedrock-005 / sagemaker-005 endpoints (lot 175):** only `com.amazonaws.<region>.bedrock-runtime`
+  / `sagemaker.api` were looked for: an account with only the FIPS endpoint service
+  (`bedrock-runtime-fips`, Bedrock User Guide; `sagemaker.api-fips`, PrivateLink Guide), as in
+  GovCloud, was told it had none. An endpoint deleting, deleted, rejected, failed or expired
+  (VpcEndpoint `State`) counted as present; it no longer does (pending or partial ones still do).
+- **Public exposure rating (lot 175):** a ✗ or unknown entry counted as a protection, so a
+  resource with no protection in place was HIGH "Exposed & Partially Protected": a
+  world-readable S3 bucket always was (its account Block Public Access entry is ✗ or unknown).
+  Only the protections that hold count now: a ✗ or unknown one counts as none, and a resource
+  with none is CRITICAL "Exposed & Unprotected" (an NLB with only TCP 443, "HTTPS unknown",
+  included).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

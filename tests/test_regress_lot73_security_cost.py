@@ -50,7 +50,9 @@ def test_s3_exposure_rating_is_stable(account_bpa, origin):
     (CRITICAL), CloudFront still lowered the rating: the same public bucket was
     critical or high depending on the scan's permissions."""
     finding = _s3_rating(account_bpa, origin)
-    assert finding["severity"] == "high"
+    # lot 175: the same rating either way, CRITICAL ("Account PublicAccessBlock ✗ / unknown" is
+    # no protection; it was HIGH "Partially Protected")
+    assert finding["severity"] == "critical"
     assert ("CloudFront" in finding["Details"]) is bool(origin)
 
 
