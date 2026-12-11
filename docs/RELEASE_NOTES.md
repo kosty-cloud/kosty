@@ -87,11 +87,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   rule's `key`
   and `value` must each be one text (a list or an empty key, which never matched, is an
   error).
-  - An `AWS_RETRY_MODE` or an AWS profile `retry_mode` other than `legacy`, `standard` or
-    `adaptive` (in lower case), or an `AWS_MAX_ATTEMPTS` / profile `max_attempts` botocore
-    reads that is not a whole number of 1 or more, is a configuration error (exit 1) before
-    the scan. 3.13.0 scanned with every check failing (exit 1); an invalid profile
-    `retry_mode` was silently replaced by `standard` (exit 0), as kosty does no longer.
+  - An `AWS_RETRY_MODE` other than `legacy`, `standard` or `adaptive` (in lower case), or an
+    `AWS_MAX_ATTEMPTS` / AWS profile `max_attempts` botocore reads that is not a whole number of
+    1 or more, is a configuration error (exit 1) before the scan; 3.13.0 scanned with every
+    check failing (exit 1). An AWS profile `retry_mode` that is no such mode is still replaced
+    by `standard` (exit code unchanged), now with a warning on stderr.
   - `role_arn: ""`, `aws_profile: ""`, `cross_account_role: ""`, `external_id: ""` and
     `mfa_serial: ""` are a configuration error, exit 1 (a profile's empty `role_arn` scanned
     the ambient account); `null` still unsets a key.
@@ -612,7 +612,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     3.12 and later (not the Docker image, Python 3.11), whose `sum()` compensates rounding
     errors, a total may differ by a cent from 3.13.0 there (0.001 + 0.092 + 0.302: $0.40, $0.39
     with 3.13.0 on Python 3.13). The dashboard total rounds as the CLI's (Python's `round`) and
-    equals it (before, it could show a cent more).
+    equals it (before, it could show a cent more), and every amount the dashboard writes (a
+    finding's savings, a card, the annual figures, the chart) is written as the CLI writes it:
+    a finding of $0.125 reads $0.12 in both (the dashboard showed $0.13).
   - Every JSON report has a top-level `pricing_basis`: the savings are estimates at us-east-1
     On-Demand list prices, in USD, whatever the region; the console prints it as a
     "Pricing basis:" line with the savings. The dollar figures are unchanged.
@@ -2558,11 +2560,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   raised botocore's InvalidRetryModeError when kosty set its client config, reported as a
   credentials failure (exit 3, "default credential chain unusable", or "AWS profile ...
   unusable" / "failed to assume" per profile); an invalid `AWS_MAX_ATTEMPTS` (or the AWS
-  profile's `max_attempts`) failed every check of a "completed" scan; an invalid profile
-  `retry_mode` was silently replaced by `standard`. Each is a configuration error naming the
-  setting and the values allowed, exit 1, before any AWS call, in single runs,
-  `--organization` and each `--profiles` profile using it. `AWS_MAX_ATTEMPTS` is not read
-  (nor checked) when kosty.yaml sets `max_retries`, as botocore does not read it then.
+  profile's `max_attempts`) failed every check of a "completed" scan. Each is a configuration
+  error naming the setting and the values allowed, exit 1, before any AWS call, in single
+  runs, `--organization` and each `--profiles` profile using it. `AWS_MAX_ATTEMPTS` is not read
+  (nor checked) when kosty.yaml sets `max_retries`, as botocore does not read it then. An AWS
+  profile `retry_mode` that is no retry mode, which kosty replaced by `standard` silently (it
+  sets the mode itself, so botocore never sees it), still is, with a warning naming the
+  profile and the value; the run goes on.
 - **Cents beyond $45 trillion a month (lot 177):** the cents left after rounding each row down
   were handed out one per row per pass: figures of about 1e25 $/month left about 1e16 cents,
   a practically endless loop (CLI and dashboard). The passes are counted instead, and a total
@@ -2573,6 +2577,12 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   said "[Errno 17] File exists" on Python 3.13 (whose `Path.resolve()` returns a loop
   unresolved) and "Too many levels of symbolic links" on 3.10 to 3.12: the latter on every
   Python (exit 1 before the scan, unchanged).
+- **Dashboard amounts as the CLI writes them (lot 177):** the dashboard wrote each amount with
+  `toFixed(2)`, which rounds the binary value with a tie going up: a finding of $0.125 (or
+  $26.125, $7.625) read $0.13 where the CLI, which writes Python's `f"{x:.2f}"`, says $0.12.
+  Every amount it writes (findings, cards, totals, annual figures, chart and its tooltip, the
+  empty-report note) goes through the CLI's rounding (`roundCents`), figures of 1e21 and more
+  with their exact digits as Python writes them.
 - **Docs (lot 177):** the notes listed a report name leading outside the current directory
   among the cases 3.13.0 scanned before writing through: 3.13.0 already refused it before the
   scan with the same message.

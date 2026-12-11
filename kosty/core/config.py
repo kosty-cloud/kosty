@@ -474,6 +474,8 @@ def resolve_threshold(kwargs: Dict[str, Any], kwarg_name: str, canonical_key: st
 
 
 _RETRY_MODES = ('legacy', 'standard', 'adaptive')
+_RETRY_MODE_WARNED = set()   # ignored AWS profile retry_mode warnings already printed
+_RETRY_MODE_LOCK = threading.Lock()
 
 
 def build_boto_config(config_manager: Optional["ConfigManager"] = None,
@@ -1509,17 +1511,26 @@ class ConfigManager:
         and the profile's retry_mode / max_attempts still win). An explicit Config, the
         engine's, is merged over this one (botocore Session.create_client).
 
-        Retry settings botocore would refuse (AWS_RETRY_MODE, AWS_MAX_ATTEMPTS, the AWS
-        profile's retry_mode / max_attempts): ConfigValidationError (exit 1), before any
-        AWS call (boto_session.retry_settings_problems).
+        Retry settings botocore refuses (AWS_RETRY_MODE, AWS_MAX_ATTEMPTS, the AWS profile's
+        max_attempts when read): ConfigValidationError (exit 1), before any AWS call
+        (boto_session.retry_settings_problems). An AWS profile retry_mode kosty cannot use
+        is replaced by `standard`, with one warning on stderr.
         """
         from boto3.session import Session   # the class itself: boto3.Session may be a test double
         if isinstance(session, Session):
             from kosty.providers.aws.boto_session import (_aws_max_attempts_set, _profile_retry_mode,
-                                                          retry_settings_problems)
+                                                          ignored_profile_retry_mode, retry_settings_problems)
             problems = retry_settings_problems(session, self)
             if problems:
                 raise ConfigValidationError('\n'.join(problems))
+            warning = ignored_profile_retry_mode(session)
+            with _RETRY_MODE_LOCK:   # --profiles: sessions built in parallel threads
+                # once per run and value (role_arn applies this to two sessions; --profiles
+                # profiles may share an AWS profile)
+                first = warning and warning not in _RETRY_MODE_WARNED
+                _RETRY_MODE_WARNED.add(warning)
+            if first:
+                print(f"⚠️  {warning}", file=sys.stderr)
             session._session.set_default_client_config(build_boto_config(
                 self, _profile_retry_mode(session), aws_max_attempts=_aws_max_attempts_set(session)))
         return session
