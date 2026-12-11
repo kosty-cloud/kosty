@@ -13,6 +13,7 @@ Network share support (UNC paths, /mnt/, /Volumes/) uses asyncio timeouts
 to avoid hanging indefinitely on unreachable mounts.
 """
 
+import errno
 import os
 import stat
 import asyncio
@@ -87,10 +88,13 @@ def open_report_file(file_path: str, allow_outside_cwd: bool = False):
     target = directory / name
     if not allow_outside_cwd:
         _refuse_outside_cwd(target)
+    # opened by its path from the current directory: an absolute path longer than PATH_MAX
+    # (a deep current directory) cannot be opened, the default report was not saved (lot 172)
+    local = os.path.join(_from_cwd(directory), name)
     nofollow = getattr(os, 'O_NOFOLLOW', 0)
-    if not nofollow and os.path.islink(target):
+    if not nofollow and os.path.islink(local):
         raise _symlink_refused(target)
-    dir_fd = _open_directory(directory, nofollow)
+    dir_fd = None
 
     def opener(path, flags):
         flags = (flags & ~os.O_TRUNC) | nofollow | _NONBLOCK
@@ -103,16 +107,21 @@ def open_report_file(file_path: str, allow_outside_cwd: bool = False):
             raise
         return fd
     try:
-        return open(target, 'wb', opener=opener)
-    except OSError:
-        if os.path.islink(target):   # O_NOFOLLOW: ELOOP (EMLINK on FreeBSD)
+        dir_fd = _open_directory(directory, nofollow)
+        return open(local, 'wb', opener=opener)
+    except OSError as exc:
+        if os.path.islink(local):   # O_NOFOLLOW: ELOOP (EMLINK on FreeBSD)
             raise _symlink_refused(target) from None
         try:
-            fifo = stat.S_ISFIFO(os.lstat(target).st_mode)
+            fifo = stat.S_ISFIFO(os.lstat(local).st_mode)
         except OSError:
             fifo = False
         if fifo:   # O_NONBLOCK on a FIFO without a reader: ENXIO
             raise _not_regular(target) from None
+        if exc.filename is not None:
+            # the path written, as open(file_path) said: not the name given to the dir_fd
+            # open ("Permission denied: 'r.json'") nor the path from the current directory
+            exc.filename = file_path
         raise
     finally:
         if dir_fd is not None:
@@ -122,25 +131,89 @@ def open_report_file(file_path: str, allow_outside_cwd: bool = False):
 _NONBLOCK = getattr(os, 'O_NONBLOCK', 0)
 
 
+def _from_cwd(path: Path) -> str:
+    """The resolved *path* as written to: relative to the current directory when inside it
+    ('.' for the current directory itself), absolute otherwise (--allow-outside-cwd)."""
+    try:
+        cwd = Path.cwd().resolve()
+    except OSError:   # the current directory removed
+        return str(path)
+    if path == cwd:
+        return '.'
+    if cwd in path.parents:
+        return str(path.relative_to(cwd))
+    return str(path)
+
+
 def _open_directory(directory: Path, nofollow: int):
     """A descriptor on the resolved, confined *directory* for os.open(dir_fd=), or None
     where the platform has none (Windows) or the directory cannot be opened for reading
-    (search permission only): the full path is used then, as before."""
+    (search permission only): its path is used then, as before. The directory is opened by
+    its path from the current directory (_from_cwd), not by an absolute path that can be
+    longer than PATH_MAX."""
     if os.open not in os.supports_dir_fd or not hasattr(os, 'O_DIRECTORY'):
         return None
+    local = _from_cwd(directory)
+    changed = SaveLocationError(f"Refusing to write to {directory}: it changed while being written")
     try:
-        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | nofollow)
+        fd = os.open(local, os.O_RDONLY | os.O_DIRECTORY | nofollow)
     except PermissionError:
         return None
+    except OSError as exc:
+        # swapped for a link (O_NOFOLLOW: ENOTDIR on macOS, ELOOP on Linux, EMLINK on
+        # FreeBSD) or a file since it was resolved: a raw "[Errno 20] Not a directory" before
+        if exc.errno in (errno.ENOTDIR, errno.ELOOP, errno.EMLINK):
+            raise changed from None
+        raise
     try:
         # the path still leads to that directory: no component swapped for a link since
         # it was resolved and confined
-        if directory.resolve() != directory or not os.path.samestat(os.fstat(fd), os.stat(directory)):
-            raise SaveLocationError(f"Refusing to write to {directory}: it changed while being written")
+        if directory.resolve() != directory or not os.path.samestat(os.fstat(fd), os.stat(local)):
+            raise changed
     except BaseException:
         os.close(fd)
         raise
     return fd
+
+
+def discard_report_file(file_path: str) -> str:
+    """Remove the regular file *file_path* (a stale .sha256): 'removed', 'absent' (nothing
+    there) or 'left'. A link, a FIFO, a directory or a file with other hard links is left; the
+    removal goes through the directory's descriptor, as the write did."""
+    directory = Path(os.path.dirname(file_path) or '.').resolve()
+    name = os.path.basename(file_path)
+    dir_fd = None
+    try:
+        dir_fd = _open_directory(directory, getattr(os, 'O_NOFOLLOW', 0))
+        where = name if dir_fd is not None else os.path.join(_from_cwd(directory), name)
+        info = os.stat(where, dir_fd=dir_fd, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+            return 'left'
+        os.unlink(where, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return 'absent'
+    except (OSError, SaveLocationError):
+        return 'left'
+    finally:
+        if dir_fd is not None:
+            os.close(dir_fd)
+    return 'removed'
+
+
+def refuse_unwritable_name(target: Path) -> None:
+    """SaveLocationError for what open_report_file would refuse at *target* (a resolved
+    path), from lstat alone: a FIFO is not opened (it would block), nothing is created.
+    For the pre-scan validation of the names an explicit --save-to writes."""
+    try:
+        info = os.lstat(target)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(info.st_mode):
+        raise _symlink_refused(target)
+    if not stat.S_ISREG(info.st_mode):
+        raise _not_regular(target)
+    if info.st_nlink > 1:
+        raise _hard_links(target)
 
 
 def _regular_file_emptied(fd: int, target: Path) -> None:
@@ -149,13 +222,17 @@ def _regular_file_emptied(fd: int, target: Path) -> None:
     if not stat.S_ISREG(info.st_mode):
         raise _not_regular(target)
     if info.st_nlink > 1:
-        raise SaveLocationError(
-            f"Refusing to write to {target}: it has other hard links (the same file under another "
-            f"name). Remove it, or save the report elsewhere.")
+        raise _hard_links(target)
     if _NONBLOCK:
         import fcntl
         fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~_NONBLOCK)
     os.ftruncate(fd, 0)
+
+
+def _hard_links(target: Path) -> SaveLocationError:
+    return SaveLocationError(
+        f"Refusing to write to {target}: it has other hard links (the same file under another "
+        f"name). Remove it, or save the report elsewhere.")
 
 
 def _not_regular(target: Path) -> SaveLocationError:
@@ -180,6 +257,11 @@ def _is_directory_target(path, file_path: str) -> bool:
     """
     return (path.is_dir() or file_path.endswith('/') or file_path.endswith('\\')
             or path.suffix.lower() not in _REPORT_SUFFIXES)
+
+
+def _formats_written(output: str = None) -> tuple:
+    """The report formats `--output` writes to a file ('json', 'csv'; both for all or unknown)."""
+    return (output,) if output in ('json', 'csv') else ('json', 'csv')
 
 
 def _s3_directory(key_prefix: str) -> str:
@@ -233,19 +315,23 @@ class StorageManager:
             refuse_html_pages(self.s3_client)
         return self.s3_client
 
-    async def validate_save_location(self, save_to: str, allow_outside_cwd: bool = False) -> bool:
+    async def validate_save_location(self, save_to: str, allow_outside_cwd: bool = False,
+                                     output: str = None) -> bool:
         """Probe the target location before the scan starts.
 
         For S3: does a put + delete of a tiny test object to confirm
         we have write access. For local paths: confirms the path stays
         inside the current directory (unless allow_outside_cwd is set),
-        then creates the directory and writes a throwaway file.
+        then creates the directory and writes a throwaway file. An explicit
+        local report name (out/report.json) also has the names written for
+        *output* (json, csv, all; both when None) checked: the report of each
+        format and its .sha256, as open_report_file will refuse them.
         """
         if not save_to:
             return True
         if save_to.startswith('s3://'):
             return await self._validate_s3_access(save_to)
-        return await self._validate_local_path(save_to, allow_outside_cwd=allow_outside_cwd)
+        return await self._validate_local_path(save_to, allow_outside_cwd=allow_outside_cwd, output=output)
 
     async def _validate_s3_access(self, s3_path: str) -> bool:
         """Confirm write access by writing and deleting a test object.
@@ -279,7 +365,8 @@ class StorageManager:
             print("\n💡 S3 path format: s3://bucket-name/optional/path/", file=sys.stderr)
             return False
 
-    async def _validate_local_path(self, file_path: str, allow_outside_cwd: bool = False) -> bool:
+    async def _validate_local_path(self, file_path: str, allow_outside_cwd: bool = False,
+                                   output: str = None) -> bool:
         """Confirm we can create files at the target path.
 
         Network shares get a 10-second timeout — a hung NFS mount would
@@ -297,6 +384,14 @@ class StorageManager:
             # directory, and the report goes inside it.
             path, is_directory = await self._locate(file_path, allow_outside_cwd, is_network, 10)
             directory = path if is_directory else path.parent
+            if not is_directory and not is_network:
+                # A link, a FIFO, a hard link or a directory at a name the write will meet
+                # (out/report.csv, out/report.json.sha256) was refused only after the whole
+                # scan; lstat only, as the write refuses them (the write still checks: a race).
+                for file_format in _formats_written(output):
+                    report = path.with_suffix(f'.{file_format}')
+                    refuse_unwritable_name(report)
+                    refuse_unwritable_name(report.with_name(report.name + '.sha256'))
             # A unique name: path.with_suffix('.test') overwrote and then
             # deleted a user's file of that name.
             import uuid

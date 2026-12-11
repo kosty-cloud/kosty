@@ -232,7 +232,13 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             except (OSError, SaveLocationError) as exc:
                 # A general error (1), unless a profile's credentials (3),
                 # permissions (4) or AWS availability (5) say more.
-                if isinstance(exc, TimeoutError):
+                from ..core.exceptions import ReportsNotSaved
+                if isinstance(exc, ReportsNotSaved):
+                    # the other files were written (listed above): each failure, by file
+                    print(f"\n❌ Reports in {output_dir} not all saved:", file=sys.stderr)
+                    for failure in exc.failures:
+                        print(f"   • {failure}", file=sys.stderr)
+                elif isinstance(exc, TimeoutError):
                     # A network share that stops answering ("operation timed out
                     # after 30s"), as a single run's "report not saved". The write
                     # abandoned may have left a report cut short or without its
@@ -283,7 +289,8 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     if save_to and output in ['json', 'csv', 'all']:
         from ..core.storage import StorageManager
         print(f"\n🔍 Validating save location: {save_to}")
-        if not run_async(StorageManager(session=session).validate_save_location(save_to, allow_outside_cwd=allow_outside_cwd)):
+        if not run_async(StorageManager(session=session).validate_save_location(
+                save_to, allow_outside_cwd=allow_outside_cwd, output=output)):
             print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
             ctx.exit(1)
         print("✅ Save location validated successfully")
