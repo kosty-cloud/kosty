@@ -80,13 +80,13 @@ NEW_SENSITIVE = [
     'iotsitewise:GetAssetPropertyValueHistory', 'iotsitewise:GetCaptureData',
     'iotsitewise:GetInterpolatedAssetPropertyValues', 'iottwinmaker:GetPropertyValueHistory',
     'iotwireless:GetResourcePosition', 'lambda:GetDurableExecutionHistory', 'lex:GetSession',
-    'logs:GetQueryResults', 'logs:GetLogObject', 'macie2:GetSensitiveDataOccurrences',
+    'logs:GetQueryResults', 'logs:GetLogObject',
     'neptune-db:GetStreamRecords', 'osm:BatchGetEvent', 'osm:GetEvent', 'osm:GetMemory',
     'profile:BatchGetCalculatedAttributeForProfile', 'profile:BatchGetIntentForProfile',
     'profile:GetCalculatedAttributeForProfile', 'profile:GetProfileHistoryRecord',
     'profile:GetProfileRecommendations', 'rekognition:GetFaceLivenessSessionResults', 's3:GetObjectAnnotation',
     's3vectors:GetVectors', 'sdb:GetAttributes', 'security-ir:GetCaseAttachmentDownloadUrl',
-    'ses:GetArchiveMessageContent', 'states:GetExecutionHistory', 'textract:GetExpenseAnalysis',
+    'ses:GetArchiveMessageContent', 'ses:GetArchiveMessage', 'states:GetExecutionHistory', 'textract:GetExpenseAnalysis',
     'textract:GetLendingAnalysis', 'textract:GetDocumentAnalysis', 'textract:GetDocumentTextDetection',
     'tnb:GetSolFunctionPackageContent', 'waf:GetSampledRequests',
     'waf-regional:GetSampledRequests', 'wafv2:GetSampledRequests', 'wisdom:GetContent', 'wisdom:GetImportJob',
@@ -104,7 +104,7 @@ def test_iam_009_sensitive_reads_of_the_sweep(action):
 @pytest.mark.parametrize('action', [
     # the wildcards of the upgrade note
     'cloudfront:Get*', 'codeartifact:Get*', 'amplifybackend:Get*', 'wickr:Get*', 'apigateway:G*', 'codebuild:BatchGet*',
-    'ivs:GetChannel', 'macie2:Get*', 'textract:Get*', 'states:Get*', 'iotsitewise:BatchGet*',
+    'ivs:GetChannel', 'textract:Get*', 'states:Get*', 'iotsitewise:BatchGet*',
 ])
 def test_iam_009_wildcards_covering_them(action):
     assert _iam_009(action) == SENSITIVE
@@ -131,6 +131,9 @@ def test_iam_009_wildcards_covering_them(action):
     # delegated-admin account; a beta API whose secret is unconfirmed (SERVICES.md)
     'cloudwatch:GetSpaceCredentialsForOrganization', 'cloudwatch:Get*', 'invoicing:GetProcurementPortalPreference',
     'invoicing:Get*',
+    # review 2: Macie's samples also need the discovery result, the KMS key (and, with user
+    # credentials, the S3 object), each rated on its own, as secretsmanager:BatchGetSecretValue
+    'macie2:GetSensitiveDataOccurrences', 'macie2:Get*',
 ])
 def test_iam_009_caller_own_and_metadata_reads_stay_low(action):
     assert _iam_009(action) == READ_ONLY
@@ -145,7 +148,7 @@ def test_iam_009_caller_own_and_metadata_reads_stay_low(action):
                                   'iam:ListServerCertificates', 'route53:List*', 'waf:ListWebACLs', 'waf:GetWebACL',
                                   'wafv2:ListWebACLs', 'wafv2:GetWebACL'], 'high'),
     ('AmazonMacieReadOnlyAccess', ['macie2:Describe*', 'macie2:Get*', 'macie2:List*',
-                                   'macie2:BatchGetCustomDataIdentifiers', 'macie2:SearchResources'], 'high'),
+                                   'macie2:BatchGetCustomDataIdentifiers', 'macie2:SearchResources'], 'low'),
     ('AmazonRedshiftReadOnlyAccess', ['redshift:Describe*', 'redshift:ListRecommendations', 'sns:Get*', 'sns:List*',
                                       'cloudwatch:Describe*', 'cloudwatch:List*', 'cloudwatch:Get*'], 'low'),
     # ... and one that stays read-only
@@ -156,7 +159,9 @@ def test_iam_009_managed_policies(name, actions, level):
 
 
 @pytest.mark.parametrize('resource', ['arn:aws:apigateway:*::/apikeys', 'arn:aws:apigateway:*::/apikeys/*',
-                                      'arn:aws:apigateway:us-east-1::/apikeys/*'])
+                                      'arn:aws:apigateway:us-east-1::/apikeys/*',
+                                      # review 2: usage-plan keys (GetUsagePlanKey(s) return the key values)
+                                      'arn:aws:apigateway:*::/usageplans/*'])
 def test_iam_009_api_gateway_keys_named_by_arn(resource):
     """Review of lot 182: apigateway:GET on every API key written as an ARN (/apikeys, /apikeys/*)
     reads the key values as apigateway:GET on "*" does: it had no finding."""
@@ -164,7 +169,8 @@ def test_iam_009_api_gateway_keys_named_by_arn(resource):
 
 
 @pytest.mark.parametrize('resource', ['arn:aws:apigateway:*::/restapis/*', 'arn:aws:apigateway:*::/apikeys/k1a2b3',
-                                      'arn:aws:apigateway:*::/apikeysx/*'])
+                                      'arn:aws:apigateway:*::/apikeysx/*', 'arn:aws:apigateway:*::/usageplans/p1/keys',
+                                      'arn:aws:apigateway:*::/usageplansx/*', 'arn:aws:apigateway:*::/usageplans'])
 def test_iam_009_other_api_gateway_resources_unchanged(resource):
     """One key, or REST APIs: not every resource (no finding, as before)."""
     assert _iam_009('apigateway:GET', resource) == (None, None)
@@ -173,6 +179,7 @@ def test_iam_009_other_api_gateway_resources_unchanged(resource):
 def test_iam_009_apikeys_paths_of_other_services_unchanged():
     """/apikeys/* is API Gateway's path: another service's resource named so is one resource."""
     assert _iam_009('appsync:GetGraphqlApi', 'arn:aws:appsync:*:*:/apikeys/*') == (None, None)
+    assert _iam_009('appsync:GetGraphqlApi', 'arn:aws:appsync:*:*:/usageplans/*') == (None, None)
 
 
 def _section_3131():
@@ -204,6 +211,8 @@ def test_docs_say_what_the_sweep_covered():
     # review of lot 182: the known limits are said
     assert 'cloudwatch:GetSpaceCredentialsForOrganization' in services and 'not rated' in services
     assert 'invoicing:GetProcurementPortalPreference' in services
+    assert 'macie2:GetSensitiveDataOccurrences' in services   # review 2: why it is not rated
+    assert 'link, presigned or signed URL, or download' in services   # review 2: the third pass
 
 
 # --- 2. cloudtrail-001: an organization event data store is invisible to member accounts ---------
