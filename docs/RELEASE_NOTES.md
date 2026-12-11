@@ -309,7 +309,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     CloudWatch Logs StartQuery, which wants seconds, so the window started in the year 58,893
     and these checks never reported anything since they were added; they now find what the
     invocation logs show (more findings). A `--days` reaching before 1970 starts at 1970.
-    `--deep` now really scans the Bedrock invocation log group over `--days` (7 by default):
+    `--deep` now really scans the Bedrock invocation log group (the last 7 days, or `--days`):
     Logs Insights bills per GB scanned, and invocation logs can hold full prompts and answers.
     bedrock-011 counts prompt-cache tokens as input; bedrock-012 says "per active hour".
   - `.metal` / `metal-NNxl` instances are priced as their real size (an m6a.metal was $63/mo
@@ -2237,7 +2237,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   refuses. Reading real rows for the first time: bedrock-011 ("premium model for simple
   tasks", under 500 input tokens a call) counts the prompt-cache tokens Bedrock logs apart
   (`input.cacheReadInputTokenCount`, `input.cacheWriteInputTokenCount`) as input, so an agent
-  with a large cached context is not called simple; bedrock-012's baseline is the mean per
+  with a large cached context is not called simple, and the average is over the calls that
+  logged a token count (a throttled call does not lower it); bedrock-012's baseline is the mean per
   hour with at least one call, and its text says "per active hour" (it was "avg"); a value
   such as "60.0" no longer drops the region's other rows.
 

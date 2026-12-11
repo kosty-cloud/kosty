@@ -93,23 +93,23 @@ def _sizing(row):
 def test_bedrock_011_counts_prompt_cache_tokens_as_input():
     """A Sonnet agent with a large cached context and short new turns (200 new input tokens a
     call, 20000 read from the prompt cache) is no "simple task"."""
-    assert _sizing({'modelId': SONNET, 'sumIn': 200 * 500, 'sumCacheRead': 20000 * 500, 'avgOut': 80, 'n': 500}) == []
-    assert _sizing({'modelId': SONNET, 'sumIn': 200 * 500, 'sumCacheWrite': 900 * 500, 'avgOut': 80, 'n': 500}) == []
-    found = _sizing({'modelId': SONNET, 'sumIn': 200 * 500, 'sumCacheRead': 100 * 500, 'avgOut': 80, 'n': 500})
+    assert _sizing({'modelId': SONNET, 'sumIn': 200 * 500, 'sumCacheRead': 20000 * 500, 'avgOut': 80, 'nIn': 500, 'n': 500}) == []
+    assert _sizing({'modelId': SONNET, 'sumIn': 200 * 500, 'sumCacheWrite': 900 * 500, 'avgOut': 80, 'nIn': 500, 'n': 500}) == []
+    found = _sizing({'modelId': SONNET, 'sumIn': 200 * 500, 'sumCacheRead': 100 * 500, 'avgOut': 80, 'nIn': 500, 'n': 500})
     assert len(found) == 1 and 'avg 300 in / 80 out, 500 calls' in found[0].issue
     assert 'prompt-cache' in found[0].risk
 
 
 @pytest.mark.parametrize('value', ['500.0', '500'])
 def test_bedrock_011_reads_decimal_strings(value):
-    found = _sizing({'modelId': SONNET, 'sumIn': '100000.0', 'avgOut': '80.5', 'n': value})
+    found = _sizing({'modelId': SONNET, 'sumIn': '100000.0', 'avgOut': '80.5', 'nIn': value, 'n': value})
     assert len(found) == 1 and '500 calls' in found[0].issue
 
 
 def test_bedrock_011_odd_row_does_not_drop_the_others():
     found = _run('check_premium_model_sizing', 'check_premium_model_for_simple_tasks', [
-        {'modelId': SONNET, 'sumIn': 'n/a', 'avgOut': '80', 'n': 'x'},
-        {'modelId': SONNET, 'sumIn': 100000, 'avgOut': 80, 'n': 500}])
+        {'modelId': SONNET, 'sumIn': 'n/a', 'avgOut': '80', 'nIn': 'x', 'n': 'x'},
+        {'modelId': SONNET, 'sumIn': 100000, 'avgOut': 80, 'nIn': 500, 'n': 500}])
     assert len(found) == 1
 
 
@@ -126,7 +126,7 @@ def test_queries_name_the_fields_the_checks_read():
     import importlib
     for module_name, func, fields in [
             ('check_premium_model_sizing', 'check_premium_model_for_simple_tasks',
-             ['sumIn', 'sumCacheRead', 'sumCacheWrite', 'avgOut', ' n ', 'input.cacheReadInputTokenCount',
+             ['sumIn', 'sumCacheRead', 'sumCacheWrite', 'avgOut', ' n ', 'count(input.inputTokenCount) as nIn', 'input.cacheReadInputTokenCount',
               'input.cacheWriteInputTokenCount', 'input.inputTokenCount']),
             ('check_batch_eligible', 'check_on_demand_batch_eligible', ['peak', 'perActiveHour'])]:
         mod = importlib.import_module('kosty.providers.aws.services.bedrock.' + module_name)
@@ -150,5 +150,14 @@ def test_as_number(value, number):
 
 
 def test_bedrock_011_threshold_is_strictly_under_500_input_tokens():
-    assert _sizing({'modelId': SONNET, 'sumIn': 500 * 500, 'avgOut': 80, 'n': 500}) == []
-    assert len(_sizing({'modelId': SONNET, 'sumIn': 499 * 500, 'avgOut': 80, 'n': 500})) == 1
+    assert _sizing({'modelId': SONNET, 'sumIn': 500 * 500, 'avgOut': 80, 'nIn': 500, 'n': 500}) == []
+    assert len(_sizing({'modelId': SONNET, 'sumIn': 499 * 500, 'avgOut': 80, 'nIn': 500, 'n': 500})) == 1
+
+
+def test_bedrock_011_averages_over_calls_that_logged_tokens():
+    """Review of lot 170: 600 throttled / failed calls without a token count must not pull a
+    2000-token average under 500 (count() would divide by 800)."""
+    assert _sizing({'modelId': SONNET, 'sumIn': 2000 * 200, 'avgOut': 80, 'nIn': 200, 'n': 800}) == []
+    assert _sizing({'modelId': SONNET, 'avgOut': 80, 'nIn': 0, 'n': 800}) == []
+    found = _sizing({'modelId': SONNET, 'sumIn': 300 * 200, 'avgOut': 80, 'nIn': 200, 'n': 800})
+    assert len(found) == 1 and 'avg 300 in / 80 out, 800 calls' in found[0].issue
