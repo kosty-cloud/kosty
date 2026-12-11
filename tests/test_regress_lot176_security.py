@@ -134,16 +134,15 @@ def _lambda_url(statements=None, error=None, auth='NONE', cors=None, alias=None)
     if cors:
         config['Cors'] = cors
     lam.add_response('list_function_url_configs', {'FunctionUrlConfigs': [config]}, {'FunctionName': 'fn'})
-    if auth == 'NONE':
-        params = {'FunctionName': 'fn', **({'Qualifier': alias} if alias else {})}
-        if error:
-            lam.add_client_error('get_policy', error, expected_params=params)
-        elif statements is None:
-            lam.add_client_error('get_policy', 'ResourceNotFoundException', http_status_code=404,
-                                 expected_params=params)
-        else:
-            lam.add_response('get_policy', {'Policy': json.dumps({'Version': '2012-10-17', 'Statement': statements})},
-                             params)
+    # NONE and AWS_IAM URLs both read the policy (lot 176 review 3)
+    params = {'FunctionName': 'fn', **({'Qualifier': alias} if alias else {})}
+    if error:
+        lam.add_client_error('get_policy', error, expected_params=params)
+    elif statements is None:
+        lam.add_client_error('get_policy', 'ResourceNotFoundException', http_status_code=404, expected_params=params)
+    else:
+        lam.add_response('get_policy', {'Policy': json.dumps({'Version': '2012-10-17', 'Statement': statements})},
+                         params)
     return _run(aws, lambda: _service()._check_lambda_urls(aws.session, aws.region))
 
 
@@ -211,10 +210,27 @@ def test_cors_is_shown_never_rated(cors, entry):
     assert result['Issue'].endswith(f'| Not rated: {entry}')
 
 
-def test_iam_auth_url_reads_no_policy():
-    (result,), errors = _lambda_url(auth='AWS_IAM', cors={'AllowOrigins': ['*']})
-    assert result['Protections'] == ['Auth AWS_IAM ✓', 'CORS wildcard ✗'] and errors == []
-    assert result['severity'] == 'info'
+@pytest.mark.parametrize('statements,error,entry,level', [
+    (None, None, 'Auth AWS_IAM ✓', 'info'),
+    ([_statement(principal={'AWS': '111122223333'})], None, 'Auth AWS_IAM ✓', 'info'),      # one other account
+    ([_statement(condition={'StringEquals': {'aws:PrincipalOrgID': 'o-abc123'}})], None, 'Auth AWS_IAM ✓', 'info'),
+    ([_statement(condition=NONE_ONLY)], None, 'Auth AWS_IAM ✓', 'info'),                     # only for NONE URLs
+    ([_statement(condition={'StringEquals': {'lambda:FunctionUrlAuthType': 'aws_iam'}})], None, 'Auth AWS_IAM ✓', 'info'),
+    ([_statement()], None, 'Auth AWS_IAM (any AWS account allowed by the policy) ✗', 'critical'),
+    ([_statement(condition={'StringEquals': {'lambda:FunctionUrlAuthType': 'AWS_IAM'}})], None,
+     'Auth AWS_IAM (any AWS account allowed by the policy) ✗', 'critical'),
+    ([_statement(condition={'StringEqualsIgnoreCase': {'lambda:FunctionUrlAuthType': 'aws_iam'}})], None,
+     'Auth AWS_IAM (any AWS account allowed by the policy) ✗', 'critical'),
+    ([_statement(condition={'StringLike': {'lambda:FunctionUrlAuthType': 'AWS_*'}})], None,
+     'Auth AWS_IAM (any AWS account allowed by the policy) ✗', 'critical'),
+    (None, 'AccessDeniedException', 'Auth AWS_IAM, resource policy unknown (unreadable)', 'critical'),
+])
+def test_iam_auth_url_with_a_grant_to_every_account(statements, error, entry, level):
+    """Review 3 (lot 176): AWS_IAM with lambda:InvokeFunctionUrl granted to Principal "*" lets
+    any principal of any AWS account invoke the URL: "Auth AWS_IAM ✓" was shown."""
+    (result,), errors = _lambda_url(statements, error=error, auth='AWS_IAM', cors={'AllowOrigins': ['*']})
+    assert result['Protections'] == [entry, 'CORS wildcard ✗'] and bool(errors) == bool(error)
+    assert result['severity'] == level
 
 
 # --- 3. iam-001: the admin test of iam-008 / iam-018 ---------------------------------------------
@@ -466,6 +482,7 @@ def test_s3_account_block_entry(account, entry):
     'glue:GetConnection', 'glue:GetConnections', 'lambda:GetLayerVersion', 'lightsail:GetInstanceAccessDetails',
     'lightsail:GetRelationalDatabaseMasterUserPassword', 'emr-containers:GetManagedEndpointSessionCredentials',
     'glue:Get*', 'redshift:GetCluster*',
+    'gamelift:GetInstanceAccess', 'gamelift:GetComputeAccess', 'ivs:GetStreamKey', 'ivs:BatchGetStreamKey',   # review 3
 ])
 def test_iam_009_credential_issuing_reads(action):
     """Bug (audit 46): LOW "grants read-only actions on Resource:*"."""
@@ -475,7 +492,8 @@ def test_iam_009_credential_issuing_reads(action):
 
 
 @pytest.mark.parametrize('action', ['glue:GetTables', 'redshift:DescribeClusters', 'lambda:GetLayerVersionPolicy',
-                                    'redshift-serverless:GetWorkgroup', 'lightsail:GetInstances'])
+                                    'redshift-serverless:GetWorkgroup', 'lightsail:GetInstances',
+                                    'gamelift:GetGameSession', 'ivs:GetChannel', 'connect:GetFederationToken'])
 def test_iam_009_other_reads_stay_low(action):
     from kosty.providers.aws.services.iam.check_wildcard_policies import _wildcard_finding
     doc = {'Version': '2012-10-17', 'Statement': [{'Effect': 'Allow', 'Action': action, 'Resource': '*'}]}
@@ -506,24 +524,51 @@ LB_ARN = f'arn:aws:elasticloadbalancing:us-east-1:{ACCOUNT_ID}:loadbalancer/app/
 V4, V6 = {'0.0.0.0/0'}, {'::/0'}
 
 
+T443 = [(443, 'HTTPS')]
+
+
+def _ruleu(low, high, cidr):
+    return {'IpProtocol': 'udp', 'FromPort': low, 'ToPort': high, 'IpRanges': [{'CidrIp': cidr}]}
+
+
 def _rule6(port, cidr):
     return {'IpProtocol': 'tcp', 'FromPort': port, 'ToPort': port, 'Ipv6Ranges': [{'CidrIpv6': cidr}]}
 
 
 @pytest.mark.parametrize('groups,ports,families,entry', [
-    ([_group('sg-1', _rule(443, '0.0.0.0/0'))], [443], None, OPEN_443),
-    ([_group('sg-1', _rule(443, '0.0.0.0/0'), _rule(80, '0.0.0.0/0'))], [80, 443], None,
+    ([_group('sg-1', _rule(443, '0.0.0.0/0'))], T443, None, OPEN_443),
+    ([_group('sg-1', _rule(443, '0.0.0.0/0'), _rule(80, '0.0.0.0/0'))], [(80, 'HTTP'), (443, 'HTTPS')], None,
      'SG open to internet on listener ports 80, 443 (public by design)'),
-    ([_group('sg-1', _rule(443, '203.0.113.0/24'))], [443], None, 'SG restricted ✓'),
-    ([_group('sg-1', _rule(22, '0.0.0.0/0'))], [443], None, 'SG restricted ✓'),        # no listener on 22
-    ([_group('sg-1', _rule(443, '0.0.0.0/1')), _group('sg-2', _rule(443, '128.0.0.0/1'))], [443], None,
+    ([_group('sg-1', _rule(443, '203.0.113.0/24'))], T443, None, 'SG restricted ✓'),
+    ([_group('sg-1', _rule(22, '0.0.0.0/0'))], T443, None, 'SG restricted ✓'),        # no listener on 22
+    ([_group('sg-1', _rule(443, '0.0.0.0/1')), _group('sg-2', _rule(443, '128.0.0.0/1'))], T443, None,
      OPEN_443),                                              # two groups together
-    ([_group('sg-1', _rule6(443, '::/0'))], [443], V4, 'SG restricted ✓'),             # IPv4-only balancer
-    ([_group('sg-1', _rule6(443, '::/0'))], [443], V4 | V6, OPEN_443),
-    ([_group('sg-1', _rule(443, '0.0.0.0/0'))], [443], V6, 'SG restricted ✓'),        # no public IPv4
+    ([_group('sg-1', _rule6(443, '::/0'))], T443, V4, 'SG restricted ✓'),             # IPv4-only balancer
+    ([_group('sg-1', _rule6(443, '::/0'))], T443, V4 | V6, OPEN_443),
+    ([_group('sg-1', _rule(443, '0.0.0.0/0'))], T443, V6, 'SG restricted ✓'),        # no public IPv4
     ([_group('sg-1', _rule(443, '0.0.0.0/0'))], None, None, 'SG unknown (listeners unreadable)'),
     ([_group('sg-1', _rule(443, '10.0.0.0/8'))], None, None, 'SG restricted ✓'),      # nothing open at all
     ([_group('sg-1')], [], None, 'SG restricted ✓'),
+    # review 3: the listener's protocol decides (HTTP / HTTPS / TCP / TLS / SSL: tcp, UDP, TCP_UDP both)
+    ([_group('sg-1', _rule(443, '203.0.113.0/24'), _ruleu(0, 65535, '0.0.0.0/0'))], T443, None, 'SG restricted ✓'),
+    ([_group('sg-1', _rule(53, '0.0.0.0/0'), _ruleu(53, 53, '203.0.113.0/24'))], [(53, 'UDP')], None, 'SG restricted ✓'),
+    ([_group('sg-1', _ruleu(53, 53, '0.0.0.0/0'))], [(53, 'UDP')], None,
+     'SG open to internet on listener ports 53 (public by design)'),
+    ([_group('sg-1', _ruleu(53, 53, '0.0.0.0/0'))], [(53, 'TCP_UDP')], None,
+     'SG open to internet on listener ports 53 (public by design)'),
+    ([_group('sg-1', _rule(53, '0.0.0.0/0'))], [(53, 'TCP_UDP')], None,
+     'SG open to internet on listener ports 53 (public by design)'),
+    ([_group('sg-1', _ruleu(443, 443, '0.0.0.0/0'))], [(443, 'TLS')], None, 'SG restricted ✓'),
+    ([_group('sg-1', _ruleu(443, 443, '0.0.0.0/0'))], [(443, 'SSL')], None, 'SG restricted ✓'),      # Classic LB
+    ([_group('sg-1', _ruleu(443, 443, '0.0.0.0/0'))], [(443, 'GENEVE')], None,                  # unknown: both
+     OPEN_443),
+    ([_group('sg-1', {'IpProtocol': '-1', 'IpRanges': [{'CidrIp': '0.0.0.0/0'}]})], [(53, 'UDP')], None,
+     'SG open to internet on listener ports 53 (public by design)'),                             # all traffic
+    ([_group('sg-1', {'IpProtocol': 'icmp', 'FromPort': -1, 'ToPort': -1, 'IpRanges': [{'CidrIp': '0.0.0.0/0'}]})],
+     T443, None, 'SG restricted ✓'),
+    ([_group('sg-1', _ruleu(53, 53, '0.0.0.0/0'))], None, None, 'SG unknown (listeners unreadable)'),
+    ([_group('sg-1', _rule(53, '0.0.0.0/0'))], [(53, 'udp')], None, 'SG restricted ✓'),        # protocol: any case
+    ([_group('sg-1', _ruleu(53, 53, '0.0.0.0/0'))], [(53, 'TCP')], None, 'SG restricted ✓'),
 ])
 def test_lb_security_group_entry(groups, ports, families, entry):
     by_id = {g['GroupId']: g for g in groups}
@@ -532,8 +577,10 @@ def test_lb_security_group_entry(groups, ports, families, entry):
 
 def test_lb_security_group_entry_unknowns():
     entry = _service()._lb_sg_protection
-    assert entry('NLB', [], {}, [443]) == "SG unknown (no security group on the NLB: the targets' groups decide)"
-    assert entry('load balancer', ['sg-1', 'sg-2'], {'sg-1': _group('sg-1')}, [443]) == 'SG unknown (sg-2 unreadable)'
+    assert entry('NLB', [], {}, T443) == "SG unknown (no security group on the NLB: the targets' groups decide)"
+    assert entry('load balancer', [], {}, T443) == 'SG unknown (no security group listed)'   # only an NLB's targets decide
+    assert entry('Classic LB', [], {}, T443) == 'SG unknown (no security group listed)'
+    assert entry('load balancer', ['sg-1', 'sg-2'], {'sg-1': _group('sg-1')}, T443) == 'SG unknown (sg-2 unreadable)'
 
 
 def _balancers(lbs, groups, listeners, waf=()):
@@ -570,16 +617,19 @@ TLS = [{'Protocol': 'TLS', 'Port': 443}]
 def test_alb_and_nlb_security_groups_are_rated():
     """Review (lot 176): HTTPS not rated, an ALB / NLB had no rated entry but WAF: every NLB was
     CRITICAL whatever its security groups."""
-    lbs = [_alb('open', 'sg-open'), _alb('closed', 'sg-closed'), _alb('waf-open', 'sg-open'), _alb('waf-closed', 'sg-closed'),
+    lbs = [_alb('dns', 'sg-dns', kind='network'), _alb('open', 'sg-open'), _alb('closed', 'sg-closed'), _alb('waf-open', 'sg-open'), _alb('waf-closed', 'sg-closed'),
            _alb('nlb-closed', 'sg-closed', kind='network'), _alb('nlb-none', kind='network'),
            _alb('v6', 'sg-open', address='dualstack-without-public-ipv4'),
            _alb('v4-six', 'sg-six'), _alb('dual-six', 'sg-six', address='dualstack')]
     groups = [_group('sg-open', _rule(443, '0.0.0.0/0')), _group('sg-closed', _rule(443, '203.0.113.0/24')),
-              _group('sg-six', _rule6(443, '::/0'))]
+              _group('sg-six', _rule6(443, '::/0')),
+              _group('sg-dns', _rule(53, '0.0.0.0/0'), _ruleu(53, 53, '203.0.113.0/24'))]
     listeners = {lb['LoadBalancerName']: TLS if lb['Type'] == 'network' else HTTPS for lb in lbs}
+    listeners['dns'] = [{'Protocol': 'UDP', 'Port': 53}]   # review 3: its UDP rule decides, not the TCP one
     waf = {lb['LoadBalancerArn'] for lb in lbs if lb['LoadBalancerName'].startswith('waf')}
     found = _balancers(lbs, groups, listeners, waf)
     assert found == {
+        'dns': ('info', ['HTTPS ✗', 'SG restricted ✓']),
         'open': ('critical', ['WAF ✗', 'HTTPS ✓', OPEN_443]),
         'closed': ('high', ['WAF ✗', 'HTTPS ✓', 'SG restricted ✓']),
         'waf-open': ('info', ['WAF ✓', 'HTTPS ✓', OPEN_443]),   # a public website: as 3.13.0
@@ -648,8 +698,11 @@ def test_classic_lb_security_groups_are_rated():
         'closed': ('info', 'SG restricted ✓'),
         'v6': ('info', 'SG restricted ✓'),        # a Classic LB in a VPC has no IPv6 address
         'alt': ('info', 'SG restricted ✓'),       # 443 open, but its listener is on 8443
-        'none': ('critical', "SG unknown (no security group on the Classic LB: the targets' groups decide)"),
+        'none': ('critical', 'SG unknown (no security group listed)'),
     }
+
+
+SOME_PATHS = 'Signed URLs / cookies on some paths only (the others public)'
 
 
 def _behavior(signed=None):
@@ -684,8 +737,9 @@ def _cloudfront(default, *others, waf='', geo='none'):
     (_behavior('keys'), [], '', ('high', ['Signed URLs / cookies ✓'])),
     (_behavior('signers'), [_behavior('keys')], '', ('high', ['Signed URLs / cookies ✓'])),
     (_behavior('keys'), [_behavior('keys')], 'acl', ('info', ['Signed URLs / cookies ✓'])),
-    (_behavior('keys'), [_behavior()], '', ('critical', ['Signed URLs / cookies ✗ (not on every path)'])),
-    (_behavior(), [_behavior('signers')], 'acl', ('high', ['Signed URLs / cookies ✗ (not on every path)'])),
+    # review 3: on some paths only, the others public: shown, not rated (a WAF site stays INFO)
+    (_behavior('keys'), [_behavior()], '', ('critical', [SOME_PATHS])),
+    (_behavior(), [_behavior('signers')], 'acl', ('info', [SOME_PATHS])),
     (_behavior('off'), [], '', ('critical', [])),              # a public site: no entry
     (_behavior(), [], 'acl', ('info', [])),
 ])
@@ -699,3 +753,68 @@ def test_cloudfront_signed_urls_are_rated(default, others, waf, expected):
                                        ('blacklist', 'Geo restriction (block list) ✓')])
 def test_cloudfront_geo_restriction_is_shown_not_rated(geo, entry):
     assert _cloudfront(_behavior(), geo=geo) == ('critical', [entry])
+
+
+# --- review 3 of lot 176 ------------------------------------------------------------------------
+def _domain_policy(policy):
+    domain = {'DomainId': f'{ACCOUNT_ID}/search', 'DomainName': 'search', 'ARN': f'arn:aws:es:us-east-1:{ACCOUNT_ID}:domain/search',
+              'ClusterConfig': {}, 'Endpoint': 'search-abc.us-east-1.es.amazonaws.com',
+              'EncryptionAtRestOptions': {'Enabled': True}, 'DomainEndpointOptions': {'EnforceHTTPS': True}}
+    if policy is not None:
+        domain['AccessPolicies'] = policy
+    aws = StubbedAWS()
+    stub = aws.stub('opensearch')
+    stub.add_response('list_domain_names', {'DomainNames': [{'DomainName': 'search'}]}, {})
+    stub.add_response('describe_domains', {'DomainStatusList': [domain]}, {'DomainNames': ['search']})
+    (result,), errors = _run(aws, lambda: _service()._check_opensearch(aws.session, aws.region))
+    assert errors == []
+    return result['severity'], result['Protections'][1]
+
+
+@pytest.mark.parametrize('policy', [None, ''])
+def test_opensearch_without_access_policy_is_restricted_to_the_account(policy):
+    """Review 3: no access policy was no entry (CRITICAL): without a resource-based policy only an
+    identity-based policy of the account allows a request ("When policies collide")."""
+    assert _domain_policy(policy) == ('high', 'Access Policy ✓ (none: IAM principals of the account only)')
+    # as a policy naming the account's principals
+    named = json.dumps({'Version': '2012-10-17', 'Statement': [{'Effect': 'Allow', 'Principal': {
+        'AWS': f'arn:aws:iam::{ACCOUNT_ID}:root'}, 'Action': 'es:*', 'Resource': '*'}]})
+    assert _domain_policy(named) == ('high', 'Access Policy ✓')
+
+
+def test_iam_001_fallback_honours_the_permissions_boundary():
+    """Review 3: without the snapshot the boundary GetRole returns was ignored (admin within a
+    read-only boundary: CRITICAL); read as the snapshot path reads it."""
+    from kosty.providers.aws.services.iam.check_unused_roles import check_unused_roles
+    boundary = f'arn:aws:iam::{ACCOUNT_ID}:policy/ReadOnly'
+    for name, bound, managed, severity in (('bounded', boundary, None, 'high'),
+                                           ('aws-bounded', 'arn:aws:iam::aws:policy/AdministratorAccess', 'aws', 'critical'),
+                                           ('unreadable', boundary, 'denied', 'critical')):
+        role = _role(name, ADMIN)
+        aws = StubbedAWS()
+        iam = aws.stub('iam')
+        iam.add_response('list_roles', {'Roles': [_listed(name)]})
+        iam.add_response('get_role', {'Role': dict(_listed(name), RoleLastUsed={}, PermissionsBoundary={
+            'PermissionsBoundaryType': 'Policy', 'PermissionsBoundaryArn': bound})}, {'RoleName': name})
+        iam.add_client_error('get_account_authorization_details', 'AccessDenied', expected_params=FILTER)
+        _fallback_reads(iam, role)
+        if managed is None:
+            iam.add_response('get_policy', {'Policy': {'PolicyName': 'ReadOnly', 'Arn': boundary, 'DefaultVersionId': 'v1'}},
+                             {'PolicyArn': boundary})
+            iam.add_response('get_policy_version', {'PolicyVersion': {'VersionId': 'v1', 'IsDefaultVersion': True,
+                             'Document': json.dumps({'Version': '2012-10-17', 'Statement': [
+                                 {'Effect': 'Allow', 'Action': 's3:Get*', 'Resource': '*'}]})}},
+                             {'PolicyArn': boundary, 'VersionId': 'v1'})
+        elif managed == 'denied':
+            iam.add_client_error('get_policy', 'NoSuchEntity', expected_params={'PolicyArn': boundary})
+        with aws:
+            with collect_contained_errors('lot176', 'global') as errors:
+                findings = check_unused_roles(session=aws.session, region='global')
+        assert [(f.resource_id, f.severity.value) for f in findings] == [(name, severity)], name
+        assert bool(list(errors.messages)) is False   # NoSuchEntity is an absent-resource answer
+
+
+def test_iam_001_snapshot_roles_by_name():
+    """The snapshot is read once and its roles looked up by name (two unused roles)."""
+    roles = [_role('a', ADMIN), _role('b', {'Effect': 'Allow', 'Action': 's3:*', 'Resource': '*'})]
+    assert _iam001(roles) == [('a',) + ADMIN_ROLE, ('b',) + PLAIN_ROLE]

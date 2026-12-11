@@ -14,7 +14,7 @@ from kosty.providers.aws.error_utils import (
 from kosty.providers.aws.policy_utils import covers_the_internet, public_statements
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.sg_utils import (WORLD_IPV4, WORLD_IPV6, format_ranges, public_interfaces, public_ipv4,
-                                          ranges_within,
+                                          ranges_within, world_open_runs,
                                           security_groups_contained,
                                           world_open_ranges)
 
@@ -35,7 +35,8 @@ def _passes(protection: str) -> bool:
 # that is the exposure itself, not a missing protection; see _lb_sg_protection). Shown,
 # never rated (lot 176): an open database counted "Encrypted ✓" as half a protection.
 _NOT_RATED = ('Encrypted ', 'Encryption ', 'HTTPS', 'TLS ', 'Throttling ', 'Audit logging ', 'CORS ',
-              'Private endpoint ', 'Geo restriction ', 'SG open to internet on listener ports ', 'SG unknown (')
+              'Private endpoint ', 'Geo restriction ', 'SG open to internet on listener ports ', 'SG unknown (',
+              'Signed URLs / cookies on some paths only')
 
 
 def _rated(protection: str) -> bool:
@@ -217,7 +218,7 @@ class PublicExposureService:
                 try:
                     listeners = elb.describe_listeners(LoadBalancerArn=lb['LoadBalancerArn'])
                     protections.append(self._https_protection(elb, lb, listeners['Listeners']))
-                    ports = [l.get('Port') for l in listeners['Listeners']]
+                    ports = [(l.get('Port'), l.get('Protocol')) for l in listeners['Listeners']]
                 except Exception as _exc:
                     handle_check_error(_exc)
                     if is_absent_resource_error(_exc):
@@ -259,16 +260,24 @@ class PublicExposureService:
         groups"). Groups or listeners that cannot be read are unknown, not rated either: the
         truth is one of those two, never a missing protection (lot 176)."""
         if not group_ids:
-            return f"SG unknown (no security group on the {kind}: the targets' groups decide)"
+            if kind == 'NLB':
+                return "SG unknown (no security group on the NLB: the targets' groups decide)"
+            return 'SG unknown (no security group listed)'
         unreadable = [g for g in group_ids if g not in groups]
         if unreadable:
             return f"SG unknown ({', '.join(unreadable)} unreadable)"
-        ranges = world_open_ranges([rule for g in group_ids for rule in groups[g].get('IpPermissions', []) or []],
-                                   families)
+        rules = [rule for g in group_ids for rule in groups[g].get('IpPermissions', []) or []]
+        worlds = [w for w in (WORLD_IPV4, WORLD_IPV6) if families is None or w in families]
+        # port runs open to the internet per protocol, the rules of every group together
+        runs = {protocol: [run for world in worlds for run in world_open_runs(rules, protocol, world)]
+                for protocol in ('tcp', 'udp')}
         if ports is None:
             # listeners unreadable: restricted only when no port at all is open
-            return 'SG unknown (listeners unreadable)' if ranges else 'SG restricted ✓'
-        exposed = sorted({p for p in ports if p is not None and any(low <= p <= high for low, high in ranges)})
+            return 'SG unknown (listeners unreadable)' if runs['tcp'] or runs['udp'] else 'SG restricted ✓'
+        # a listener is reached over its protocol's transport (UDP, TCP_UDP both, the others TCP)
+        exposed = sorted({port for port, protocol in ports if port is not None
+                          for transport in _LISTENER_TRANSPORTS.get(str(protocol).upper(), ('tcp', 'udp'))
+                          if any(low <= port <= high for low, high in runs[transport])})
         if exposed:
             return f"SG open to internet on listener ports {format_ranges([(p, p) for p in exposed])} (public by design)"
         return 'SG restricted ✓'
@@ -293,7 +302,8 @@ class PublicExposureService:
                     https = 'HTTPS unknown (TCP 443: TLS may end at the targets)'   # as for an NLB
                 else:
                     https = 'HTTPS ✗'
-                ports = [(d.get('Listener') or {}).get('LoadBalancerPort') for d in lb.get('ListenerDescriptions') or []]
+                ports = [((d.get('Listener') or {}).get('LoadBalancerPort'), (d.get('Listener') or {}).get('Protocol'))
+                         for d in lb.get('ListenerDescriptions') or []]
                 # IPv4 only: a Classic Load Balancer in a VPC has no IPv6 address
                 sg = self._lb_sg_protection('Classic LB', lb.get('SecurityGroups') or [], groups, ports, {WORLD_IPV4})
                 results.append(self._build_finding(
@@ -786,19 +796,28 @@ class PublicExposureService:
                                                  FunctionName=func['FunctionName']):
                         protections = []
                         auth_type = url_config.get('AuthType', 'NONE')
-                        protections.append(f'Auth {auth_type} {"✓" if auth_type == "AWS_IAM" else "✗"}')
 
                         qualifier = str(url_config.get('FunctionArn', '')).split(':function:', 1)[-1]
                         resource_id = qualifier if ':' in qualifier else func['FunctionName']
-                        if auth_type != 'AWS_IAM':
+                        alias = resource_id.split(':', 1)[1] if ':' in resource_id else None
+                        if auth_type == 'AWS_IAM':
+                            # AWS_IAM: a principal of another account needs a grant in the
+                            # function's policy; one to Principal "*" without a caller pinned
+                            # lets any principal of any AWS account invoke the URL (lot 176
+                            # review 3), as S3 AuthenticatedUsers is public elsewhere.
+                            granted = _public_url_grant(lam, func['FunctionName'], alias, 'AWS_IAM')
+                            protections.append('Auth AWS_IAM ✓' if granted is False
+                                               else 'Auth AWS_IAM (any AWS account allowed by the policy) ✗' if granted
+                                               else 'Auth AWS_IAM, resource policy unknown (unreadable)')
+                        else:
+                            protections.append(f'Auth {auth_type} ✗')
                             # AuthType NONE skips authentication, but "the function's
                             # resource-based policy is always in effect and must grant public
                             # access": without lambda:InvokeFunctionUrl granted to everyone
                             # every call answers 403 Forbidden (Lambda Developer Guide,
                             # "Control access to Lambda function URLs"). Not exposed then, as
                             # a bucket or a queue whose policy opens nothing (lot 176).
-                            granted = _public_url_grant(
-                                lam, func['FunctionName'], resource_id.split(':', 1)[1] if ':' in resource_id else None)
+                            granted = _public_url_grant(lam, func['FunctionName'], alias)
                             if granted is False:
                                 continue
                             protections.append('Resource policy ✗ (lambda:InvokeFunctionUrl granted to everyone)'
@@ -864,8 +883,9 @@ class PublicExposureService:
                 signed = [b for b in behaviors if (b.get('TrustedKeyGroups') or {}).get('Enabled')
                           or (b.get('TrustedSigners') or {}).get('Enabled')]
                 if signed:
+                    # on some paths only, the others public: the site's purpose, shown, not rated
                     protections.append('Signed URLs / cookies ✓' if len(signed) == len(behaviors)
-                                       else 'Signed URLs / cookies ✗ (not on every path)')
+                                       else 'Signed URLs / cookies on some paths only (the others public)')
                 # Geo restriction narrows countries, not who: shown, not rated.
                 geo = ((dist.get('Restrictions') or {}).get('GeoRestriction') or {}).get('RestrictionType')
                 if geo in ('whitelist', 'blacklist'):
@@ -907,7 +927,14 @@ class PublicExposureService:
                 protections.append('VPC ✗ (public endpoint)')
 
                 access_policy = domain.get('AccessPolicies', '')
-                if access_policy:
+                if not access_policy:
+                    # No resource-based policy: a request is allowed only by an identity-based
+                    # policy of the account ("neither allowed nor denied in resource-based
+                    # policy" + "neither ... in identity-based policy" = Deny: OpenSearch Service
+                    # Developer Guide, "When policies collide"), as with a policy naming the
+                    # account's principals (lot 176 review 3).
+                    protections.append('Access Policy ✓ (none: IAM principals of the account only)')
+                else:
                     try:
                         policy = json.loads(access_policy)
                         # A wildcard pinned by aws:SourceIp / aws:SourceVpce ... is not open.
@@ -1098,10 +1125,15 @@ class PublicExposureService:
         return results
 
 
-def _public_url_grant(lam, function_name, qualifier=None):
+_LISTENER_TRANSPORTS = {'HTTP': ('tcp',), 'HTTPS': ('tcp',), 'TCP': ('tcp',), 'TLS': ('tcp',), 'SSL': ('tcp',),
+                        'UDP': ('udp',), 'TCP_UDP': ('tcp', 'udp')}
+
+
+def _public_url_grant(lam, function_name, qualifier=None, auth_type='NONE'):
     """Whether the resource-based policy of the function (of its alias *qualifier*)
-    grants lambda:InvokeFunctionUrl to everyone: True / False (no policy, or no such
-    statement), None when the policy could not be read (error recorded).
+    grants lambda:InvokeFunctionUrl to everyone, for a URL of AuthType *auth_type*: True /
+    False (no policy, or no such statement), None when the policy could not be read
+    (error recorded). An alias URL reads the alias's policy only.
 
     lambda:InvokeFunction is not required as well: AWS requires it for the function
     URLs created since October 2025 ("new function URLs"), and an older URL may answer
@@ -1117,13 +1149,13 @@ def _public_url_grant(lam, function_name, qualifier=None):
         handle_check_error(_exc)   # AccessDenied (lambda:GetPolicy) recorded as any other
         return None
     for statement in public_statements(policy):
-        if _grants_url_invoke(statement):
+        if _grants_url_invoke(statement, auth_type):
             return True
     return False
 
 
-def _grants_url_invoke(statement) -> bool:
-    """A statement allowing lambda:InvokeFunctionUrl on a URL whose AuthType is NONE."""
+def _grants_url_invoke(statement, auth_type='NONE') -> bool:
+    """A statement allowing lambda:InvokeFunctionUrl on a URL whose AuthType is *auth_type*."""
     if 'NotAction' in statement:
         excluded = statement['NotAction'] if isinstance(statement['NotAction'], list) else [statement['NotAction']]
         if any(fnmatch.fnmatchcase(_URL_INVOKE, str(a).lower()) for a in excluded):
@@ -1132,26 +1164,26 @@ def _grants_url_invoke(statement) -> bool:
         actions = statement.get('Action') if isinstance(statement.get('Action'), list) else [statement.get('Action')]
         if not any(fnmatch.fnmatchcase(_URL_INVOKE, str(a).lower()) for a in actions):
             return False
-    # lambda:FunctionUrlAuthType pinned to AWS_IAM: the statement does not apply here
+    # lambda:FunctionUrlAuthType pinned to another auth type: the statement does not apply here
     for operator, block in (statement.get('Condition') or {}).items():
         if str(operator).lower() not in ('stringequals', 'stringequalsignorecase', 'stringlike'):
             continue
         for key, values in block.items() if isinstance(block, dict) else ():
             if str(key).lower() == 'lambda:functionurlauthtype':
                 values = values if isinstance(values, list) else [values]
-                if not any(_matches_none(operator, str(v)) for v in values):
+                if not any(_matches_auth(operator, str(v), auth_type) for v in values):
                     return False
     return True
 
 
-def _matches_none(operator, value) -> bool:
-    """Whether a String condition *operator* with *value* matches the AuthType NONE."""
+def _matches_auth(operator, value, auth_type) -> bool:
+    """Whether a String condition *operator* with *value* matches the AuthType *auth_type*."""
     operator = str(operator).lower()
     if operator == 'stringlike':
-        return fnmatch.fnmatchcase('NONE', value)
+        return fnmatch.fnmatchcase(auth_type, value)
     if operator == 'stringequalsignorecase':
-        return value.lower() == 'none'
-    return value == 'NONE'
+        return value.lower() == auth_type.lower()
+    return value == auth_type
 
 
 _URL_INVOKE = 'lambda:invokefunctionurl'

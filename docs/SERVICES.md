@@ -483,9 +483,9 @@ naming, unless it is deleting, deleted, rejected, failed or expired (it carries 
 | Aurora cluster snapshots | restore=all | — (always critical) |
 | EBS Snapshots | createVolumePermission=all | — (always critical) |
 | API Gateway | public endpoint with a deployed stage (a REST API is invoked through a stage) | WAF, auth, resource policy restricting callers; throttling shown |
-| Lambda URLs | function URL with AuthType `AWS_IAM`, or `NONE` and a resource-based policy granting `lambda:InvokeFunctionUrl` to everyone (else every call answers 403) | auth type, resource policy; CORS shown |
-| CloudFront | enabled distribution | WAF, signed URLs / cookies (✓ only when every cache behavior requires them; no entry when none does); HTTPS, TLS 1.2, geo restriction shown |
-| OpenSearch | no VPC attachment | VPC, access policy, fine-grained access control (without anonymous access); encryption, HTTPS shown |
+| Lambda URLs | function URL with AuthType `AWS_IAM`, or `NONE` and a resource-based policy granting `lambda:InvokeFunctionUrl` to everyone (else every call answers 403) | auth type (`AWS_IAM` ✗ when the policy grants the URL to `*` unpinned: any AWS account), resource policy; CORS shown |
+| CloudFront | enabled distribution | WAF, signed URLs / cookies (✓ only when every cache behavior requires them; on some only: shown, not rated; no entry when none does); HTTPS, TLS 1.2, geo restriction shown |
+| OpenSearch | no VPC attachment | VPC, access policy (none: IAM principals of the account only, ✓), fine-grained access control (without anonymous access); encryption, HTTPS shown |
 | Redshift | PubliclyAccessible=true | SG restrictions; encryption shown |
 | EKS | public API server endpoint | public access CIDRs; private endpoint, audit logging shown |
 | ECR Public | public repository | — (always flagged) |
@@ -494,7 +494,8 @@ naming, unless it is deleting, deleted, rejected, failed or expired (it carries 
 
 Only the entries that restrict who can reach or use the resource are rated: security groups
 (EC2, RDS, Redshift: an open port is a missing restriction; load balancers: "SG restricted ✓" when
-no listener port is open to the internet, an open listener port being their purpose), public access CIDRs, VPC attachment, authentication (API Gateway methods, Lambda URL
+no listener port is open to the internet over its transport, TCP or UDP, an open listener port being
+their purpose), public access CIDRs, VPC attachment, authentication (API Gateway methods, Lambda URL
 auth type, OpenSearch fine-grained access control, CloudFront signed URLs / cookies), resource policies (S3 Block Public Access, Lambda URL and
 API Gateway policies, OpenSearch access policy), WAF, and IMDSv2 on EC2 (it keeps an SSRF from
 reading the instance's credentials). Encryption at rest, HTTPS / TLS, throttling, audit logging,
@@ -509,6 +510,11 @@ signed URLs) is 🔴 Exposed & Unprotected (critical), one with some 🟡 Expose
 Partially Protected (high), one whose every rated entry holds 🟢 Exposed & Protected (info). A
 public S3 bucket's "Account PublicAccessBlock ✗ / unknown" entry is no protection: such a bucket
 is critical (with its four settings on, the account block leaves no bucket public).
+
+Known limits: security-group sources given as prefix lists are not expanded (a customer-managed
+list may hold 0.0.0.0/0; the CloudFront origin-facing list admits any distribution); a Lambda alias
+URL is judged on the alias's policy only, and a Deny in a function policy is not read; API Gateway
+AWS_IAM methods behind a resource policy open to `*` (any AWS account) are rated "Auth ✓".
 
 A Condition pins the caller of a wildcard-principal statement only with values naming one account,
 organization or endpoint. With `StringLike`, a `*` or `?` before an ARN's account field crosses

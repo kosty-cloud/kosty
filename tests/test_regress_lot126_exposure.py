@@ -6,7 +6,7 @@ import pytest
 from tests.aws_stubs import ACCOUNT_ID, StubbedAWS
 
 VPCE = {"StringNotEquals": {"aws:SourceVpce": "vpce-1a2b3c4d"}}
-NO_SG = "SG unknown (no security group on the Classic LB: the targets' groups decide)"   # a CLB listed without SecurityGroups (lot 176)
+NO_SG = "SG unknown (no security group listed)"   # a CLB listed without SecurityGroups (lot 176)
 
 
 @pytest.mark.parametrize("allow_resource,deny_resource,public", [

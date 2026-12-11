@@ -371,8 +371,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     (3.13.0: HIGH).
   - Public exposure reports a Lambda function URL with AuthType NONE only when the function's
     (or alias's) resource-based policy grants `lambda:InvokeFunctionUrl` to everyone, CRITICAL
-    then (3.13.0: every NONE URL, HIGH, or "Partially Protected" with a CORS origin list); it
-    reads `lambda:GetPolicy` (already in the documented policy) for each such URL.
+    then (3.13.0: every NONE URL, HIGH "Partially Protected"). An AWS_IAM URL whose policy grants
+    `lambda:InvokeFunctionUrl` to Principal `*` without a caller pinned (any principal of any AWS
+    account may invoke it) is CRITICAL "Auth AWS_IAM (any AWS account allowed by the policy) ✗"
+    (3.13.0: INFO "Auth AWS_IAM ✓"). It reads `lambda:GetPolicy` (already in the documented
+    policy) for each URL.
+  - Public exposure: an OpenSearch domain without an access policy carries "Access Policy ✓
+    (none: IAM principals of the account only)" (HIGH, as in 3.13.0, which showed no entry); a
+    load balancer's listener is compared with the security-group rules of its own transport
+    (UDP for a UDP listener, both for TCP_UDP, TCP otherwise).
   - cloudtrail-001's risk text without a logging trail names the CloudTrail Event history (90
     days of management events, always on) instead of "blind to all API activity".
 - **Costs:**
@@ -622,12 +629,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     any policy. An unused role with an inline or customer-managed Allow `*` on `*` is CRITICAL
     (3.13.0: HIGH "Unused role"); one with AdministratorAccess under a Deny on `iam:*` or a
     narrower boundary is HIGH (3.13.0: CRITICAL). It reads the IAM snapshot
-    (GetAccountAuthorizationDetails) the other IAM checks share, else each role's policies.
+    (GetAccountAuthorizationDetails) the other IAM checks share, else each role's policies and
+    the permissions boundary GetRole returns.
   - iam-009 rates credential-issuing reads on every resource HIGH "sensitive reads" (was LOW
     "read-only"): `redshift:GetClusterCredentials` / `GetClusterCredentialsWithIAM`,
     `redshift-serverless:GetCredentials`, `glue:GetConnection(s)`, `lambda:GetLayerVersion`,
     `lightsail:GetInstanceAccessDetails` / `GetRelationalDatabaseMasterUserPassword`,
-    `emr-containers:GetManagedEndpointSessionCredentials`, and wildcards covering them
+    `emr-containers:GetManagedEndpointSessionCredentials`, `gamelift:GetInstanceAccess` /
+    `GetComputeAccess`, `ivs:GetStreamKey` / `BatchGetStreamKey`, and wildcards covering them
     (`glue:Get*`).
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
@@ -2605,7 +2614,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `*` was HIGH "Unused role", though the check says "admin roles flagged critical". It uses
   iam-008's test now (`grants_everything`: every action on every resource, the IAM writes not
   denied, no narrower permissions boundary), from the IAM snapshot the other IAM checks share,
-  else role by role (without the boundary, as every IAM check's fallback): such a role is
+  else role by role (with the permissions boundary GetRole returns): such a role is
   CRITICAL, and AdministratorAccess under a Deny on `iam:*` or a narrower boundary is HIGH.
 - **Public exposure: only access restrictions are rated (lot 176):** encryption at rest, HTTPS
   / TLS, throttling, audit logging, CORS and EKS's private endpoint (the public endpoint stays as
@@ -2639,8 +2648,29 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   CloudFront: a cache behavior with a trusted key group or
   trusted signer requires signed URLs or cookies for its files ("Specify signers", CloudFront
   Developer Guide), and the first behavior a path matches wins: "Signed URLs / cookies ✓" only
-  when every behavior requires them, ✗ when some do, no entry when none does (a public site);
-  geo restriction is shown, not rated.
+  when every behavior requires them; on some paths only, the others public (the site's purpose),
+  shown, not rated; no entry when none does (a public site); geo restriction is shown, not rated.
+- **Public exposure and iam-001 / iam-009, review of lot 176:** an OpenSearch domain without an
+  access policy had no access-policy entry (CRITICAL with lot 176's rating), though a request is
+  then allowed only by an identity-based policy of the account (neither allowed nor denied in
+  either policy: Deny, OpenSearch Service Developer Guide, "When policies collide"): "Access Policy
+  ✓ (none: IAM principals of the account only)", as a policy naming the account's principals. A
+  load balancer's listener ports were compared with the rules of any protocol (a UDP rule open to
+  the internet "opened" an HTTPS listener): HTTP / HTTPS / TCP / TLS / SSL listeners now meet the
+  TCP rules, UDP ones the UDP rules, TCP_UDP both (all-traffic rules both; ICMP none). An AWS_IAM
+  Lambda URL whose policy grants `lambda:InvokeFunctionUrl` to Principal `*` without a caller
+  pinned lets any principal of any AWS account invoke it (as S3 AuthenticatedUsers): "Auth AWS_IAM
+  (any AWS account allowed by the policy) ✗" instead of "Auth AWS_IAM ✓"; the same case for API
+  Gateway AWS_IAM methods (a resource policy open to `*`) is not modelled yet. iam-001 without the
+  IAM snapshot reads the permissions boundary GetRole returns (it was ignored), and looks the
+  snapshot's roles up by name. iam-009 adds `gamelift:GetInstanceAccess` (a user name and a
+  password or RSA private key), `gamelift:GetComputeAccess` (temporary AWS credentials) and
+  `ivs:GetStreamKey` / `BatchGetStreamKey` (the stream key's value) to the sensitive reads (API
+  references); `connect:GetFederationToken` (the caller's own Connect token) is not one. Known
+  limits: security-group sources given as prefix lists are not expanded (a customer-managed list
+  may hold 0.0.0.0/0; the CloudFront origin-facing list admits any distribution); a Lambda alias
+  URL reads only the alias's policy (whether a grant on the unqualified function covers it is not
+  settled); a Deny in a Lambda function policy is not read.
 - **iam-009: credential-issuing reads (lot 176):** `redshift:GetClusterCredentials`,
   `GetClusterCredentialsWithIAM`, `redshift-serverless:GetCredentials` (temporary database
   credentials), `glue:GetConnection(s)` (the connection password unless `HidePassword`),
