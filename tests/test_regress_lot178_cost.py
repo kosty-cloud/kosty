@@ -667,3 +667,92 @@ def test_s3_003_uploads_only_bucket_unchanged():
     """s3-003 ("No lifecycle policy on bucket with data", 50-70% from tiering) keeps judging
     objects and versions only: the uploads are s3-002's."""
     assert _s3("check_no_lifecycle", uploads=True) == ([], [])
+
+
+# --------------------------------------------------------------------------
+# Review 2: rds-002's smallest sizes per engine, its no-saving texts
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("klass,engine,smallest", [
+    ("db.t3.small", "oracle-ee", True), ("db.t3.micro", "oracle-ee", False), ("db.t3.medium", "oracle-se2", False),
+    ("db.t2.micro", "oracle-ee", True), ("db.t3.small", "db2-se", True), ("db.t3.small", "db2-ae", True),
+    ("db.t3.micro", "mysql", True), ("db.t3.small", "mysql", False), ("db.t3.micro", None, True),
+    ("db.t4g.micro", "oracle-ee", True),
+    ("db.x2idn.16xlarge", "oracle-ee", True), ("db.x2idn.24xlarge", "oracle-ee", False),
+    ("db.x2iezn.2xlarge", "oracle-ee", True), ("db.x2iezn.4xlarge", "oracle-ee", False),
+])
+def test_smallest_rds_size_per_engine(klass, engine, smallest):
+    """Review 2 of lot 178: without the orderable classes, Oracle's and Db2's db.t3 start at
+    small (price list), db.x2idn at 16xlarge, db.x2iezn at 2xlarge."""
+    from kosty.providers.aws.services.rds.check_oversized_instances import _smallest_rds_size
+    assert _smallest_rds_size(klass, engine) is smallest
+
+
+def _oracle_families():
+    families = {}
+    for klass in _pricing.RDS_ORACLE_BYOL_HOURLY:
+        family, _, size = klass.rpartition(".")
+        if _pricing._size_units(size) is not None:
+            families.setdefault(family, set()).add(size)
+    return sorted(families.items())
+
+
+@pytest.mark.parametrize("family,sizes", _oracle_families())
+def test_smallest_size_rule_matches_the_oracle_table(family, sizes):
+    """As tests/test_regress_lot128_cost.py for the MySQL tables: Oracle's smallest listed
+    size of each family is the rule's smallest, and no larger size is."""
+    from kosty.providers.aws.services.rds.check_oversized_instances import _smallest_rds_size
+    smallest = min(sizes, key=_pricing._size_units)
+    assert _smallest_rds_size(f"{family}.{smallest}", "oracle-ee")
+    for size in sizes - {smallest}:
+        assert not _smallest_rds_size(f"{family}.{size}", "oracle-ee"), f"{family}.{size}"
+
+
+def _oversized(db, orderable=()):
+    """rds-002 on one database at 0.5% CPU; *orderable* classes answered (none: the rule)."""
+    import importlib
+    mod = importlib.import_module("kosty.providers.aws.services.rds.check_oversized_instances")
+    rds = MagicMock()
+    rds.get_paginator.return_value.paginate.return_value = [
+        {"OrderableDBInstanceOptions": [{"DBInstanceClass": c} for c in orderable]}]
+    session = MagicMock()
+    session.client.return_value = rds
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(mod, "iter_items", side_effect=lambda *a, **k: iter([db])))
+        stack.enter_context(patch.object(mod, "get_account_id", return_value=ACCOUNT_ID))
+        stack.enter_context(patch.object(mod, "metric_values",
+                                         side_effect=lambda cw, queries, *a, **k: {q[0]: [0.5] for q in queries}))
+        stack.enter_context(patch.object(mod, "blue_green_members", return_value={}))
+        errors = stack.enter_context(collect_contained_errors("check_oversized_instances", "us-east-1"))
+        findings = mod.check_oversized_instances(session=session, region="us-east-1")
+    assert errors.messages == []
+    return findings
+
+
+def test_rds_002_oracle_t3_small_is_not_downsized():
+    db = _db("oracle-ee", "db.t3.small", LicenseModel="bring-your-own-license")
+    assert _oversized(db) == []
+
+
+def test_rds_002_priced_class_without_smaller_class():
+    """Review 2 of lot 178: "price unknown for db.r5.2xlarge.tpc2.mem4x" on a priced class."""
+    [finding] = _oversized(_db("oracle-ee", "db.r5.2xlarge.tpc2.mem4x", LicenseModel="bring-your-own-license"),
+                           orderable=["db.r5.large.tpc1.mem2x"])
+    assert finding.monthly_savings == 0
+    assert finding.risk == ("Low CPU — downsize to a smaller class (no smaller class known in its family:"
+                            " no saving computed)")
+
+
+def test_rds_002_unpriced_target_is_named():
+    """A priced class whose next smaller size is not priced names that size."""
+    from kosty.providers.aws.services.rds import check_oversized_instances as mod
+    with patch.object(mod, "rds_monthly", side_effect=lambda klass, *a: {"db.r5.4xlarge": 1360.72}.get(klass, 0.0)):
+        [finding] = _oversized(_db("oracle-ee", "db.r5.4xlarge", LicenseModel="bring-your-own-license"),
+                               orderable=["db.r5.large"])
+    assert finding.monthly_savings == 0
+    assert finding.risk == "Low CPU — downsize to db.r5.2xlarge (price unknown for db.r5.2xlarge)"
+
+
+def test_rds_002_unpriced_class_still_says_so():
+    [finding] = _oversized(_db("mysql", "db.zz9.2xlarge"), orderable=["db.zz9.large"])
+    assert finding.risk == "Low CPU — downsize to db.zz9.xlarge (price unknown for db.zz9.2xlarge)"

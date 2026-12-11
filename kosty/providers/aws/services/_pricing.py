@@ -830,7 +830,8 @@ def engine_price_note(engine, license_model=None) -> str:
         # SQL Server bring-your-own-media: 5% below to 75% above the MySQL price
         return " (MySQL baseline price: this engine's price differs)"
     if engine.startswith(('sqlserver', 'oracle', 'custom-sqlserver')) and model in ('', 'license-included'):
-        # higher but for a few SQL Server Web classes (db.m8a / db.r8a: 5% below)
+        # higher, but SQL Server's db.m8a / db.r8a instance prices, whose licence is billed
+        # apart (Unbundled Licensing in the price list), are 5% below
         return " (MySQL baseline price: this engine's licence-included price is usually higher)"
     return ''
 
