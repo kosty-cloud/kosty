@@ -283,7 +283,7 @@ def mistyped_s3_url(value: Any) -> str:
         lead += 1
     stripped = _strip_invisible(value[lead:])
     if stripped[:3].lower() == 's3:' and (stripped != value or not value.startswith('s3://')):
-        return f"{value!r} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes, no spaces around)"
+        return f"{_shown(value, quote=True)} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes, no spaces around)"
     return ''
 
 
@@ -305,7 +305,7 @@ def save_to_problem(value: Any) -> str:
         # (PEP 383), as a "\udcff" escape in kosty.yaml does: no text a console or the report can
         # show, and `kosty audit` crashed printing the location (UnicodeEncodeError, a traceback,
         # after the credentials).
-        return (f"{value!r} is not UTF-8 text (a byte that is not UTF-8, shown as \\udcXX, or a lone "
+        return (f"{_shown(value, quote=True)} is not UTF-8 text (a byte that is not UTF-8, shown as \\udcXX, or a lone "
                 "surrogate): write the path or S3 URL in UTF-8")
     problem = mistyped_s3_url(value)
     if problem or not isinstance(value, str):
@@ -315,9 +315,9 @@ def save_to_problem(value: Any) -> str:
         # s3:// or s3:///x/ (or a bucket of format characters only, s3://<U+0600>/x): refused by
         # the S3 call after the credentials ("Parameter validation failed", exit 1 or 3);
         # `s3://bkt//a/` (an empty key segment) is a valid key
-        return f"{value!r} has no bucket name: write s3://bucket/path"
+        return f"{_shown(value, quote=True)} has no bucket name: write s3://bucket/path"
     if bucket is not None and _strip_format(bucket) != bucket:
-        return (f"{value!r} has invisible characters around its bucket name ({bucket!r}): "
+        return (f"{_shown(value, quote=True)} has invisible characters around its bucket name ({_shown(bucket, quote=True)}): "
                 "write s3://bucket/path")
     if bucket is not None and not (_VALID_BUCKET.search(bucket) or _VALID_S3_ARN.search(bucket)):
         # What botocore refuses as a Bucket ("Parameter validation failed": exit 1 after the
@@ -325,11 +325,11 @@ def save_to_problem(value: Any) -> str:
         # '_' or upper case for legacy us-east-1 buckets; "Bucket naming rules", Amazon S3 User
         # Guide), 255 characters at most, or an access point ARN (s3://arn:aws:s3:<region>:
         # <account>:accesspoint:<name>/path, Outposts / Object Lambda too).
-        return (f"{value!r} has a bucket name S3 cannot have ({bucket!r}): ASCII letters, digits, '.', '-' "
+        return (f"{_shown(value, quote=True)} has a bucket name S3 cannot have ({_shown(bucket, quote=True)}): ASCII letters, digits, '.', '-' "
                 "or '_', or an access point ARN; write s3://bucket/path")
     for segment in re.split(r'[/\\]', value):
         if _strip_invisible(segment) != segment:   # ('' between two slashes: unchanged)
-            return (f"{value!r} has invisible characters around a path segment ({segment!r}): "
+            return (f"{_shown(value, quote=True)} has invisible characters around a path segment ({_shown(segment, quote=True)}): "
                     "a folder or S3 key that looks like another; remove them")
     return ''
 
@@ -537,11 +537,12 @@ _DUPLICATES_WARNED = set()
 
 # What YAML aliases (*name) may add to kosty.yaml: values, and characters of text. An alias
 # reuses its block without copying it, but every reader of the values (the validation's
-# messages, str()) expands it: nine nested lists of nine aliases (a "billion laughs", 304 bytes
-# for six levels) made 3.13.0 use 8 GB of memory and print 3 GB of errors. Far above any real
-# use (a list of 500 ARNs reused by 50 profiles is 25,000 values).
-_ALIAS_MAX_VALUES = 100_000
-_ALIAS_MAX_CHARS = 10_000_000
+# messages, str()) expands it: nine nested lists of nine aliases (a "billion laughs") made
+# 3.13.0 use 8 GB of memory and print 3 GB of errors. Validation messages no longer print
+# what aliases expand to (_shown), so the bounds only stop the files nothing could use: seven
+# levels and more. A list of 500 ARNs reused by 1,996 profiles (999,996 values) is read.
+_ALIAS_MAX_VALUES = 1_000_000
+_ALIAS_MAX_CHARS = 100_000_000
 
 
 class _DuplicateKeyLoader(yaml.SafeLoader):
@@ -579,14 +580,19 @@ class _DuplicateKeyLoader(yaml.SafeLoader):
             self._expanded[id(node)] = (1 + sum(v for v, _c in sizes), sum(c for _v, c in sizes))
         return node
 
+    def compose_document(self):
+        node = super().compose_document()
+        self._expanded.clear()   # needed while composing only
+        return node
+
     def _count_alias(self, event, node) -> None:
-        where = f"{self.name}: line {event.start_mark.line + 1}"
+        line = event.start_mark.line + 1
         if event.anchor in self._open_anchors:
             # `regions: &r [us-east-1, *r]`: endless once expanded (3.13.0 named it
             # "Invalid region: ['us-east-1', [...]]", or ran with it under an unknown key)
             raise ConfigValidationError(
-                f"{where}: the YAML alias *{event.anchor} is inside the block it names (a recursive "
-                f"alias): a kosty.yaml value cannot contain itself")
+                f"{self.name}: line {line}: the YAML alias *{_shown(event.anchor)} is inside the block it "
+                f"names (a recursive alias): a configuration value cannot contain itself")
         values, chars = self._expanded[id(node)]
         self._alias_values += values
         self._alias_chars += chars
@@ -594,8 +600,9 @@ class _DuplicateKeyLoader(yaml.SafeLoader):
             amount = (f"{_ALIAS_MAX_VALUES} values" if self._alias_values > _ALIAS_MAX_VALUES
                       else f"{_ALIAS_MAX_CHARS} characters of text")
             raise ConfigValidationError(
-                f"{where}: kosty.yaml uses YAML aliases (*{event.anchor} ...) that expand to more than "
-                f"{amount}: write the values out, or reuse fewer aliases")
+                f"{self.name} uses YAML aliases (*{_shown(event.anchor)} ...) that expand to more than "
+                f"{amount} (line {line}): write the values out, or reuse fewer aliases; exclusions shared "
+                f"by every profile can go in the top-level `exclude:` (added to each profile's)")
 
     def construct_mapping(self, node, deep=False):
         self._record_duplicates(node, deep)   # the mapping's own keys, before merges
@@ -661,7 +668,7 @@ def _load_yaml_warning_duplicates(stream, config_path):
         if (str(config_path), key, line) in _DUPLICATES_WARNED:
             continue   # once per run, not once per profile (--profiles)
         _DUPLICATES_WARNED.add((str(config_path), key, line))
-        print(f"⚠️  {config_path}: duplicate key '{key}' (line {line}): the last one wins, "
+        print(f"⚠️  {config_path}: duplicate key '{_shown(key)}' (line {line}): the last one wins, "
               f"the earlier one is ignored", file=sys.stderr)
     return data
 
@@ -772,9 +779,9 @@ def _not_utf8_profile(name: str) -> str:
         # "\ud83d\ude00" (JSON's way to write U+1F600): PyYAML keeps two lone surrogates
         high, low = (ord(char) for char in pair.group())
         code = 0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00)
-        return (f"profile name {name!r} is not UTF-8 text (YAML does not join the escape pair "
+        return (f"profile name {_shown(name, quote=True)} is not UTF-8 text (YAML does not join the escape pair "
                 f"\\u{high:x}\\u{low:x}): write the character itself, or \\U{code:08X}")
-    return (f"profile name {name!r} is not UTF-8 text (a byte that is not UTF-8, shown as \\udcXX, "
+    return (f"profile name {_shown(name, quote=True)} is not UTF-8 text (a byte that is not UTF-8, shown as \\udcXX, "
             "or a lone surrogate): write it in UTF-8")
 
 
@@ -1081,14 +1088,14 @@ class ConfigManager:
             if body is None:
                 self.raw_config['profiles'][name] = {}
             elif not isinstance(body, dict):
-                raise ConfigValidationError(f"{config_path}: profile '{name}' must be a mapping")
+                raise ConfigValidationError(f"{config_path}: profile '{_shown(name)}' must be a mapping")
             else:
                 for key in ('exclude', 'thresholds'):
                     if key in body and body[key] is None:
                         body[key] = {}
                     if key in body and not isinstance(body[key], dict):
                         raise ConfigValidationError(
-                            f"{config_path}: '{key}' of profile '{name}' must be a mapping")
+                            f"{config_path}: '{key}' of profile '{_shown(name)}' must be a mapping")
                 if 'exclude' in body:
                     body['exclude'] = self._normalize_exclusions(body['exclude'])
         if 'exclude' in self.raw_config:
@@ -1169,7 +1176,7 @@ class ConfigManager:
         blocks = [('default', self.raw_config.get('default'))]
         profiles = self.raw_config.get('profiles')
         if isinstance(profiles, dict):
-            blocks += [(f"profile '{name}'", body) for name, body in profiles.items()]
+            blocks += [(f"profile '{_shown(name)}'", body) for name, body in profiles.items()]
         default_role = (self.raw_config.get('default') or {}).get('role_arn') \
             if isinstance(self.raw_config.get('default'), dict) else None
         # Profiles inherit default: an mfa_serial there serves the profiles with a role_arn.
@@ -1188,7 +1195,7 @@ class ConfigManager:
         unknown = [f"'{_shown(k)}'" for k in self.raw_config if k not in _TOP_LEVEL_KEYS]
         blocks = [('default', self.raw_config.get('default'))]
         profiles = self.raw_config.get('profiles')
-        blocks += [(f"profile '{name}'", body) for name, body in (profiles.items() if isinstance(profiles, dict) else [])]
+        blocks += [(f"profile '{_shown(name)}'", body) for name, body in (profiles.items() if isinstance(profiles, dict) else [])]
         for where, block in blocks:
             if isinstance(block, dict):
                 unknown += [f"'{_shown(k)}' in {where}" for k in block if k not in _BLOCK_KEYS]
@@ -1247,10 +1254,10 @@ class ConfigManager:
         Silently falling back to 'default' scanned the wrong account/regions
         when the profile name had a typo.
         """
-        known = ', '.join(self.get_all_profiles())
+        known = ', '.join(map(_shown, self.get_all_profiles()))
         where = config_path or 'no config file found'
         raise ConfigValidationError(
-            f"Profile '{self.profile}' not found ({where}). Known profiles: {known}")
+            f"Profile '{_shown(self.profile)}' not found ({where}). Known profiles: {known}")
 
     def _validate_config(self) -> None:
         """Validate all config values and collect errors before raising.

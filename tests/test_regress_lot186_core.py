@@ -120,6 +120,10 @@ def test_every_test_starts_with_the_checks_registered():
 # 1. YAML aliases, values shown in errors
 # --------------------------------------------------------------------------
 
+HINT = ("write the values out, or reuse fewer aliases; exclusions shared by every profile can go in the "
+        "top-level `exclude:` (added to each profile's)")
+
+
 @posix
 def test_billion_laughs_under_exclude_arns_is_refused(tmp_path):
     """Audit 49: nine levels under exclude.arns, 8.3 GB of memory and 3.16 GB of stderr in
@@ -128,8 +132,8 @@ def test_billion_laughs_under_exclude_arns_is_refused(tmp_path):
     code, out, err, peak = _kosty_guarded(tmp_path, ['ec2', 'audit', '--regions', 'us-east-1'])
     assert code == 1, err[-2000:]
     assert len(out + err) < 2000, len(out + err)
-    assert 'kosty.yaml uses YAML aliases (*e ...) that expand to more than 100000 values' in err
-    assert 'kosty.yaml: line 10' in err   # the alias that crossed the bound
+    # the alias that crossed the bound: *f, line 11 (seventh level)
+    assert 'kosty.yaml uses YAML aliases (*f ...) that expand to more than 1000000 values (line 11)' in err
     assert 'Invalid ARN' not in err and peak < 400
 
 
@@ -142,30 +146,50 @@ def test_billion_laughs_through_regions_is_refused(tmp_path):
         text += f'x{name}: &{name} [{",".join([f"*{prev}"] * 9)}]\n'
     (tmp_path / 'kosty.yaml').write_text(text + 'default:\n  regions: *i\n')
     code, out, err, _peak = _kosty_guarded(tmp_path, ['ec2', 'audit'])
-    assert code == 1 and 'that expand to more than 100000 values' in err, err[-2000:]
+    assert code == 1 and 'that expand to more than 1000000 values' in err, err[-2000:]
     assert 'Invalid region' not in err and len(out + err) < 2000
 
 
-def test_six_levels_are_refused(tmp_path):
-    """The auditor's 304-byte file (six levels): 4.3 MB of "Invalid ARN" lines in 3.13.0."""
-    message = _config_error(tmp_path, _laughs(6))
-    assert message == (f"{tmp_path / 'kosty.yaml'}: line 10: kosty.yaml uses YAML aliases (*e ...) that "
-                       "expand to more than 100000 values: write the values out, or reuse fewer aliases")
+def test_seven_levels_are_refused(tmp_path):
+    """Seven levels: 6 million values once expanded."""
+    message = _config_error(tmp_path, _laughs(7))
+    assert message == (f"{tmp_path / 'kosty.yaml'} uses YAML aliases (*f ...) that expand to more than "
+                       f"1000000 values (line 11): {HINT}")
 
 
-def test_five_levels_are_read_and_named_by_type(tmp_path):
-    """Five levels (74,718 values added by aliases) are within the bound: the lists where
-    ARNs are expected are named by their type and size, not printed."""
-    message = _config_error(tmp_path, _laughs(5))
-    assert message.splitlines() == ['Invalid ARN: expected a string, got a list of 9 items'] * 5
+@pytest.mark.parametrize('levels', [5, 6])
+def test_five_and_six_levels_are_read_and_named_by_type(tmp_path, levels):
+    """Six levels (the auditor's 304-byte file, 4.3 MB of "Invalid ARN" lines in 3.13.0:
+    672,588 values added by aliases) are within the bound: the lists where ARNs are expected
+    are named by their type and size, not printed."""
+    message = _config_error(tmp_path, _laughs(levels))
+    assert message.splitlines() == ['Invalid ARN: expected a string, got a list of 9 items'] * levels
 
 
-def test_six_levels_under_regions_are_refused(tmp_path):
+def test_seven_levels_under_regions_are_refused(tmp_path):
     text = 'x: &a ["us-east-1"]\n'
-    for prev, name in zip('abcde', 'bcdef'):
+    for prev, name in zip('abcdef', 'bcdefg'):
         text += f'x{name}: &{name} [{",".join([f"*{prev}"] * 9)}]\n'
-    message = _config_error(tmp_path, text + 'default:\n  regions: *f\n')
-    assert 'expand to more than 100000 values' in message and len(message) < 300
+    message = _config_error(tmp_path, text + 'default:\n  regions: *g\n')
+    assert 'expand to more than 1000000 values' in message and len(message) < 400
+
+
+def test_other_file_is_named(tmp_path, monkeypatch):
+    """The file read is named (--config-file, ~/.kosty/config.yaml), not always kosty.yaml."""
+    from kosty.core.config import ConfigManager
+    path = tmp_path / 'team.yml'
+    path.write_text(_laughs(7), encoding='utf-8')
+    with pytest.raises(ConfigValidationError) as caught:
+        ConfigManager(config_file=str(path))
+    assert str(caught.value).startswith(f'{path} uses YAML aliases (*f ...)')
+    home = tmp_path / 'home'
+    (home / '.kosty').mkdir(parents=True)
+    (home / '.kosty' / 'config.yaml').write_text('default:\n  regions: &r [us-east-1, *r]\n', encoding='utf-8')
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ConfigValidationError) as caught:
+        ConfigManager()
+    assert str(caught.value).startswith(f"{home / '.kosty' / 'config.yaml'}: line 2: the YAML alias *r")
 
 
 def _flat_aliases(anchor_items, aliases, extra=''):
@@ -178,11 +202,11 @@ def _flat_aliases(anchor_items, aliases, extra=''):
 
 @pytest.mark.parametrize('extra, refused', [('', False), ('y: &s z\nw: *s\n', True)])
 def test_values_bound_is_exact(tmp_path, capsys, extra, refused):
-    """100 aliases of a list of 999 values add exactly 100,000 values: read (with the unknown
-    key's warning); one value more is refused."""
-    text = _flat_aliases(999, 100, extra)
+    """1,000 aliases of a list of 999 values add exactly 1,000,000 values: read (with the
+    unknown key's warning); one value more is refused."""
+    text = _flat_aliases(999, 1000, extra)
     if refused:
-        assert 'expand to more than 100000 values' in _config_error(tmp_path, text)
+        assert 'expand to more than 1000000 values' in _config_error(tmp_path, text)
     else:
         assert _config(tmp_path, text).get('regions') == ['us-east-1']
         assert "unknown key(s) ignored: 'x'" in capsys.readouterr().err
@@ -190,41 +214,79 @@ def test_values_bound_is_exact(tmp_path, capsys, extra, refused):
 
 @pytest.mark.parametrize('extra, refused', [('', False), ("  - &t 'y'\n  - *t\n", True)])
 def test_characters_bound_is_exact(tmp_path, extra, refused):
-    """Ten aliases of a text of 1,000,000 characters add exactly 10,000,000 characters (and
-    10 values): read; one character more is refused."""
-    text = (f"default:\n  regions: [us-east-1]\nx:\n  - &s '{'x' * 1_000_000}'\n  - [{', '.join(['*s'] * 10)}]\n"
+    """100 aliases of a text of 1,000,000 characters add exactly 100,000,000 characters (and
+    100 values): read; one character more is refused."""
+    text = (f"default:\n  regions: [us-east-1]\nx:\n  - &s '{'x' * 1_000_000}'\n  - [{', '.join(['*s'] * 100)}]\n"
             + extra)
     if refused:
         message = _config_error(tmp_path, text)
-        assert message.endswith('kosty.yaml uses YAML aliases (*t ...) that expand to more than 10000000 '
-                                'characters of text: write the values out, or reuse fewer aliases')
+        assert message.endswith('kosty.yaml uses YAML aliases (*t ...) that expand to more than 100000000 '
+                                f'characters of text (line 7): {HINT}')
     else:
         assert _config(tmp_path, text).get('regions') == ['us-east-1']
 
 
 @pytest.mark.parametrize('extra, refused', [('', False), ("  - &t 'y'\n  - *t\n", True)])
 def test_characters_inside_aliased_lists_count(tmp_path, extra, refused):
-    """The text of an aliased list counts too: ten aliases of a list holding a text of
-    1,000,000 characters add exactly 10,000,000."""
-    text = (f"default:\n  regions: [us-east-1]\nx:\n  - &s ['{'x' * 1_000_000}']\n  - [{', '.join(['*s'] * 10)}]\n"
+    """The text of an aliased list counts too: 100 aliases of a list holding a text of
+    1,000,000 characters add exactly 100,000,000."""
+    text = (f"default:\n  regions: [us-east-1]\nx:\n  - &s ['{'x' * 1_000_000}']\n  - [{', '.join(['*s'] * 100)}]\n"
             + extra)
     if refused:
-        assert 'expand to more than 10000000 characters of text' in _config_error(tmp_path, text)
+        assert 'expand to more than 100000000 characters of text' in _config_error(tmp_path, text)
     else:
         assert _config(tmp_path, text).get('regions') == ['us-east-1']
 
 
 @pytest.mark.parametrize('extra, refused', [('', False), ('y: &s z\nw: *s\n', True)])
 def test_mapping_keys_count(tmp_path, capsys, extra, refused):
-    """An aliased mapping counts its keys and its values: 160 aliases of a mapping of 312 keys
-    (625 values) add exactly 100,000 values."""
+    """An aliased mapping counts its keys and its values: 1,600 aliases of a mapping of 312 keys
+    (625 values) add exactly 1,000,000 values."""
     mapping = ', '.join(f'k{i}: 1' for i in range(312))
-    text = (f"default:\n  regions: [us-east-1]\nx:\n  - &m {{{mapping}}}\n  - [{', '.join(['*m'] * 160)}]\n"
+    text = (f"default:\n  regions: [us-east-1]\nx:\n  - &m {{{mapping}}}\n  - [{', '.join(['*m'] * 1600)}]\n"
             + extra)
     if refused:
-        assert 'expand to more than 100000 values' in _config_error(tmp_path, text)
+        assert 'expand to more than 1000000 values' in _config_error(tmp_path, text)
     else:
         assert _config(tmp_path, text).get('regions') == ['us-east-1']
+
+
+def _shared_arns(profiles, merge=False):
+    """*profiles* profiles sharing a list of 500 ARNs: by alias (`arns: *arns`, 501 values each),
+    or by merging a base block that holds it (`<<: *base`)."""
+    arns = ', '.join(f'"arn:aws:s3:::bucket-{i}"' for i in range(500))
+    if merge:
+        head = f"default:\n  regions: [us-east-1]\nprofiles:\n  base: &base\n    exclude: {{arns: [{arns}]}}\n"
+        body = ''.join(f'  p{i}:\n    <<: *base\n    regions: [eu-west-1]\n' for i in range(profiles))
+    else:
+        head = f"default:\n  regions: [us-east-1]\nshared: &arns [{arns}]\nprofiles:\n"
+        body = ''.join(f'  p{i}:\n    exclude:\n      arns: *arns\n' for i in range(profiles))
+    return head + body
+
+
+@pytest.mark.parametrize('profiles, merge', [(200, False), (200, True), (1996, False)])
+def test_real_configs_sharing_arns_are_read(tmp_path, capsys, profiles, merge):
+    """Review: 200 profiles sharing a 500-ARN list (100,200 values added by aliases) were
+    refused with a bound of 100,000; 3.13.0 read them. 1,996 profiles (999,996) still are."""
+    manager = _config(tmp_path, _shared_arns(profiles, merge), profile=f'p{profiles - 1}')
+    assert len(manager.get_exclusions()['arns']) == 500
+    assert manager.should_exclude_arn('arn:aws:s3:::bucket-499')
+
+
+def test_2000_profiles_sharing_arns_are_refused_with_the_hint(tmp_path):
+    """2,000 x 501 = 1,002,000: beyond the bound; the hint says where shared exclusions go."""
+    message = _config_error(tmp_path, _shared_arns(2000))
+    assert 'expand to more than 1000000 values' in message and message.endswith(HINT)
+
+
+def test_composition_memo_is_released(tmp_path):
+    from kosty.core import config
+    loader = config._DuplicateKeyLoader('a: &a [x]\nb: *a\n')
+    try:
+        loader.get_single_data()
+        assert loader._expanded == {}
+    finally:
+        loader.dispose()
 
 
 def test_legitimate_aliases_are_read(tmp_path):
@@ -253,7 +315,7 @@ def test_recursive_alias_is_refused(tmp_path, text, line, anchor):
     [...]]", or ran with it under an unknown key."""
     assert _config_error(tmp_path, text) == (
         f"{tmp_path / 'kosty.yaml'}: line {line}: the YAML alias *{anchor} is inside the block it names "
-        "(a recursive alias): a kosty.yaml value cannot contain itself")
+        "(a recursive alias): a configuration value cannot contain itself")
 
 
 def test_alias_after_its_block_is_not_recursive(tmp_path):
@@ -395,10 +457,10 @@ def test_cli_prints_the_alias_error_once(tmp_path, monkeypatch):
     from click.testing import CliRunner
     from kosty.cli import cli
     monkeypatch.chdir(tmp_path)
-    (tmp_path / 'kosty.yaml').write_text(_laughs(6))
+    (tmp_path / 'kosty.yaml').write_text(_laughs(7))
     result = CliRunner().invoke(cli, ['ec2', 'audit'])
     assert result.exit_code == 1
-    assert result.output.count('expand to more than 100000 values') == 1 and len(result.output) < 1000
+    assert result.output.count('expand to more than 1000000 values') == 1 and len(result.output) < 1000
 
 
 # --------------------------------------------------------------------------
@@ -554,7 +616,6 @@ def test_bad_proxy_is_a_config_error(tmp_path, monkeypatch, capsys, proxies, con
 
 @pytest.mark.parametrize('value, reason', [
     ('http://[::1', 'Invalid IPv6 URL'),
-    ('http://u:p@[bad', 'Invalid IPv6 URL'),
     ('[bad', 'Invalid IPv6 URL'),
     ('http://host:99999', 'Failed to parse: http://host:99999'),
     ('http://host:abc', "Failed to parse: 'host:abc' is not a valid host or port"),
@@ -754,3 +815,159 @@ def test_exit_code_1_names_the_loader_cases():
     for words in ('Unreadable plugin: <file>', 'Unreadable plugin directory: <dir>', 'run from a zip archive',
                   'A scan that loaded no check at all'):
         assert words in integrity, words
+
+
+# --------------------------------------------------------------------------
+# Review of lot 186
+# --------------------------------------------------------------------------
+
+SECRET = 'S3cr3t'
+LEAKY = f'http://alice:{SECRET}/pw@127.0.0.1:3128'   # a '/' in the password: urllib3 cannot parse it
+
+
+@pytest.mark.parametrize('value, shown', [
+    (LEAKY, 'http://***:***@127.0.0.1:3128'),
+    (f'http://alice:{SECRET}@[bad', 'http://***:***@[bad'),
+    (f'http://{SECRET}@[bad', 'http://***:***@[bad'),
+    (f'alice:{SECRET}@[bad', '***:***@[bad'),
+    (f'http://alice:{SECRET}@host:99999', 'http://***:***@host:99999'),
+])
+def test_proxy_credentials_never_echoed(tmp_path, monkeypatch, proxies, value, shown):
+    """Review: the value and urllib3's reason ("Failed to parse: 'alice:S3cr3t' is not a valid
+    host or port") printed the proxy password. Masked as botocore does, no reason quoted."""
+    from kosty.providers.aws.boto_session import proxy_settings_problems
+    proxies(HTTPS_PROXY=value)
+    [problem] = proxy_settings_problems(_aws_profile(tmp_path, monkeypatch))
+    assert SECRET not in problem and 'alice' not in problem
+    assert problem == (f"HTTPS_PROXY is {shown!r}: not a proxy URL botocore can use; write http://host:port"
+                       " (percent-encode special characters of the user name / password: %2F, %23, %40),"
+                       " or unset it")
+
+
+def test_proxy_without_credentials_keeps_its_reason(tmp_path, monkeypatch, proxies):
+    """Neighbour: no user info, nothing to hide: the value and the reason as before."""
+    from kosty.providers.aws.boto_session import proxy_settings_problems
+    proxies(HTTPS_PROXY='http://host:99999')
+    assert proxy_settings_problems(_aws_profile(tmp_path, monkeypatch)) == [
+        "HTTPS_PROXY is 'http://host:99999': not a proxy URL botocore can use (Failed to parse: "
+        "http://host:99999); write http://host:port, or unset it"]
+
+
+def test_valid_proxy_with_credentials_passes(tmp_path, monkeypatch, proxies):
+    from kosty.providers.aws.boto_session import proxy_settings_problems
+    proxies(HTTPS_PROXY='http://alice:p%2Fw@127.0.0.1:3128')   # percent-encoded: usable
+    assert proxy_settings_problems(_aws_profile(tmp_path, monkeypatch)) == []
+
+
+@pytest.mark.parametrize('args', [['audit', '--region', 'us-east-1'], ['ec2', 'audit', '--region', 'us-east-1'],
+                                  ['audit', '--profiles', '--output', 'json'],
+                                  ['audit', '--profiles', '--output', 'all']], ids=' '.join)
+def test_proxy_secret_in_no_output(tmp_path, monkeypatch, proxies, args):
+    """The reviewer's reproduction: `audit --profiles --output json` wrote the password to stdout
+    and output/kosty_summary_*.json. Nowhere now (stdout, stderr, every file written)."""
+    proxies(HTTPS_PROXY=LEAKY)
+    outcome, scans = _cli(tmp_path, monkeypatch, args, config='profiles:\n  a:\n    aws_profile: p\n  b: {}\n')
+    assert outcome.exit_code == 1, outcome.output
+    assert 'http://***:***@127.0.0.1:3128' in outcome.output
+    assert SECRET not in outcome.output and scans == []
+    written = [p for p in tmp_path.rglob('*') if p.is_file() and 'output' in p.parts]
+    if '--profiles' in args:
+        assert any(p.name.startswith('kosty_summary_') for p in written)
+    for path in written:
+        assert SECRET not in path.read_text(encoding='utf-8', errors='replace'), path
+
+
+@posix
+def test_proxy_secret_not_printed_by_kosty(kosty, fake_aws):
+    result = kosty(['ec2', 'audit'], endpoint=fake_aws['ok'], HTTP_PROXY=f'http://alice:{SECRET}/pw@127.0.0.1:3128')
+    assert result.returncode == 1, result.stderr[-2000:]
+    assert "HTTP_PROXY is 'http://***:***@127.0.0.1:3128'" in result.stderr
+    assert SECRET not in result.stderr + result.stdout
+
+
+CUT = f"{'z' * 200}… (5000 characters)"
+
+
+@pytest.mark.parametrize('save_to, start', [
+    ('S3://' + 'z' * 4995, "'save_to' 'S3://"),
+    ('s3://' + 'z' * 4994 + '!', "'save_to' 's3://"),
+    ('out​/' + 'z' * 4995, "'save_to' 'out"),
+])
+def test_save_to_value_cut(tmp_path, save_to, start):
+    import json
+    message = _config_error(tmp_path, f'default:\n  regions: [us-east-1]\n  save_to: {json.dumps(save_to)}\n')
+    assert message.startswith(start) and '… (5000 characters)' in message and len(message) < 700, message
+
+
+def test_save_to_option_cut():
+    from kosty.core.config import save_to_problem
+    problem = save_to_problem('s3:/' + 'z' * 4996)
+    assert problem.startswith("'s3:/") and '… (5000 characters) is not an S3 URL' in problem
+
+
+def test_short_save_to_value_whole():
+    from kosty.core.config import save_to_problem
+    assert save_to_problem('S3://bkt/') == ("'S3://bkt/' is not an S3 URL: write s3://bucket/path (lowercase s3, "
+                                            "two slashes, no spaces around)")
+
+
+def test_duplicate_key_cut(tmp_path, capsys):
+    _config(tmp_path, f"default:\n  regions: [us-east-1]\n? {'z' * 5000}\n: 1\n? {'z' * 5000}\n: 2\n")
+    err = capsys.readouterr().err
+    assert f"duplicate key '{CUT}' (line 5)" in err and len(err) < 1500
+
+
+def test_profile_names_cut(tmp_path):
+    long = 'z' * 5000
+    assert _config_error(tmp_path, f"profiles:\n  ? {long}\n  : [a]\n") == (
+        f"{tmp_path / 'kosty.yaml'}: profile '{CUT}' must be a mapping")
+    assert _config_error(tmp_path, f"profiles:\n  ? {long}\n  : {{exclude: [a]}}\n") == (
+        f"{tmp_path / 'kosty.yaml'}: 'exclude' of profile '{CUT}' must be a mapping")
+    message = _config_error(tmp_path, f"profiles:\n  ? {long}\n  : {{}}\n", profile='y' * 5000)
+    assert message == (f"Profile '{'y' * 200}… (5000 characters)' not found ({tmp_path / 'kosty.yaml'})."
+                       f" Known profiles: default, {CUT}")
+    message = _config_error(tmp_path, f'profiles:\n  ? "{long}\\udcff"\n  : {{}}\n')
+    assert message.startswith(f"{tmp_path / 'kosty.yaml'}: profile name '{'z' * 200}'… (5001 characters) is not")
+
+
+def test_unknown_key_of_long_profile_cut(tmp_path, capsys):
+    _config(tmp_path, f"default:\n  regions: [us-east-1]\nprofiles:\n  ? {'z' * 5000}\n  : {{typo: 1}}\n")
+    err = capsys.readouterr().err
+    assert f"'typo' in profile '{CUT}'" in err and len(err) < 1000
+
+
+def test_notes_say_what_3130_did_with_an_unlistable_directory():
+    """Review: 3.13.0 had no missing-file check: `chmod 000 services/sns; kosty sns audit` said
+    "SNS: No issues found", exit 0 (the notes said "Missing plugin", exit 1)."""
+    notes = _section_3131()
+    assert 'each of its files a "Missing plugin", exit 1' not in notes
+    assert ('"Unreadable plugin directory: <dir>": 3.13.0 silently did not run its checks (`chmod 000 '
+            'services/sns; kosty sns audit`: "SNS: No issues found", exit 0)') in notes
+    assert '3.13.0 did not run its checks and said "No issues found", exit 0' in notes
+
+
+def test_notes_state_the_bounds_and_the_masking():
+    notes = _section_3131()
+    assert 'more than 1,000,000 values or 100,000,000' in notes and '100,000 values or 10,000,000' not in notes
+    assert "HTTPS_PROXY is 'http://***:***@host:port'" in notes
+    config = _doc('docs', 'CONFIGURATION.md')
+    assert 'more than 1,000,000 values or 100,000,000 characters' in config
+    assert 'the top-level `exclude:` is added to each profile\'s' in config and '`%2F`, `%23`, `%40`' in config
+
+
+def test_mfa_warning_of_long_profile_cut(tmp_path, capsys):
+    _config(tmp_path, f"default:\n  regions: [us-east-1]\nprofiles:\n  ? {'z' * 5000}\n"
+                      f"  : {{mfa_serial: 'arn:aws:iam::111111111111:mfa/u'}}\n")
+    err = capsys.readouterr().err
+    assert f"mfa_serial in profile '{CUT}' is ignored without role_arn" in err and len(err) < 1000
+
+
+@pytest.mark.parametrize('value, expected', [
+    ('s3:///' + 'z' * 4994, f"'s3:///{'z' * 194}'… (5000 characters) has no bucket name: write s3://bucket/path"),
+    ('z' * 4999 + '\udcff', f"'{'z' * 200}'… (5000 characters) is not UTF-8 text"),
+    ('out/' + 'z' * 4995 + '​', f"'out/{'z' * 196}'… (5000 characters) has invisible characters around a path"
+                                    f" segment ('{'z' * 200}'… (4996 characters))"),
+])
+def test_other_save_to_messages_cut(value, expected):
+    from kosty.core.config import save_to_problem
+    assert save_to_problem(value).startswith(expected)

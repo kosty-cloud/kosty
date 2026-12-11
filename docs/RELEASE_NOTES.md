@@ -183,13 +183,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     4 attempts, 60 s timeouts (botocore alone: 3 attempts in 1.44, `legacy` mode and 5 in
     1.43, and a 1.1 s connect timeout with `defaults_mode = in-region`); `AWS_RETRY_MODE`,
     `AWS_MAX_ATTEMPTS` and the AWS profile's `retry_mode` / `max_attempts` still win.
-  - kosty.yaml YAML aliases (`*name`) that add more than 100,000 values or 10,000,000
-    characters once expanded, or that sit inside the block they name (a recursive alias), are
-    a configuration error (exit 1) when the file is read: 3.13.0 printed every expanded value
-    (gigabytes of memory and errors for nine nested levels), and ran with a recursive alias
-    under an unknown key. Validation errors name a list or a mapping where one text is
-    expected by its type and size, cut values longer than 200 characters, and list each kind
-    of error 20 times at most ("… and N more invalid ARNs").
+  - kosty.yaml YAML aliases (`*name`) that add more than 1,000,000 values or 100,000,000
+    characters once expanded (seven nested levels of nine aliases and more), or that sit inside
+    the block they name (a recursive alias), are a configuration error (exit 1) when the file
+    is read: 3.13.0 printed every expanded value (gigabytes of memory and errors for nine
+    nested levels), and ran with a recursive alias under an unknown key. Validation errors name
+    a list or a mapping where one text is expected by its type and size, cut values longer than
+    200 characters (save_to, duplicate keys and profile names included), and list each kind of
+    error 20 times at most ("… and N more invalid ARNs").
 - **Exit codes:**
   - 3: an AWS profile whose role cannot be assumed, a profile whose AWS config is unusable
     (also with `--profiles`), an empty or wrong MFA code, an expired SSO login.
@@ -357,9 +358,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - 1 before the scan: an `HTTPS_PROXY` / `HTTP_PROXY` botocore cannot parse (`http://[bad`),
     named, before any AWS call: 3.13.0 failed every check with "HTTPClientError: ... Invalid
     IPv6 URL" (exit 1), and `role_arn` with "Failed to assume role" (exit 3).
-  - 1: a plugin directory kosty cannot list is "Unreadable plugin directory: <dir>" (3.13.0:
-    each of its files a "Missing plugin", exit 1; without a manifest its checks silently not
-    run).
+  - 1: a plugin directory kosty cannot list is "Unreadable plugin directory: <dir>": 3.13.0
+    silently did not run its checks (`chmod 000 services/sns; kosty sns audit`: "SNS: No issues
+    found", exit 0).
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -3334,30 +3335,36 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **YAML aliases in kosty.yaml (lot 186):** an alias reuses a block without copying it, but the
   validation printed every value it expanded to: nine nested lists of nine aliases under
   `exclude.arns` (a "billion laughs") used 8.3 GB of memory and printed 3.16 GB of "Invalid ARN"
-  lines, and six levels (304 bytes) 4.3 MB (as in 3.13.0). Aliases are counted while the file
-  is read, before anything expands them: more than 100,000 values or 10,000,000 characters
-  added by aliases is a configuration error, "kosty.yaml uses YAML aliases (*e ...) that expand
-  to more than 100000 values", exit 1; an alias inside the block it names (`regions: &r
-  [us-east-1, *r]`, a recursive alias) too (3.13.0 printed "Invalid region: ['us-east-1',
-  [...]]", or ran with one under an unknown key). Validation errors name a list or a mapping
-  where one text is expected by its type and size ("Invalid ARN: expected a string, got a list
-  of 9 items"; an `exclude.accounts` entry, a threshold or `output` likewise), cut any value
-  longer than 200 characters ("… (5000 characters)", unknown keys in the warning too), and each
-  kind of error is listed 20 times at most ("… and 12 more invalid ARNs"; the other kinds are
-  still listed). kosty.yaml is the only YAML / JSON file kosty reads from the user (JSON has
-  no aliases; AWS answers are parsed by botocore).
+  lines, and six levels (304 bytes) 4.3 MB (as in 3.13.0). Validation errors now name a list
+  or a mapping where one text is expected by its type and size ("Invalid ARN: expected a
+  string, got a list of 9 items"; an `exclude.accounts` entry, a threshold or `output`
+  likewise), cut any value longer than 200 characters ("… (5000 characters)"; unknown keys,
+  duplicate keys, profile names and save_to values too), and each kind of error is listed 20
+  times at most ("… and 12 more invalid ARNs"; the other kinds are still listed): six levels
+  are 6 lines. Aliases are also counted while the file is read, before anything expands them:
+  more than 1,000,000 values or 100,000,000 characters added by aliases (seven levels and more)
+  is a configuration error naming the file read (kosty.yaml, ~/.kosty/config.yaml or the
+  `--config-file` path): "kosty.yaml uses YAML aliases (*f ...) that expand to more than 1000000
+  values (line 11): write the values out, or reuse fewer aliases; exclusions shared by every
+  profile can go in the top-level `exclude:` (added to each profile's)", exit 1. A real
+  configuration stays far below: 1,996 profiles sharing a list of 500 ARNs through an alias add
+  999,996 values. An alias inside the block it names (`regions: &r [us-east-1, *r]`, a
+  recursive alias) is refused too (3.13.0 printed "Invalid region: ['us-east-1', [...]]", or
+  ran with one under an unknown key). kosty.yaml is the only YAML / JSON file kosty reads from
+  the user (JSON has no aliases; AWS answers are parsed by botocore).
 - **Docs: STS at startup (lot 186):** the lot 183 notes said a startup STS that is unavailable
   ends the run "in a few seconds": true when STS refuses the connection, fails or throttles,
   not when it accepts the connection and never answers, where the call waits `read_timeout` ×
   attempts (4 minutes with kosty's defaults, 60 s × 4; about 4 s with `read_timeout: 2,
   max_retries: 1`). The upgrade note, the lot 183 bullet and CONFIGURATION.md say so.
 - **Unreadable plugin directory (lot 186):** a plugin directory kosty cannot list (chmod 000)
-  was skipped without a word: with the manifest each of its files was a "Missing plugin: ...
-  listed in plugins.sha256 but was not found (deleted, or in a symlinked directory)", the wrong
-  cause, and without one its checks silently vanished (exit 0 when nothing else failed). It is
-  "Unreadable plugin directory: ec2 (Permission denied): its checks are not loaded; fix its
-  permissions or reinstall kosty", once, the other checks run, exit 1 (as with the manifest
-  before).
+  was skipped without a word: 3.13.0 did not run its checks and said "No issues found", exit 0
+  (`chmod 000 services/sns; kosty sns audit`); the 3.13.1 check of the manifest (lot 116) then
+  named each of its files a "Missing plugin: ... listed in plugins.sha256 but was not found
+  (deleted, or in a symlinked directory)", the wrong cause, and without a manifest its checks
+  still silently vanished. It is "Unreadable plugin directory: ec2 (Permission denied): its
+  checks are not loaded; fix its permissions or reinstall kosty", once, the other checks run,
+  exit 1.
 - **Proxy variable botocore cannot parse (lot 186):** a malformed `HTTPS_PROXY`
   (`http://[bad`, a port that is no number) passed the startup STS check (an HTTPClientError is
   no credentials problem): every check then failed with "HTTPClientError: ... Invalid IPv6 URL"
@@ -3367,8 +3374,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   not a proxy URL botocore can use (Invalid IPv6 URL); write http://host:port, or unset it", a
   configuration error, exit 1 (with `--profiles`, each profile fails). The variable named is
   the one botocore reads (`HTTP_PROXY` for `http://` endpoints, the lower-case one first); a
-  proxy `NO_PROXY` bypasses, or the other scheme's, is not used and not checked. kosty.yaml has
-  no proxy setting. The test suite clears the shell's proxy variables, as its AWS ones.
+  proxy `NO_PROXY` bypasses, or the other scheme's, is not used and not checked. A value with
+  user info (`http://alice:pass@host:port`) is never echoed with it, nor is urllib3's reason
+  (which quotes it): "HTTPS_PROXY is 'http://***:***@host:port': not a proxy URL botocore can
+  use; write http://host:port (percent-encode special characters of the user name / password:
+  %2F, %23, %40), or unset it" (a review found the password of a '/' in it on stdout and in
+  `audit --profiles`' kosty_summary_*.json). kosty.yaml has no proxy setting. The test suite
+  clears the shell's proxy variables, as its AWS ones.
 - **Tests: order dependence (lot 186):** two tests of the `kosty ai audit` total
   (test_regress_lot95) patched the plugin loader, so run alone the lot 183 guard said "No
   Bedrock, SageMaker check is available" (exit 1); they passed in the suite only because an

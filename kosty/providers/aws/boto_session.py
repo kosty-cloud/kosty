@@ -164,6 +164,15 @@ def proxy_settings_problems(session: Any) -> list:
                         if name.lower() == f'{scheme}_proxy' and os.environ[name] == raw),
                        key=lambda name: name != name.lower())
         name = names[0] if names else f'{scheme.upper()}_PROXY'
+        if '@' in raw:
+            # user info (a password): never echoed, nor urllib3's reason, which quotes it
+            # ("'alice:S3cr3t' is not a valid host or port" for a '/' in the password).
+            # Masked as botocore masks proxy URLs (utils.mask_proxy_url).
+            prefix, _at, host = raw.rpartition('@')
+            masked = (prefix.split('://', 1)[0] + '://' if '://' in prefix else '') + '***:***@' + host
+            return [f"{name} is {_shown(masked, quote=True)}: not a proxy URL botocore can use; write"
+                    f" http://host:port (percent-encode special characters of the user name / password:"
+                    f" %2F, %23, %40), or unset it"]
         reason = _shown(' '.join(str(exc).split()) or type(exc).__name__)
         return [f"{name} is {_shown(raw, quote=True)}: not a proxy URL botocore can use ({reason});"
                 f" write http://host:port, or unset it"]
