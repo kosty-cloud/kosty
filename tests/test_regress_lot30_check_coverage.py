@@ -567,9 +567,11 @@ def _domain(vpc, protected):
 
 
 @pytest.mark.parametrize("vpc,protected,expected", [
-    (False, False, [("critical", ["VPC ✗ (public endpoint)", "Access Policy ✗ (wildcard)", "Encryption ✗",
-                                  "HTTPS enforced ✗"])]),   # lot 175: no protection holds: critical
-    (False, True, [("high", ["VPC ✗ (public endpoint)", "Access Policy ✓", "Encryption ✓", "HTTPS enforced ✓"])]),
+    (False, False, [("critical", ["VPC ✗ (public endpoint)", "Access Policy ✗ (wildcard)",
+                                  "Fine-grained access control ✗",   # lot 176
+                                  "Encryption ✗", "HTTPS enforced ✗"])]),   # lot 175: no protection holds: critical
+    (False, True, [("high", ["VPC ✗ (public endpoint)", "Access Policy ✓", "Fine-grained access control ✗",
+                             "Encryption ✓", "HTTPS enforced ✓"])]),
     (True, False, []),                                    # VPC domain: no public endpoint
 ])
 def test_public_exposure_opensearch(vpc, protected, expected):

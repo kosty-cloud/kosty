@@ -1,4 +1,5 @@
 import boto3
+import fnmatch
 from kosty.providers.aws.pagination import iter_items, iter_pages
 from kosty.providers.aws.services.s3._regions import bucket_location
 from kosty.providers.aws.services.s3._pab import delegates_to_access_points, public_access_points
@@ -12,7 +13,8 @@ from kosty.providers.aws.error_utils import (
 )
 from kosty.providers.aws.policy_utils import covers_the_internet, public_statements
 from kosty.core.tag_utils import excluded_by_tags
-from kosty.providers.aws.sg_utils import (format_ranges, public_interfaces, public_ipv4, ranges_within,
+from kosty.providers.aws.sg_utils import (WORLD_IPV4, WORLD_IPV6, format_ranges, public_interfaces, public_ipv4,
+                                          ranges_within, world_open_runs,
                                           security_groups_contained,
                                           world_open_ranges)
 
@@ -21,6 +23,25 @@ from kosty.providers.aws.sg_utils import (format_ranges, public_interfaces, publ
 def _passes(protection: str) -> bool:
     """A protection entry that holds (✓, wherever the mark is, and no ✗)."""
     return '✓' in protection and '✗' not in protection
+
+
+# Entries that do not restrict who can reach or use the resource: encryption at
+# rest, HTTPS / TLS, throttling, audit logging, CORS (it only tells browsers which
+# pages may read the answers: any other client calls the URL) and EKS's private
+# endpoint (enabling it leaves the public endpoint as open as its CIDR list: EKS
+# User Guide, "Cluster API server endpoint"), CloudFront geo restriction (countries, not
+# callers), and a load balancer's security group open on its listener ports, or absent on an
+# NLB (an internet-facing load balancer exists to take internet traffic on its listeners:
+# that is the exposure itself, not a missing protection; see _lb_sg_protection). Shown,
+# never rated (lot 176): an open database counted "Encrypted ✓" as half a protection.
+_NOT_RATED = ('Encrypted ', 'Encryption ', 'HTTPS', 'TLS ', 'Throttling ', 'Audit logging ', 'CORS ',
+              'Private endpoint ', 'Geo restriction ', 'SG open to internet on listener ports ', 'SG unknown (',
+              'Signed URLs / cookies on some paths only')
+
+
+def _rated(protection: str) -> bool:
+    """A protection entry that restricts who can reach or use the resource."""
+    return not protection.startswith(_NOT_RATED)
 
 
 def _serves(actions) -> bool:
@@ -114,7 +135,11 @@ class PublicExposureService:
         so a resource with no ✓ is "Exposed & Unprotected" ("no protections"; "Partially
         Protected" means "some protections in place, gaps remain"). Counting them as
         protections made every public S3 bucket, which always carries its account Block
-        Public Access entry (✗ or unknown), "Partially Protected" (lot 175)."""
+        Public Access entry (✗ or unknown), "Partially Protected" (lot 175). Only the
+        entries that restrict who can reach or use the resource are rated (_rated:
+        network, authentication, resource policy, WAF, IMDS); encryption, HTTPS,
+        throttling, audit logging and CORS are shown, never rated (lot 176)."""
+        protections = [p for p in protections if _rated(p)]
         if not any(_passes(p) for p in protections):
             return {'level': 'critical', 'label': 'Exposed & Unprotected', 'emoji': '🔴'}
         all_good = all(_passes(p) for p in protections)
@@ -138,9 +163,11 @@ class PublicExposureService:
     def _build_finding(self, account_id, region, resource_id, resource_type, protections, details=None):
         classification = self._classify(protections)
         
-        prot_fail = [p for p in protections if '✗' in p]
-        prot_pass = [p for p in protections if _passes(p)]
-        prot_unknown = [p for p in protections if p not in prot_fail and p not in prot_pass]
+        rated = [p for p in protections if _rated(p)]
+        prot_fail = [p for p in rated if '✗' in p]
+        prot_pass = [p for p in rated if _passes(p)]
+        prot_unknown = [p for p in rated if p not in prot_fail and p not in prot_pass]
+        not_rated = [p for p in protections if not _rated(p)]
 
         protection_summary = ''
         if prot_fail:
@@ -149,6 +176,8 @@ class PublicExposureService:
             protection_summary += f" | Unknown: {', '.join(prot_unknown)}"
         if prot_pass:
             protection_summary += f" | OK: {', '.join(prot_pass)}"
+        if not_rated:
+            protection_summary += f" | Not rated: {', '.join(not_rated)}"
         
         return {
             'AccountId': account_id,
@@ -175,19 +204,21 @@ class PublicExposureService:
             account_id = self._get_account_id(session)
             waf_protected = self._get_waf_acl_resource_arns(session, region)
 
-            for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers'):
-                if lb.get('Scheme') != 'internet-facing':
-                    continue
-
+            balancers = [lb for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers')
+                         if lb.get('Scheme') == 'internet-facing']
+            groups = self._lb_groups(session, region, balancers)
+            for lb in balancers:
                 protections = []
                 if lb.get('Type', 'application') == 'application':  # NLB/GWLB cannot use WAF
                     protections.append('WAF ✓' if lb['LoadBalancerArn'] in waf_protected else 'WAF ✗')
 
                 # Check listeners for HTTPS (TLS on an NLB); one failing load
                 # balancer (deleted meanwhile, throttled) does not drop the others.
+                ports = None   # listener ports (None: unreadable)
                 try:
                     listeners = elb.describe_listeners(LoadBalancerArn=lb['LoadBalancerArn'])
                     protections.append(self._https_protection(elb, lb, listeners['Listeners']))
+                    ports = [(l.get('Port'), l.get('Protocol')) for l in listeners['Listeners']]
                 except Exception as _exc:
                     handle_check_error(_exc)
                     if is_absent_resource_error(_exc):
@@ -195,6 +226,11 @@ class PublicExposureService:
                     # still listed: an exposed load balancer whose listeners
                     # could not be read (throttled, denied) is not "not exposed"
                     protections.append('HTTPS unknown (listeners unreadable)')
+                # ipv4: reached from 0.0.0.0/0 only; dualstack-without-public-ipv4 from ::/0 only
+                families = {'ipv4': {WORLD_IPV4}, 'dualstack-without-public-ipv4': {WORLD_IPV6}}.get(
+                    lb.get('IpAddressType'), {WORLD_IPV4, WORLD_IPV6})
+                kind = 'NLB' if lb.get('Type') == 'network' else 'load balancer'
+                protections.append(self._lb_sg_protection(kind, lb.get('SecurityGroups') or [], groups, ports, families))
 
                 results.append(self._build_finding(
                     account_id, region, lb['LoadBalancerName'], 'ALB/NLB', protections,
@@ -205,6 +241,47 @@ class PublicExposureService:
         results.extend(self._check_classic_load_balancers(session, region))
         return results
 
+    @staticmethod
+    def _lb_groups(session, region, balancers) -> Dict[str, Any]:
+        """The security groups of *balancers*, one batched lookup ({} when none has any; a
+        failed lookup is recorded, its groups then unknown)."""
+        ids = [g for lb in balancers for g in lb.get('SecurityGroups') or []]
+        return security_groups_contained(session.client('ec2', region_name=region), ids) if ids else {}
+
+    @staticmethod
+    def _lb_sg_protection(kind, group_ids, groups, ports, families=None) -> str:
+        """The security-group entry of an internet-facing load balancer: its groups' rules
+        together (as for EC2) against its listener ports. "SG restricted ✓" (rated) when no
+        listener port is open to the internet (to some sources only); ports that are no
+        listener's reach nothing. Open on a listener port is the load balancer's purpose, not a
+        missing protection: shown, not rated (_NOT_RATED), as is an NLB without a security
+        group ("all client traffic can reach the Network Load Balancer listeners", the targets'
+        groups decide: ELB User Guide for Network Load Balancers, "Update the security
+        groups"). Groups or listeners that cannot be read are unknown, not rated either: the
+        truth is one of those two, never a missing protection (lot 176)."""
+        if not group_ids:
+            if kind == 'NLB':
+                return "SG unknown (no security group on the NLB: the targets' groups decide)"
+            return 'SG unknown (no security group listed)'
+        unreadable = [g for g in group_ids if g not in groups]
+        if unreadable:
+            return f"SG unknown ({', '.join(unreadable)} unreadable)"
+        rules = [rule for g in group_ids for rule in groups[g].get('IpPermissions', []) or []]
+        worlds = [w for w in (WORLD_IPV4, WORLD_IPV6) if families is None or w in families]
+        # port runs open to the internet per protocol, the rules of every group together
+        runs = {protocol: [run for world in worlds for run in world_open_runs(rules, protocol, world)]
+                for protocol in ('tcp', 'udp')}
+        if ports is None:
+            # listeners unreadable: restricted only when no port at all is open
+            return 'SG unknown (listeners unreadable)' if runs['tcp'] or runs['udp'] else 'SG restricted ✓'
+        # a listener is reached over its protocol's transport (UDP, TCP_UDP both, the others TCP)
+        exposed = sorted({port for port, protocol in ports if port is not None
+                          for transport in _LISTENER_TRANSPORTS.get(str(protocol).upper(), ('tcp', 'udp'))
+                          if any(low <= port <= high for low, high in runs[transport])})
+        if exposed:
+            return f"SG open to internet on listener ports {format_ranges([(p, p) for p in exposed])} (public by design)"
+        return 'SG restricted ✓'
+
     def _check_classic_load_balancers(self, session: boto3.Session, region: str) -> List[Dict[str, Any]]:
         """Internet-facing Classic Load Balancers (the elb API). Like an NLB,
         a CLB cannot use WAF (not listed); HTTPS ✓ only with an HTTPS / SSL
@@ -214,9 +291,9 @@ class PublicExposureService:
         try:
             _elb, balancers = classic_load_balancers(session, region)
             account_id = self._get_account_id(session)
+            balancers = [lb for lb in balancers if lb.get('Scheme') == 'internet-facing']
+            groups = self._lb_groups(session, region, balancers)
             for lb in balancers:
-                if lb.get('Scheme') != 'internet-facing':
-                    continue
                 secure, clear = listeners(lb, 'HTTPS', 'SSL'), listeners(lb, 'HTTP')
                 if secure and not clear:
                     https = 'HTTPS ✓'
@@ -225,8 +302,12 @@ class PublicExposureService:
                     https = 'HTTPS unknown (TCP 443: TLS may end at the targets)'   # as for an NLB
                 else:
                     https = 'HTTPS ✗'
+                ports = [((d.get('Listener') or {}).get('LoadBalancerPort'), (d.get('Listener') or {}).get('Protocol'))
+                         for d in lb.get('ListenerDescriptions') or []]
+                # IPv4 only: a Classic Load Balancer in a VPC has no IPv6 address
+                sg = self._lb_sg_protection('Classic LB', lb.get('SecurityGroups') or [], groups, ports, {WORLD_IPV4})
                 results.append(self._build_finding(
-                    account_id, region, lb['LoadBalancerName'], 'Classic LB', [https],
+                    account_id, region, lb['LoadBalancerName'], 'Classic LB', [https, sg],
                     {'DNSName': lb.get('DNSName'), 'Type': 'classic',
                      'ARN': classic_arn(region, account_id, lb['LoadBalancerName'])}
                 ))
@@ -306,6 +387,7 @@ class PublicExposureService:
                 protections = []
                 open_ranges = []
                 unreadable = []
+                unread_rules = False   # rules that could not be evaluated
                 for group_ids, families in public_interfaces(inst):
                     for group_id in group_ids:
                         if group_id not in groups and group_id not in unreadable:
@@ -316,21 +398,31 @@ class PublicExposureService:
                         # all-traffic rules, the rules of all the interface's groups
                         # together (0.0.0.0/1 in one + 128.0.0.0/1 in another is open);
                         # computed once per set of groups (instances share them).
-                        opened[key] = []
+                        opened[key] = None
                         try:
                             opened[key] = world_open_ranges(
                                 [rule for g in group_ids if g in groups
                                  for rule in groups[g].get('IpPermissions', []) or []], families)
                         except Exception as _exc:
                             handle_check_error(_exc)
-                    open_ranges.extend(opened[key])
+                    if opened[key] is None:
+                        unread_rules = True
+                    else:
+                        open_ranges.extend(opened[key])
 
                 if open_ranges and ranges_within(open_ranges, {80, 443, 8080, 8443}):
                     protections.append('SG web-only ✓')
                 elif open_ranges:
                     protections.append(f'SG open ports: {format_ranges(open_ranges)} ✗')
+                elif not unreadable and not unread_rules:
+                    # Nothing admitted from the internet: the network restriction RDS and
+                    # Redshift report too. Without this entry the IMDS one alone rated
+                    # such an instance (IMDSv1: "Exposed & Unprotected") (lot 176).
+                    protections.append('SG restricted ✓')
                 if unreadable:
                     protections.append(f"SG {', '.join(unreadable)} unknown")
+                elif unread_rules:
+                    protections.append('SG rules unknown')
 
                 options = inst.get('MetadataOptions', {}) or {}
                 if options.get('HttpEndpoint') == 'disabled':
@@ -445,14 +537,14 @@ class PublicExposureService:
                     if not is_public:
                         continue
 
-                    if account_block:
-                        protections.append('Account PublicAccessBlock ✓')
-                    elif account_block is False:
-                        protections.append('Account PublicAccessBlock ✗')
-                    else:
-                        # unreadable: not a protection, and the rating must not
-                        # depend on the permissions of the scan
-                        protections.append('Account PublicAccessBlock unknown')
+                    # An account Block Public Access with its four settings on ignores
+                    # public ACLs and restricts public policies (ignore_acls /
+                    # restrict_policy above): no bucket is public then, so the entry is
+                    # ✗ (not all on) or unknown (unreadable: not a protection, and the
+                    # rating must not depend on the permissions of the scan) (lot 176:
+                    # its "✓" was never reached).
+                    protections.append('Account PublicAccessBlock ✗' if account_block is False
+                                       else 'Account PublicAccessBlock unknown')
                     protections.extend(access_points)
                     details = {}
 
@@ -629,10 +721,27 @@ class PublicExposureService:
                 protections = []
                 try:
                     stages = apigw.get_stages(restApiId=api['id'])
+                    if not stages.get('item'):
+                        # Never deployed: a REST API is invoked through a stage
+                        # (https://{api-id}.execute-api.{region}.amazonaws.com/{stage}/; "Before
+                        # you can invoke an API, you must deploy it", API Gateway Developer
+                        # Guide, "Invoke REST APIs"): nothing is reachable (lot 176).
+                        continue
                 except Exception as _exc:
                     handle_check_error(_exc)  # recorded; the API is still listed (it was dropped)
                     stages = {'item': []}
                     protections.append('WAF / throttling unknown (stages unreadable)')
+                policy_text = api.get('policy')
+                if policy_text:
+                    # A resource policy without a statement open to everyone (callers pinned
+                    # by aws:SourceIp / aws:SourceVpce, named principals, or "Deny unless")
+                    # restricts who may invoke the API. The API returns it with its quotes
+                    # escaped (as apigateway-010 reads it).
+                    try:
+                        if not public_statements(json.loads(policy_text.replace('\\', ''))):
+                            protections.append('Resource policy restricted ✓')
+                    except Exception as _exc:
+                        handle_check_error(_exc)
                 for stage in stages.get('item', []):
                     stage_arn = (f"arn:{partition_of(region)}:apigateway:{region}::/restapis/{api['id']}"
                                  f"/stages/{stage['stageName']}")
@@ -687,8 +796,40 @@ class PublicExposureService:
                                                  FunctionName=func['FunctionName']):
                         protections = []
                         auth_type = url_config.get('AuthType', 'NONE')
-                        protections.append(f'Auth {auth_type} {"✓" if auth_type == "AWS_IAM" else "✗"}')
 
+                        qualifier = str(url_config.get('FunctionArn', '')).split(':function:', 1)[-1]
+                        resource_id = qualifier if ':' in qualifier else func['FunctionName']
+                        alias = resource_id.split(':', 1)[1] if ':' in resource_id else None
+                        if auth_type == 'AWS_IAM':
+                            # AWS_IAM: a principal of another account needs a grant in the
+                            # function's policy; one to Principal "*" without a caller pinned
+                            # lets any principal of any AWS account invoke the URL (lot 176
+                            # review 3), as S3 AuthenticatedUsers is public elsewhere.
+                            granted = _public_url_grant(lam, func['FunctionName'], alias, 'AWS_IAM')
+                            if granted:
+                                protections.append('Auth AWS_IAM (any AWS account allowed by the policy) ✗')
+                            else:
+                                # authentication is known; an unreadable policy may still open
+                                # it to every account: unknown, counts as none (HIGH, not CRITICAL)
+                                protections.append('Auth AWS_IAM ✓')
+                                if granted is None:
+                                    protections.append('Resource policy unknown (unreadable)')
+                        else:
+                            protections.append(f'Auth {auth_type} ✗')
+                            # AuthType NONE skips authentication, but "the function's
+                            # resource-based policy is always in effect and must grant public
+                            # access": without lambda:InvokeFunctionUrl granted to everyone
+                            # every call answers 403 Forbidden (Lambda Developer Guide,
+                            # "Control access to Lambda function URLs"). Not exposed then, as
+                            # a bucket or a queue whose policy opens nothing (lot 176).
+                            granted = _public_url_grant(lam, func['FunctionName'], alias)
+                            if granted is False:
+                                continue
+                            protections.append('Resource policy ✗ (lambda:InvokeFunctionUrl granted to everyone)'
+                                               if granted else 'Resource policy unknown (unreadable)')
+
+                        # CORS only tells browsers which pages may read the answers: any
+                        # other client calls the URL. Shown, never rated (_NOT_RATED).
                         cors = url_config.get('Cors', {})
                         allow_origins = cors.get('AllowOrigins', [])
                         if '*' in allow_origins:
@@ -696,8 +837,6 @@ class PublicExposureService:
                         elif allow_origins:
                             protections.append('CORS restricted ✓')
 
-                        qualifier = str(url_config.get('FunctionArn', '')).split(':function:', 1)[-1]
-                        resource_id = qualifier if ':' in qualifier else func['FunctionName']
                         results.append(self._build_finding(
                             account_id, region, resource_id, 'Lambda URL', protections,
                             {'URL': url_config.get('FunctionUrl'), 'Runtime': func.get('Runtime')}
@@ -741,6 +880,22 @@ class PublicExposureService:
                 tls_version = dist.get('ViewerCertificate', {}).get('MinimumProtocolVersion', '')
                 protections.append('TLS 1.2 ✓' if tls_version.startswith(('TLSv1.2', 'TLSv1.3')) else 'TLS 1.2 ✗')
 
+                # Signed URLs / cookies: a behavior with a trusted key group (or trusted
+                # signer) "requires that viewers use signed URLs or signed cookies" for its
+                # files; one without serves its own to anyone, and the first behavior a path
+                # matches wins (CloudFront Developer Guide, "Specify signers"): ✓ only on
+                # every behavior. Absent on all: no entry (a public site uses none) (lot 176).
+                signed = [b for b in behaviors if (b.get('TrustedKeyGroups') or {}).get('Enabled')
+                          or (b.get('TrustedSigners') or {}).get('Enabled')]
+                if signed:
+                    # on some paths only, the others public: the site's purpose, shown, not rated
+                    protections.append('Signed URLs / cookies ✓' if len(signed) == len(behaviors)
+                                       else 'Signed URLs / cookies on some paths only (the others public)')
+                # Geo restriction narrows countries, not who: shown, not rated.
+                geo = ((dist.get('Restrictions') or {}).get('GeoRestriction') or {}).get('RestrictionType')
+                if geo in ('whitelist', 'blacklist'):
+                    protections.append(f"Geo restriction ({'allow' if geo == 'whitelist' else 'block'} list) ✓")
+
                 results.append(self._build_finding(
                     account_id, 'global', dist['Id'], 'CloudFront', protections,
                     {'DomainName': dist.get('DomainName'), 'Aliases': dist.get('Aliases', {}).get('Items', []),
@@ -777,7 +932,14 @@ class PublicExposureService:
                 protections.append('VPC ✗ (public endpoint)')
 
                 access_policy = domain.get('AccessPolicies', '')
-                if access_policy:
+                if not access_policy:
+                    # No resource-based policy: a request is allowed only by an identity-based
+                    # policy of the account ("neither allowed nor denied in resource-based
+                    # policy" + "neither ... in identity-based policy" = Deny: OpenSearch Service
+                    # Developer Guide, "When policies collide"), as with a policy naming the
+                    # account's principals (lot 176 review 3).
+                    protections.append('Access Policy ✓ (none: IAM principals of the account only)')
+                else:
                     try:
                         policy = json.loads(access_policy)
                         # A wildcard pinned by aws:SourceIp / aws:SourceVpce ... is not open.
@@ -785,6 +947,20 @@ class PublicExposureService:
                         protections.append('Access Policy ✗ (wildcard)' if has_wildcard else 'Access Policy ✓')
                     except Exception as _exc:
                         handle_check_error(_exc)
+
+                # Fine-grained access control authenticates every request the access
+                # policy lets through (HTTP basic, IAM, SAML / Cognito): with it AWS
+                # recommends an access policy that does not require signed requests.
+                # Its migration period (AnonymousAuthEnabled) lets requests without
+                # credentials through (OpenSearch Service Developer Guide, "Fine-grained
+                # access control") (lot 176).
+                security = domain.get('AdvancedSecurityOptions') or {}
+                if security.get('Enabled') and not security.get('AnonymousAuthEnabled'):
+                    protections.append('Fine-grained access control ✓')
+                elif security.get('Enabled'):
+                    protections.append('Fine-grained access control ✗ (anonymous access on)')
+                else:
+                    protections.append('Fine-grained access control ✗')
 
                 encryption = domain.get('EncryptionAtRestOptions', {}).get('Enabled', False)
                 protections.append('Encryption ✓' if encryption else 'Encryption ✗')
@@ -952,6 +1128,74 @@ class PublicExposureService:
         except Exception as e:
             handle_check_error(e)
         return results
+
+
+# Listener protocol -> transport (ELBv2 ProtocolEnum and the Classic LB's SSL): QUIC runs over UDP
+# (RFC 9000), TCP_QUIC takes both on one port (ELB User Guide for Network Load Balancers,
+# "Listeners"), GENEVE (Gateway Load Balancer) is UDP 6081. Unknown protocols: both.
+_LISTENER_TRANSPORTS = {'HTTP': ('tcp',), 'HTTPS': ('tcp',), 'TCP': ('tcp',), 'TLS': ('tcp',), 'SSL': ('tcp',),
+                        'UDP': ('udp',), 'TCP_UDP': ('tcp', 'udp'), 'QUIC': ('udp',), 'TCP_QUIC': ('tcp', 'udp'),
+                        'GENEVE': ('udp',)}
+
+
+def _public_url_grant(lam, function_name, qualifier=None, auth_type='NONE'):
+    """Whether the resource-based policy of the function (of its alias *qualifier*)
+    grants lambda:InvokeFunctionUrl to everyone, for a URL of AuthType *auth_type*: True /
+    False (no policy, or no such statement), None when the policy could not be read
+    (error recorded). An alias URL reads the alias's policy only.
+
+    lambda:InvokeFunction is not required as well: AWS requires it for the function
+    URLs created since October 2025 ("new function URLs"), and an older URL may answer
+    without it."""
+    params = {'FunctionName': function_name}
+    if qualifier:
+        params['Qualifier'] = qualifier
+    try:
+        policy = lam.get_policy(**params).get('Policy') or '{}'
+    except Exception as _exc:
+        if is_absent_resource_error(_exc):
+            return False   # no resource-based policy: nothing granted
+        handle_check_error(_exc)   # AccessDenied (lambda:GetPolicy) recorded as any other
+        return None
+    for statement in public_statements(policy):
+        if _grants_url_invoke(statement, auth_type):
+            return True
+    return False
+
+
+def _grants_url_invoke(statement, auth_type='NONE') -> bool:
+    """A statement allowing lambda:InvokeFunctionUrl on a URL whose AuthType is *auth_type*."""
+    if 'NotAction' in statement:
+        excluded = statement['NotAction'] if isinstance(statement['NotAction'], list) else [statement['NotAction']]
+        if any(fnmatch.fnmatchcase(_URL_INVOKE, str(a).lower()) for a in excluded):
+            return False
+    else:
+        actions = statement.get('Action') if isinstance(statement.get('Action'), list) else [statement.get('Action')]
+        if not any(fnmatch.fnmatchcase(_URL_INVOKE, str(a).lower()) for a in actions):
+            return False
+    # lambda:FunctionUrlAuthType pinned to another auth type: the statement does not apply here
+    for operator, block in (statement.get('Condition') or {}).items():
+        if str(operator).lower() not in ('stringequals', 'stringequalsignorecase', 'stringlike'):
+            continue
+        for key, values in block.items() if isinstance(block, dict) else ():
+            if str(key).lower() == 'lambda:functionurlauthtype':
+                values = values if isinstance(values, list) else [values]
+                if not any(_matches_auth(operator, str(v), auth_type) for v in values):
+                    return False
+    return True
+
+
+def _matches_auth(operator, value, auth_type) -> bool:
+    """Whether a String condition *operator* with *value* matches the AuthType *auth_type*."""
+    operator = str(operator).lower()
+    if operator == 'stringlike':
+        return fnmatch.fnmatchcase(auth_type, value)
+    if operator == 'stringequalsignorecase':
+        return value.lower() == auth_type.lower()
+    return value == auth_type
+
+
+_URL_INVOKE = 'lambda:invokefunctionurl'
 
 
 def _public_address(inst) -> str:

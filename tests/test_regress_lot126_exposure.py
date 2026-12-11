@@ -6,6 +6,7 @@ import pytest
 from tests.aws_stubs import ACCOUNT_ID, StubbedAWS
 
 VPCE = {"StringNotEquals": {"aws:SourceVpce": "vpce-1a2b3c4d"}}
+NO_SG = "SG unknown (no security group listed)"   # a CLB listed without SecurityGroups (lot 176)
 
 
 @pytest.mark.parametrize("allow_resource,deny_resource,public", [
@@ -54,8 +55,9 @@ def test_internet_facing_classic_lbs_are_listed():
                         _clb("mixed", "internet-facing", "HTTPS", "HTTP"), _clb("inner", "internal", "HTTP")])
     by_name = {r["ResourceName"]: r for r in result}
     assert set(by_name) == {"web", "api", "mixed"}
-    assert by_name["web"]["Protections"] == ["HTTPS ✗"] and by_name["mixed"]["Protections"] == ["HTTPS ✗"]
-    assert by_name["api"]["Protections"] == ["HTTPS ✓"] and by_name["api"]["ExposureLevel"] == "Exposed & Protected"
+    # lot 176: a security-group entry follows (none here: unknown); HTTPS is shown, not rated
+    assert by_name["web"]["Protections"][0] == "HTTPS ✗" and by_name["mixed"]["Protections"][0] == "HTTPS ✗"
+    assert by_name["api"]["Protections"] == ["HTTPS ✓", NO_SG] and by_name["api"]["ExposureLevel"] == "Exposed & Unprotected"
     assert by_name["web"]["ResourceType"] == "Classic LB"
     assert by_name["web"]["Details"]["ARN"] == \
         f"arn:aws:elasticloadbalancing:us-east-1:{ACCOUNT_ID}:loadbalancer/web"
@@ -86,7 +88,7 @@ def test_classic_lb_failure_keeps_the_alb_results():
 def test_classic_lb_listener_protocols(protocols, expected):
     """Review: TCP-only, SSL and no listener; TCP 443 as for an NLB."""
     [finding] = _exposure([_clb("x", "internet-facing", *protocols)])
-    assert finding["Protections"] == [expected]
+    assert finding["Protections"] == [expected, NO_SG]   # NO_SG: lot 176
 
 
 def test_classic_lbs_listed_when_elbv2_is_denied():

@@ -236,7 +236,8 @@ def test_exposure_nlb_has_no_waf_entry_and_tls_counts_as_https():
     aws.no_classic_load_balancers()
     with aws:
         result = PublicExposureService()._check_load_balancers(aws.session, aws.region)
-    assert result[0]["Protections"] == ["HTTPS ✓"]
+    # lot 176: an NLB without security groups lets every client reach its listeners
+    assert result[0]["Protections"] == ["HTTPS ✓", "SG unknown (no security group on the NLB: the targets' groups decide)"]
 
 
 def test_recent_lambda_is_not_unused():
