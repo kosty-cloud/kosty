@@ -167,14 +167,19 @@ def scanned_regions_or_exit(ctx, config_manager, regions):
 
 
 def session_or_exit(ctx, config_manager, region=None):
-    """Return the configured AWS session, or exit with code 3 (credentials error).
+    """Return the configured AWS session, or exit with code 3 (credentials error), 1 for
+    retry settings botocore refuses (a configuration error).
 
     *region* is the scan's first region: STS and the session use it.
     """
     import sys
-    from ..core.exceptions import AuthenticationError, AWSUnavailableError
+    from ..core.exceptions import AuthenticationError, AWSUnavailableError, ConfigValidationError
     try:
         session = config_manager.get_aws_session(region=region)
+    except ConfigValidationError as exc:
+        # retry settings botocore refuses (AWS_RETRY_MODE, ...): before the scan, exit 1
+        print_config_error(exc)
+        ctx.exit(1)
     except AWSUnavailableError as exc:
         if not getattr(exc, 'printed', False):
             print(f"\n❌ {exc}", file=sys.stderr)

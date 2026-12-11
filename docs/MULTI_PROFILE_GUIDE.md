@@ -111,7 +111,10 @@ profiles of one account, or an organization profile and a member account's profi
 same resources. A finding is the same when its account, region, check and resource (id or ARN)
 are; savings are deduplicated per resource as within one report. The `profiles` lines keep
 each profile's own figures, so they may add up to more than the totals (`totals_note` says
-so). Profiles of different accounts are simply added.
+so), never to less. Profiles of different accounts are simply added: profiles that price no
+resource in common (a saving above $0 in each) count `total_savings` as the sum of their
+lines, to the cent, in the console, the summary and their CSV reports; profiles that do share
+one count it once.
 
 ```json
 {

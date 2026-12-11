@@ -41,6 +41,15 @@ def _cross_profile_totals(results) -> tuple:
     as within a report (models.savings_entries). A finding without an account
     id, or with neither resource id nor ARN, stays the profile's own. A result
     without a reporter adds its totals.
+
+    The savings are the profile lines (each profile's total, in cents) added one
+    after the other, except for profiles that price one resource both (a saving
+    above $0 in each): such profiles, linked one to the next, count their
+    resources once, at most the sum of their lines. A key repeated inside one
+    profile (an instance with a cost and a $0 security finding), or seen by one
+    profile with a saving and by another without, deduplicates nothing: the
+    totals re-rounded from the raw values then differed from the lines by a cent
+    (two accounts, $1.004 each: lines $1.00 + $1.00, total $2.01).
     """
     from .registry import registry
 
@@ -50,14 +59,14 @@ def _cross_profile_totals(results) -> tuple:
         meta = (registry.get_check(str(item.get('check'))) or {}).get('metadata')
         return None if getattr(meta, 'region_scope', None) == 'global' else item.get('Region')
 
-    counts, entries = {}, []
-    issues, savings = 0, 0.0
-    plain = plain_sum(r.get('total_savings') or 0 for r in results.values())
+    counts, entries = {}, {}
+    issues = 0
+    priced = {}   # key -> the profiles that price it (a saving above $0)
     for profile, result in results.items():
+        mine = entries[profile] = []
         accounts = getattr(result.get('reporter'), 'results', None)
         if not isinstance(accounts, dict):
             issues += result['total_issues']
-            savings += result['total_savings']
             continue
         own, listed = {}, 0
         for account_id, services in accounts.items():
@@ -76,17 +85,39 @@ def _cross_profile_totals(results) -> tuple:
                         key = (scope, region_of(item), item.get('check'), resource)
                         own[key] = own.get(key, 0) + 1
                         # priced by its ARN when it has no resource id
-                        priced = dict(item, ResourceId=resource)
-                        entries.extend((((scope,) + entry_key[1:]), value)
-                                       for entry_key, value in savings_entries(dict(priced, Region=region_of(item))))
+                        named = dict(item, ResourceId=resource, Region=region_of(item))
+                        for entry_key, value in savings_entries(named):
+                            entry = ((scope,) + entry_key[1:], value)
+                            mine.append(entry)
+                            if (value or 0) > 0:
+                                priced.setdefault(entry[0], []).append(profile)
         for key, count in own.items():
             counts[key] = max(counts.get(key, 0), count)
         issues += max(result['total_issues'] - listed, 0)   # counted without their items
-    total = savings + deduplicated_savings(entries)
-    keys = [k for k, _ in entries]
-    if len(keys) == len(set(keys)):
-        total = plain   # no resource seen twice: the plain sum of the profile lines (same cents)
-    return issues + sum(counts.values()), round(total, 2)
+    # Profiles pricing one resource both, linked one to the next (a, b share one
+    # resource, b, c another: a, b and c); every other profile stands alone.
+    group = {profile: profile for profile in results}
+
+    def root(profile):
+        while group[profile] != profile:
+            profile = group[profile]
+        return profile
+    for owners in priced.values():
+        for other in owners[1:]:
+            group[root(other)] = root(owners[0])
+    members = {}
+    for profile in results:
+        members.setdefault(root(profile), []).append(profile)
+    parts = []
+    for linked in members.values():
+        lines = plain_sum(results[p].get('total_savings') or 0 for p in linked)
+        if len(linked) > 1:
+            # each resource once, never above the lines added: rounded from the raw values
+            # alone, profiles of $0.004 each sharing $0.003 of it made $0.01 of $0.00 lines
+            lines = min(round(lines, 2), deduplicated_savings(e for p in linked for e in entries[p]))
+        parts.append(lines)
+    # the parts in profile order: with no resource priced twice, the plain sum of the lines
+    return issues + sum(counts.values()), round(plain_sum(parts), 2)
 
 
 def _credentials_error(profile, exc):
@@ -322,7 +353,7 @@ class MultiProfileRunner:
         None also when the configuration fails (the worker reports it); else
         the session, or the error that stops this profile only.
         """
-        from .exceptions import AuthenticationError, AWSUnavailableError
+        from .exceptions import AuthenticationError, AWSUnavailableError, ConfigValidationError
         try:
             manager = ConfigManager(config_file=self.config_file, profile=profile, multi_profile=True,
                                     loaded=self.base_config.loaded)
@@ -341,8 +372,8 @@ class MultiProfileRunner:
             if hasattr(credentials, 'get_frozen_credentials'):
                 credentials.get_frozen_credentials()   # resolves (and prompts) now
             return session
-        except (AuthenticationError, AWSUnavailableError, SystemExit) as exc:
-            return exc   # fails this profile only
+        except (AuthenticationError, AWSUnavailableError, ConfigValidationError, SystemExit) as exc:
+            return exc   # fails this profile only (retry settings botocore refuses: exit 1, not 3)
         except Exception as exc:  # noqa: BLE001 - classified: exit 5 or 3
             error = _credentials_error(profile, exc)
             error.__cause__ = exc

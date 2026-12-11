@@ -87,6 +87,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   rule's `key`
   and `value` must each be one text (a list or an empty key, which never matched, is an
   error).
+  - An `AWS_RETRY_MODE` other than `legacy`, `standard` or `adaptive` (in lower case), or an
+    `AWS_MAX_ATTEMPTS` / AWS profile `max_attempts` botocore reads that is not a whole number of
+    1 or more, is a configuration error (exit 1) before the scan; 3.13.0 scanned with every
+    check failing (exit 1). An AWS profile `retry_mode` that is no such mode is still replaced
+    by `standard` (exit code unchanged), now with a warning on stderr.
   - `role_arn: ""`, `aws_profile: ""`, `cross_account_role: ""`, `external_id: ""` and
     `mfa_serial: ""` are a configuration error, exit 1 (a profile's empty `role_arn` scanned
     the ambient account); `null` still unsets a key.
@@ -242,12 +247,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - 1, before the scan: with an explicit report name (`--save-to out/report.json`, a local
     path), a symbolic link, a hard link of another file, a FIFO or a directory at a name
     derived from the report name (its CSV sibling, each `.sha256`) for the run's `--output`, or
-    a report name that is a loop or leads outside, is refused ("Path access validation failed",
-    nothing scanned), and so is a hard link or a FIFO at the report name; 3.13.0 validated the
-    location, scanned, then wrote through it. As in 3.13.0, a symbolic link at the report name
-    that resolves inside the current directory is followed (the CSV sibling and the `.sha256`
-    are named after its target), and an existing directory at the report name is the directory
-    the reports go into; a network-share `--save-to` has them checked when written only.
+    a report name that is a loop, is refused ("Path access validation failed", nothing
+    scanned), and so is a hard link or a FIFO at the report name; 3.13.0 validated the
+    location, scanned, then wrote through it. As in 3.13.0, a report name leading outside the
+    current directory is refused before the scan, a symbolic link at the report name that
+    resolves inside the current directory is followed (the CSV sibling and the `.sha256` are
+    named after its target), and an existing directory at the report name is the directory the
+    reports go into; a network-share `--save-to` has them checked when written only.
   - 1: a `.sha256` that cannot be written once its report is (read-only, a directory at its
     name, a full disk) says "<report> saved without its .sha256: ...", adding what is left at
     that name: "the <name>.sha256 left there still matches it" (the report rewritten byte for
@@ -646,7 +652,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
   - `--profiles` summary: a resource seen by several profiles counts once in `total_issues`
     / `total_savings` (`totals_note` says the per-profile lines may add up to more), and
-    `total_savings` is rounded to cents.
+    `total_savings` is rounded to cents. Profiles that price no resource in common are added
+    as in 3.13.0: `total_savings` is the sum of their lines, to the cent; profiles that share
+    one never total more than their lines.
   - Organization scans: each "TOP COST SAVINGS" line of the console summary names its
     account when the report has several.
   - Each "TOP COST SAVINGS" line counts its cost findings, not the security findings of the
@@ -660,7 +668,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     3.12 and later (not the Docker image, Python 3.11), whose `sum()` compensates rounding
     errors, a total may differ by a cent from 3.13.0 there (0.001 + 0.092 + 0.302: $0.40, $0.39
     with 3.13.0 on Python 3.13). The dashboard total rounds as the CLI's (Python's `round`) and
-    equals it (before, it could show a cent more).
+    equals it (before, it could show a cent more), and every amount the dashboard writes (a
+    finding's savings, a card, the annual figures, the chart) has the cents the CLI writes
+    (Python's `f"{x:.2f}"`, without the console's thousands separators): a finding of $0.125
+    reads $0.12 in both (the dashboard showed $0.13).
   - Every JSON report has a top-level `pricing_basis`: the savings are estimates at us-east-1
     On-Demand list prices, in USD, whatever the region; the console prints it as a
     "Pricing basis:" line with the savings. The dollar figures are unchanged.
@@ -2690,6 +2701,54 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   always on, separate from any trail, with the last 90 days of management events of each region
   (CloudTrail User Guide). The risk now says so: no data events, nothing kept beyond 90 days or
   delivered to S3 / CloudWatch Logs.
+- **`audit --profiles` total and lines (lot 177):** whether a resource was seen by two profiles
+  was decided over every finding, so a resource listed twice inside one profile (an instance
+  with a cost finding and a $0 security finding), or seen by one profile with a saving and by
+  another without, took the total from the raw savings: two accounts with a $1.004 idle
+  instance each, lines $1.00 + $1.00, "Total Savings: $2.01" (console and summary JSON).
+  Profiles that price no resource in common are now simply added; profiles linked by a
+  resource both price count it once, at most the sum of their lines (profiles of one account
+  with $0.004 each, $0.003 of it shared, totalled $0.01 over lines of $0.00).
+- **Invalid retry settings (lot 177):** an `AWS_RETRY_MODE` such as `Adaptive` or `bogus`
+  raised botocore's InvalidRetryModeError when kosty set its client config, reported as a
+  credentials failure (exit 3, "default credential chain unusable", or "AWS profile ...
+  unusable" / "failed to assume" per profile); an invalid `AWS_MAX_ATTEMPTS` (or the AWS
+  profile's `max_attempts`) failed every check of a "completed" scan. Each is a configuration
+  error naming the setting and the values allowed, exit 1, before any AWS call, in single
+  runs, `--organization` and each `--profiles` profile using it. `AWS_MAX_ATTEMPTS` is not read
+  (nor checked) when kosty.yaml sets `max_retries`, as botocore does not read it then. An AWS
+  profile `retry_mode` that is no retry mode, which kosty replaced by `standard` silently (it
+  sets the mode itself, so botocore never sees it), still is, with a warning naming the
+  profile and the value; the run goes on. With `role_arn` and `mfa_serial`, a refused setting
+  is said before the MFA code is asked.
+- **Cents beyond $45 trillion a month (lot 177):** the cents left after rounding each row down
+  were handed out one per row per pass: figures of about 1e25 $/month left about 1e16 cents,
+  a practically endless loop (CLI and dashboard). The passes are counted instead, and a total
+  of 2^52 cents or more (where floats no longer hold every cent), or an infinite one, has each
+  row rounded alone, as 3.13.0 did (so are amounts whose cents, added row after row, reach
+  that bound); the dashboard then rounds each card as the CLI does (`round(x, 2)`: $0.12 for
+  0.125, where it showed $0.13). The dashboard rounded a total of x.5 cents up where Python's
+  `round()` goes to the even cent (between $22.5 and $45 trillion a month, a card could be a
+  cent off the CLI's row): it rounds as Python now.
+- **Symbolic link loop message (lot 177):** a loop at `./output` or a `--save-to` directory
+  said "[Errno 17] File exists" on Python 3.13 (whose `Path.resolve()` returns a loop
+  unresolved) and "Too many levels of symbolic links" on 3.10 to 3.12: the latter on every
+  Python (exit 1 before the scan, unchanged).
+- **Dashboard amounts as the CLI writes them (lot 177):** the dashboard wrote each amount with
+  `toFixed(2)`, which rounds the binary value with a tie going up: a finding of $0.125 (or
+  $26.125, $7.625) read $0.13 where the CLI, which writes Python's `f"{x:.2f}"`, says $0.12.
+  Every amount it writes (findings, cards, totals, annual figures, chart and its tooltip, the
+  empty-report note) now has the CLI's digits: the exact value to the nearest cent, a tie to
+  the even cent, figures of 1e21 and more with their exact digits, an infinite one "inf" (the
+  console's thousands separators are not written). The dashboard's `round(x, 2)` of its totals
+  and cards built its cents from x × 100, which is inexact from about $4.5e13 on
+  ($74,567,129,437,223.83 read .81; 3.13.0 misrounded other figures there); it is now Python's `round(x, 2)` exactly.
+- **Docs (lot 177):** the notes listed a report name leading outside the current directory
+  among the cases 3.13.0 scanned before writing through: 3.13.0 already refused it before the
+  scan with the same message.
+- **Tests (lot 177):** rds-001's left-to-right cluster price is tested on the check (four
+  members whose `sum()` and left-to-right sum round apart on Python 3.12+), not on its source
+  text; the `--profiles` total is tested on lines whose two sums differ.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

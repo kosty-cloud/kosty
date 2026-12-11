@@ -38,12 +38,26 @@ def expand_home(path) -> str:
 def _resolve(path: Path) -> Path:
     """path.resolve(), a symbolic link loop an OSError (ELOOP) on every Python: 3.10 to 3.12
     raise RuntimeError("Symlink loop from ...") there, which no caller expecting an OSError
-    caught (`ln -s output output; kosty audit --profiles --output json`: a traceback)."""
-    try:
-        return path.resolve()
-    except RuntimeError:
+    caught (`ln -s output output; kosty audit --profiles --output json`: a traceback).
+
+    Python 3.13 returns the path unresolved instead: the loop is found by a stat of the
+    result, which ELOOP fails. A loop at ./output or a --save-to directory then said
+    "[Errno 17] File exists" (the mkdir after) on 3.13, "Too many levels of symbolic links"
+    on 3.10: the latter now on both. Any other stat failure (absent, no permission) is left
+    to the calls that follow, as before."""
+    def loop():
         # named absolute, as the RuntimeError and the errors of the later calls name it
-        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path.absolute())) from None
+        return OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path.absolute()))
+    try:
+        resolved = path.resolve()
+    except RuntimeError:
+        raise loop() from None
+    try:
+        os.stat(resolved)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise loop() from None
+    return resolved
 
 
 def confine_local_path(file_path: str, allow_outside_cwd: bool = False) -> Path:

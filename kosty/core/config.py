@@ -474,6 +474,8 @@ def resolve_threshold(kwargs: Dict[str, Any], kwarg_name: str, canonical_key: st
 
 
 _RETRY_MODES = ('legacy', 'standard', 'adaptive')
+_RETRY_MODE_WARNED = set()   # ignored AWS profile retry_mode warnings already printed
+_RETRY_MODE_LOCK = threading.Lock()
 
 
 def build_boto_config(config_manager: Optional["ConfigManager"] = None,
@@ -1508,13 +1510,43 @@ class ConfigManager:
         do (60 s timeouts, `standard` retries, 4 attempts; AWS_RETRY_MODE / AWS_MAX_ATTEMPTS
         and the profile's retry_mode / max_attempts still win). An explicit Config, the
         engine's, is merged over this one (botocore Session.create_client).
+
+        Retry settings botocore refuses (AWS_RETRY_MODE, AWS_MAX_ATTEMPTS, the AWS profile's
+        max_attempts when read): ConfigValidationError (exit 1), before any AWS call
+        (boto_session.retry_settings_problems). An AWS profile retry_mode kosty cannot use
+        is replaced by `standard`, with one warning on stderr.
         """
         from boto3.session import Session   # the class itself: boto3.Session may be a test double
         if isinstance(session, Session):
-            from kosty.providers.aws.boto_session import _aws_max_attempts_set, _profile_retry_mode
+            from kosty.providers.aws.boto_session import (_aws_max_attempts_set, _profile_retry_mode,
+                                                          ignored_profile_retry_mode, retry_settings_problems)
+            problems = retry_settings_problems(session, self)
+            if problems:
+                raise ConfigValidationError('\n'.join(problems))
+            warning = ignored_profile_retry_mode(session)
+            with _RETRY_MODE_LOCK:   # --profiles: sessions built in parallel threads
+                # once per run and value (role_arn applies this to two sessions; --profiles
+                # profiles may share an AWS profile)
+                first = warning and warning not in _RETRY_MODE_WARNED
+                _RETRY_MODE_WARNED.add(warning)
+            if first:
+                print(f"⚠️  {warning}", file=sys.stderr)
             session._session.set_default_client_config(build_boto_config(
                 self, _profile_retry_mode(session), aws_max_attempts=_aws_max_attempts_set(session)))
         return session
+
+    def _refuse_retry_settings(self, aws_profile) -> None:
+        """ConfigValidationError for the retry settings botocore refuses, read from the session
+        *aws_profile* (or the default chain) gives; a session that cannot be built is said by
+        get_aws_session, which builds it next (a credentials error)."""
+        from kosty.providers.aws.boto_session import retry_settings_problems
+        try:
+            probe = boto3.Session(profile_name=aws_profile) if aws_profile else boto3.Session()
+        except Exception:  # noqa: BLE001 - reported when the session is built
+            return
+        problems = retry_settings_problems(probe, self)
+        if problems:
+            raise ConfigValidationError('\n'.join(problems))
 
     def _config_label(self, none: str) -> str:
         """The config file read, as found (`kosty.yaml`, the --config-file path), or *none*:
@@ -1543,6 +1575,9 @@ class ConfigManager:
         if role_arn:
             mfa_token = None
             if mfa_serial:
+                if self.mfa_token is None:
+                    # retry settings botocore refuses: exit 1 before a code is asked for nothing
+                    self._refuse_retry_settings(aws_profile)
                 # Profiles authenticate in parallel threads (`--profiles`);
                 # serialise prompts so tokens cannot be typed into the wrong one.
                 mfa_token = self.mfa_token if self.mfa_token is not None else self.read_mfa_token()
@@ -1563,6 +1598,8 @@ class ConfigManager:
                 print(f"🔑 Auth: AssumeRole → {role_arn}", file=sys.stderr)
                 print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
                 return session
+            except ConfigValidationError:
+                raise   # retry settings botocore refuses: a configuration error (exit 1), no AWS call made
             except Exception as e:
                 config_file = self._config_label('No config file')
                 unavailable = _sts_unavailable(e)
@@ -1594,6 +1631,8 @@ class ConfigManager:
                 print(f"🔑 Auth: AWS profile '{aws_profile}'", file=sys.stderr)
                 print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
                 return session
+            except ConfigValidationError:
+                raise   # retry settings botocore refuses (exit 1), not the profile's credentials
             except Exception as e:
                 config_file = self._config_label('No config file')
                 if not self.quiet_auth_errors:
@@ -1614,6 +1653,8 @@ class ConfigManager:
             try:
                 return self._apply_client_config(session_refuses_html_pages(
                     boto3.Session(region_name=region) if region else boto3.Session()))
+            except ConfigValidationError:
+                raise   # an invalid AWS_RETRY_MODE was "default credential chain unusable" (exit 3)
             except Exception as e:
                 # e.g. AWS_PROFILE names a profile missing from ~/.aws/config:
                 # a credentials error (exit 3), not a traceback.
