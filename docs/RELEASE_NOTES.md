@@ -3045,10 +3045,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   documented, so it is left out and its amount given ("the standby's Windows licence fee,
   $134.32/mo if billed, not included"): rds-004 saves the standby's instance price, rds-002
   the difference of the totals. rds-002 prices the smaller class with as many vCPUs as the
-  instance has when Optimize CPU set them, up to what that class allows (with its defaults, a
-  licence-included Enterprise `db.m7i.48xlarge` cut to 4 vCPUs got -$7,285.40/mo "downsize to
-  db.m7i.24xlarge"), and no RDS check reports a negative saving: a dearer smaller class is
-  "costs more than ...: no saving". A Developer
+  instance has when Optimize CPU set them, up to what that class allows and rounded up to a
+  core count it offers (a `db.m8a.12xlarge` offers 1 to 6 cores, then 12, 18 ...), and no RDS
+  check reports a negative saving: a dearer smaller class is "costs more than ...: no
+  saving". A Developer
   Edition `db.r7i.xlarge` was $365.00/mo (MySQL rate, no note), it is $499.32; a
   licence-included Enterprise `db.m7i.large` $129.94, it is $1,292.10; bring-your-own-media
   got the MySQL rate and "price differs". Developer Edition's `db.m6i` / `db.r6i`, whose
