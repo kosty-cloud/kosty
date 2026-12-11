@@ -39,7 +39,8 @@ def test_save_to_local_file_writes_sidecar(tmp_path, monkeypatch):
     _assert_sidecar(tmp_path / "out" / "audit.csv")
 
 
-def test_multi_profile_reports_write_sidecars(tmp_path):
+def test_multi_profile_reports_write_sidecars(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)   # reports are confined to the current directory (lot 169)
     reporter = CostOptimizationReporter()
     reporter.add_results("ec2", "audit", [{"Issue": "x", "severity": "low", "type": "cost"}],
                          "123456789012")

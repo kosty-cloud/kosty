@@ -51,7 +51,8 @@ def test_profiles_honour_group_output_and_yaml_save_to(tmp_path, monkeypatch):
         outcome = _cli("--config-file", cfg, "--output", "json", "audit", "--profiles")
     assert outcome.exit_code == 0, outcome.output
     summary.assert_not_called()
-    assert save.call_args.kwargs == {"output_format": "json", "output_dir": "yamldir/"}
+    assert save.call_args.kwargs == {"output_format": "json", "output_dir": "yamldir/",
+                                     "allow_outside_cwd": False}   # lot 169: every file confined
 
 
 def test_profiles_reject_an_invalid_output(tmp_path):

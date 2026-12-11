@@ -11,12 +11,17 @@ import json
 import os
 import re
 from datetime import datetime, timezone
-from ..core.config import (ConfigManager, DEFAULT_MAX_WORKERS, blank, config_save_to_problem, save_to_problem,
+from ..core.config import (AGE_DAYS_MAX, METRIC_DAYS_MAX, ConfigManager, DEFAULT_MAX_WORKERS, blank,
+                           config_save_to_problem, save_to_problem,
                            resolve_run_settings)
 from ..core.models import PRICING_BASIS, PRICING_BASIS_LINE
 
 # Bounds shared by every --max-workers option (kosty.yaml enforces the same).
 MAX_WORKERS_RANGE = click.IntRange(1, 200)
+# --days (exit 2 out of range): a window of CloudWatch metrics stops at their 455-day retention,
+# an age at 100 years (config.METRIC_DAYS_MAX / AGE_DAYS_MAX, kosty.yaml thresholds the same).
+METRIC_DAYS = click.IntRange(1, METRIC_DAYS_MAX)
+AGE_DAYS = click.IntRange(1, AGE_DAYS_MAX)
 
 
 def _debug_callback(ctx, param, value):

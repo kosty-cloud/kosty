@@ -190,8 +190,9 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                       file=sys.stderr)
                 ctx.exit(1)
             from ..core.storage import StorageManager
+            allow_outside_cwd = allow_outside_cwd or bool(runner.base_config.get('save_to_allow_outside'))
             if not run_async(StorageManager().validate_save_location(
-                    save_to, allow_outside_cwd=allow_outside_cwd or bool(runner.base_config.get('save_to_allow_outside')))):
+                    save_to, allow_outside_cwd=allow_outside_cwd)):
                 print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
                 ctx.exit(1)
             from ..core.storage import expand_home
@@ -212,9 +213,11 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                     _print_verbose_findings(result['reporter'])
         saved = True
         if output in ['json', 'csv', 'all']:
+            from ..core.exceptions import SaveLocationError
             try:
-                runner.save_reports(output_format=output, output_dir=output_dir)
-            except OSError as exc:
+                runner.save_reports(output_format=output, output_dir=output_dir,
+                                    allow_outside_cwd=allow_outside_cwd)
+            except (OSError, SaveLocationError) as exc:
                 # A general error (1), unless a profile's credentials (3),
                 # permissions (4) or AWS availability (5) say more.
                 if isinstance(exc, TimeoutError):

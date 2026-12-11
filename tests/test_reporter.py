@@ -95,7 +95,8 @@ def test_save_json_report_writes_valid_json_and_sidecar(tmp_path, monkeypatch):
     assert os.path.exists(filename + ".sha256")
 
 
-def test_sidecar_records_basename_only(tmp_path):
+def test_sidecar_records_basename_only(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)   # reports are confined to the current directory (lot 169)
     """_write_with_hash records the basename, not the full path, in the sidecar."""
     target = tmp_path / "sub"
     target.mkdir()
