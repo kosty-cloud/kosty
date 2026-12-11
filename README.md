@@ -98,8 +98,9 @@ Each finding is classified:
 - 🟢 **Exposed & Protected** — all protections verified
 
 Only the protections that restrict who can reach or use the resource are rated (security groups,
-CIDRs, authentication, resource policies, Block Public Access, WAF, IMDSv2); encryption, HTTPS / TLS,
-throttling, audit logging and CORS are shown but not rated.
+load balancer security groups on the listener ports, CIDRs, authentication, CloudFront signed URLs,
+resource policies, Block Public Access, WAF, IMDSv2); encryption, HTTPS / TLS, throttling, audit
+logging, CORS and geo restriction are shown but not rated.
 
 ### 🔐 Security Audit
 

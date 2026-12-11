@@ -337,8 +337,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - Public exposure counts only the protections that hold (✓): a protection that is ✗ or
     unknown counts as none, so a resource whose every entry is ✗ or unknown is CRITICAL "Exposed
     & Unprotected": a world-readable S3 bucket (its only entry, "Account PublicAccessBlock ✗ /
-    unknown"; 3.13.0: HIGH "Partially Protected"), an NLB listening on TCP 443 only (3.13.0:
-    HIGH with "HTTPS ✗"; now "HTTPS unknown"). An API Gateway whose stages cannot be read is
+    unknown"; 3.13.0: HIGH "Partially Protected"), an NLB listening on TCP 443 only without
+    security groups (3.13.0: HIGH with "HTTPS ✗"; now "HTTPS unknown" and "SG unknown"). An API Gateway whose stages cannot be read is
     reported (3.13.0 dropped it: no finding), CRITICAL when its methods cannot be read either;
     one whose methods only cannot be read says "Auth unknown" (3.13.0: "Auth ✓").
   - rds-014 skips RDS Custom (`custom-oracle-*`, `custom-sqlserver-*`), which must have
@@ -352,9 +352,16 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     against 3.13.0: CRITICAL "Exposed & Unprotected" (was HIGH) an RDS / Redshift open to the
     internet but encrypted, an OpenSearch domain with an open access policy (unless fine-grained
     access control without anonymous access: HIGH), a REST API with unauthenticated methods and
-    no WAF, an EKS endpoint open to 0.0.0.0/0, an ALB or a CloudFront distribution without WAF;
-    CRITICAL (was INFO) an NLB with a TLS listener, a Classic LB with HTTPS only; INFO (was
-    HIGH) a resource whose access restrictions all hold, unencrypted or without HTTPS. An EC2
+    no WAF, an EKS endpoint open to 0.0.0.0/0, a CloudFront distribution without WAF nor signed
+    URLs; INFO (was HIGH) a resource whose access restrictions all hold, unencrypted or without
+    HTTPS. Load balancers are rated on their security groups against their listener ports: an
+    ALB without WAF is CRITICAL when a listener port is open to the internet (was HIGH), HIGH
+    when not (as before); with WAF, HIGH when open (was INFO), INFO when not; an NLB with a TLS
+    listener is CRITICAL (was INFO) when a listener port is open or it has no security group
+    (its targets' groups decide: not read, unknown), INFO when restricted; an NLB on TCP 443
+    with restricted groups is INFO (was HIGH). Classic LBs (not in 3.13.0's public exposure) follow
+    the same rule. A CloudFront distribution whose every cache behavior requires signed URLs /
+    cookies counts them (without WAF: HIGH, as before). An EC2
     instance whose security groups admit nothing from the internet carries "SG restricted ✓"
     (HIGH with IMDSv1, as in 3.13.0; INFO with IMDSv2). New rated entries: an API Gateway
     resource policy that opens nothing to everyone ("Resource policy restricted ✓"), OpenSearch
@@ -2610,8 +2617,22 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   access is on: OpenSearch Service Developer Guide, "Fine-grained access control"). A REST API
   with no stage is not reported: it is invoked through a stage ("Before you can invoke an API,
   you must deploy it", API Gateway Developer Guide). The S3 "Account PublicAccessBlock ✓" entry
-  could not be produced (its four settings on, no bucket is public) and is gone. Not read yet,
-  so not rated: load balancer security groups, CloudFront signed URLs / cookies.
+  could not be produced (its four settings on, no bucket is public) and is gone.
+- **Public exposure: load balancer security groups, CloudFront signed URLs (lot 176):** with
+  HTTPS no longer rated, an NLB, a Classic LB or a CloudFront distribution without WAF had no
+  rated entry and was CRITICAL whatever restricted it, because kosty never read those
+  restrictions. Load balancers now carry their security groups' entry (the groups' rules
+  together, as for EC2, against the listener ports; one batched DescribeSecurityGroups): "SG
+  restricted ✓" when no listener port is open to the internet, "SG open to internet (ports …) ✗"
+  otherwise; an ALB / NLB reached over IPv4 only (or IPv6 only: `dualstack-without-public-ipv4`)
+  is judged on that family, a Classic LB on IPv4 (it has no IPv6 address in a VPC). An NLB
+  created without security groups lets "all client traffic ... reach the Network Load Balancer
+  listeners" and its targets' groups decide (ELB User Guide for Network Load Balancers): not read,
+  the entry is unknown (counts as none). CloudFront: a cache behavior with a trusted key group or
+  trusted signer requires signed URLs or cookies for its files ("Specify signers", CloudFront
+  Developer Guide), and the first behavior a path matches wins: "Signed URLs / cookies ✓" only
+  when every behavior requires them, ✗ when some do, no entry when none does (a public site);
+  geo restriction is shown, not rated.
 - **iam-009: credential-issuing reads (lot 176):** `redshift:GetClusterCredentials`,
   `GetClusterCredentialsWithIAM`, `redshift-serverless:GetCredentials` (temporary database
   credentials), `glue:GetConnection(s)` (the connection password unless `HidePassword`),

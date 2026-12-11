@@ -474,8 +474,8 @@ naming, unless it is deleting, deleted, rejected, failed or expired (it carries 
 
 | Resource | Exposed if... | Protections Checked |
 |----------|--------------|---------------------|
-| ALB/NLB | internet-facing | WAF (ALB); HTTPS shown |
-| Classic LB | internet-facing | — (HTTPS shown: an HTTP listener cannot redirect) |
+| ALB/NLB | internet-facing | WAF (ALB), security groups against the listener ports (an NLB without security groups: unknown, its targets' groups decide); HTTPS shown |
+| Classic LB | internet-facing | security groups against the listener ports (IPv4); HTTPS shown (an HTTP listener cannot redirect) |
 | EC2 | public IP assigned | SG (restricted: nothing open to the internet; web-only: 80 / 443 / 8080 / 8443 only), IMDSv2 (or IMDS disabled) |
 | S3 | public ACL or bucket policy, or a public Internet-origin access point of a bucket delegating to its access points (as s3-009) | PublicAccessBlock (a CloudFront origin is noted in the details) |
 | RDS | PubliclyAccessible=true | SG restrictions; encryption shown |
@@ -484,7 +484,7 @@ naming, unless it is deleting, deleted, rejected, failed or expired (it carries 
 | EBS Snapshots | createVolumePermission=all | — (always critical) |
 | API Gateway | public endpoint with a deployed stage (a REST API is invoked through a stage) | WAF, auth, resource policy restricting callers; throttling shown |
 | Lambda URLs | function URL with AuthType `AWS_IAM`, or `NONE` and a resource-based policy granting `lambda:InvokeFunctionUrl` to everyone (else every call answers 403) | auth type, resource policy; CORS shown |
-| CloudFront | enabled distribution | WAF; HTTPS, TLS 1.2 shown |
+| CloudFront | enabled distribution | WAF, signed URLs / cookies (✓ only when every cache behavior requires them; no entry when none does); HTTPS, TLS 1.2, geo restriction shown |
 | OpenSearch | no VPC attachment | VPC, access policy, fine-grained access control (without anonymous access); encryption, HTTPS shown |
 | Redshift | PubliclyAccessible=true | SG restrictions; encryption shown |
 | EKS | public API server endpoint | public access CIDRs; private endpoint, audit logging shown |
@@ -492,17 +492,19 @@ naming, unless it is deleting, deleted, rejected, failed or expired (it carries 
 | SNS | wildcard Allow without Condition | — |
 | SQS | wildcard Allow without Condition | — |
 
-Only the entries that restrict who can reach or use the resource are rated: security groups,
-public access CIDRs, VPC attachment, authentication (API Gateway methods, Lambda URL auth type,
-OpenSearch fine-grained access control), resource policies (S3 Block Public Access, Lambda URL and
+Only the entries that restrict who can reach or use the resource are rated: security groups
+(EC2, load balancers: "SG restricted ✓" when no port, or no listener port, is open to the
+internet), public access CIDRs, VPC attachment, authentication (API Gateway methods, Lambda URL
+auth type, OpenSearch fine-grained access control, CloudFront signed URLs / cookies), resource policies (S3 Block Public Access, Lambda URL and
 API Gateway policies, OpenSearch access policy), WAF, and IMDSv2 on EC2 (it keeps an SSRF from
 reading the instance's credentials). Encryption at rest, HTTPS / TLS, throttling, audit logging,
-CORS (it only governs browsers) and EKS's private endpoint (the public one stays as open as its
-CIDR list) are shown under "Not rated" and never change the rating.
+CORS (it only governs browsers), EKS's private endpoint (the public one stays as open as its
+CIDR list) and CloudFront geo restriction (countries, not callers) are shown under "Not rated" and
+never change the rating.
 
 Only the rated entries that hold (✓) count; a ✗ or unknown one counts as none: a resource with none
-(every rated entry ✗ or unknown, or no rated entry: an NLB or a Classic LB, a CloudFront
-distribution without WAF) is 🔴 Exposed & Unprotected (critical), one with some 🟡 Exposed &
+(every rated entry ✗ or unknown, or no rated entry: a CloudFront distribution without WAF nor
+signed URLs) is 🔴 Exposed & Unprotected (critical), one with some 🟡 Exposed &
 Partially Protected (high), one whose every rated entry holds 🟢 Exposed & Protected (info). A
 public S3 bucket's "Account PublicAccessBlock ✗ / unknown" entry is no protection: such a bucket
 is critical (with its four settings on, the account block leaves no bucket public).
