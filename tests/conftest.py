@@ -171,6 +171,7 @@ def _reset_kosty_caches():
     _usage.clear_cache()
     _logs_insights.clear_cache()   # application inference profiles resolved (lot 173)
     config._WARNED.clear()   # configuration warnings printed once per process
+    config._RETRY_MODE_WARNED.clear()   # ignored AWS profile retry_mode warnings (lot 177)
     from kosty.core import engine_scanner
     engine_scanner._PRINTED_WARNINGS.clear()
     yield
@@ -181,6 +182,7 @@ def _reset_kosty_caches():
     _usage.clear_cache()
     _logs_insights.clear_cache()
     config._WARNED.clear()
+    config._RETRY_MODE_WARNED.clear()
 
 
 _LEAKY_AWS_VARIABLES = (
