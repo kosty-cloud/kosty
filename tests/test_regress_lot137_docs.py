@@ -647,6 +647,22 @@ CHANGES = [
     ('the dashboard writes every amount as the CLI does ($0.125: $0.12, it showed $0.13)',
      'Dashboard amounts as the CLI writes them (lot 177)', 'Reports',
      'a finding of $0.125\n    reads $0.12 in both'),
+    # lot 178 (audit 47)
+    ('ebs-001 / ec2-001 price EBS Adaptive volumes by IOPS / throughput, Multi-AZ volumes at Multi-AZ prices',
+     'EBS Adaptive and Multi-AZ volumes (lot 178)', 'Costs',
+     'ebs-001 / ec2-001 price EBS Adaptive volumes (`gp3a`, `io2a`) by their provisioned IOPS'),
+    ('io2 IOPS above 64,000 at $0.03185 (was $0.032)',
+     "io2's IOPS above 64,000 cost\n  $0.03185", 'Costs',
+     'io2 IOPS above 64,000 cost $0.03185'),
+    ('rds-001 to rds-004 price RDS for PostgreSQL at its own rates (4% to 9% more)',
+     'RDS for PostgreSQL prices (lot 178)', 'Costs',
+     'RDS for PostgreSQL is priced at its own rates'),
+    ('every RDS class of the price list priced (122 said "price unknown")',
+     'RDS classes priced (lot 178)', 'Costs',
+     'every RDS class of the price list is priced'),
+    ('s3-001 skips a bucket holding incomplete multipart uploads (fewer findings)',
+     's3-001 and incomplete multipart uploads (lot 178)', 'Costs',
+     's3-001 no longer reports a bucket holding incomplete multipart uploads'),
 ]
 
 

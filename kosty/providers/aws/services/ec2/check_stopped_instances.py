@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.services._pricing import managed_by_note, ebs_volume_monthly
+from kosty.providers.aws.services._pricing import ADAPTIVE_EBS_TYPES, managed_by_note, ebs_volume_monthly
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
@@ -50,8 +50,8 @@ def check_stopped_instances(session: 'boto3.Session', region: str, **kwargs) -> 
         for inst, transition in stopped:
             try:
                 instance_type = inst['InstanceType']
-                shared = {}
-                ebs_gb, ebs_cost, priced_volumes = _attached_ebs(ec2, inst, shared, flagged)
+                shared, adaptive = {}, {}
+                ebs_gb, ebs_cost, priced_volumes = _attached_ebs(ec2, inst, shared, flagged, adaptive)
                 details = {'instance_type': instance_type, 'ebs_gb': ebs_gb,
                            'priced_volumes': priced_volumes}
                 if shared:
@@ -62,7 +62,7 @@ def check_stopped_instances(session: 'boto3.Session', region: str, **kwargs) -> 
                     issue=f"Stopped for {(datetime.now(timezone.utc) - transition).days} days ({instance_type})",
                     severity=Severity.HIGH, finding_type=FindingType.COST,
                     risk=("EBS volumes still billed while instance is stopped" + _shared_note(shared)
-                          + managed_by_note(inst, 'stopped')),
+                          + _adaptive_note(adaptive) + managed_by_note(inst, 'stopped')),
                     monthly_savings=ebs_cost,
                     details=details,
                 ))
@@ -92,7 +92,7 @@ def _other_instances(volume, instance_id, flagged=()):
     })
 
 
-def _attached_ebs(ec2, instance, shared=None, flagged=()):
+def _attached_ebs(ec2, instance, shared=None, flagged=(), adaptive=None):
     """Return (total GB, monthly cost, {volume id: cost}) of an instance's EBS volumes.
 
     The cost uses the per-type price incl. provisioned IOPS (ebs_volume_monthly).
@@ -104,6 +104,9 @@ def _attached_ebs(ec2, instance, shared=None, flagged=()):
     A Multi-Attach volume also attached to another instance is not priced: it
     stays billed whatever happens to this one. It is added to *shared*
     {volume id: [other instance ids]} when a dict is given.
+
+    An Adaptive volume (gp3a, io2a) priced is added to *adaptive* {volume id:
+    type} when a dict is given: the data it holds is billed too, not included.
     """
     volume_ids = [
         bdm['Ebs']['VolumeId']
@@ -129,4 +132,16 @@ def _attached_ebs(ec2, instance, shared=None, flagged=()):
                 shared[vol['VolumeId']] = others
             continue
         priced[vol['VolumeId']] = ebs_volume_monthly(vol)
+        if adaptive is not None and vol.get('VolumeType') in ADAPTIVE_EBS_TYPES:
+            adaptive[vol['VolumeId']] = vol['VolumeType']
     return (sum(vol.get('Size', 0) for vol in volumes), round(sum(priced.values()), 2), priced)
+
+
+def _adaptive_note(adaptive) -> str:
+    """' (vol-1: gp3a Adaptive volume: the data it holds ...)' for the Adaptive volumes priced
+    (_pricing.ebs_volume_monthly: their IOPS and throughput only)."""
+    if not adaptive:
+        return ''
+    named = ', '.join(f"{volume}: {vtype} Adaptive volume" for volume, vtype in adaptive.items())
+    held = 'it holds' if len(adaptive) == 1 else 'they hold'
+    return f" ({named}: the data {held} is billed too, not included)"

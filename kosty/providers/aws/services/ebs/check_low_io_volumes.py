@@ -8,6 +8,7 @@ from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from kosty.core.config import resolve_threshold
+from kosty.providers.aws.services._pricing import ADAPTIVE_EBS_TYPES
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -64,10 +65,18 @@ def _low_io_advice(vol) -> str:
 
     An EBS volume only grows (Elastic Volumes), and a snapshot restores at
     its size or larger: a smaller volume means copying the data to a new one.
+    An Adaptive volume (gp3a, io2a) is billed for the data it holds and its
+    provisioned IOPS, not its size: a smaller copy saves nothing (EBS User
+    Guide, "Amazon EBS General Purpose SSD volumes" / "Provisioned IOPS SSD volumes").
     st1 / sc1 (HDD) start at 125 GiB and cannot be boot volumes.
     """
-    advice = ("Little I/O: check its data is still needed. An EBS volume cannot shrink (a snapshot restores"
-              " at its size or larger): to make it smaller, copy the data to a new, smaller volume")
+    if vol.get('VolumeType') in ADAPTIVE_EBS_TYPES:
+        advice = ("Little I/O: check its data is still needed. Adaptive volume: billed for the data it holds,"
+                  " not its size (a smaller volume saves nothing; data deleted with TRIM stops being billed),"
+                  " and for its provisioned IOPS: lower them if they are not needed")
+    else:
+        advice = ("Little I/O: check its data is still needed. An EBS volume cannot shrink (a snapshot restores"
+                  " at its size or larger): to make it smaller, copy the data to a new, smaller volume")
     if vol.get('VolumeType') not in ('st1', 'sc1') and (vol.get('Size') or 0) >= 125:
         advice += "; cold data costs less on sc1 / st1 (HDD), except a boot volume (not supported)"
     return advice + ". Volume of a stopped instance: see ec2-001"

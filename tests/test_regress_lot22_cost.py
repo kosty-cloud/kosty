@@ -119,12 +119,13 @@ def test_ec2_002_says_when_the_price_is_unknown():
 
 @pytest.mark.parametrize("volume,monthly", [
     ({"VolumeType": "io2", "Size": 1000, "Iops": 64000}, 125 + 32000 * 0.065 + 32000 * 0.0455),
-    ({"VolumeType": "io2", "Size": 4000, "Iops": 256000}, 500 + 32000 * 0.065 + 32000 * 0.0455 + 192000 * 0.032),
+    ({"VolumeType": "io2", "Size": 4000, "Iops": 256000}, 500 + 32000 * 0.065 + 32000 * 0.0455 + 192000 * 0.03185),
     ({"VolumeType": "io1", "Size": 1000, "Iops": 64000}, 125 + 64000 * 0.065),   # io1 is flat
 ])
 def test_io2_iops_are_tiered(volume, monthly):
     """Bug: io2 IOPS were billed at the first-tier $0.065 for every IOPS
-    (+68% on a 256k IOPS volume). AWS bills 0.065 / 0.0455 / 0.032."""
+    (+68% on a 256k IOPS volume). AWS bills 0.065 / 0.0455 / 0.03185 (the price list; the
+    pricing page rounds the last one to 0.032, lot 178)."""
     from kosty.providers.aws.services._pricing import ebs_volume_monthly
     assert ebs_volume_monthly(volume) == round(monthly, 2)
 
@@ -367,13 +368,14 @@ def test_ec2_cpu_threshold_also_reaches_ec2_013():
 
 
 def test_rds_unknown_class_says_the_price_is_unknown():
-    """Classes missing from the price table (db.r8g, db.m7i ...) are not
-    guessed: the finding says the price is unknown instead of showing $0."""
+    """Classes missing from the price table (a family the price list does not have yet:
+    db.r8g was one until lot 178) are not guessed: the finding says the price is unknown
+    instead of showing $0."""
     from kosty.providers.aws.services.rds.check_idle_instances import check_idle_instances
     aws = StubbedAWS()
     rds = aws.stub("rds")
     rds.add_response("describe_db_instances", {"DBInstances": [{
-        "DBInstanceIdentifier": "db1", "DBInstanceClass": "db.r8g.large", "DBInstanceStatus": "available",
+        "DBInstanceIdentifier": "db1", "DBInstanceClass": "db.r99g.large", "DBInstanceStatus": "available",
         "Engine": "mysql", "InstanceCreateTime": OLD, "DBInstanceArn": "arn:aws:rds:us-east-1:1:db:db1"}]})
     rds.add_response("describe_blue_green_deployments", {"BlueGreenDeployments": []}, {})   # lot 163
     stub_metric_data(aws.stub("cloudwatch"), [("AWS/RDS", "CPUUtilization",
@@ -384,4 +386,4 @@ def test_rds_unknown_class_says_the_price_is_unknown():
                      [[0.0]], 3600, "Maximum")   # 3.13.1: idle also needs no connection
     with aws:
         findings = check_idle_instances(session=aws.session, region=aws.region)
-    assert findings and "price unknown for db.r8g.large" in findings[0].risk
+    assert findings and "price unknown for db.r99g.large" in findings[0].risk

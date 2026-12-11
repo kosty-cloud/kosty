@@ -189,7 +189,9 @@ def test_multi_az_db_cluster_reported_as_a_whole(check, word):
     assert finding.resource_id == "orders" and finding.arn.endswith(":cluster:orders")
     assert finding.issue.startswith(f"{word} Multi-AZ DB cluster (3 instances")
     assert "DB cluster" in finding.risk and "cannot be" in finding.risk
-    per_member = rds_monthly("db.r5.2xlarge") if word == "Idle" else downsize("db.r5.2xlarge", rds_monthly)[0]
+    # postgres members: PostgreSQL prices (lot 178)
+    per_member = (rds_monthly("db.r5.2xlarge", "postgres") if word == "Idle"
+                  else downsize("db.r5.2xlarge", lambda klass: rds_monthly(klass, "postgres"))[0])
     assert finding.monthly_savings == pytest.approx(3 * per_member, abs=0.02)
 
 
@@ -237,7 +239,7 @@ def test_cluster_members_are_not_doubled_by_their_multi_az_flag():
     from kosty.providers.aws.services._pricing import rds_monthly
     members = [dict(m, MultiAZ=True) for m in _members()]
     [finding] = _cluster("check_idle_instances", members)
-    assert finding.monthly_savings == pytest.approx(3 * rds_monthly("db.r5.2xlarge"), abs=0.02)
+    assert finding.monthly_savings == pytest.approx(3 * rds_monthly("db.r5.2xlarge", "postgres"), abs=0.02)
 
 
 def test_cluster_savings_counted_per_member_instance():
@@ -249,8 +251,8 @@ def test_cluster_savings_counted_per_member_instance():
     over = _cluster("check_oversized_instances", _members())
     alone = _cluster("check_idle_instances", [_member("postgres", DBClusterIdentifier=None,
                                                       DBInstanceIdentifier="orders")])
-    assert total_savings_of(idle + over) == pytest.approx(3 * rds_monthly("db.r5.2xlarge"), abs=0.05)
-    assert total_savings_of(idle + over + alone) == pytest.approx(4 * rds_monthly("db.r5.2xlarge"), abs=0.05)
+    assert total_savings_of(idle + over) == pytest.approx(3 * rds_monthly("db.r5.2xlarge", "postgres"), abs=0.05)
+    assert total_savings_of(idle + over + alone) == pytest.approx(4 * rds_monthly("db.r5.2xlarge", "postgres"), abs=0.05)
 
 
 def test_dashboard_counts_cluster_members_like_the_cli():
@@ -342,7 +344,7 @@ def test_no_s3_upload_after_an_interrupt():
 def test_rds002_priced_instances_are_the_member_savings():
     from kosty.providers.aws.services._pricing import downsize, rds_monthly
     [finding] = _cluster("check_oversized_instances", _members())
-    saving = round(downsize("db.r5.2xlarge", rds_monthly)[0], 2)
+    saving = round(downsize("db.r5.2xlarge", lambda klass: rds_monthly(klass, "postgres"))[0], 2)
     assert finding.details["priced_instances"] == {f"orders-{i}": saving for i in range(3)}
 
 
