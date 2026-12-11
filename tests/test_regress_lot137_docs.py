@@ -726,9 +726,9 @@ CHANGES = [
     ('SQL Server on the unbundled families: instance price plus licence fees per vCPU (Windows, SQL Server)',
      'plus per vCPU of the instance the Windows\n  licence ($0.046 an hour', 'Costs',
      'SQL Server is priced with those fees: Windows ($0.046 per vCPU-hour'),
-    ('Multi-AZ SQL Server: the licence fees counted once, the standby Windows fee named (rds-001 to rds-004)',
+    ('Multi-AZ SQL Server: the instance and Windows fee twice, the SQL Server licence once (rds-001 to rds-004)',
      'counts the instance twice and the licence fees once', 'Costs',
-     'Multi-AZ counts the licence fees once, for the active instance'),
+     'Multi-AZ counts the\n    instance and its Windows fee twice'),
     ('rds-002 never reports a negative saving; a dearer smaller class is "costs more ...: no saving"',
      'no RDS check reports a negative saving', 'Costs',
      'never reports a negative saving ("costs more ...: no saving")'),
@@ -762,7 +762,7 @@ CHANGES = [
     ('a profile retry_mode = ExpiredToken exited 3 in 3.13.0 on every path; it now scans',
      '`retry_mode = ExpiredToken`) on every path (exit 3, lot 182', 'Config',
      'such a profile `retry_mode` now scans, with the warning'),
-    ('rds-001 / rds-002: db.m6g / db.r6g / db.r6i / db.t4g prices up to 6.5% lower than 3.13.0',
+    ('rds-001 / rds-002: db.m6g / db.r6g / db.r6i / db.t4g prices, 3.13.0 up to 6.9% too high (lot 185 recomputed)',
      '**Costs:** db.m6g / db.r6g / db.r6i / db.t4g prices', 'Costs',
      '26 `db.m6g` / `db.r6g` / `db.r6i` / `db.t4g` classes'),
     # lot 183 (audit 48)
@@ -784,6 +784,19 @@ CHANGES = [
     ('Docker image botocore 1.44.19: Multi-AZ EBS volumes priced as such in the image',
      'The image\'s boto3 / botocore go from 1.44.15 to 1.44.19', 'Dependencies',
      'The Docker image ships boto3 / botocore 1.44.19 (3.13.0\'s: 1.44.15)'),
+    # lot 185 (audit 49)
+    ('rds-002: the largest smaller class the engine and licence model offer (3.13.0: the next size)',
+     'rds-002: the smaller classes an engine and licence model offer (lot 185)', 'Costs',
+     'rds-002 moves an instance to the largest smaller class of its family that its engine'),
+    ('rds-002: a class several sizes down only while the scaled CPU stays below twice the threshold',
+     'stays below twice the threshold (the\n  most the next size, half, could reach)', 'Costs',
+     'A class several sizes down is suggested only while'),
+    ('Multi-AZ SQL Server: the standby Windows fee is billed (rds-001 to rds-004, rds-004 $394.20)',
+     'Multi-AZ SQL Server: the standby\'s Windows licence fee (lot 185)', 'Costs',
+     '$259.88 + $134.32 = $394.20'),
+    ('sg-003: a group another group\'s rules reference is not reported (fewer findings)',
+     'sg-003: groups other groups reference (lot 185)', 'Costs',
+     'sg-003 no longer reports a security group that another group\'s rules reference'),
 ]
 
 

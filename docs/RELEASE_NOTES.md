@@ -478,7 +478,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **Costs:**
   - rds-001 / rds-002: 26 `db.m6g` / `db.r6g` / `db.r6i` / `db.t4g` classes (MySQL / MariaDB
     prices, also used when the engine is unknown) cost what the us-east-1 price list says:
-    3.13.0 had them 0.6% to 6.5% too high (`db.m6g.16xlarge` $3,796.00 a month, now $3,550.72;
+    3.13.0 had them 0.6% to 6.9% too high (`db.m6g.16xlarge` $3,796.00 a month, now $3,550.72;
     `db.r6g.16xlarge` $5,326.08, now $5,018.02) (nineteenth audit; measured on 3.13.0 and lot
     182).
   - bedrock-011 / bedrock-012 (`--deep`) query the right period: they passed milliseconds to
@@ -579,10 +579,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     licence-included SQL Server, its edition's licence (Enterprise $0.375, Standard $0.12, Web
     $0.017 per vCPU-hour, for 4 vCPUs at least), on the instance's vCPUs (its
     `ProcessorFeatures` when Optimize CPU set them): an idle Developer Edition `db.r7i.xlarge`
-    is $499.32/mo, a licence-included Enterprise `db.m7i.large` $1,292.10. Multi-AZ counts the
-    licence fees once, for the active instance (whether the standby's Windows fee is billed is
-    not documented; the risk gives its amount, "if billed, not included"): rds-004 saves the
-    standby's instance price (a licence-included Enterprise `db.m7i.xlarge`: $259.88). rds-002
+    is $499.32/mo, a licence-included Standard `db.m7i.large` $547.50. Multi-AZ counts the
+    instance and its Windows fee twice (the price list's `WindowsLicenseMultiplier` is 2 on
+    every Multi-AZ row of these families), the SQL Server licence once, for the active
+    instance: rds-004 saves the standby's instance price and Windows fee (a licence-included
+    Enterprise `db.m7i.xlarge`: $259.88 + $134.32 = $394.20). rds-002
     prices the smaller class with the instance's vCPUs when Optimize CPU lowered them, and
     never reports a negative saving ("costs more ...: no saving"). When the vCPUs are unknown
     (a class or `ProcessorFeatures` kosty cannot read), the risk says the fees are not
@@ -594,6 +595,18 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     rds-002 no longer downsizes a SQL Server Standard Developer `db.x2m.xlarge` (fewer findings);
     an Oracle bring-your-own-license `.metal` whose next smaller class (its 24xlarge) costs the
     same is reported with no saving, the risk saying so.
+  - rds-002 moves an instance to the largest smaller class of its family that its engine
+    version offers with its licence model (and Multi-AZ, for a Multi-AZ instance), read from
+    `DescribeOrderableDBInstanceOptions` with the instance's `LicenseModel` (no new IAM
+    action), or from the price list when that call fails, and saves the difference of the two
+    prices (an Oracle Standard Edition 2 bring-your-own-license `db.r6i.32xlarge` moves to its
+    `db.r6i.4xlarge`). 3.13.0 read the orderable classes of every licence model: a
+    licence-included SE2 `db.x2iedn.4xlarge`, the only size of its family offered there, was
+    reported, and no longer is (fewer findings). A class several sizes down is suggested only
+    while the instance's CPU, scaled to it, stays below twice the threshold (fewer findings).
+  - sg-003 no longer reports a security group that another group's rules reference (it cannot
+    be deleted; fewer findings); its risk says launch templates and launch configurations are
+    not read.
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -3162,16 +3175,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   risk says "licence fees per vCPU not included: vCPU count unknown". A Multi-AZ instance
   counts the instance twice and the licence fees once: the SQL Server licence is billed for the
   active instance ("RDS optimizes to reduce SQL Server software charges for only a single
-  active node", AWS, 2025-12), and whether the standby's Windows fee is billed is not
-  documented, so it is left out and its amount given ("the standby's Windows licence fee,
-  $134.32/mo if billed, not included"): rds-004 saves the standby's instance price, rds-002
-  the difference of the totals. rds-002 prices the smaller class with as many vCPUs as the
+  active node", AWS, 2025-12); the standby's Windows fee, thought undocumented, was left out
+  and its amount given in the risk, but the price list bills it (lot 185 below: counted now):
+  rds-004 saves the standby's instance price, rds-002 the difference of the totals. rds-002 prices the smaller class with as many vCPUs as the
   instance has when Optimize CPU set them, up to what that class allows and rounded up to a
   core count it offers (a `db.m8a.12xlarge` offers 1 to 6 cores, then 12, 18 ...), and no RDS
   check reports a negative saving: a dearer smaller class is "costs more than ...: no
   saving". A Developer
   Edition `db.r7i.xlarge` was $365.00/mo (MySQL rate, no note), it is $499.32; a
-  licence-included Enterprise `db.m7i.large` $129.94, it is $1,292.10; bring-your-own-media
+  licence-included Standard `db.m7i.large` $129.94, it is $547.50; bring-your-own-media
   got the MySQL rate and "price differs". Developer Edition's `db.m6i` / `db.r6i`, whose
   licences are in the price, have their own prices too.
   Oracle Standard Edition 2 licence-included has its own prices too (2x to 2.6x the MySQL ones
@@ -3315,6 +3327,51 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `config._DUPLICATES_WARNED` and `cloudwatch_utils._CLAMP_WARNED` (and
   `engine_scanner._PRINTED_WARNINGS` after each test too): a test reading the same relative
   kosty.yaml as an earlier one saw no duplicate-key warning.
+- **rds-002: the smaller classes an engine and licence model offer (lot 185):** rds-002 read
+  the orderable classes without the instance's licence model and used them only to skip each
+  family's smallest class; the class it suggested was the family's next size, offered or not.
+  An Oracle Standard Edition 2 licence-included `db.x2iedn.4xlarge` (SE2 licence-included
+  offers only that size of the family) was told "downsize to db.x2iedn.2xlarge", $6,110.10
+  priced by scaling the family; a bring-your-own-license `db.r6i.32xlarge` "db.r6i.24xlarge"
+  ($2,721.44) and a `db.m7i.metal-24xl` "db.m7i.16xlarge" ($519.76), classes SE2 BYOL does not
+  offer. `DescribeOrderableDBInstanceOptions` now names the instance's `LicenseModel`, and the
+  smaller class is the largest one of the family it lists, offered Multi-AZ for a Multi-AZ
+  instance (`MultiAZCapable`); when the call fails or does not list the family, the price
+  list's classes of the engine and licence model (Oracle SE2's gaps are kept in a table, every
+  other engine's families follow their size ladders). The `db.r6i.32xlarge` moves to a
+  `db.r6i.4xlarge` ($9,525.04), the `db.m7i.metal-24xl` to a `db.m7i.4xlarge` ($3,638.32), the
+  `db.x2iedn.4xlarge`, the smallest class offered, is not reported. When the next smaller
+  class offered is not the family's next size, the risk says so ("the next smaller class
+  oracle-se2 offers with bring-your-own-license"), and it is suggested only while the
+  instance's average CPU, scaled to the smaller class, stays below twice the threshold (the
+  most the next size, half, could reach): a `db.r6i.32xlarge` at 5% CPU would run at 40% on a
+  `db.r6i.4xlarge`, it is not reported.
+- **Multi-AZ SQL Server: the standby's Windows licence fee (lot 185):** lot 181 left the
+  standby's Windows fee out of the Multi-AZ totals as undocumented, and named it in the risk
+  ("if billed, not included"). The AmazonRDS price list bills it: its `WindowsLicenseMultiplier`
+  column is 2 on all 391 Multi-AZ "Unbundled Licensing" SQL Server rows and 1 on the 431
+  Single-AZ ones (the SQL Server licence has no such multiplier). rds-001 to rds-004 count the
+  Windows fee on both instances, the SQL Server licence once: an idle Multi-AZ
+  licence-included Enterprise `db.m7i.xlarge` costs $1,883.40 (was $1,749.08), rds-004 saves
+  its standby's $259.88 instance and $134.32 Windows fee, $394.20 (was $259.88), and the "if
+  billed" notes are gone.
+- **Release notes: a SQL Server example (lot 185):** the notes priced a licence-included
+  Enterprise `db.m7i.large`, a class SQL Server Enterprise does not offer (its `db.m7i` start at
+  xlarge); the example is a licence-included Standard `db.m7i.large`, $547.50/mo.
+- **sg-003: groups other groups reference (lot 185):** a security group attached to no network
+  interface was called "Orphaned" even when another group's rules reference it, which makes it
+  undeletable (DependencyViolation). Groups referenced by another group's inbound or outbound
+  rules (`UserIdGroupPairs`, read from the same DescribeSecurityGroups answer) are not reported;
+  a group referencing only itself still is. Launch templates (an Auto Scaling group at zero
+  capacity) and launch configurations are not read: their versions carry user data, which the
+  documented policy deliberately does not grant. The risk says so: "Not attached to any network
+  interface nor referenced by another group's rules: likely unused, adds confusion during audits
+  (launch templates and launch configurations are not read: check them before deleting it)".
+- **Release notes: 3.13.0's db.m6g / db.r6g / db.r6i / db.t4g prices (lot 185):** the upgrade
+  note of lot 182 said 3.13.0 had these 26 classes "0.6% to 6.5% too high", dividing by 3.13.0's
+  price, where the other notes divide by the right one (Oracle bring-your-own-license "7.3%
+  high", Db2 "6.2% low"). On the right price the range is 0.6% to 6.9% (`db.m6g.16xlarge`:
+  $3,796.00 against $3,550.72, 6.9% too high); the note says so.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

@@ -62,12 +62,17 @@ def _aws(dbs, global_clusters=NO_GLOBAL, clusters=None, global_error=None, clust
     rds.add_response("describe_db_instances", {"DBInstances": dbs}, {})
     if orderable:
         # rds-002 sizes each engine it may judge (a cross-region replica is skipped before)
+        # (lot 185: the answer lists every class offered, the smaller class is one of them)
         options = {"OrderableDBInstanceOptions": [{"DBInstanceClass": "db.r6g.large"},
+                                                  {"DBInstanceClass": "db.r6g.xlarge"},
                                                   {"DBInstanceClass": "db.r6g.2xlarge"}]}
-        for engine in dict.fromkeys(db["Engine"] for db in dbs if "ReadReplicaSourceDBInstanceIdentifier" not in db
-                                    and db["DBInstanceStatus"] == "available"):
+        for engine, licence in dict.fromkeys((db["Engine"], db.get("LicenseModel")) for db in dbs
+                                             if "ReadReplicaSourceDBInstanceIdentifier" not in db
+                                             and db["DBInstanceStatus"] == "available"):
+            # (lot 185: the request names the instance's licence model)
             rds.add_response("describe_orderable_db_instance_options", options,
-                             {"Engine": engine, "EngineVersion": "15.4"})
+                             dict({"Engine": engine, "EngineVersion": "15.4"},
+                                  **({"LicenseModel": licence} if licence else {})))
     if global_error:
         rds.add_client_error("describe_global_clusters", global_error, expected_params={})
     elif global_clusters is not None:
