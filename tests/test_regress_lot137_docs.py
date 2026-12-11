@@ -577,10 +577,8 @@ CHANGES = [
     ('bedrock-005 / sagemaker-005: FIPS endpoints count, unusable endpoints do not',
      'bedrock-005 / sagemaker-005 endpoints (lot 175)', 'Severity and scope',
      'bedrock-005 / sagemaker-005 count a FIPS endpoint'),
-    # lot 175 review (audit 45)
-    ('iam-018: variables only in Version 2012-10-17 documents (own-user reading changes vs 3.13.0)',
-     'Only in a document with\n  `"Version": "2012-10-17"`', 'Security',
-     'has no variables: `${aws:username}` there is\n    the text itself'),
+    # lot 175 review (audit 45): variables only in Version 2012-10-17 documents is no change from
+    # 3.13.0 (which did not model own-user / own-policy grants): a bullet only, no upgrade note
 ]
 
 
