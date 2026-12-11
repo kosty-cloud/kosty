@@ -507,8 +507,9 @@ IoT SiteWise series and their aggregates, `secretsmanager:GetSecretValue` ...). 
 `apigateway:GET` on resource paths: on `*`, or on a pattern covering every key of one of the
 resource types holding key values (Service Authorization Reference: ApiKeys, ApiKey, UsagePlanKeys,
 UsagePlanKey) such as `arn:aws:apigateway:*::/apikeys`, `/apikeys/*`, `/apikeys*`, `/apikeys/?*`,
-`/usageplans/*`, `/usageplans/*/keys` or `/usageplans/*/keys/*`, it reads every API key's value
-(one key, `/apikeys/k1`, or the keys of one usage plan, `/usageplans/p1/keys`, are named resources).
+`/usageplans/*`, `/usageplans/*/keys`, `/usageplans/??????/keys` (usage plan ids have 6
+characters, API key ids 10) or `/usageplans/*/keys/*`, it reads every API key's value (one key,
+`/apikeys/k1`, or the keys of one usage plan, `/usageplans/p1/keys`, are named resources).
 The list comes from a sweep of botocore 1.44.19 and 1.43.1
 on 2026-12-11 (lot 182): every Get / BatchGet operation whose answer has a member named after a
 password, secret, credential, private key, session / access / refresh / ID token, API key,
@@ -524,14 +525,17 @@ classified member by member with the same rules, each with its reason: the embed
 `quicksight:GetSessionEmbedUrl` / `GetDashboardEmbedUrl` (they open a session), an attendee's join token (`chime:GetAttendee`), licence keys
 (`evs:GetEnvironment`), an activation code (`thinclient:GetEnvironment`), the pre-shared keys of
 `ec2:GetVpnConnectionDeviceSampleConfiguration`, CloudFront origin custom header values
-(`cloudfront:GetDistribution`, AWS's documented way to share a secret with the origin), an identity
-provider's client secret (`workspaces-web:GetIdentityProvider`), environment variables
-(`lambda:GetWebFunctionRevision`, `airflow:GetEnvironment`, `emr-serverless:GetJobRun`), task
+(`cloudfront:GetDistribution`: "Treat header names and values as secure credentials", CloudFront
+Developer Guide, "Restrict access to Application Load Balancers"), environment variables
+(`lambda:GetWebFunctionRevision`, `airflow:GetEnvironment`, `emr-serverless:GetJobRun`, the PLAINTEXT
+values of `amplifygen3:GetDeployment`, as CodeBuild's), task
 parameters (`ssm:GetMaintenanceWindowExecutionTaskInvocation`), code (`deadline:GetQueueEnvironment`,
 `codebuild:BatchGetCommandExecutions`), payloads and records (`lambda:GetDurableExecution`,
 `glue:GetEntityRecords`, `profile:BatchGetProfile`'s customer profiles, as
-`profile:GetProfileHistoryRecord`, `frauddetector:GetEvent`, Partner Central's end-customer contacts)
-and device positions (`geo:GetDevicePosition`, as `iotwireless:GetResourcePosition`) are sensitive.
+`profile:GetProfileHistoryRecord`, `frauddetector:GetEvent`, Partner Central's end-customer contacts,
+the pre-signed link to an export file of `ses:GetExportJob`, as `ses:GetArchiveMessage`) and device
+positions (`geo:GetDevicePosition`, as `iotwireless:GetResourcePosition`) are sensitive: HIGH only
+for a secret, a credential or stored content the answer is documented to hold.
 Describe, List and other read prefixes were not swept, nor members botocore does not mark
 "sensitive" and named otherwise (`states:DescribeExecution` returns an execution's input and stays
 read-only).
@@ -551,7 +555,12 @@ may copy a function's environment, are not rated), and `secretsmanager:BatchGetS
 also needs `secretsmanager:GetSecretValue` on each secret, contacts of the account itself
 (`account:GetContactInformation`), job settings (the parameter values of a Deadline Cloud job or task,
 substituted into the job template, whose scripts make `deadline:GetQueueEnvironment` and
-`deadline:BatchGetJobEntity` sensitive), nor `macie2:GetSensitiveDataOccurrences`,
+`deadline:BatchGetJobEntity` sensitive), administrator-written transformation configuration
+(`elemental-inference:GetFunction`, `healthlake:GetDataTransformationProfile`, as rule expressions),
+`lambda:GetDurableExecutionState`, which needs a checkpoint token of the running execution as well,
+`workdocs:GetDocument` / `GetResources` (a document's source link comes from
+`workdocs:GetDocumentVersion` only), `gamelift:GetPlayerConnectionDetails` (its player gateway token
+only admits a player session's UDP relay traffic, for minutes), nor `macie2:GetSensitiveDataOccurrences`,
 whose samples also need the sensitive data discovery result, its KMS key and, with user credentials,
 the S3 object, each rated on its own (Macie User Guide, "Configuration options for retrieving
 sensitive data samples"). Known limits, not rated: in an
@@ -565,7 +574,8 @@ HIGH; `cloudformation:GetResourceRequestStatus` returns the resource model of a 
 of the last 7 days, whose properties (write-only ones are not returned) are unconfirmed
 (`cloudformation:Get*` is in most read-only roles); `lex:GetBotChannelAssociation` /
 `GetBotChannelAssociations` (Lex V1, retired) return a channel configuration whose secrets may be
-masked (unconfirmed).
+masked (unconfirmed), and so may `launchwizard:GetDeployment`'s specifications (database and SAP
+passwords) and `workspaces-web:GetIdentityProvider`'s provider details (client secret, private key).
 
 `aws-bedrock-005` / `aws-sagemaker-005` count an interface endpoint of the runtime / API service
 or of its FIPS service (`bedrock-runtime-fips`, `sagemaker.api-fips`), in either partition's
