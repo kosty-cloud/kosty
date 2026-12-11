@@ -83,6 +83,8 @@ def _boundary_reads(iam, ptype, name, boundary, statements=(READ_ONLY,), entity_
                      {'PolicyArn': boundary, 'VersionId': 'v1'})
 
 
+# Stubbed, not moto: moto's GetUser (and the user entries of its GetAccountAuthorizationDetails)
+# do not return a user's PermissionsBoundary, which AWS returns (IAM API Reference, "User").
 def _iam_008(boundary, expected_admin, **reads):
     from kosty.providers.aws.services.iam.check_admin_no_mfa import check_admin_no_mfa
     aws = StubbedAWS().no_iam_authorization_details()
@@ -377,7 +379,7 @@ NEW_SENSITIVE = [
     'emr-serverless:GetSessionEndpoint', 'athena:GetSessionEndpoint', 'glue:GetSessionEndpoint',
     'redshift:GetIdentityCenterAuthToken', 'redshift-serverless:GetIdentityCenterAuthToken',
     'gamelift:GetComputeAuthToken', 'lakeformation:GetTemporaryGlueTableCredentials',
-    'lakeformation:GetTemporaryGluePartitionCredentials', 'lakeformation:GetDataAccess', 's3:GetDataAccess',
+    'lakeformation:GetTemporaryGluePartitionCredentials',
     'codepipeline:GetJobDetails', 'codepipeline:GetThirdPartyJobDetails', 'datazone:GetEnvironmentCredentials',
     'datazone:GetConnection', 'cognito-identity:GetOpenIdTokenForDeveloperIdentity',
     'pca-connector-scep:GetChallengePassword', 'bedrock-agentcore:GetResourceApiKey',
@@ -414,25 +416,48 @@ def test_iam_009_secret_and_data_returning_reads(action):
     'lightsail:GetBucketAccessKeys', 'amplify:ListApps', 'glue:GetTables', 'ebs:ListSnapshotBlocks',
     'kinesisvideo:GetDataEndpoint', 'omics:GetReadSetMetadata', 'appconfig:GetApplication', 'iot:GetPolicy',
     'athena:GetQueryExecution', 'codepipeline:GetPipeline', 'datazone:GetDomain', 'lakeformation:GetDataLakeSettings',
+    # review of lot 179: credentials carrying the caller's own Lake Formation / S3 Access Grants grants
+    'lakeformation:GetDataAccess', 's3:GetDataAccess',
 ])
 def test_iam_009_metadata_reads_stay_low(action):
     assert _iam_009(action) == ('low', 'grants read-only actions on Resource:*')
+
+
+def test_iam_009_lake_formation_data_analyst_stays_low():
+    """AWS's suggested Lake Formation data analyst policy (Lake Formation Developer Guide, "Lake
+    Formation personas and IAM permissions reference") allows lakeformation:GetDataAccess on "*"."""
+    from kosty.providers.aws.services.iam.check_wildcard_policies import _wildcard_finding
+    analyst = {'Version': '2012-10-17', 'Statement': [{'Effect': 'Allow', 'Action': [
+        'lakeformation:GetDataAccess', 'glue:GetTable', 'glue:GetTables', 'glue:SearchTables', 'glue:GetDatabase',
+        'glue:GetDatabases', 'glue:GetPartitions', 'lakeformation:GetResourceLFTags', 'lakeformation:ListLFTags',
+        'lakeformation:GetLFTag', 'lakeformation:SearchTablesByLFTags', 'lakeformation:SearchDatabasesByLFTags'],
+        'Resource': '*'}]}
+    assert _wildcard_finding(analyst) == ('low', 'grants read-only actions on Resource:*')
 
 
 # --- 3. cloudtrail-001: CloudTrail Lake event data stores ----------------------------------------
 TRAIL_ARN = f'arn:aws:cloudtrail:us-east-1:{ACCOUNT_ID}:trail/t'
 
 
-def _store(name, status='ENABLED', read=None, category='Management'):
+def _store(name, status='ENABLED', read=None, category='Management', narrow=None):
+    """A GetEventDataStore answer; *narrow*: one more field selector."""
     fields = [{'Field': 'eventCategory', 'Equals': [category]}]
     if read is not None:
         fields.append({'Field': 'readOnly', 'Equals': [read]})
+    if narrow:
+        fields.append(narrow)
     return {'EventDataStoreArn': f'arn:aws:cloudtrail:us-east-1:{ACCOUNT_ID}:eventdatastore/{name}', 'Name': name,
-            'Status': status, 'MultiRegionEnabled': True, 'RetentionPeriod': 2557,
+            'Status': status, 'MultiRegionEnabled': True, 'OrganizationEnabled': False, 'RetentionPeriod': 2557,
             'AdvancedEventSelectors': [{'Name': 'm', 'FieldSelectors': fields}]}
 
 
-def _cloudtrail(stores, stopped=False, error=None, pages=None):
+def _listed(stores):
+    """ListEventDataStores as AWS answers now: ARN and name only (botocore's model: Status,
+    AdvancedEventSelectors ... "no longer returned by ListEventDataStores")."""
+    return [{'EventDataStoreArn': store['EventDataStoreArn'], 'Name': store['Name']} for store in stores]
+
+
+def _cloudtrail(stores, stopped=False, error=None, pages=None, unreadable=()):
     from kosty.providers.aws.services.cloudtrail.check_not_enabled import check_not_enabled
     aws = StubbedAWS()
     ct = aws.stub('cloudtrail')
@@ -440,13 +465,24 @@ def _cloudtrail(stores, stopped=False, error=None, pages=None):
     ct.add_response('describe_trails', {'trailList': trails}, {'includeShadowTrails': True})
     if stopped:
         ct.add_response('get_trail_status', {'IsLogging': False}, {'Name': TRAIL_ARN})
+
+    def gets(batch):
+        for store in batch:
+            params = {'EventDataStore': store['EventDataStoreArn']}
+            if store['Name'] in unreadable:
+                ct.add_client_error('get_event_data_store', 'AccessDeniedException', expected_params=params)
+            else:
+                ct.add_response('get_event_data_store', store, params)
     if error:
         ct.add_client_error('list_event_data_stores', error, expected_params={})
     elif pages:
-        ct.add_response('list_event_data_stores', {'EventDataStores': stores, 'NextToken': 'next'}, {})
-        ct.add_response('list_event_data_stores', {'EventDataStores': pages}, {'NextToken': 'next'})
+        ct.add_response('list_event_data_stores', {'EventDataStores': _listed(stores), 'NextToken': 'next'}, {})
+        gets(stores)
+        ct.add_response('list_event_data_stores', {'EventDataStores': _listed(pages)}, {'NextToken': 'next'})
+        gets(pages)
     else:
-        ct.add_response('list_event_data_stores', {'EventDataStores': stores}, {})
+        ct.add_response('list_event_data_stores', {'EventDataStores': _listed(stores)}, {})
+        gets(stores)
     with aws:
         with collect_contained_errors('lot179', aws.region) as errors:
             findings = check_not_enabled(session=aws.session, region=aws.region)
@@ -459,6 +495,17 @@ LAKE_FULL = ('No trail delivers API activity to S3 or CloudWatch Logs (CloudTrai
 NONE = ('No trail or CloudTrail Lake event data store of this region records management events: unless a'
         ' multi-region event data store of another region does, only the 90-day Event history of management events'
         ' remains (no data events, nothing kept beyond 90 days or delivered to S3 / CloudWatch Logs)')
+UNKNOWN = ('No trail records API activity and the CloudTrail Lake event data stores could not be read:'
+           ' unless one records management events, only the 90-day Event history of them remains (no data'
+           ' events, nothing kept beyond 90 days or delivered to S3 / CloudWatch Logs)')
+
+
+def _part(*stores):
+    return ('No trail records API activity; CloudTrail Lake event data store(s) ' + ', '.join(stores)
+            + ' record part of the management events (CloudTrail.1: read and write)')
+
+
+LOGIN = {'Field': 'eventName', 'Equals': ['ConsoleLogin']}
 
 
 @pytest.mark.parametrize('stopped', [False, True])
@@ -467,12 +514,21 @@ NONE = ('No trail or CloudTrail Lake event data store of this region records man
     ([_store('lake')], 'medium', LAKE_FULL.format('lake')),
     ([_store('reads', read='true'), _store('writes', read='false')], 'medium', LAKE_FULL.format('reads, writes')),   # each part
     ([_store('data', category='Data'), _store('lake')], 'medium', LAKE_FULL.format('lake')),   # only those recording them
-    ([_store('lake', read='true')], 'high', 'No trail records API activity; CloudTrail Lake event data store(s) lake'
-                                            ' (read events only) record part of the management events'
-                                            ' (CloudTrail.1: read and write)'),
-    ([_store('lake', read='false')], 'high', 'No trail records API activity; CloudTrail Lake event data store(s) lake'
-                                             ' (write events only) record part of the management events'
-                                             ' (CloudTrail.1: read and write)'),
+    ([_store('lake', read='true')], 'high', _part('lake (all read events)')),
+    ([_store('lake', read='false')], 'high', _part('lake (all write events)')),
+    # review of lot 179: selectors narrowed by another field or operator record part of the events
+    ([_store('logins', narrow=LOGIN)], 'high', _part('logins (selected events only)')),
+    ([_store('bob', narrow={'Field': 'userIdentity.arn', 'Equals': [f'arn:aws:iam::{ACCOUNT_ID}:user/bob']})],
+     'high', _part('bob (selected events only)')),
+    ([_store('iam', read='false', narrow={'Field': 'eventSource', 'Equals': ['iam.amazonaws.com']})],
+     'high', _part('iam (selected events only)')),
+    ([_store('console', narrow={'Field': 'sessionCredentialFromConsole', 'Equals': ['true']})],
+     'high', _part('console (selected events only)')),
+    ([dict(_store('not-read'), AdvancedEventSelectors=[{'FieldSelectors': [
+        {'Field': 'eventCategory', 'Equals': ['Management']}, {'Field': 'readOnly', 'NotEquals': ['true']}]}])],
+     'high', _part('not-read (selected events only)')),
+    ([_store('reads', read='true'), _store('logins', narrow=LOGIN)], 'high',
+     _part('reads (all read events)', 'logins (selected events only)')),
     ([], 'critical', NONE),
     ([_store('stopped', status='STOPPED_INGESTION'), _store('new', status='CREATED'),
       _store('going', status='PENDING_DELETION')], 'critical', NONE),
@@ -492,10 +548,18 @@ def test_cloudtrail_001_lake_pages_are_all_read():
 
 def test_cloudtrail_001_lake_unreadable_is_unknown():
     issue, level, text, errors = _cloudtrail([], error='AccessDeniedException')
-    assert level == 'critical' and 'AccessDenied' in ' '.join(errors)
-    assert text == ('No trail records API activity and the CloudTrail Lake event data stores could not be read:'
-                    ' unless one records management events, only the 90-day Event history of them remains (no data'
-                    ' events, nothing kept beyond 90 days or delivered to S3 / CloudWatch Logs)')
+    assert (level, text) == ('critical', UNKNOWN) and 'AccessDenied' in ' '.join(errors)
+
+
+@pytest.mark.parametrize('stores,unreadable,severity,risk', [
+    # review of lot 179: a store GetEventDataStore cannot read is unknown, never "none"
+    ([_store('lake')], ('lake',), 'critical', UNKNOWN),
+    ([_store('lake'), _store('other')], ('other',), 'medium', LAKE_FULL.format('lake')),   # the others record them all
+    ([_store('reads', read='true'), _store('other')], ('other',), 'critical', UNKNOWN),
+])
+def test_cloudtrail_001_lake_store_unreadable(stores, unreadable, severity, risk):
+    issue, level, text, errors = _cloudtrail(stores, unreadable=unreadable)
+    assert (level, text) == (severity, risk) and 'AccessDenied' in ' '.join(errors)
 
 
 def test_cloudtrail_001_logging_trail_reads_no_lake():
@@ -541,6 +605,9 @@ def _cidr_rule(port, *cidrs, protocol='tcp'):
     ([_cidr_rule(3306, '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10', '169.254.0.0/16',
                  'fc00::/7', 'fe80::/10')], 'SG sg-a restricted ✓'),
     ([_cidr_rule(0, '0.0.0.0/1', protocol='icmp')], 'SG sg-a restricted ✓'),     # no port
+    ([_cidr_rule(3306, '0.0.0.0/8')], 'SG sg-a restricted ✓'),                    # "this network": no client
+    ([_cidr_rule(3306, '1.0.0.0/16', '203.0.0.0/16')],                            # every wide CIDR named
+     'SG sg-a open to wide public CIDR 1.0.0.0/16, 203.0.0.0/16 (ports 3306) ✗'),
     ([_cidr_rule(22, '0.0.0.0/0')], 'SG sg-a open to internet (ports 22) ✗'),    # unchanged
     ([_cidr_rule(22, '0.0.0.0/1', '128.0.0.0/1')], 'SG sg-a open to internet (ports 22) ✗'),   # halves: the internet
     ([_cidr_rule(22, '0.0.0.0/0'), _cidr_rule(22, '0.0.0.0/1')], 'SG sg-a open to internet (ports 22) ✗'),
@@ -662,3 +729,29 @@ def test_lambda_url_none_with_unreadable_policy_is_documented():
             ' answers 403) or that cannot be read') in _doc_text('docs', 'SERVICES.md')
     assert ('grants `lambda:InvokeFunctionUrl` to everyone, or cannot be read ("Auth NONE ✗", "Resource policy'
             ' unknown (unreadable)"), CRITICAL then') in _doc_text('docs', 'RELEASE_NOTES.md')
+
+
+WIDENED = ['acm:Get*', 'amplify:Get*', 'appconfig:Get*', 'bedrock-agentcore:Get*', 'codepipeline:Get*',
+           'cognito-identity:Get*', 'datazone:Get*', 'ebs:Get*', 'elasticmapreduce:Get*', 'emr-serverless:Get*',
+           'finspace:Get*', 'glacier:Get*', 'iot:Get*', 'kinesisvideo:Get*', 'lakeformation:Get*', 'mediastore:Get*',
+           'medical-imaging:Get*', 'omics:Get*', 'pca-connector-scep:Get*', 'workmailmessageflow:Get*',
+           'glue:BatchGet*']
+
+
+@pytest.mark.parametrize('action', WIDENED)
+def test_iam_009_wildcards_the_upgrade_note_names(action):
+    """Review of lot 179: the upgrade note names the wildcards on every resource that become
+    HIGH (3.13.0: LOW), and they are HIGH."""
+    assert _iam_009(action) == ('high', 'allows sensitive reads on Resource:*')
+    notes = _doc_text('docs', 'RELEASE_NOTES.md').split('### Upgrade notes', 1)[1].split('\n### ', 1)[0]
+    assert f'`{action}`' in notes
+
+
+def test_cloudtrail_lake_docs():
+    """Review of lot 179: GetEventDataStore in the documented policy; narrowed selectors and AWS
+    closing CloudTrail Lake to new customers documented."""
+    services = _doc_text('docs', 'SERVICES.md')
+    assert ('AWS closes CloudTrail Lake to new customers from May 31, 2026 (CloudTrail API Reference,'
+            ' ListEventDataStores)') in services
+    assert 'a selector narrowed by `eventName`, `eventSource`, `eventType`' in services
+    assert '"cloudtrail:GetEventDataStore",' in _doc_text('docs', 'DOCUMENTATION.md')

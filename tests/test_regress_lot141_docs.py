@@ -9,10 +9,13 @@ from tests.test_regress_lot137_docs import _flat, _notes_and_bullets, _section_3
 
 
 def test_every_count_of_the_new_iam_actions_matches_the_upgrade_notes():
-    """Bug: the "Docs:" bullet said the upgrade notes name 10 IAM actions; they name 13."""
-    counts = [int(n) for n in re.findall(r'(\d+) IAM actions the 3\.13\.0 policy did not grant',
-                                         _flat(_section_3131()))]
-    assert counts and set(counts) == {_stated_count(_iam_bullet_3131())}
+    """Bug: the "Docs:" bullet said the upgrade notes name 10 IAM actions; they name 13. That
+    bullet records lot 133's change: it says "every IAM action", not a count each later lot
+    rewrote (lot 179 review); any count of them stated elsewhere is the upgrade notes'."""
+    section = _flat(_section_3131())
+    counts = [int(n) for n in re.findall(r'(\d+) IAM actions the 3\.13\.0 policy did not grant', section)]
+    assert set(counts) <= {_stated_count(_iam_bullet_3131())}
+    assert '- **Docs:** the upgrade notes above name every IAM action the 3.13.0 policy did not grant' in section
 
 
 def test_exit_code_notes_describe_3130_behaviour():

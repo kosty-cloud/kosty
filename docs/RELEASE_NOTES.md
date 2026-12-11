@@ -10,7 +10,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **Dependencies:** boto3 / botocore 1.43.1 at least (was 1.41.2): the first botocore whose
   SageMaker model has `ProductionVariant.InstancePools`; older ones drop the field, and
   sagemaker-001 / -008 never saw a variant's instance pools there.
-- **New IAM permissions:** 15 actions the 3.13.0 policy did not grant (added to the
+- **New IAM permissions:** 16 actions the 3.13.0 policy did not grant (added to the
   documented policy). A role built from the 3.13.0 policy needs them: without them, the
   checks record an AccessDenied and the run exits 4.
   - `ec2:GetSnapshotBlockPublicAccessState`, called only in regions with a public EBS
@@ -29,8 +29,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - `bedrock:GetInferenceProfile`, only with `--deep`, for an application inference profile
     whose logged calls pass bedrock-011's or bedrock-012's thresholds (once per profile and
     region): it names the model the profile invokes.
-  - `cloudtrail:ListEventDataStores`, in a region where no trail logs (cloudtrail-001): the
-    CloudTrail Lake event data stores that may record the account's events.
+  - `cloudtrail:ListEventDataStores` and `cloudtrail:GetEventDataStore`, in a region where no
+    trail logs (cloudtrail-001): the CloudTrail Lake event data stores that may record the
+    account's events, each read for its status and event selectors.
 - **Findings that change:** lb-001 says "No registered targets" ($16.43, $9.13 for a Gateway
   Load Balancer) for a
   load balancer whose targets are absent, stopped or draining, and a LOW "All targets unhealthy
@@ -395,9 +396,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - cloudtrail-001's risk text without a logging trail names the CloudTrail Event history (90
     days of management events, always on) instead of "blind to all API activity".
   - cloudtrail-001 without a logging trail reads the region's CloudTrail Lake event data
-    stores: one ingesting read and write management events makes the finding MEDIUM (no trail
-    delivers them to S3 / CloudWatch Logs), read or write only HIGH, none CRITICAL as before;
-    its risk text no longer says "only the Event history" when it cannot know.
+    stores: ingesting stores selecting every read and write management event make the finding
+    MEDIUM (no trail delivers them to S3 / CloudWatch Logs), part of them (read or write only,
+    or narrowed by event name, source, user ...) HIGH, none CRITICAL as before; its risk text
+    no longer says "only the Event history" when it cannot know.
   - Public exposure: a security-group rule admitting a public CIDR as wide as sg-005's "wide
     CIDR" (IPv4 /16 or wider, IPv6 /48 or wider, such as 0.0.0.0/1) counts as open to the
     internet: an RDS or Redshift group admitting one is "SG … open to wide public CIDR … ✗"
@@ -662,7 +664,16 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - iam-009 rates more Get actions returning secrets or stored data HIGH "sensitive reads"
     (were LOW "read-only"): `elasticmapreduce:GetClusterSessionCredentials`,
     `redshift:GetIdentityCenterAuthToken`, `gamelift:GetComputeAuthToken`,
-    `ebs:GetSnapshotBlock` and 46 others (lot 179).
+    `ebs:GetSnapshotBlock` and 44 others (lot 179). So do the wildcards covering them on every
+    resource (`acm:Get*`, `amplify:Get*`, `appconfig:Get*`, `bedrock-agentcore:Get*`,
+    `codepipeline:Get*`, `cognito-identity:Get*`, `datazone:Get*`, `ebs:Get*`,
+    `elasticmapreduce:Get*`, `emr-serverless:Get*`, `finspace:Get*`, `glacier:Get*`, `iot:Get*`,
+    `kinesisvideo:Get*`, `lakeformation:Get*`, `mediastore:Get*`, `medical-imaging:Get*`,
+    `omics:Get*`, `pca-connector-scep:Get*`, `workmailmessageflow:Get*`, `glue:BatchGet*`) and
+    eight AWS-managed policies: AmazonGlacierReadOnlyAccess, AWSElementalMediaStoreReadOnly,
+    AWSHealthImagingReadOnlyAccess, AmazonKinesisVideoStreamsReadOnlyAccess,
+    AmazonOmicsReadOnlyAccess, AmazonWorkMailMessageFlowReadOnlyAccess,
+    AmazonRekognitionServiceRole and GameLiftContainerFleetPolicy (were LOW).
   - iam-008 and iam-018 without GetAccountAuthorizationDetails read the permissions boundary
     (`iam:GetUser` / `iam:GetRole`, already granted by `iam:Get*`): an administrator within a
     narrower boundary is no longer HIGH "Admin access without MFA" nor CRITICAL "full
@@ -1293,7 +1304,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `total_issues` and `total_savings` alike (it was keyed by the address of a temporary object:
   two such findings could share a key and their savings be counted once, while two profiles of
   one account counted one issue and both savings).
-- **Docs:** the upgrade notes above name the 15 IAM actions the 3.13.0 policy did not grant
+- **Docs:** the upgrade notes above name every IAM action the 3.13.0 policy did not grant
   (the 8 waf-001 actions were missing), and DOCUMENTATION.md no longer says a role built from
   an older policy keeps working; acm-001's description (`kosty acm check-expiring --help`,
   SERVICES.md) says it also reports expired certificates still in use; the `--profiles`
@@ -2789,23 +2800,31 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   (snapshot data) and others on every resource were LOW "grants read-only actions". Every Get /
   BatchGet operation of botocore's models whose answer holds credentials, a password, token or
   key, or a blob / stream, was reviewed against its API reference and the Service Authorization
-  Reference: those returning a secret (session endpoints and tokens, Lake Formation and S3
-  Access Grants temporary credentials, CodePipeline job credentials, DataZone credentials,
+  Reference: those returning a secret (session endpoints and tokens, Lake Formation table and
+  partition temporary credentials, CodePipeline job credentials, DataZone credentials,
   Amplify basic-auth, Glue job source-control tokens, IoT rule tokens ...) or stored data
   (Glacier job output, MediaStore objects, Kinesis Video media, HealthOmics and HealthImaging
   data, WorkMail messages, AppConfig configurations, IoT shadows, Athena result streams ...) are
   HIGH "allows sensitive reads". Credentials of the caller itself (`sts:GetSessionToken`,
-  `ecr:GetAuthorizationToken` ...), generated values and metadata stay LOW (docs/SERVICES.md).
+  `ecr:GetAuthorizationToken` ...) or carrying its own grants (`lakeformation:GetDataAccess`,
+  which AWS's suggested Lake Formation data analyst policy allows on `*`, `s3:GetDataAccess`),
+  generated values and metadata stay LOW (docs/SERVICES.md).
 - **cloudtrail-001 and CloudTrail Lake (lot 179):** without a logging trail the risk said "only
   the 90-day Event history of management events remains", though a CloudTrail Lake event data
-  store may record them (kept up to 3,653 days). The check reads the region's event data stores
-  (`cloudtrail:ListEventDataStores`, added to the documented policy): ingesting (`ENABLED`) stores
-  selecting read and write management events (in one store or across several) make the finding
-  MEDIUM, naming them (no trail delivers the events to S3 or CloudWatch Logs: CloudTrail.1 still
-  wants a multi-region trail); read or write only, HIGH; none, CRITICAL, the text saying no trail
-  or event data store of the region records them (a multi-region store of another region is not
-  listed there); unreadable, CRITICAL, the error recorded and the text saying the stores could
-  not be read.
+  store may record them (kept up to 3,653 days). The check lists the region's event data stores
+  and reads each one (`cloudtrail:ListEventDataStores`, `cloudtrail:GetEventDataStore`, added to
+  the documented policy: ListEventDataStores no longer returns a store's status nor its
+  selectors): ingesting (`ENABLED`) stores whose selectors take every read and every write
+  management event (in one store or across several; a selector with only `eventCategory` and
+  `readOnly`, compared with `Equals`) make the finding MEDIUM, naming them (no trail delivers the
+  events to S3 or CloudWatch Logs: CloudTrail.1 still wants a multi-region trail); part of them
+  (read or write only, or a selector narrowed by `eventName`, `eventSource`,
+  `userIdentity.arn` ... or another operator), HIGH; none, CRITICAL, the text saying no trail or
+  event data store of the region records them (a multi-region store of another region is not
+  listed there); a list or store that cannot be read, CRITICAL (unless the stores read record
+  every management event), the error recorded and the text saying the stores could not be read.
+  AWS closes CloudTrail Lake to new customers from May 31, 2026 (CloudTrail API Reference,
+  ListEventDataStores); existing stores keep working.
 - **Public exposure: wide public CIDRs (lot 179):** a security group admitting 0.0.0.0/1 (half of
   the IPv4 internet) gave "SG restricted ✓". A rule admitting a public CIDR as wide as sg-005's
   "wide CIDR" (IPv4 /16 or wider, IPv6 /48 or wider; the same helper, outside the private,

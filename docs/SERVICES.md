@@ -470,13 +470,26 @@ the text itself. A named boundary that does not exist cannot be created when ano
 account has its friendly name (under any path, in any case); deleting that policy first, then
 creating it, is not modelled.
 
+`aws-cloudtrail-001`, when no trail logs in the region, lists the region's CloudTrail Lake event
+data stores and reads each one (`GetEventDataStore`: ListEventDataStores no longer returns a store's
+status nor its selectors). Ingesting (`ENABLED`) stores whose selectors take every read and every
+write management event (a selector holding only `eventCategory` = `Management` and `readOnly`,
+compared with `Equals`; in one store or across several) make the finding MEDIUM: the events are
+kept and queryable, but no trail delivers them to S3 or CloudWatch Logs (CloudTrail.1). Part of
+them (read or write only, or a selector narrowed by `eventName`, `eventSource`, `eventType`,
+`userIdentity.arn`, `sessionCredentialFromConsole` or another operator) is HIGH; none (a store
+without selectors included) CRITICAL. A store or list that cannot be read is CRITICAL, "could not
+be read", unless the stores read take every management event. A multi-region store homed in
+another region is not listed in this one: the CRITICAL text says so. AWS closes CloudTrail Lake to
+new customers from May 31, 2026 (CloudTrail API Reference, ListEventDataStores).
+
 `aws-iam-009` rates an Allow of reads only (Describe, List, Get, BatchGet, Head, View, Lookup,
 Search) on every resource LOW "read-only", except sensitive reads, rated HIGH ("allows sensitive
 reads"): reads whose answer is a secret or stored data, not metadata. A Get / BatchGet action is
 one when its answer holds a password, token, key or temporary credentials of a cluster, a session,
 a connection or another identity (`redshift:GetClusterCredentials`,
 `elasticmapreduce:GetClusterSessionCredentials`, `lakeformation:GetTemporaryGlueTableCredentials`,
-`s3:GetDataAccess`, `codepipeline:GetJobDetails` ...), a secret kept in a configuration (the
+`codepipeline:GetJobDetails` ...), a secret kept in a configuration (the
 basic-auth `user:password` of `amplify:GetApp`, the source-control token of `glue:GetJob`, the
 Salesforce token of `iot:GetTopicRule`), or stored content (`s3:GetObject`, `ebs:GetSnapshotBlock`,
 `glacier:GetJobOutput`, `kinesisvideo:GetMedia`, `omics:GetReadSet`,
@@ -485,7 +498,9 @@ the Service Authorization Reference, of every Get / BatchGet operation of botoco
 whose name or answer names credentials, passwords, secrets, tokens, keys, or a blob / stream.
 Not sensitive: credentials of the caller itself with its own permissions (`sts:GetSessionToken`,
 `sts:GetFederationToken`, `ecr:GetAuthorizationToken`, `codeartifact:GetAuthorizationToken`,
-`connect:GetFederationToken`), a newly generated value (`secretsmanager:GetRandomPassword`), public
+`connect:GetFederationToken`) or carrying its own Lake Formation / S3 Access Grants grants
+(`lakeformation:GetDataAccess`, allowed on `*` by AWS's suggested Lake Formation data analyst
+policy, and `s3:GetDataAccess`), a newly generated value (`secretsmanager:GetRandomPassword`), public
 keys and key metadata, and `secretsmanager:BatchGetSecretValue`, which also needs
 `secretsmanager:GetSecretValue` on each secret.
 
