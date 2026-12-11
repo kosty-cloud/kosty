@@ -270,11 +270,16 @@ def test_deny_on_the_roles_own_arn(deny, left):
     assert _iam018([_app(own, deny)]) == [('app', name) for name in left]
 
 
+# a boundary statement admitting a path the roles below lack (lot 168: a write onto oneself
+# under a boundary is a path only when the boundary admits more than it has now)
+MORE = _allow(['iam:PassRole', 'lambda:*'], '*')
+
+
 def test_permissions_boundary_and_the_roles_own_arn():
     own = f'arn:aws:iam::{ACCOUNT_ID}:role/app'
-    allowing = _managed('b-own', _allow('iam:PutRolePolicy', own))
+    allowing = _managed('b-own', _allow('iam:PutRolePolicy', own), MORE)
     narrow = _managed('b-s3', _allow('s3:*', '*'))
-    deny_own = _managed('b-deny', _allow('iam:PutRolePolicy', own), _deny('iam:PutRolePolicy', own))
+    deny_own = _managed('b-deny', _allow('iam:PutRolePolicy', own), _deny('iam:PutRolePolicy', own), MORE)
     identity = _allow(SELF_WRITE, own)
     roles = [_app(identity, name='app', boundary=allowing['Arn']),
              _app(identity, name='app', boundary=narrow['Arn']),
@@ -373,7 +378,8 @@ def test_aws_managed_boundary_naming_an_attached_policy():
     mine = _managed('app-perms', _allow('s3:GetObject', '*'))
     role = _attached(_app(_allow('iam:CreatePolicyVersion', POLICY),
                           boundary='arn:aws:iam::aws:policy/SomeBoundary'), mine)
-    document = {'Version': '2012-10-17', 'Statement': [_allow('iam:CreatePolicyVersion', 'arn:aws:iam::*:policy/app-perms')]}
+    document = {'Version': '2012-10-17', 'Statement': [_allow('iam:CreatePolicyVersion', 'arn:aws:iam::*:policy/app-perms'),
+                                                       MORE]}
     with patch.object(_authz, 'aws_managed_document', return_value=document):
         assert _iam018([role], policies=[mine]) == [('app', 'CreatePolicyVersion')]
 
@@ -388,8 +394,8 @@ def test_deny_on_one_attached_policy_keeps_the_grant_on_another():
 
 def test_boundary_and_an_attached_policy():
     mine = _managed('app-perms', _allow('s3:GetObject', '*'))
-    allowing = _managed('b-own', _allow('iam:CreatePolicyVersion', POLICY))
-    elsewhere = _managed('b-other', _allow('iam:CreatePolicyVersion', f'arn:aws:iam::{ACCOUNT_ID}:policy/other'))
+    allowing = _managed('b-own', _allow('iam:CreatePolicyVersion', POLICY), MORE)
+    elsewhere = _managed('b-other', _allow('iam:CreatePolicyVersion', f'arn:aws:iam::{ACCOUNT_ID}:policy/other'), MORE)
     for boundary, expected in ((allowing, [('app', 'CreatePolicyVersion')]), (elsewhere, [])):
         role = _attached(_app(_allow('iam:CreatePolicyVersion', POLICY), boundary=boundary['Arn']), mine)
         assert _iam018([role], policies=[mine, boundary]) == expected
@@ -635,8 +641,9 @@ def test_an_aws_managed_boundary_is_no_policy_of_ones_own():
 
 
 def test_risk_text_when_the_boundary_limits_a_broad_grant_to_oneself():
-    """Review: identity PutRolePolicy on *, boundary allowing it on the role's own ARN only."""
-    role, b = _bounded([_allow('iam:PutRolePolicy', '*')], _allow('iam:PutRolePolicy', OWN))
+    """Review: identity PutRolePolicy on *, boundary allowing it on the role's own ARN only
+    (and admitting PassRole + Lambda, lot 168: else capped, no path)."""
+    role, b = _bounded([_allow('iam:PutRolePolicy', '*')], _allow('iam:PutRolePolicy', OWN), MORE)
     assert _risks([role], [b]) == [('app', 'PutRolePolicy', 'Can write an admin inline policy on itself')]
 
 

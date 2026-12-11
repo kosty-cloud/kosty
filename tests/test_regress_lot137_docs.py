@@ -486,6 +486,16 @@ CHANGES = [
     ('rds-001 / rds-002: a Serverless v2 reader of tier 0 / 1 counts as its writer up to MaxCapacity',
      'up to "the maximum ACU value specified for the cluster"', 'Costs',
      "counts as its writer up to the cluster's `MaxCapacity`"),
+    # lot 168 (audit 43)
+    ("iam-018: a boundary and an identity grant on oneself must meet on the same resource",
+     'iam-018: a permissions boundary meets a grant on oneself on the same resource', 'Security',
+     'Under a permissions boundary, only when the boundary allows the write on that same ARN or\n    policy'),
+    ("iam-018: a write onto oneself capped by the boundary is no path",
+     'iam-018: a permissions boundary caps a write onto oneself', 'Severity and scope',
+     'Under a permissions boundary it is one only\n    when the boundary allows that write on that user too and admits more than the user has'),
+    ("iam-018: Put*PermissionsBoundary guarded by iam:PermissionsBoundary sets only the named policies",
+     'iam-018: a boundary that may be set only to named policies', 'Security',
+     'allowed only\n    with an `iam:PermissionsBoundary` condition naming some policies'),
 ]
 
 
