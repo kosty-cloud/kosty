@@ -162,7 +162,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-iam-015` | `kosty iam check-assumerole-wildcard` | security | global | Find policies granting sts:AssumeRole with wildcard |
 | `aws-iam-016` | `kosty iam check-shared-lambda-roles` | security | regional | Find Lambda functions sharing execution roles |
 | `aws-iam-017` | `kosty iam check-multiple-access-keys` | security | global | Find users with multiple active access keys |
-| `aws-iam-018` | `kosty iam check-privilege-escalation` | security | global | Detect privilege escalation paths (21 patterns) |
+| `aws-iam-018` | `kosty iam check-privilege-escalation` | security | global | Detect privilege escalation paths (25 patterns) |
 
 ### KMS (1 check)
 
@@ -414,7 +414,10 @@ case-sensitive; `iam:PutRolePolicy` / `iam:AttachRolePolicy` on it), and the cus
 policies attached to the principal or its groups (`iam:CreatePolicyVersion` on them;
 `iam:SetDefaultPolicyVersion` when the policy has another version). Another role's ARN or a
 policy not attached to it stays one specific resource, not counted (the patterns read broad
-grants).
+grants). Removing or replacing one's own permissions boundary (`iam:Delete/Put*PermissionsBoundary`
+on one's own ARN) or rewriting one's own customer-managed boundary policy is a path only when
+the identity policies grant more than the boundary: administrator access, or a path the
+boundary blocks.
 
 ---
 

@@ -230,7 +230,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - iam-009: read-only or telemetry-only (logs, X-Ray, metrics) writes on every resource
     are LOW (the Lambda execution policy was HIGH).
   - iam-018: an admin policy written on one's own user (`user/${aws:username}`) is an
-    escalation; a Deny on one region only no longer counts everywhere.
+    escalation (not under a Deny that reaches that user, `NotResource` form included); a Deny
+    on one region only no longer counts everywhere.
   - iam-003 skips a root without password and access keys (centralized root access).
   - sagemaker-001 skips asynchronous endpoints; ebs-005 honours snapshot Block Public
     Access; lambda-003 flags `provided.al2`.
@@ -435,6 +436,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     ARN, and a user or role allowed `iam:CreatePolicyVersion` on a customer-managed policy
     attached to it (or to its groups), or `iam:SetDefaultPolicyVersion` on one with another
     version: both grant themselves administrator access (no finding in 3.13.0: more findings).
+  - iam-018 has four more patterns (25; its description said 21): a user or role allowed to
+    delete or replace its own permissions boundary (`iam:DeleteUserPermissionsBoundary`,
+    `iam:PutUserPermissionsBoundary`, `iam:DeleteRolePermissionsBoundary`,
+    `iam:PutRolePermissionsBoundary` on its own ARN) when its identity policies grant more
+    than the boundary (administrator access or another path); `iam:CreatePolicyVersion` /
+    `iam:SetDefaultPolicyVersion` on its own customer-managed boundary policy count on the same
+    condition. No finding in 3.13.0: more findings.
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
@@ -1943,6 +1951,29 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   admin policy to itself", "Can write an admin version of a policy attached to itself", "Can
   make another version of a policy attached to itself the default"); the other findings keep
   theirs.
+- **iam-018: one's own permissions boundary, and `NotResource` Denies on oneself:** a role or
+  user allowed to remove or replace its own permissions boundary
+  (`iam:Delete/PutRolePermissionsBoundary`, `iam:Delete/PutUserPermissionsBoundary`) or to
+  rewrite its own customer-managed boundary policy (`iam:CreatePolicyVersion`, or
+  `iam:SetDefaultPolicyVersion` when it has another version) matched no pattern. Its effective
+  permissions are its identity policies within the boundary: lifting the boundary gives the
+  identity policies' (IAM User Guide, "Permissions boundaries for IAM entities"). Four patterns
+  (iam-018 has 25), "Role can escalate via DeleteRolePermissionsBoundary" ("Can delete its own
+  permissions boundary"), `PutRolePermissionsBoundary` ("Can replace its own permissions
+  boundary") and the User ones, and the boundary policy rewrite ("Can rewrite its own
+  permissions boundary") are reported when the action is allowed on the principal's own ARN
+  (or boundary policy), by its policies and its boundary, and the identity policies alone
+  would make it administrator or give it a path it lacks within the boundary; an
+  administrator boundary, or identity policies granting nothing more, is no path. A `Deny ...
+  NotResource` naming one's own role or an attached or boundary policy denied it there too (a
+  role allowed `iam:PutRolePolicy` on itself under `Deny iam:* NotResource <its ARN>` had no
+  finding since the fix reading a role's own ARN; none in 3.13.0, which read neither): the
+  grants on oneself now remain. A `Deny ... NotResource` whose exceptions leave out one's own
+  user or role now removes the grants on oneself (`iam:PutUserPolicy` on
+  `user/${aws:username}` under `Deny iam:* NotResource ["arn:aws:iam::*:role*",
+  "arn:aws:ec2:*:*:*"]` was reported since this version's own-user rule, a path that statement
+  denies; 3.13.0 did not count one's own user). When a permissions boundary limits a broad
+  grant to oneself, the risk text says so.
 - **secretsmanager-002 and secrets managed by another service:** every secret without rotation
   was reported, including those another service manages (`OwningService`), which that service
   updates ("To update the secret, you must use EventBridge rather than Secrets

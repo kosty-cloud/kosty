@@ -1,10 +1,13 @@
+import copy
+
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.iam._permissions import (  # noqa: F401  (re-exported)
     _Permissions, _as_list, _extract, _extract_managed, _get_actions, _is_aws_managed, _is_broad_resource,
-    grants_everything, is_service_linked_role, permissions_from_snapshot, without_self_scope,
+    grants_everything, is_service_linked_role, only_self_scope, permissions_from_snapshot, without_boundary_policy,
+    without_self_scope,
 )
 from kosty.providers.aws.services.iam import _authz as authz
 from typing import List, TYPE_CHECKING
@@ -13,7 +16,7 @@ if TYPE_CHECKING:  # annotations only
     import boto3
 
 
-# 21 known privilege escalation patterns
+# 25 known privilege escalation patterns
 ESCALATION_PATTERNS = {
     'CreatePolicyVersion': {'actions': [['iam:CreatePolicyVersion']], 'risk': 'Can rewrite any policy to grant admin'},
     'SetDefaultPolicyVersion': {'actions': [['iam:SetDefaultPolicyVersion']], 'risk': 'Can activate a more permissive version'},
@@ -36,6 +39,16 @@ ESCALATION_PATTERNS = {
     'PassRole+DataPipeline': {'actions': [['iam:PassRole'], ['datapipeline:CreatePipeline']], 'risk': 'Can create pipeline with admin role', 'passed_to': 'datapipeline.amazonaws.com'},
     'PassRole+Glue': {'actions': [['iam:PassRole'], ['glue:CreateDevEndpoint']], 'risk': 'Can create Glue endpoint with admin role', 'passed_to': 'glue.amazonaws.com'},
     'AssumeRoleWildcard': {'actions': [['sts:AssumeRole']], 'risk': 'Can assume any role in the account'},
+    # Removing or replacing one's own permissions boundary: a path only when the
+    # identity policies grant more than the boundary allows (_boundary_gain).
+    'DeleteUserPermissionsBoundary': {'actions': [['iam:DeleteUserPermissionsBoundary']], 'own_boundary': 'User',
+                                      'risk': 'Can delete its own permissions boundary'},
+    'PutUserPermissionsBoundary': {'actions': [['iam:PutUserPermissionsBoundary']], 'own_boundary': 'User',
+                                   'risk': 'Can replace its own permissions boundary'},
+    'DeleteRolePermissionsBoundary': {'actions': [['iam:DeleteRolePermissionsBoundary']], 'own_boundary': 'Role',
+                                      'risk': 'Can delete its own permissions boundary'},
+    'PutRolePermissionsBoundary': {'actions': [['iam:PutRolePermissionsBoundary']], 'own_boundary': 'Role',
+                                   'risk': 'Can replace its own permissions boundary'},
 }
 
 # Risk of a path open only on the principal itself: its own role ARN, a policy
@@ -46,9 +59,14 @@ SELF_RISKS = {
     'CreatePolicyVersion': 'Can write an admin version of a policy attached to itself',
     'SetDefaultPolicyVersion': 'Can make another version of a policy attached to itself the default',
 }
+# ... open only on its own permissions boundary policy (lot 166 review)
+BOUNDARY_RISKS = {
+    'CreatePolicyVersion': 'Can rewrite its own permissions boundary',
+    'SetDefaultPolicyVersion': 'Can make another version of its own permissions boundary the default',
+}
 
 
-@register_check(check_id="aws-iam-018", service="IAM", provider="aws", finding_type=FindingType.SECURITY, description="Detect privilege escalation paths (21 patterns)", region_scope="global")
+@register_check(check_id="aws-iam-018", service="IAM", provider="aws", finding_type=FindingType.SECURITY, description="Detect privilege escalation paths (25 patterns)", region_scope="global")
 def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False, **kwargs) -> List[Finding]:
     """Scan all principals for known escalation vectors. Use --deep for SimulatePrincipalPolicy confirmation."""
     iam = session.client('iam')
@@ -103,6 +121,8 @@ def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False
                     risk = pattern['risk']
                     if pattern_name in SELF_RISKS and not _matches(without_self_scope(actions), pattern):
                         risk = SELF_RISKS[pattern_name]
+                        if pattern_name in BOUNDARY_RISKS and not _matches(without_boundary_policy(actions), pattern):
+                            risk = BOUNDARY_RISKS[pattern_name]
                     findings.append(Finding(
                         check_id="aws-iam-018", service="IAM",
                         resource_id=name, region=region, account_id=account_id,
@@ -124,13 +144,48 @@ def _matches(perms, pattern):
     Within a group, all actions must be present (also AND). This models
     multi-step escalation paths like PassRole + CreateFunction + InvokeFunction.
     """
-    for group in pattern['actions']:
-        if not all(perms.allows(a) for a in group):
-            return False
+    if not _allowed(perms, pattern):
+        return False
     # A PassRole limited by iam:PassedToService only escalates through the
     # services it may pass roles to.
     passed_to = pattern.get('passed_to')
-    return passed_to is None or not hasattr(perms, 'passes_role_to') or perms.passes_role_to(passed_to)
+    if not (passed_to is None or not hasattr(perms, 'passes_role_to') or perms.passes_role_to(passed_to)):
+        return False
+    own_boundary = pattern.get('own_boundary')
+    if own_boundary:
+        # one's own boundary (a boundary read), allowed on its own ARN (not on
+        # some other role or user only: the marker is the principal's own, of its type)
+        marker = 'iam/role-self' if own_boundary == 'Role' else 'iam/user-self'
+        return (getattr(perms, 'boundary', None) is not None
+                and _allowed(only_self_scope(perms, marker), pattern) and _boundary_gain(perms))
+    if any(a.endswith('PolicyVersion') for group in pattern['actions'] for a in group) \
+            and not _allowed(without_boundary_policy(perms), pattern):
+        # only on its own boundary policy: rewriting it lifts the boundary
+        return _boundary_gain(perms)
+    return True
+
+
+def _allowed(perms, pattern) -> bool:
+    """Every action of every group of *pattern* is allowed."""
+    return all(perms.allows(a) for group in pattern['actions'] for a in group)
+
+
+def _boundary_gain(perms) -> bool:
+    """Without its permissions boundary the principal would be administrator, or
+    have an escalation path it lacks with it: what removing, replacing or
+    rewriting its own boundary gains. Effective permissions are the
+    intersection of the identity policies and the boundary (IAM User Guide,
+    "Permissions boundaries for IAM entities"); when the identity policies grant
+    nothing more (on these paths), lifting the boundary gains nothing. The
+    bounded side is read without the rewrite of the boundary policy itself
+    (the path being judged)."""
+    bounded = without_boundary_policy(perms)
+    free = copy.copy(bounded)   # (no boundary left to rewrite)
+    free.boundary = None
+    if grants_everything(free) and not grants_everything(bounded):
+        return True
+    return any(_matches(free, p) and not _matches(bounded, p)
+               for p in ESCALATION_PATTERNS.values() if not p.get('own_boundary'))
 
 
 def _simulate(iam, arn, pattern):

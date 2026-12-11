@@ -452,6 +452,13 @@ CHANGES = [
     ('secretsmanager-002 skips the secrets of services without managed rotation',
      'secretsmanager-002 and secrets managed by another service', 'Findings that change',
      'secretsmanager-002 skips the secrets another service manages'),
+    # lot 166 review
+    ('iam-018: four patterns for removing / replacing / rewriting one\'s own permissions boundary',
+     "iam-018: one's own permissions boundary, and `NotResource` Denies on oneself", 'Security',
+     'iam-018 has four more patterns (25; its description said 21)'),
+    ('iam-018: a Deny NotResource leaving out one\'s own user removes the own-user escalation',
+     'now removes the grants on oneself', 'Severity and scope',
+     'not under a Deny that reaches that user, `NotResource` form included'),
 ]
 
 
