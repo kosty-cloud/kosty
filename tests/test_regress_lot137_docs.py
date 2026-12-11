@@ -558,6 +558,16 @@ CHANGES = [
     ('audit --profiles tries every file and lists each failure',
      'Every file is\n  tried now and each failure listed', 'Exit codes',
      'no longer\n    stops the other writes'),
+    # lot 173 (audit 45)
+    ('bedrock-012 reports only models with batch inference, non-streaming calls (fewer findings)',
+     'bedrock-012 reported models without batch inference', 'Costs',
+     'bedrock-012 reports only the\n    models the Bedrock user guide lists as supporting batch inference'),
+    ('bedrock-011 judges the model behind an application inference profile (more findings)',
+     'bedrock-011 missed models behind an application inference profile', 'Costs',
+     'bedrock-011\n    judges the model behind an application inference profile'),
+    ('bedrock-011 / bedrock-012 warn on S3-only invocation logging, exit code unchanged',
+     'bedrock-011 / bedrock-012 with logging to Amazon S3 only', 'Messages',
+     'warn when Bedrock invocation logging goes to Amazon S3\n    only'),
 ]
 
 
