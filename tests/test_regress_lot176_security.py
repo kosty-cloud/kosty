@@ -223,7 +223,6 @@ def test_cors_is_shown_never_rated(cors, entry):
      'Auth AWS_IAM (any AWS account allowed by the policy) ✗', 'critical'),
     ([_statement(condition={'StringLike': {'lambda:FunctionUrlAuthType': 'AWS_*'}})], None,
      'Auth AWS_IAM (any AWS account allowed by the policy) ✗', 'critical'),
-    (None, 'AccessDeniedException', 'Auth AWS_IAM, resource policy unknown (unreadable)', 'critical'),
 ])
 def test_iam_auth_url_with_a_grant_to_every_account(statements, error, entry, level):
     """Review 3 (lot 176): AWS_IAM with lambda:InvokeFunctionUrl granted to Principal "*" lets
@@ -231,6 +230,14 @@ def test_iam_auth_url_with_a_grant_to_every_account(statements, error, entry, le
     (result,), errors = _lambda_url(statements, error=error, auth='AWS_IAM', cors={'AllowOrigins': ['*']})
     assert result['Protections'] == [entry, 'CORS wildcard ✗'] and bool(errors) == bool(error)
     assert result['severity'] == level
+
+
+def test_iam_auth_url_with_an_unreadable_policy():
+    """Review 4: authentication is known (rated ✓), the policy is not (unknown, counts as none):
+    HIGH "Partially Protected" (review 3: CRITICAL; 3.13.0: INFO, the policy was never read)."""
+    (result,), errors = _lambda_url(error='AccessDeniedException', auth='AWS_IAM')
+    assert result['Protections'] == ['Auth AWS_IAM ✓', 'Resource policy unknown (unreadable)'] and errors
+    assert (result['severity'], result['ExposureLevel']) == ('high', 'Exposed & Partially Protected')
 
 
 # --- 3. iam-001: the admin test of iam-008 / iam-018 ---------------------------------------------
@@ -560,8 +567,18 @@ def _rule6(port, cidr):
      'SG open to internet on listener ports 53 (public by design)'),
     ([_group('sg-1', _ruleu(443, 443, '0.0.0.0/0'))], [(443, 'TLS')], None, 'SG restricted ✓'),
     ([_group('sg-1', _ruleu(443, 443, '0.0.0.0/0'))], [(443, 'SSL')], None, 'SG restricted ✓'),      # Classic LB
-    ([_group('sg-1', _ruleu(443, 443, '0.0.0.0/0'))], [(443, 'GENEVE')], None,                  # unknown: both
+    ([_group('sg-1', _ruleu(443, 443, '0.0.0.0/0'))], [(443, 'SCTP')], None,                    # unknown: both
      OPEN_443),
+    ([_group('sg-1', _rule(443, '0.0.0.0/0'))], [(443, 'SCTP')], None, OPEN_443),
+    # review 4: QUIC over UDP, TCP_QUIC both, GENEVE UDP
+    ([_group('sg-1', _rule(443, '0.0.0.0/0'), _ruleu(443, 443, '203.0.113.0/24'))], [(443, 'QUIC')], None,
+     'SG restricted ✓'),
+    ([_group('sg-1', _ruleu(443, 443, '0.0.0.0/0'))], [(443, 'QUIC')], None, OPEN_443),
+    ([_group('sg-1', _rule(443, '0.0.0.0/0'))], [(443, 'TCP_QUIC')], None, OPEN_443),
+    ([_group('sg-1', _ruleu(443, 443, '0.0.0.0/0'))], [(443, 'TCP_QUIC')], None, OPEN_443),
+    ([_group('sg-1', _rule(6081, '0.0.0.0/0'))], [(6081, 'GENEVE')], None, 'SG restricted ✓'),
+    ([_group('sg-1', _ruleu(6081, 6081, '0.0.0.0/0'))], [(6081, 'GENEVE')], None,
+     'SG open to internet on listener ports 6081 (public by design)'),
     ([_group('sg-1', {'IpProtocol': '-1', 'IpRanges': [{'CidrIp': '0.0.0.0/0'}]})], [(53, 'UDP')], None,
      'SG open to internet on listener ports 53 (public by design)'),                             # all traffic
     ([_group('sg-1', {'IpProtocol': 'icmp', 'FromPort': -1, 'ToPort': -1, 'IpRanges': [{'CidrIp': '0.0.0.0/0'}]})],
@@ -617,19 +634,22 @@ TLS = [{'Protocol': 'TLS', 'Port': 443}]
 def test_alb_and_nlb_security_groups_are_rated():
     """Review (lot 176): HTTPS not rated, an ALB / NLB had no rated entry but WAF: every NLB was
     CRITICAL whatever its security groups."""
-    lbs = [_alb('dns', 'sg-dns', kind='network'), _alb('open', 'sg-open'), _alb('closed', 'sg-closed'), _alb('waf-open', 'sg-open'), _alb('waf-closed', 'sg-closed'),
+    lbs = [_alb('quic', 'sg-quic', kind='network'), _alb('dns', 'sg-dns', kind='network'), _alb('open', 'sg-open'), _alb('closed', 'sg-closed'), _alb('waf-open', 'sg-open'), _alb('waf-closed', 'sg-closed'),
            _alb('nlb-closed', 'sg-closed', kind='network'), _alb('nlb-none', kind='network'),
            _alb('v6', 'sg-open', address='dualstack-without-public-ipv4'),
            _alb('v4-six', 'sg-six'), _alb('dual-six', 'sg-six', address='dualstack')]
     groups = [_group('sg-open', _rule(443, '0.0.0.0/0')), _group('sg-closed', _rule(443, '203.0.113.0/24')),
               _group('sg-six', _rule6(443, '::/0')),
-              _group('sg-dns', _rule(53, '0.0.0.0/0'), _ruleu(53, 53, '203.0.113.0/24'))]
+              _group('sg-dns', _rule(53, '0.0.0.0/0'), _ruleu(53, 53, '203.0.113.0/24')),
+              _group('sg-quic', _rule(443, '0.0.0.0/0'), _ruleu(443, 443, '203.0.113.0/24'))]
     listeners = {lb['LoadBalancerName']: TLS if lb['Type'] == 'network' else HTTPS for lb in lbs}
     listeners['dns'] = [{'Protocol': 'UDP', 'Port': 53}]   # review 3: its UDP rule decides, not the TCP one
+    listeners['quic'] = [{'Protocol': 'QUIC', 'Port': 443}]   # review 4: QUIC is UDP
     waf = {lb['LoadBalancerArn'] for lb in lbs if lb['LoadBalancerName'].startswith('waf')}
     found = _balancers(lbs, groups, listeners, waf)
     assert found == {
         'dns': ('info', ['HTTPS ✗', 'SG restricted ✓']),
+        'quic': ('info', ['HTTPS ✗', 'SG restricted ✓']),
         'open': ('critical', ['WAF ✗', 'HTTPS ✓', OPEN_443]),
         'closed': ('high', ['WAF ✗', 'HTTPS ✓', 'SG restricted ✓']),
         'waf-open': ('info', ['WAF ✓', 'HTTPS ✓', OPEN_443]),   # a public website: as 3.13.0

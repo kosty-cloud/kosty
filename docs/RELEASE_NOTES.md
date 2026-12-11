@@ -374,12 +374,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     then (3.13.0: every NONE URL, HIGH "Partially Protected"). An AWS_IAM URL whose policy grants
     `lambda:InvokeFunctionUrl` to Principal `*` without a caller pinned (any principal of any AWS
     account may invoke it) is CRITICAL "Auth AWS_IAM (any AWS account allowed by the policy) ✗"
-    (3.13.0: INFO "Auth AWS_IAM ✓"). It reads `lambda:GetPolicy` (already in the documented
-    policy) for each URL.
+    (3.13.0: INFO "Auth AWS_IAM ✓"); one whose policy cannot be read is HIGH "Partially
+    Protected" ("Auth AWS_IAM ✓" and "Resource policy unknown (unreadable)"; 3.13.0: INFO, the
+    policy was never read). It reads `lambda:GetPolicy` (already in the documented policy) for
+    each URL.
   - Public exposure: an OpenSearch domain without an access policy carries "Access Policy ✓
     (none: IAM principals of the account only)" (HIGH, as in 3.13.0, which showed no entry); a
     load balancer's listener is compared with the security-group rules of its own transport
-    (UDP for a UDP listener, both for TCP_UDP, TCP otherwise).
+    (TCP for HTTP / HTTPS / TCP / TLS / SSL, UDP for UDP / QUIC / GENEVE, both for TCP_UDP /
+    TCP_QUIC and for a protocol kosty does not know).
   - cloudtrail-001's risk text without a logging trail names the CloudTrail Event history (90
     days of management events, always on) instead of "blind to all API activity".
 - **Costs:**
@@ -2657,10 +2660,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   ✓ (none: IAM principals of the account only)", as a policy naming the account's principals. A
   load balancer's listener ports were compared with the rules of any protocol (a UDP rule open to
   the internet "opened" an HTTPS listener): HTTP / HTTPS / TCP / TLS / SSL listeners now meet the
-  TCP rules, UDP ones the UDP rules, TCP_UDP both (all-traffic rules both; ICMP none). An AWS_IAM
+  TCP rules, UDP / QUIC (over UDP, RFC 9000) / GENEVE (UDP 6081) ones the UDP rules, TCP_UDP /
+  TCP_QUIC and unknown protocols both (all-traffic rules both; ICMP none). An AWS_IAM
   Lambda URL whose policy grants `lambda:InvokeFunctionUrl` to Principal `*` without a caller
   pinned lets any principal of any AWS account invoke it (as S3 AuthenticatedUsers): "Auth AWS_IAM
-  (any AWS account allowed by the policy) ✗" instead of "Auth AWS_IAM ✓"; the same case for API
+  (any AWS account allowed by the policy) ✗" instead of "Auth AWS_IAM ✓"; when that policy cannot
+  be read, "Auth AWS_IAM ✓" stays (authentication is known) next to "Resource policy unknown
+  (unreadable)", which counts as none: HIGH "Partially Protected"; the same case for API
   Gateway AWS_IAM methods (a resource policy open to `*`) is not modelled yet. iam-001 without the
   IAM snapshot reads the permissions boundary GetRole returns (it was ignored), and looks the
   snapshot's roles up by name. iam-009 adds `gamelift:GetInstanceAccess` (a user name and a

@@ -806,9 +806,14 @@ class PublicExposureService:
                             # lets any principal of any AWS account invoke the URL (lot 176
                             # review 3), as S3 AuthenticatedUsers is public elsewhere.
                             granted = _public_url_grant(lam, func['FunctionName'], alias, 'AWS_IAM')
-                            protections.append('Auth AWS_IAM ✓' if granted is False
-                                               else 'Auth AWS_IAM (any AWS account allowed by the policy) ✗' if granted
-                                               else 'Auth AWS_IAM, resource policy unknown (unreadable)')
+                            if granted:
+                                protections.append('Auth AWS_IAM (any AWS account allowed by the policy) ✗')
+                            else:
+                                # authentication is known; an unreadable policy may still open
+                                # it to every account: unknown, counts as none (HIGH, not CRITICAL)
+                                protections.append('Auth AWS_IAM ✓')
+                                if granted is None:
+                                    protections.append('Resource policy unknown (unreadable)')
                         else:
                             protections.append(f'Auth {auth_type} ✗')
                             # AuthType NONE skips authentication, but "the function's
@@ -1125,8 +1130,12 @@ class PublicExposureService:
         return results
 
 
+# Listener protocol -> transport (ELBv2 ProtocolEnum and the Classic LB's SSL): QUIC runs over UDP
+# (RFC 9000), TCP_QUIC takes both on one port (ELB User Guide for Network Load Balancers,
+# "Listeners"), GENEVE (Gateway Load Balancer) is UDP 6081. Unknown protocols: both.
 _LISTENER_TRANSPORTS = {'HTTP': ('tcp',), 'HTTPS': ('tcp',), 'TCP': ('tcp',), 'TLS': ('tcp',), 'SSL': ('tcp',),
-                        'UDP': ('udp',), 'TCP_UDP': ('tcp', 'udp')}
+                        'UDP': ('udp',), 'TCP_UDP': ('tcp', 'udp'), 'QUIC': ('udp',), 'TCP_QUIC': ('tcp', 'udp'),
+                        'GENEVE': ('udp',)}
 
 
 def _public_url_grant(lam, function_name, qualifier=None, auth_type='NONE'):

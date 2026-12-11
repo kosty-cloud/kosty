@@ -483,7 +483,7 @@ naming, unless it is deleting, deleted, rejected, failed or expired (it carries 
 | Aurora cluster snapshots | restore=all | — (always critical) |
 | EBS Snapshots | createVolumePermission=all | — (always critical) |
 | API Gateway | public endpoint with a deployed stage (a REST API is invoked through a stage) | WAF, auth, resource policy restricting callers; throttling shown |
-| Lambda URLs | function URL with AuthType `AWS_IAM`, or `NONE` and a resource-based policy granting `lambda:InvokeFunctionUrl` to everyone (else every call answers 403) | auth type (`AWS_IAM` ✗ when the policy grants the URL to `*` unpinned: any AWS account), resource policy; CORS shown |
+| Lambda URLs | function URL with AuthType `AWS_IAM`, or `NONE` and a resource-based policy granting `lambda:InvokeFunctionUrl` to everyone (else every call answers 403) | auth type (`AWS_IAM` ✗ when the policy grants the URL to `*` unpinned: any AWS account; policy unreadable: "Resource policy unknown"), resource policy; CORS shown |
 | CloudFront | enabled distribution | WAF, signed URLs / cookies (✓ only when every cache behavior requires them; on some only: shown, not rated; no entry when none does); HTTPS, TLS 1.2, geo restriction shown |
 | OpenSearch | no VPC attachment | VPC, access policy (none: IAM principals of the account only, ✓), fine-grained access control (without anonymous access); encryption, HTTPS shown |
 | Redshift | PubliclyAccessible=true | SG restrictions; encryption shown |
@@ -494,7 +494,8 @@ naming, unless it is deleting, deleted, rejected, failed or expired (it carries 
 
 Only the entries that restrict who can reach or use the resource are rated: security groups
 (EC2, RDS, Redshift: an open port is a missing restriction; load balancers: "SG restricted ✓" when
-no listener port is open to the internet over its transport, TCP or UDP, an open listener port being
+no listener port is open to the internet over its transport (TCP; UDP for UDP / QUIC / GENEVE;
+both for TCP_UDP / TCP_QUIC), an open listener port being
 their purpose), public access CIDRs, VPC attachment, authentication (API Gateway methods, Lambda URL
 auth type, OpenSearch fine-grained access control, CloudFront signed URLs / cookies), resource policies (S3 Block Public Access, Lambda URL and
 API Gateway policies, OpenSearch access policy), WAF, and IMDSv2 on EC2 (it keeps an SSRF from
