@@ -145,10 +145,143 @@ def test_subdirectory_of_a_long_current_directory(deep):
 
 
 @posix
+def test_link_on_the_way_refused_in_a_long_current_directory(deep):
+    """Review: in a current directory longer than PATH_MAX, Python 3.13's resolve() could not see
+    `a -> ../OUTSIDE` (ENAMETOOLONG, taken for no link): a/b/r.json was written in OUTSIDE/b
+    without --allow-outside-cwd. The directory is opened one component at a time, no link
+    followed: refused on every Python."""
+    outside = deep / 'OUTSIDE'
+    (outside / 'b').mkdir(parents=True)
+    os.symlink(outside, 'a')
+    for name in ('a/b/r.json', 'a/r.json'):
+        with pytest.raises(SaveLocationError, match='symbolic link|outside the current directory'):
+            _write_with_hash('{}', name)
+    assert sorted(os.listdir(outside)) == ['b'] and os.listdir(outside / 'b') == []
+    os.mkdir('real')
+    os.symlink('real', 'inside')   # a link that stays inside: refused too, on every Python
+    with pytest.raises(SaveLocationError, match='Refusing to write through a symbolic link: .*inside'):
+        _write_with_hash('{}', 'inside/r.json')
+    assert os.listdir('real') == []
+
+
+@posix
+def test_relative_directory_through_a_link_refused_in_a_short_current_directory(tmp_path, monkeypatch):
+    """The same rule in an ordinary current directory: a relative directory name is opened as
+    given, one component at a time, a link on the way refused (it was followed when it stayed
+    inside). The --save-to value itself is still resolved first (lot 4): written through."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'real').mkdir()
+    (tmp_path / 'inside').symlink_to('real', target_is_directory=True)
+    with pytest.raises(SaveLocationError) as caught:
+        _write_with_hash('{}', 'inside/r.json')
+    assert str(caught.value) == (f"Refusing to write through a symbolic link: {tmp_path.resolve() / 'inside'}. "
+                                 "Remove it, or save the report elsewhere.")
+    assert _save('{}', 'unused', 'inside/r.json', 'json') == str(tmp_path.resolve() / 'real' / 'r.json')
+    assert sorted(os.listdir(tmp_path / 'real')) == ['r.json', 'r.json.sha256']
+
+
+@posix
+def test_parent_component_walked_as_the_system_does(tmp_path, monkeypatch):
+    """`..` in a relative name: out/../r.json is r.json; a link before it is refused (its `..`
+    is the parent of the link's target, not of the link)."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'out').mkdir()
+    (tmp_path / 'real' / 'sub').mkdir(parents=True)
+    (tmp_path / 'lnk').symlink_to(tmp_path / 'real' / 'sub', target_is_directory=True)
+    _write_with_hash('{}', 'out/../r.json')
+    assert (tmp_path / 'r.json').read_text(encoding='utf-8') == '{}'
+    with pytest.raises(SaveLocationError, match='symbolic link'):
+        _write_with_hash('{}', 'lnk/../r2.json')
+    assert not (tmp_path / 'r2.json').exists() and not (tmp_path / 'real' / 'r2.json').exists()
+
+
+@posix_user
+def test_unreadable_current_directory_still_written(tmp_path, monkeypatch):
+    """The current directory itself cannot be read (write + search only): the file is opened by
+    its path, a link at its name still refused."""
+    (tmp_path / 'cwd').mkdir()
+    (tmp_path / 'target').write_text('T', encoding='utf-8')
+    (tmp_path / 'cwd' / 'link.json').symlink_to(tmp_path / 'target')
+    monkeypatch.chdir(tmp_path / 'cwd')
+    os.chmod(tmp_path / 'cwd', 0o300)
+    try:
+        _write_with_hash('{}', 'r.json')
+        with pytest.raises(SaveLocationError, match='symbolic link'):
+            _write_with_hash('{}', 'link.json')
+    finally:
+        os.chmod(tmp_path / 'cwd', 0o755)
+    assert sorted(os.listdir(tmp_path / 'cwd')) == ['link.json', 'r.json', 'r.json.sha256']
+    assert (tmp_path / 'target').read_text(encoding='utf-8') == 'T'
+
+
+@posix_user
+def test_file_on_the_way_below_an_unreadable_directory(tmp_path, monkeypatch):
+    """A component that is a file, below a directory that cannot be read: "changed", not a raw
+    "Not a directory"."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'out').mkdir()
+    (tmp_path / 'out' / 'f').write_text('x', encoding='utf-8')
+    os.chmod(tmp_path / 'out', 0o300)
+    try:
+        with pytest.raises(SaveLocationError, match='it changed while being written'):
+            _write_with_hash('{}', 'out/f/r.json')
+    finally:
+        os.chmod(tmp_path / 'out', 0o755)
+
+
+@posix
+def test_component_swapped_for_a_link_after_its_lstat(tmp_path, monkeypatch):
+    """The race between a component's lstat and its open: O_NOFOLLOW refuses it ("changed");
+    it is not followed into the link's target."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'other').mkdir()
+    (tmp_path / 'out').symlink_to('other', target_is_directory=True)
+    real = os.stat
+
+    def lstat_before_the_swap(path, *args, dir_fd=None, follow_symlinks=True):
+        if path == 'out' and not follow_symlinks:
+            return real('other', dir_fd=dir_fd)   # still a directory when it was looked at
+        return real(path, *args, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+    monkeypatch.setattr(storage.os, 'stat', lstat_before_the_swap)
+    with pytest.raises(SaveLocationError, match='it changed while being written'):
+        _write_with_hash('{}', 'out/r.json')
+    assert os.listdir(tmp_path / 'other') == []
+
+
+@posix
+def test_report_name_taken(tmp_path, monkeypatch):
+    """Something at the name, the name not followed: a dangling link is there; nothing, or a
+    file where a directory is expected, is not."""
+    monkeypatch.chdir(tmp_path)
+    os.symlink('missing', 'dangling')
+    (tmp_path / 'f').write_text('x', encoding='utf-8')
+    assert [storage.report_name_taken(n) for n in ('dangling', 'f', 'none', 'f/x')] == [True, True, False, False]
+
+
+@posix_user
+def test_unreadable_directory_on_the_way_still_checked(tmp_path, monkeypatch):
+    """A directory kosty can search but not read cannot be opened: the components below it are
+    checked by lstat and the file opened by its path (as before); a link there is refused."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'out' / 'sub').mkdir(parents=True)
+    (tmp_path / 'outside').mkdir()
+    (tmp_path / 'out' / 'away').symlink_to(tmp_path / 'outside', target_is_directory=True)
+    os.chmod(tmp_path / 'out', 0o300)
+    try:
+        _write_with_hash('{}', 'out/sub/r.json')
+        with pytest.raises(SaveLocationError, match='symbolic link'):
+            _write_with_hash('{}', 'out/away/r.json', allow_outside_cwd=True)
+    finally:
+        os.chmod(tmp_path / 'out', 0o755)
+    assert sorted(os.listdir(tmp_path / 'out' / 'sub')) == ['r.json', 'r.json.sha256']
+    assert os.listdir(tmp_path / 'outside') == []
+
+
+@posix
 def test_directory_opened_relative_to_the_current_directory(tmp_path, monkeypatch):
-    """The directory of the file is opened by its path from the current directory ('.' for a
-    bare name, out for out/r.json and for its absolute form): never by an absolute path that
-    can exceed PATH_MAX. Outside the current directory (--allow-outside-cwd) it is absolute."""
+    """The directory of the file is opened from the current directory ('.'), one component at a
+    time (out for out/r.json and for its absolute form): never by an absolute path that can
+    exceed PATH_MAX. Outside the current directory (--allow-outside-cwd) from the root."""
     (tmp_path / 'cwd' / 'out').mkdir(parents=True)
     (tmp_path / 'away').mkdir()
     monkeypatch.chdir(tmp_path / 'cwd')
@@ -164,8 +297,8 @@ def test_directory_opened_relative_to_the_current_directory(tmp_path, monkeypatc
     _write_with_hash('{}', 'out/r.json')
     _write_with_hash('{}', str(tmp_path.resolve() / 'cwd' / 'out' / 's.json'))
     _write_with_hash('{}', str(tmp_path.resolve() / 'away' / 't.json'), allow_outside_cwd=True)
-    assert opened == ['.', '.', 'out', 'out', 'out', 'out',
-                      str(tmp_path.resolve() / 'away'), str(tmp_path.resolve() / 'away')]
+    away = ['/'] + list(tmp_path.resolve().parts[1:]) + ['away']
+    assert opened == ['.', '.'] + ['.', 'out'] * 4 + away * 2
 
 
 def _deep_kosty(kosty, tmp_path, levels):
@@ -209,31 +342,67 @@ def test_cli_default_report_in_a_long_current_directory(kosty, tmp_path, monkeyp
 # 2. A sidecar that cannot be written after the report was
 # --------------------------------------------------------------------------
 
+@pytest.fixture
+def no_deletion(monkeypatch):
+    """kosty deletes nothing while writing a report (review of lot 172: a stale .sha256 removed
+    through a directory swapped for a link deleted a file outside; a read-only one the user
+    protected was deleted)."""
+    def refuse(*args, **kwargs):
+        raise AssertionError(f'kosty deleted {args}')
+    for name in ('unlink', 'remove', 'rmdir'):
+        monkeypatch.setattr(os, name, refuse)
+
+
 @posix_user
 @pytest.mark.parametrize('folder', ['', 'out/'])
-def test_read_only_sidecar_says_saved_without_it_and_is_removed(tmp_path, monkeypatch, folder):
-    """Bug: "JSON report not saved: [Errno 13] ..." although the report was overwritten, and the
-    stale .sha256 (the digest of the old report) left: sha256sum -c failed."""
+def test_read_only_sidecar_says_saved_without_it_and_is_kept(tmp_path, monkeypatch, folder):
+    """Bug: "JSON report not saved: [Errno 13] ..." although the report was overwritten; the
+    stale .sha256 is named as no longer matching, never deleted (the user protected it)."""
     from kosty.cli.utils import not_saved_line
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'out').mkdir()
     (tmp_path / folder / 'r.json').write_text('old', encoding='utf-8')
     (tmp_path / folder / 'r.json.sha256').write_text('0000  r.json\n', encoding='utf-8')
     os.chmod(tmp_path / folder / 'r.json.sha256', 0o444)
-    with pytest.raises(SidecarNotSaved) as caught:
-        _write_with_hash('{"new": 1}', f'{folder}r.json')
+    with monkeypatch.context() as patched:
+        for name in ('unlink', 'remove', 'rmdir'):
+            patched.setattr(os, name, lambda *a, **k: pytest.fail(f'kosty deleted {a}'))
+        with pytest.raises(SidecarNotSaved) as caught:
+            _write_with_hash('{"new": 1}', f'{folder}r.json')
     assert (tmp_path / folder / 'r.json').read_text(encoding='utf-8') == '{"new": 1}'
-    assert not os.path.lexists(tmp_path / folder / 'r.json.sha256')
+    assert (tmp_path / folder / 'r.json.sha256').read_text(encoding='utf-8') == '0000  r.json\n'
     assert str(caught.value) == (f"{folder}r.json saved without its .sha256: [Errno 13] Permission denied: "
-                                 f"'{folder}r.json.sha256'; the previous {folder}r.json.sha256 was removed")
+                                 f"'{folder}r.json.sha256'; the {folder}r.json.sha256 left there does not match it")
     assert caught.value.report == f'{folder}r.json'
     assert not_saved_line('JSON', caught.value).startswith(f'\n❌ JSON report {folder}r.json saved without its .sha256')
 
 
+@posix
+def test_directory_swapped_before_the_note_deletes_nothing_outside(tmp_path, monkeypatch):
+    """Review: the directory swapped for a link to a directory outside after the .sha256 failed:
+    the file of that name outside was deleted. Nothing is deleted; at most a note."""
+    (tmp_path / 'VICTIM').mkdir()
+    (tmp_path / 'VICTIM' / 'r.json.sha256').write_text('user data\n', encoding='utf-8')
+    (tmp_path / 'cwd' / 'out' / 'r.json.sha256').mkdir(parents=True)   # the .sha256 fails: EISDIR
+    monkeypatch.chdir(tmp_path / 'cwd')
+    real = storage.open_report_file
+
+    def opening(path, *args, **kwargs):
+        try:
+            return real(path, *args, **kwargs)
+        finally:
+            if path.endswith('.sha256'):   # the attacker's swap, right after the failed open
+                os.rename('out', 'out.orig')
+                os.symlink(tmp_path / 'VICTIM', 'out')
+    monkeypatch.setattr(storage, 'open_report_file', opening)
+    with pytest.raises(SidecarNotSaved):
+        _write_with_hash('{}', 'out/r.json')
+    assert (tmp_path / 'VICTIM' / 'r.json.sha256').read_text(encoding='utf-8') == 'user data\n'
+
+
 @posix_user
 def test_read_only_hard_linked_sidecar_is_left(tmp_path, monkeypatch):
-    """A read-only .sha256 with another name (a backup's hard link): not removed (its other name
-    is no concern of kosty's), named as left."""
+    """A read-only .sha256 with another name (a backup's hard link): left, named."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'r.json.sha256').write_text('0000  r.json\n', encoding='utf-8')
     os.chmod(tmp_path / 'r.json.sha256', 0o444)
@@ -244,22 +413,10 @@ def test_read_only_hard_linked_sidecar_is_left(tmp_path, monkeypatch):
     assert (tmp_path / 'r.json.sha256').read_text(encoding='utf-8') == '0000  r.json\n'
 
 
-@posix
-def test_discard_leaves_what_is_no_plain_file(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / 'target').write_text('T', encoding='utf-8')
-    os.symlink('target', 'link')
-    os.mkfifo('fifo')
-    (tmp_path / 'plain').write_text('p', encoding='utf-8')
-    assert [storage.discard_report_file(n) for n in ('link', 'fifo', 'plain', 'missing')] == [
-        'left', 'left', 'removed', 'absent']
-    assert sorted(os.listdir(tmp_path)) == ['fifo', 'link', 'target']
-
-
 @posix_user
-def test_sidecar_that_cannot_be_removed_is_named(tmp_path, monkeypatch):
+def test_sidecar_in_a_read_only_directory_is_named(tmp_path, monkeypatch):
     """The directory is read-only (the report, writable, overwritten in place): the stale
-    .sha256 can be neither written nor removed; the message says it does not match."""
+    .sha256 cannot be written; the message says it does not match."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'out').mkdir()
     (tmp_path / 'out' / 'r.json').write_text('old', encoding='utf-8')
@@ -278,7 +435,7 @@ def test_sidecar_that_cannot_be_removed_is_named(tmp_path, monkeypatch):
         "the out/r.json.sha256 left there does not match it")
 
 
-def test_directory_at_the_sidecar_name_is_left_and_named(tmp_path, monkeypatch):
+def test_directory_at_the_sidecar_name_is_left_and_named(tmp_path, monkeypatch, no_deletion):
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'r.json.sha256').mkdir()
     (tmp_path / 'r.json.sha256' / 'keep').write_text('k', encoding='utf-8')
@@ -290,8 +447,8 @@ def test_directory_at_the_sidecar_name_is_left_and_named(tmp_path, monkeypatch):
     assert str(caught.value).endswith("'r.json.sha256'; the r.json.sha256 left there does not match it")
 
 
-def test_sidecar_write_failure_removes_the_partial_sidecar(tmp_path, monkeypatch):
-    """The .sha256 opened (emptied), its write failing (a full disk): removed, not left empty."""
+def test_sidecar_write_failure_names_the_partial_sidecar(tmp_path, monkeypatch, no_deletion):
+    """The .sha256 opened (emptied), its write failing (a full disk): named, not deleted."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'r.json.sha256').write_text('0000  r.json\n', encoding='utf-8')
     real = storage.open_report_file
@@ -316,11 +473,11 @@ def test_sidecar_write_failure_removes_the_partial_sidecar(tmp_path, monkeypatch
     with pytest.raises(SidecarNotSaved) as caught:
         _write_with_hash('{}', 'r.json')
     assert str(caught.value) == ("r.json saved without its .sha256: [Errno 28] No space left on device; "
-                                 "the previous r.json.sha256 was removed")
-    assert sorted(os.listdir(tmp_path)) == ['r.json']
+                                 "the r.json.sha256 left there does not match it")
+    assert sorted(os.listdir(tmp_path)) == ['r.json', 'r.json.sha256']
 
 
-def test_new_sidecar_failure_names_nothing_left(tmp_path, monkeypatch):
+def test_new_sidecar_failure_names_nothing_left(tmp_path, monkeypatch, no_deletion):
     """Nothing was at the .sha256 name: no note."""
     monkeypatch.chdir(tmp_path)
     real = storage.open_report_file
@@ -374,7 +531,8 @@ def test_cli_read_only_sidecar_exit_1_saved_without_it(kosty, tmp_path):
     report = tmp_path.resolve() / 'out' / 'r.json'
     assert f'❌ JSON report {report} saved without its .sha256: [Errno 13] Permission denied' in result.stderr
     assert 'not saved' not in result.stderr and 'Traceback' not in result.stderr
-    assert sorted(os.listdir(tmp_path / 'out')) == ['r.json']
+    assert 'r.json.sha256 left there does not match it' in result.stderr
+    assert sorted(os.listdir(tmp_path / 'out')) == ['r.json', 'r.json.sha256']
 
 
 # --------------------------------------------------------------------------
@@ -495,6 +653,22 @@ def test_profiles_all_written_raise_nothing(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     saved = _save_reports(_runner(('a', 'b')), 'all')
     assert len(saved) == 5 and all(os.path.isfile(name + '.sha256') for name in saved)
+
+
+def test_profiles_timeout_after_failures_prints_them(tmp_path, monkeypatch, capsys):
+    """Review: a timeout following failures collected earlier: the earlier ones were never
+    printed (the timeout message alone)."""
+    from kosty.core import multi_profile_runner
+    monkeypatch.chdir(tmp_path)
+
+    def write(content, filename, **kwargs):
+        if 'kosty_audit_a_' in filename:
+            raise OSError(28, 'No space left on device')
+        raise TimeoutError('operation timed out after 30s')
+    monkeypatch.setattr(multi_profile_runner, '_write_with_hash', write)
+    with pytest.raises(TimeoutError):
+        _save_reports(_runner(('a', 'b')), 'json')
+    assert '❌ [a] JSON report not saved: [Errno 28] No space left on device' in capsys.readouterr().err
 
 
 def test_profiles_timeout_still_stops(tmp_path, monkeypatch):
@@ -689,6 +863,12 @@ def test_directory_swapped_for_a_link_is_refused_by_name(tmp_path, monkeypatch):
     (tmp_path / 'other').mkdir()
     (tmp_path / 'out').symlink_to('other', target_is_directory=True)
     lexical = tmp_path.resolve() / 'out'   # as if resolved before the swap
+    with pytest.raises(SaveLocationError) as caught:
+        storage._open_directory(lexical, os.O_NOFOLLOW)
+    assert str(caught.value) == (f"Refusing to write through a symbolic link: {lexical}. Remove it, or save "
+                                 "the report elsewhere.")
+    os.unlink(tmp_path / 'out')
+    (tmp_path / 'out').write_text('a file now', encoding='utf-8')
     with pytest.raises(SaveLocationError) as caught:
         storage._open_directory(lexical, os.O_NOFOLLOW)
     assert str(caught.value) == f"Refusing to write to {lexical}: it changed while being written"

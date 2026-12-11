@@ -485,6 +485,10 @@ class MultiProfileRunner:
             try:
                 blocking(lambda: _write_with_hash(content, filename, allow_outside_cwd=allow_outside_cwd))
             except TimeoutError:
+                # stops here (each further write would wait for the share): the failures
+                # collected so far are said now, the CLI says the timeout
+                for failure in failures:
+                    print(f"❌ {failure}", file=sys.stderr)
                 raise
             except SidecarNotSaved as exc:
                 failures.append(f"{label} {exc}")   # written: "<path> saved without its .sha256"
