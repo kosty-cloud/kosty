@@ -139,13 +139,16 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     # holds a credential, password, token or key, or stored content (a blob or
                     # stream), checked against its API reference / Service Authorization
                     # Reference (docs/SERVICES.md, "aws-iam-009"). A password / token / temporary
-                    # credentials of a cluster, session, connection or another identity:
+                    # credentials of a cluster, session, connection or another identity (not
+                    # lakeformation:GetDataAccess nor s3:GetDataAccess: their credentials carry the
+                    # caller's own Lake Formation / S3 Access Grants grants, and AWS's suggested Lake
+                    # Formation personas allow GetDataAccess on "*": lot 179 review):
                     'elasticmapreduce:getclustersessioncredentials', 'elasticmapreduce:getsessionendpoint',
                     'emr-serverless:getsessionendpoint', 'athena:getsessionendpoint', 'glue:getsessionendpoint',
                     'redshift:getidentitycenterauthtoken', 'redshift-serverless:getidentitycenterauthtoken',
                     'gamelift:getcomputeauthtoken', 'lakeformation:gettemporarygluetablecredentials',
-                    'lakeformation:gettemporarygluepartitioncredentials', 'lakeformation:getdataaccess',
-                    's3:getdataaccess', 'codepipeline:getjobdetails', 'codepipeline:getthirdpartyjobdetails',
+                    'lakeformation:gettemporarygluepartitioncredentials',
+                    'codepipeline:getjobdetails', 'codepipeline:getthirdpartyjobdetails',
                     'datazone:getenvironmentcredentials', 'datazone:getconnection',
                     'cognito-identity:getopenidtokenfordeveloperidentity', 'pca-connector-scep:getchallengepassword',
                     'bedrock-agentcore:getresourceapikey', 'bedrock-agentcore:getresourceoauth2token',

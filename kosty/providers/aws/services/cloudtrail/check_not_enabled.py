@@ -123,36 +123,75 @@ _LAKE_UNKNOWN = ("No trail records API activity and the CloudTrail Lake event da
 def _without_trail(ct):
     """(severity, risk) when no trail logs in the region, from the CloudTrail Lake
     event data stores of the region that ingest (Status ENABLED) and select
-    management events (lot 179): read and write ones (in one store or across
-    several), MEDIUM (the events are kept and queryable; no trail delivers them
-    to S3 / CloudWatch Logs, which CloudTrail.1 wants); only read or only write
-    ones, HIGH; none, CRITICAL; unreadable (error recorded), CRITICAL, the text
-    saying it is unknown. A store without event selectors is not counted."""
+    management events (lot 179): every read and write one (in one store or
+    across several), MEDIUM (the events are kept and queryable; no trail
+    delivers them to S3 / CloudWatch Logs, which CloudTrail.1 wants); only part
+    of them (read or write only, or narrowed by event name, source, user ...),
+    HIGH; none, CRITICAL; a store that cannot be read (error recorded),
+    CRITICAL, the text saying they could not be read, unless the others record
+    them all. ListEventDataStores no longer returns a store's Status nor its
+    selectors (botocore's model: "no longer returned by ListEventDataStores"):
+    each store listed is read with GetEventDataStore. A store listed in the
+    region is homed there and records it, multi-region or not."""
+    stores, unreadable = [], False
     try:
-        stores = [store for store in iter_items(ct, 'list_event_data_stores', 'EventDataStores')
-                  if store.get('Status') == 'ENABLED']
+        for listed in iter_items(ct, 'list_event_data_stores', 'EventDataStores'):
+            try:
+                store = ct.get_event_data_store(EventDataStore=listed.get('EventDataStoreArn') or listed['Name'])
+            except Exception as exc:
+                handle_check_error(exc)
+                unreadable = True
+                continue
+            if store.get('Status') == 'ENABLED':
+                stores.append(store)
     except Exception as exc:
         handle_check_error(exc)
         return Severity.CRITICAL, _LAKE_UNKNOWN
-    covered = [(store, _selected_management(store.get('AdvancedEventSelectors') or [])) for store in stores]
-    if any(read for _, (read, _write) in covered) and any(write for _, (_read, write) in covered):
-        # (read in one store, write in another: both are kept)
+    covered = [(store, _store_coverage(store.get('AdvancedEventSelectors') or [])) for store in stores]
+    if any(read for _, (read, _w, _s) in covered) and any(write for _, (_r, write, _s) in covered):
+        # (all read events in one store, all write events in another: both are kept)
         return Severity.MEDIUM, (
             "No trail delivers API activity to S3 or CloudWatch Logs (CloudTrail.1 wants a multi-region trail);"
-            f" CloudTrail Lake event data store(s) {_names([store for store, kinds in covered if any(kinds)])}"
+            f" CloudTrail Lake event data store(s) {_names([store for store, (r, w, _s) in covered if r or w])}"
             " record the read and write management events")
-    partial = [(store, 'read' if read else 'write') for store, (read, write) in covered if read or write]
+    if unreadable:
+        return Severity.CRITICAL, _LAKE_UNKNOWN
+    partial = [(store, 'all read events' if read else 'all write events' if write else 'selected events only')
+               for store, (read, write, some) in covered if some]
     if partial:
         return Severity.HIGH, (
             "No trail records API activity; CloudTrail Lake event data store(s) "
-            + ', '.join(f"{store.get('Name') or store.get('EventDataStoreArn')} ({kind} events only)"
-                        for store, kind in partial)
+            + ', '.join(f"{_names([store])} ({kind})" for store, kind in partial)
             + " record part of the management events (CloudTrail.1: read and write)")
     return Severity.CRITICAL, _EVENT_HISTORY_ONLY
 
 
 def _names(stores) -> str:
     return ', '.join(str(store.get('Name') or store.get('EventDataStoreArn')) for store in stores)
+
+
+# The fields an event data store selector may hold and still select every management
+# event (of one readOnly side): any other (eventName, eventSource, eventType,
+# userIdentity.arn, sessionCredentialFromConsole ...: CloudTrail API Reference,
+# "AdvancedFieldSelector") or operator (StartsWith, NotEquals ...) narrows it (lot 179).
+_WHOLE_FIELDS = ('eventCategory', 'readOnly')
+
+
+def _store_coverage(advanced):
+    """(read, write, some): whether these event data store selectors select every
+    read / every write management event, and some management events at all."""
+    read = write = some = False
+    for selector in advanced:
+        fields = selector.get('FieldSelectors') or []
+        if not any(f.get('Field') == 'eventCategory' and 'Management' in (f.get('Equals') or []) for f in fields):
+            continue
+        some = True
+        if any(f.get('Field') not in _WHOLE_FIELDS or set(f) - {'Field', 'Equals'} for f in fields):
+            continue   # narrowed: part of the management events
+        values = [v for f in fields if f.get('Field') == 'readOnly' for v in (f.get('Equals') or [])]
+        read = read or not values or 'true' in values
+        write = write or not values or 'false' in values
+    return read, write, some
 
 
 def _is_logging(ct, trail) -> bool:
@@ -197,8 +236,8 @@ def _management_coverage(ct, trail):
 
 
 def _selected_management(advanced):
-    """(read, write): the management events these advanced event selectors (of
-    a trail or an event data store) select; none selected without selectors."""
+    """(read, write): the management events these advanced event selectors of a
+    trail select; none selected without selectors."""
     read = write = False
     for selector in advanced:
         fields = selector.get('FieldSelectors') or []
