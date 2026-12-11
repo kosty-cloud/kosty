@@ -30,10 +30,12 @@ def _passes(protection: str) -> bool:
 # pages may read the answers: any other client calls the URL) and EKS's private
 # endpoint (enabling it leaves the public endpoint as open as its CIDR list: EKS
 # User Guide, "Cluster API server endpoint"), CloudFront geo restriction (countries, not
-# callers). Shown, never rated (lot 176): an
-# open database counted "Encrypted ✓" as half a protection.
+# callers), and a load balancer's security group open on its listener ports, or absent on an
+# NLB (an internet-facing load balancer exists to take internet traffic on its listeners:
+# that is the exposure itself, not a missing protection; see _lb_sg_protection). Shown,
+# never rated (lot 176): an open database counted "Encrypted ✓" as half a protection.
 _NOT_RATED = ('Encrypted ', 'Encryption ', 'HTTPS', 'TLS ', 'Throttling ', 'Audit logging ', 'CORS ',
-              'Private endpoint ', 'Geo restriction ')
+              'Private endpoint ', 'Geo restriction ', 'SG open to internet on listener ports ', 'SG unknown (')
 
 
 def _rated(protection: str) -> bool:
@@ -248,16 +250,19 @@ class PublicExposureService:
     @staticmethod
     def _lb_sg_protection(kind, group_ids, groups, ports, families=None) -> str:
         """The security-group entry of an internet-facing load balancer: its groups' rules
-        together (as for EC2) against its listener ports. "SG restricted ✓" when no listener
-        port is open to the internet (to some sources only), "SG open to internet (ports …) ✗"
-        otherwise. Without a security group "all client traffic can reach the Network Load
-        Balancer listeners" and the targets' groups decide (ELB User Guide for Network Load
-        Balancers, "Update the security groups"): not read, unknown (lot 176)."""
+        together (as for EC2) against its listener ports. "SG restricted ✓" (rated) when no
+        listener port is open to the internet (to some sources only); ports that are no
+        listener's reach nothing. Open on a listener port is the load balancer's purpose, not a
+        missing protection: shown, not rated (_NOT_RATED), as is an NLB without a security
+        group ("all client traffic can reach the Network Load Balancer listeners", the targets'
+        groups decide: ELB User Guide for Network Load Balancers, "Update the security
+        groups"). Groups or listeners that cannot be read are unknown, not rated either: the
+        truth is one of those two, never a missing protection (lot 176)."""
         if not group_ids:
             return f"SG unknown (no security group on the {kind}: the targets' groups decide)"
         unreadable = [g for g in group_ids if g not in groups]
         if unreadable:
-            return f"SG {', '.join(unreadable)} unknown"
+            return f"SG unknown ({', '.join(unreadable)} unreadable)"
         ranges = world_open_ranges([rule for g in group_ids for rule in groups[g].get('IpPermissions', []) or []],
                                    families)
         if ports is None:
@@ -265,7 +270,7 @@ class PublicExposureService:
             return 'SG unknown (listeners unreadable)' if ranges else 'SG restricted ✓'
         exposed = sorted({p for p in ports if p is not None and any(low <= p <= high for low, high in ranges)})
         if exposed:
-            return f"SG open to internet (ports {format_ranges([(p, p) for p in exposed])}) ✗"
+            return f"SG open to internet on listener ports {format_ranges([(p, p) for p in exposed])} (public by design)"
         return 'SG restricted ✓'
 
     def _check_classic_load_balancers(self, session: boto3.Session, region: str) -> List[Dict[str, Any]]:

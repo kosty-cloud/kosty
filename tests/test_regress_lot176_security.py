@@ -501,6 +501,7 @@ def test_cloudtrail_001_risk_names_the_event_history(trails, stopped):
 
 
 # --- review of lot 176: load balancer security groups, CloudFront signed URLs ---------------------
+OPEN_443 = 'SG open to internet on listener ports 443 (public by design)'   # shown, not rated
 LB_ARN = f'arn:aws:elasticloadbalancing:us-east-1:{ACCOUNT_ID}:loadbalancer/app/web/1'
 V4, V6 = {'0.0.0.0/0'}, {'::/0'}
 
@@ -510,15 +511,15 @@ def _rule6(port, cidr):
 
 
 @pytest.mark.parametrize('groups,ports,families,entry', [
-    ([_group('sg-1', _rule(443, '0.0.0.0/0'))], [443], None, 'SG open to internet (ports 443) ✗'),
+    ([_group('sg-1', _rule(443, '0.0.0.0/0'))], [443], None, OPEN_443),
     ([_group('sg-1', _rule(443, '0.0.0.0/0'), _rule(80, '0.0.0.0/0'))], [80, 443], None,
-     'SG open to internet (ports 80, 443) ✗'),
+     'SG open to internet on listener ports 80, 443 (public by design)'),
     ([_group('sg-1', _rule(443, '203.0.113.0/24'))], [443], None, 'SG restricted ✓'),
     ([_group('sg-1', _rule(22, '0.0.0.0/0'))], [443], None, 'SG restricted ✓'),        # no listener on 22
     ([_group('sg-1', _rule(443, '0.0.0.0/1')), _group('sg-2', _rule(443, '128.0.0.0/1'))], [443], None,
-     'SG open to internet (ports 443) ✗'),                                              # two groups together
+     OPEN_443),                                              # two groups together
     ([_group('sg-1', _rule6(443, '::/0'))], [443], V4, 'SG restricted ✓'),             # IPv4-only balancer
-    ([_group('sg-1', _rule6(443, '::/0'))], [443], V4 | V6, 'SG open to internet (ports 443) ✗'),
+    ([_group('sg-1', _rule6(443, '::/0'))], [443], V4 | V6, OPEN_443),
     ([_group('sg-1', _rule(443, '0.0.0.0/0'))], [443], V6, 'SG restricted ✓'),        # no public IPv4
     ([_group('sg-1', _rule(443, '0.0.0.0/0'))], None, None, 'SG unknown (listeners unreadable)'),
     ([_group('sg-1', _rule(443, '10.0.0.0/8'))], None, None, 'SG restricted ✓'),      # nothing open at all
@@ -532,7 +533,7 @@ def test_lb_security_group_entry(groups, ports, families, entry):
 def test_lb_security_group_entry_unknowns():
     entry = _service()._lb_sg_protection
     assert entry('NLB', [], {}, [443]) == "SG unknown (no security group on the NLB: the targets' groups decide)"
-    assert entry('load balancer', ['sg-1', 'sg-2'], {'sg-1': _group('sg-1')}, [443]) == 'SG sg-2 unknown'
+    assert entry('load balancer', ['sg-1', 'sg-2'], {'sg-1': _group('sg-1')}, [443]) == 'SG unknown (sg-2 unreadable)'
 
 
 def _balancers(lbs, groups, listeners, waf=()):
@@ -579,16 +580,30 @@ def test_alb_and_nlb_security_groups_are_rated():
     waf = {lb['LoadBalancerArn'] for lb in lbs if lb['LoadBalancerName'].startswith('waf')}
     found = _balancers(lbs, groups, listeners, waf)
     assert found == {
-        'open': ('critical', ['WAF ✗', 'HTTPS ✓', 'SG open to internet (ports 443) ✗']),
+        'open': ('critical', ['WAF ✗', 'HTTPS ✓', OPEN_443]),
         'closed': ('high', ['WAF ✗', 'HTTPS ✓', 'SG restricted ✓']),
-        'waf-open': ('high', ['WAF ✓', 'HTTPS ✓', 'SG open to internet (ports 443) ✗']),
+        'waf-open': ('info', ['WAF ✓', 'HTTPS ✓', OPEN_443]),   # a public website: as 3.13.0
         'waf-closed': ('info', ['WAF ✓', 'HTTPS ✓', 'SG restricted ✓']),
         'nlb-closed': ('info', ['HTTPS ✓', 'SG restricted ✓']),
         'nlb-none': ('critical', ['HTTPS ✓', "SG unknown (no security group on the NLB: the targets' groups decide)"]),
         'v6': ('high', ['WAF ✗', 'HTTPS ✓', 'SG restricted ✓']),   # the IPv4 rule reaches no public address
         'v4-six': ('high', ['WAF ✗', 'HTTPS ✓', 'SG restricted ✓']),   # ::/0 reaches no IPv6 address
-        'dual-six': ('critical', ['WAF ✗', 'HTTPS ✓', 'SG open to internet (ports 443) ✗']),
+        'dual-six': ('critical', ['WAF ✗', 'HTTPS ✓', OPEN_443]),
     }
+
+
+def test_lb_entries_that_are_not_rated():
+    """Review 2 (lot 176): open on a listener port is the load balancer's purpose, an NLB
+    without groups the same, unreadable groups one of the two: shown, never a missing protection."""
+    for entry in (OPEN_443, "SG unknown (no security group on the NLB: the targets' groups decide)",
+                  'SG unknown (sg-1 unreadable)', 'SG unknown (listeners unreadable)'):
+        finding = _service()._build_finding(ACCOUNT_ID, 'us-east-1', 'web', 'ALB/NLB', ['WAF ✓', 'HTTPS ✓', entry])
+        assert (finding['severity'], finding['Issue']) == (
+            'info', f'🟢 ALB/NLB [Exposed & Protected] | OK: WAF ✓ | Not rated: HTTPS ✓, {entry}')
+    # the database's own format stays rated
+    for entry in ('SG sg-1 open to internet (ports 443) ✗', 'SG sg-2 unknown', 'SG rules unknown',
+                  'SG open ports: 443 ✗', 'SG open to internet (ports 5439) ✗'):   # the last: Redshift's
+        assert _service()._build_finding(ACCOUNT_ID, 'us-east-1', 'db', 'RDS', [entry, 'IMDSv2 ✓'])['severity'] == 'high'
 
 
 def test_alb_listeners_unreadable():
@@ -629,7 +644,7 @@ def test_classic_lb_security_groups_are_rated():
     results, errors = _run(aws, lambda: _service()._check_load_balancers(aws.session, aws.region))
     assert errors == []
     assert {r['ResourceName']: (r['severity'], r['Protections'][1]) for r in results} == {
-        'open': ('critical', 'SG open to internet (ports 443) ✗'),
+        'open': ('critical', OPEN_443),
         'closed': ('info', 'SG restricted ✓'),
         'v6': ('info', 'SG restricted ✓'),        # a Classic LB in a VPC has no IPv6 address
         'alt': ('info', 'SG restricted ✓'),       # 443 open, but its listener is on 8443
