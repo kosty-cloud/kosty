@@ -168,7 +168,8 @@ def test_write_error_crosses_the_timeout_unchanged(timeouts, share, monkeypatch)
     def full(content, filename, **kwargs):
         raise OSError(28, 'No space left on device')
     monkeypatch.setattr(multi_profile_runner, '_write_with_hash', full)
-    with pytest.raises(OSError, match='No space left') as caught:
+    from kosty.core.exceptions import ReportsNotSaved
+    with pytest.raises(ReportsNotSaved, match='No space left') as caught:   # every file tried (lot 172)
         _runner().save_reports('json', share + '/reports', allow_outside_cwd=True)
     assert not isinstance(caught.value, TimeoutError)
 
@@ -233,7 +234,8 @@ def test_cli_hung_sidecar_says_the_report_may_lack_it(timeouts, released, share,
     real = builtins.open
 
     def opening(file, *args, **kwargs):
-        if str(file).startswith(share) and str(file).endswith('.json.sha256'):
+        # absolute: the file is opened by its path from the current directory (lot 172)
+        if os.path.abspath(str(file)).startswith(share) and str(file).endswith('.json.sha256'):
             released.wait(8)
         return real(file, *args, **kwargs)
     monkeypatch.setattr(builtins, 'open', opening)
@@ -246,8 +248,10 @@ def test_cli_hung_sidecar_says_the_report_may_lack_it(timeouts, released, share,
     assert not os.path.exists(os.path.join(share, 'rep', report + '.sha256'))
 
 
-def test_cli_local_write_error_keeps_the_3130_message(tmp_path, monkeypatch, timeouts):
-    """Unchanged from 3.13.0: a write error that is no timeout (local directory)."""
+def test_cli_local_write_error_lists_each_failure(tmp_path, monkeypatch, timeouts):
+    """A write error that is no timeout (local directory): its message, no timeout hint. Since
+    lot 172 every file is tried and each failure listed (3.13.0: "Could not write the reports
+    to rep/: [Errno 28] ...", the first one only)."""
     from kosty.core import multi_profile_runner
 
     def full(content, filename, **kwargs):
@@ -255,7 +259,8 @@ def test_cli_local_write_error_keeps_the_3130_message(tmp_path, monkeypatch, tim
     monkeypatch.setattr(multi_profile_runner, '_write_with_hash', full)
     outcome = _profiles_cli(tmp_path, monkeypatch, 'rep/')
     assert outcome.exit_code == 1, outcome.output
-    assert f'Could not write the reports to rep/: [Errno 28] No space left on device' in outcome.output
+    assert ('Reports in rep/ not all saved:\n   • [a] JSON report not saved: [Errno 28] No space left on device\n'
+            '   • Summary report not saved: [Errno 28] No space left on device') in outcome.output
     assert 'Report not saved' not in outcome.output and 'may be incomplete' not in outcome.output
     assert timeouts == []
 

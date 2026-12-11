@@ -236,6 +236,19 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     overwritten, exit 0), wrote into the hard-linked file, blocked forever on a FIFO, and wrote
     `--profiles` reports wherever `./output` resolved. A report written whose `.sha256` is
     refused says "<report> saved without its .sha256: ...".
+  - 1, before the scan: with an explicit report name (`--save-to out/report.json`), a symbolic
+    link, a hard link of another file, a FIFO or a directory at a name the run writes for its
+    `--output` (the report, its CSV sibling, their `.sha256`) is refused ("Path access
+    validation failed", nothing scanned); 3.13.0 validated the location, scanned, then wrote
+    through it.
+  - 1: a `.sha256` that cannot be written once its report is (read-only, a directory at its
+    name, a full disk) says "<report> saved without its .sha256: ...", adding "the <name>.sha256
+    left there does not match it" when something is at that name (kosty deletes nothing); 3.13.0
+    said "JSON report not saved: [Errno 13] ..." about a report it had overwritten.
+  - 1: `audit --profiles`: a report, CSV, summary or `.sha256` that cannot be written no longer
+    stops the other writes: every file is tried and each failure listed under "Reports in
+    <dir> not all saved:"; 3.13.0 said "Could not write the reports to <dir>: <first error>" and
+    left the remaining files unwritten.
   - 1: a check calling `sys.exit()` or raising `GeneratorExit`, `asyncio.CancelledError`, its
     own `KeyboardInterrupt` or another `BaseException` fails alone ("the check called
     sys.exit(<code>)", "the check raised <exception>"; the report is written): it ended the scan, with no report. A real Ctrl-C / SIGTERM still stops
@@ -2291,6 +2304,52 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   logged a token count (a throttled call does not lower it); bedrock-012's baseline is the mean per
   hour with at least one call, and its text says "per active hour" (it was "avg"); a value
   such as "60.0" no longer drops the region's other rows.
+- **Report in a deep current directory:** since the file was created relative to its
+  directory, that directory was opened by its absolute path: in a current directory whose
+  absolute path is longer than PATH_MAX (1024 bytes on macOS, 4096 on Linux) the default report
+  (no `--save-to`: `audit`, per-service, `kosty ai`, public exposure) was no longer written
+  ("JSON report not saved: [Errno 63] File name too long", exit 1, after the whole scan; 3.13.0
+  wrote it). The directory is opened from the current directory (`.` for the default report),
+  one component at a time with `O_NOFOLLOW`, the checks unchanged (no link followed at its
+  name, a hard link or FIFO refused). Review: there, Python 3.13's `resolve()` cannot see a
+  symbolic link (ENAMETOOLONG on its lstat), and a relative `a/b/r.json` with `a -> ../outside`
+  was written outside the current directory; no link on the way is followed now, on any
+  Python: a relative directory name through a link is refused ("Refusing to write through a
+  symbolic link"; no command of kosty writes through one, the `--save-to` value and the
+  `--profiles` directory being resolved first). A `--save-to` path or the `--profiles`
+  directory in such a current directory still fails, as in 3.13.0.
+- **A `.sha256` that cannot be written:** only a refused one (a link, a hard link, a FIFO) said
+  "saved without its .sha256"; a read-only `.sha256` or a directory at its name said "JSON
+  report not saved: [Errno 13] ..." although the report had been overwritten, and the old
+  `.sha256` was left, no longer matching (`sha256sum -c` failed). Any failure of the `.sha256`
+  after its report now says "<report> saved without its .sha256: <reason>" (exit 1), and "; the
+  <name>.sha256 left there does not match it" when something is at that name. Nothing is
+  deleted (review: removing the stale one could delete a file outside through a directory
+  swapped for a link, or a `.sha256` the user had made read-only).
+- **Path in a write error:** an OS error of a report write named only the file name
+  ("Permission denied: 'r.json'"): it names the path written again, as 3.13.0 did.
+- **`audit --profiles` write failures:** a single file that could not be written (a refused
+  `.sha256` among them) stopped every remaining write (the CSV, the other profiles, the
+  summary), with a message saying both "Could not write the reports" and "saved". Every file is
+  tried now and each failure listed ("Reports in output not all saved:", one line per file:
+  "not saved: ..." or "saved without its .sha256: ..."), exit 1. A network share that stops
+  answering still stops the writes at once (each would wait for the timeout), the failures
+  before it printed first.
+- **Save location checked before the scan:** with an explicit report name, a symbolic link
+  (one `resolve()` cannot follow, a loop), a hard link, a FIFO or a directory at the report,
+  its CSV sibling or a `.sha256` was found only after the whole scan, although "✅ Save
+  location validated successfully" was printed. The names the run writes for its `--output`
+  are checked before the scan with the write's rules (from `lstat`: a FIFO is not opened; local
+  paths), and checked again at the write.
+- **Report directory swapped for a link:** a directory replaced by a symbolic link between
+  its check and the write failed with a raw "[Errno 20] Not a directory": it says "Refusing to
+  write through a symbolic link: <directory>" (by a file: "it changed while being written"). **Tests:** the lot 169 FIFO test is
+  guarded by an alarm: a regression of `O_NONBLOCK` fails it within 10 s instead of hanging.
+- **Docs:** DOCUMENTATION.md said a symbolic link at any written file's name means "the report
+  is not saved"; at a `.sha256` name the report is written ("saved without its .sha256", exit
+  1). DOCUMENTATION.md and CONFIGURATION.md describe the checks before the scan, the `.sha256`
+  failures and the `--profiles` failure list; CONFIGURATION.md says which reports a current
+  directory longer than PATH_MAX allows.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

@@ -96,13 +96,22 @@ def _write_with_hash(content: str, filename: str, allow_outside_cwd: bool = Fals
     digest = hashlib.sha256(data).hexdigest()
     # UTF-8 too: a profile name such as 审计 cannot be written in cp1252.
     from .exceptions import SaveLocationError, SidecarNotSaved
+    sidecar = f'{filename}.sha256'
     try:
-        sidecar = open_report_file(f'{filename}.sha256', allow_outside_cwd)
+        with open_report_file(sidecar, allow_outside_cwd) as f:
+            f.write(f'{digest}  {os.path.basename(filename)}\n'.encode('utf-8'))
     except SaveLocationError as exc:
-        # the report is on disk: "not saved" would be false
+        # the report is on disk: "not saved" would be false. What was refused (a link, a
+        # FIFO, a hard link) is named by the message ("Remove it") and left to the user.
         raise SidecarNotSaved(filename, exc) from None
-    with sidecar as f:
-        f.write(f'{digest}  {os.path.basename(filename)}\n'.encode('utf-8'))
+    except OSError as exc:
+        # A read-only .sha256, a directory at its name, a full disk: the report was
+        # overwritten, and an old .sha256 left there no longer matches it (sha256sum -c fails)
+        # or was emptied. Said, never deleted: kosty removes no file (a read-only one is the
+        # user's choice; a removal through a directory swapped for a link deleted a file outside).
+        from .storage import report_name_taken
+        note = f'; the {sidecar} left there does not match it' if report_name_taken(sidecar) else ''
+        raise SidecarNotSaved(filename, exc, note) from None
 
 
 class CostOptimizationReporter:

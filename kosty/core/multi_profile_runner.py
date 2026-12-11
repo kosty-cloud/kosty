@@ -464,16 +464,40 @@ class MultiProfileRunner:
         .sha256, the summary) are confined to the current directory unless
         allow_outside_cwd, and no file is written through a symbolic link
         (storage.open_report_file): SaveLocationError.
+
+        A file that cannot be written (or whose .sha256 cannot) does not stop the
+        others: one refused .sha256 left the CSV, the other profiles and the summary
+        unwritten. Each failure is collected, then ReportsNotSaved lists them all. A
+        timeout still stops at once: every further write would wait for the share.
         """
+        from .exceptions import SaveLocationError, SidecarNotSaved, ReportsNotSaved
         from .storage import StorageManager, confine_local_path
         storage = StorageManager()
         root = output_dir
+        failures = []
 
         def blocking(call, timeout=30):
             return storage.run_blocking(call, root, timeout)
 
-        def write(content, filename):
-            blocking(lambda: _write_with_hash(content, filename, allow_outside_cwd=allow_outside_cwd))
+        def write(content, filename, label):
+            """True when *filename* is on disk with its .sha256; else the failure is collected
+            (raised at the end: the list of the files saved is not returned then)."""
+            try:
+                blocking(lambda: _write_with_hash(content, filename, allow_outside_cwd=allow_outside_cwd))
+            except TimeoutError:
+                # stops here (each further write would wait for the share): the failures
+                # collected so far are said now, the CLI says the timeout
+                for failure in failures:
+                    print(f"❌ {failure}", file=sys.stderr)
+                raise
+            except SidecarNotSaved as exc:
+                failures.append(f"{label} {exc}")   # written: "<path> saved without its .sha256"
+                return False
+            except (OSError, SaveLocationError) as exc:
+                failures.append(f"{label} not saved: {exc}")
+                return False
+            saved_files.append(filename)
+            return True
 
         # output_dir is expand_home()'d by the CLI already; confine_local_path expands
         # only '~' and '~/...', which such a path no longer starts with.
@@ -513,22 +537,21 @@ class MultiProfileRunner:
                     'pricing_basis': PRICING_BASIS,   # what the savings figures are
                 }
                 content = json.dumps(report_data, indent=2, default=str)
-                write(content, filename)
-                saved_files.append(filename)
-                print(f"📄 [{profile}] JSON report: {filename}", file=sys.stderr)
+                if write(content, filename, f"[{profile}] JSON report"):
+                    print(f"📄 [{profile}] JSON report: {filename}", file=sys.stderr)
 
             if output_format in ('csv', 'all'):
                 filename = f"{output_dir}/kosty_audit_{safe_profile}_{timestamp}.csv"
                 csv_content = self._generate_csv_for_profile(reporter, profile)
-                write(csv_content, filename)
-                saved_files.append(filename)
-                print(f"📊 [{profile}] CSV report: {filename}", file=sys.stderr)
+                if write(csv_content, filename, f"[{profile}] CSV report"):
+                    print(f"📊 [{profile}] CSV report: {filename}", file=sys.stderr)
 
         summary_file = f"{output_dir}/kosty_summary_{timestamp}.json"
         summary = json.dumps(self._generate_summary(), indent=2, default=str)
-        write(summary, summary_file)
-        saved_files.append(summary_file)
-        print(f"\n📋 Summary report: {summary_file}", file=sys.stderr)
+        if write(summary, summary_file, "Summary report"):
+            print(f"\n📋 Summary report: {summary_file}", file=sys.stderr)
+        if failures:
+            raise ReportsNotSaved(failures)
 
         return saved_files
 

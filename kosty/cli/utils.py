@@ -762,7 +762,7 @@ def validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=None)
     from ..core.storage import StorageManager
     try:
         ok = run_async(StorageManager(session=session).validate_save_location(
-            save_to, allow_outside_cwd=allow_outside_cwd))
+            save_to, allow_outside_cwd=allow_outside_cwd, output=output))
     except _save_errors() as e:
         print(f"\n❌ Save location unusable: {e}", file=sys.stderr)
         ok = False
