@@ -14,9 +14,10 @@ read, a profile name that is not UTF-8, an unreadable ~/.kosty).
    report file name), no report written. Refused at the config load now (exit 1, before the
    credentials), and the file name is built without a crash anyway.
 4. (L4) ~/.kosty not searchable: Path.exists() raised PermissionError (a traceback, Python
-   3.10-3.13) where the ./kosty.yaml lookups (os.path.exists) took the file for absent. Every
-   lookup now tells "absent" from "cannot be looked for": the latter is a config error (exit 1),
-   not a scan with the default credentials (review).
+   3.10-3.13) where the ./kosty.yaml lookups (os.path.exists) took the file for absent. ~/.kosty
+   and --config-file that cannot be looked for are a config error (exit 1), not a scan with the
+   default credentials (review); a current directory kosty cannot search still holds no
+   kosty.yaml, as in 3.13.0, with a warning (review 2).
 """
 import builtins
 import os
@@ -346,14 +347,12 @@ def test_unsearchable_home_kosty_is_a_config_error(tmp_path, monkeypatch, locked
 
 
 @posix_user
-def test_unsearchable_cwd_is_a_config_error_too(tmp_path, monkeypatch, locked):
-    """The ./kosty.yaml lookups the same way (they took it for absent), --config-file too."""
-    home, work = tmp_path / 'home', tmp_path / 'work'
-    home.mkdir()
-    work.mkdir()
+def test_unsearchable_config_file_directory_is_a_config_error(tmp_path, monkeypatch, locked):
+    """--config-file in a directory kosty cannot search: said so (it was "Config file not found")."""
+    work = tmp_path / 'work'
+    (work / 'sub').mkdir(parents=True)
     (work / 'kosty.yaml').write_text(CONFIG, encoding='utf-8')
-    (work / 'sub').mkdir()
-    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.chdir(work / 'sub')
     os.chmod(work, 0o200)
     locked.append(work)
@@ -361,14 +360,44 @@ def test_unsearchable_cwd_is_a_config_error_too(tmp_path, monkeypatch, locked):
         ConfigManager(config_file='../kosty.yaml')
     assert str(caught.value) == ("Config file ../kosty.yaml: cannot tell whether it exists "
                                  "(.. cannot be searched: permission denied)")
-    os.chmod(work, 0o755)
+
+
+@posix_user
+def test_unsearchable_cwd_is_absent_with_a_warning(tmp_path, monkeypatch, capsys, locked):
+    """As in 3.13.0, a current directory kosty cannot search holds no kosty.yaml (cron, `sudo -u`
+    from another user's directory still run), now said once on stderr; ~/.kosty is still read."""
+    home, work = tmp_path / 'home', tmp_path / 'work'
+    home.mkdir()
+    work.mkdir()
+    (work / 'kosty.yaml').write_text(CONFIG, encoding='utf-8')
+    monkeypatch.setenv('HOME', str(home))
     monkeypatch.chdir(work)
     os.chmod(work, 0o200)
-    with pytest.raises(ConfigValidationError) as caught:
-        ConfigManager()
-    assert str(caught.value) == ("Config file kosty.yaml: cannot tell whether it exists (the current "
-                                 "directory cannot be searched: permission denied); fix the permissions, "
-                                 "or give --config-file")
+    locked.append(work)
+    assert ConfigManager().loaded is None
+    assert ConfigManager().loaded is None
+    err = capsys.readouterr().err
+    assert err == ("⚠️  kosty.yaml: cannot search the current directory (permission denied): "
+                   "no config file read from it\n")
+    (home / '.kosty').mkdir()
+    (home / '.kosty' / 'config.yaml').write_text(CONFIG, encoding='utf-8')
+    assert ConfigManager(profile='a').config['regions'] == ['us-east-1']
+
+
+@posix_user
+def test_unsearchable_cwd_cli_runs_with_the_warning(tmp_path, monkeypatch, locked, credentials_asked):
+    """`kosty audit` from such a directory goes on to the credentials (exit 3 here), not exit 1."""
+    from click.testing import CliRunner
+    from kosty.cli import cli as kosty_cli
+    work = tmp_path / 'work'
+    work.mkdir()
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.chdir(work)
+    os.chmod(work, 0o200)
+    locked.append(work)
+    result = CliRunner().invoke(kosty_cli, ['audit', '--regions', 'us-east-1'])
+    assert result.exit_code == 3 and credentials_asked == ['default'], result.output
+    assert 'cannot search the current directory (permission denied)' in result.output
 
 
 def test_absent_config_files_still_absent(tmp_path, monkeypatch):
