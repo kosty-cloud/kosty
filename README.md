@@ -97,6 +97,12 @@ Each finding is classified:
 - 🟡 **Exposed & Partially Protected** — gaps remain
 - 🟢 **Exposed & Protected** — all protections verified
 
+Only the protections that restrict who can reach or use the resource are rated (security groups,
+load balancer security groups closing the listener ports, CIDRs, authentication, CloudFront signed URLs,
+resource policies, Block Public Access, WAF, IMDSv2); encryption, HTTPS / TLS, throttling, audit
+logging, CORS, geo restriction and a load balancer open on its listener ports (its purpose) are
+shown but not rated.
+
 ### 🔐 Security Audit
 
 105 security checks (151 checks in all, 46 of them cost checks). Highlights:

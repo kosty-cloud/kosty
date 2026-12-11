@@ -138,6 +138,10 @@ def test_function_url_on_an_alias_is_exposed():
         "FunctionUrl": "https://abc.lambda-url.us-east-1.on.aws/", "FunctionArn": _FN["FunctionArn"] + ":prod",
         "AuthType": "NONE", "CreationTime": "2024-01-01T00:00:00Z", "LastModifiedTime": "2024-01-01T00:00:00Z"}]},
         {"FunctionName": "fn"})
+    # the alias's policy grants the URL to everyone (lot 176: without it the URL answers 403)
+    lam.add_response("get_policy", {"Policy": json.dumps(_doc({
+        "Effect": "Allow", "Principal": "*", "Action": "lambda:InvokeFunctionUrl", "Resource": "*"}))},
+        {"FunctionName": "fn", "Qualifier": "prod"})
     with aws:
         results = PublicExposureService()._check_lambda_urls(aws.session, aws.region)
     assert [r["ResourceId"] for r in results] == ["fn:prod"]

@@ -119,7 +119,22 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     'dynamodb:query', 'dynamodb:scan', 'logs:filterlogevents', 'es:eshttpget',
                     'kinesis:getrecords', 'athena:getqueryresults', 'codecommit:getfile', 'codecommit:getblob',
                     'ec2:getlaunchtemplatedata', 'dynamodb:getrecords', 'lambda:getfunctionconfiguration',
-                    'logs:getlogrecord')
+                    'logs:getlogrecord',
+                    # Get actions that issue credentials or return passwords (lot 176; Service
+                    # Authorization Reference: "temporary credentials to access an Amazon
+                    # Redshift database", "a database user name and temporary password",
+                    # "temporary keys ... to connect to an instance", "the master user
+                    # password", "a session token"); GetConnection(s) return the connection
+                    # password unless HidePassword is set (Glue API reference); like
+                    # GetFunction, GetLayerVersion returns a link to download the code.
+                    'redshift:getclustercredentials', 'redshift:getclustercredentialswithiam',
+                    'redshift-serverless:getcredentials', 'glue:getconnection', 'glue:getconnections',
+                    'lightsail:getinstanceaccessdetails', 'lightsail:getrelationaldatabasemasteruserpassword',
+                    'emr-containers:getmanagedendpointsessioncredentials', 'lambda:getlayerversion',
+                    # GameLift: "a user name and secret (password)" / "(RSA private key)", "temporary
+                    # AWS credentials"; IVS: the stream key's value (API references) (lot 176 review 3)
+                    'gamelift:getinstanceaccess', 'gamelift:getcomputeaccess',
+                    'ivs:getstreamkey', 'ivs:batchgetstreamkey')
 
 
 _LEVELS = {

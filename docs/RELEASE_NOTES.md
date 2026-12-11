@@ -336,13 +336,55 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     non-ASCII characters is no longer reported unused while it serves requests.
   - Public exposure counts only the protections that hold (✓): a protection that is ✗ or
     unknown counts as none, so a resource whose every entry is ✗ or unknown is CRITICAL "Exposed
-    & Unprotected" (3.13.0: HIGH "Partially Protected"): a world-readable S3 bucket (its only
-    entry, "Account PublicAccessBlock ✗ / unknown"), an NLB listening on TCP 443 only ("HTTPS
-    unknown"), an API Gateway whose stages and methods cannot be read.
+    & Unprotected": a world-readable S3 bucket (its only entry, "Account PublicAccessBlock ✗ /
+    unknown"; 3.13.0: HIGH "Partially Protected"), an NLB listening on TCP 443 only without
+    security groups (3.13.0: HIGH with "HTTPS ✗"; now "HTTPS unknown" and "SG unknown"). An API Gateway whose stages cannot be read is
+    reported (3.13.0 dropped it: no finding), CRITICAL when its methods cannot be read either;
+    one whose methods only cannot be read says "Auth unknown" (3.13.0: "Auth ✓").
   - rds-014 skips RDS Custom (`custom-oracle-*`, `custom-sqlserver-*`), which must have
     automatic minor version upgrades off. bedrock-005 / sagemaker-005 count a FIPS endpoint
     (`bedrock-runtime-fips`, `sagemaker.api-fips`: fewer findings) and no longer count an
     endpoint that is deleting, deleted, rejected, failed or expired (more findings).
+  - Public exposure rates only the entries that restrict who can reach or use a resource
+    (security groups, public access CIDRs, VPC, authentication, resource policies, Block Public
+    Access, WAF, IMDSv2): encryption, HTTPS / TLS, throttling, audit logging, CORS and EKS's
+    private endpoint are listed under "Not rated" and no longer change the rating. Measured
+    against 3.13.0: CRITICAL "Exposed & Unprotected" (was HIGH) an RDS / Redshift open to the
+    internet but encrypted, an OpenSearch domain with an open access policy (unless fine-grained
+    access control without anonymous access: HIGH), a REST API with unauthenticated methods and
+    no WAF, an EKS endpoint open to 0.0.0.0/0, a CloudFront distribution without WAF nor signed
+    URLs; INFO (was HIGH) a resource whose access restrictions all hold, unencrypted or without
+    HTTPS. Load balancers are rated on their security groups against their listener ports: "SG
+    restricted ✓" (rated) when no listener port is open to the internet; open on a listener port
+    (the load balancer's purpose), no security group on an NLB, or groups that cannot be read
+    are shown, not rated. An ALB without WAF is CRITICAL with its listener ports open to the
+    internet (was HIGH), HIGH when its groups restrict them (as before); with WAF it is INFO
+    either way (as before). An NLB with a TLS listener is CRITICAL (was INFO) when its listener
+    ports are open to the internet or it has no security group, INFO when its groups restrict
+    them (as before); an NLB on TCP 443 with restricted groups is INFO (was HIGH). Classic LBs
+    (not in 3.13.0's public exposure) follow the same rule. A CloudFront distribution whose every cache behavior requires signed URLs /
+    cookies counts them (without WAF: HIGH, as before). An EC2
+    instance whose security groups admit nothing from the internet carries "SG restricted ✓"
+    (HIGH with IMDSv1, as in 3.13.0; INFO with IMDSv2). New rated entries: an API Gateway
+    resource policy that opens nothing to everyone ("Resource policy restricted ✓"), OpenSearch
+    fine-grained access control. A REST API never deployed (no stage) is no longer reported
+    (3.13.0: HIGH).
+  - Public exposure reports a Lambda function URL with AuthType NONE only when the function's
+    (or alias's) resource-based policy grants `lambda:InvokeFunctionUrl` to everyone, CRITICAL
+    then (3.13.0: every NONE URL, HIGH "Partially Protected"). An AWS_IAM URL whose policy grants
+    `lambda:InvokeFunctionUrl` to Principal `*` without a caller pinned (any principal of any AWS
+    account may invoke it) is CRITICAL "Auth AWS_IAM (any AWS account allowed by the policy) ✗"
+    (3.13.0: INFO "Auth AWS_IAM ✓"); one whose policy cannot be read is HIGH "Partially
+    Protected" ("Auth AWS_IAM ✓" and "Resource policy unknown (unreadable)"; 3.13.0: INFO, the
+    policy was never read). It reads `lambda:GetPolicy` (already in the documented policy) for
+    each URL.
+  - Public exposure: an OpenSearch domain without an access policy carries "Access Policy ✓
+    (none: IAM principals of the account only)" (HIGH, as in 3.13.0, which showed no entry); a
+    load balancer's listener is compared with the security-group rules of its own transport
+    (TCP for HTTP / HTTPS / TCP / TLS / SSL, UDP for UDP / QUIC / GENEVE, both for TCP_UDP /
+    TCP_QUIC and for a protocol kosty does not know).
+  - cloudtrail-001's risk text without a logging trail names the CloudTrail Event history (90
+    days of management events, always on) instead of "blind to all API activity".
 - **Costs:**
   - bedrock-011 / bedrock-012 (`--deep`) query the right period: they passed milliseconds to
     CloudWatch Logs StartQuery, which wants seconds, so the window started in the year 58,893
@@ -585,6 +627,20 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `user/${aws:PrincipalTag/name}` counts, so does a rewrite of a named boundary through
     `policy/${aws:username}-boundary` (more findings); `${*}`, `${?}`, `${$}` are the literal
     characters (`role/${*}` is no wildcard: fewer findings).
+  - iam-001 calls a role "admin" (CRITICAL "Unused admin role") by iam-008's test: every
+    action on every resource, the IAM writes not denied, no narrower permissions boundary, from
+    any policy. An unused role with an inline or customer-managed Allow `*` on `*` is CRITICAL
+    (3.13.0: HIGH "Unused role"); one with AdministratorAccess under a Deny on `iam:*` or a
+    narrower boundary is HIGH (3.13.0: CRITICAL). It reads the IAM snapshot
+    (GetAccountAuthorizationDetails) the other IAM checks share, else each role's policies and
+    the permissions boundary GetRole returns.
+  - iam-009 rates credential-issuing reads on every resource HIGH "sensitive reads" (was LOW
+    "read-only"): `redshift:GetClusterCredentials` / `GetClusterCredentialsWithIAM`,
+    `redshift-serverless:GetCredentials`, `glue:GetConnection(s)`, `lambda:GetLayerVersion`,
+    `lightsail:GetInstanceAccessDetails` / `GetRelationalDatabaseMasterUserPassword`,
+    `emr-containers:GetManagedEndpointSessionCredentials`, `gamelift:GetInstanceAccess` /
+    `GetComputeAccess`, `ivs:GetStreamKey` / `BatchGetStreamKey`, and wildcards covering them
+    (`glue:Get*`).
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
@@ -2538,6 +2594,102 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   Only the protections that hold count now: a ✗ or unknown one counts as none, and a resource
   with none is CRITICAL "Exposed & Unprotected" (an NLB with only TCP 443, "HTTPS unknown",
   included).
+- **Public exposure: EC2 behind closed security groups (lot 176):** an instance whose security
+  groups admit nothing from the internet had no security-group entry (RDS and Redshift say
+  "SG … restricted ✓"): with IMDSv1 its only entry, "IMDSv2 ✗", made it CRITICAL "Exposed &
+  Unprotected" since lot 175 (3.13.0: HIGH). It carries "SG restricted ✓" now (HIGH with IMDSv1,
+  INFO with IMDSv2); rules that could not be evaluated give "SG rules unknown".
+- **Public exposure: Lambda function URLs and their resource policy (lot 176):** with AuthType
+  NONE "the function's resource-based policy is always in effect and must grant public access":
+  without `lambda:InvokeFunctionUrl` granted to everyone every call answers 403 Forbidden (Lambda
+  Developer Guide, "Control access to Lambda function URLs"). kosty never read the policy, and
+  counted "CORS restricted ✓" as a protection (CORS only tells browsers which pages may read the
+  answers). It now reads the function's (or alias's) policy: no statement granting
+  `lambda:InvokeFunctionUrl` to everyone (no policy, a named account, a pinned caller, a
+  `lambda:FunctionUrlAuthType` condition other than NONE) means not exposed, as for a bucket or a
+  queue whose policy opens nothing; a grant gives "Resource policy ✗ (…granted to everyone)"; an
+  unreadable policy (AccessDenied on `lambda:GetPolicy`) is recorded and the URL kept with
+  "Resource policy unknown". `lambda:InvokeFunction` is not required as well: AWS requires it for
+  the URLs created since October 2025, an older URL may answer without it. A Deny statement in
+  the function policy is not read.
+- **iam-001: admin roles (lot 176):** a role was "admin" only with the AWS-managed
+  AdministratorAccess attached: an unused role with an inline or customer-managed Allow `*` on
+  `*` was HIGH "Unused role", though the check says "admin roles flagged critical". It uses
+  iam-008's test now (`grants_everything`: every action on every resource, the IAM writes not
+  denied, no narrower permissions boundary), from the IAM snapshot the other IAM checks share,
+  else role by role (with the permissions boundary GetRole returns): such a role is
+  CRITICAL, and AdministratorAccess under a Deny on `iam:*` or a narrower boundary is HIGH.
+- **Public exposure: only access restrictions are rated (lot 176):** encryption at rest, HTTPS
+  / TLS, throttling, audit logging, CORS and EKS's private endpoint (the public endpoint stays as
+  open as its CIDR list: EKS User Guide, "Cluster API server endpoint") counted as protections:
+  an RDS open to the internet but encrypted, or an EKS endpoint open to 0.0.0.0/0 with audit
+  logging, was "Partially Protected". They are listed under "Not rated" in the issue and no
+  longer change the rating; security groups, CIDRs, VPC, authentication, resource policies,
+  Block Public Access, WAF and IMDSv2 (it keeps an SSRF from reading the instance's credentials)
+  are rated. Rated now too: an API Gateway resource policy without a statement open to everyone
+  ("Resource policy restricted ✓"), OpenSearch fine-grained access control (✓ unless anonymous
+  access is on: OpenSearch Service Developer Guide, "Fine-grained access control"). A REST API
+  with no stage is not reported: it is invoked through a stage ("Before you can invoke an API,
+  you must deploy it", API Gateway Developer Guide). The S3 "Account PublicAccessBlock ✓" entry
+  could not be produced (its four settings on, no bucket is public) and is gone.
+- **Public exposure: load balancer security groups, CloudFront signed URLs (lot 176):** with
+  HTTPS no longer rated, an NLB, a Classic LB or a CloudFront distribution without WAF had no
+  rated entry and was CRITICAL whatever restricted it, because kosty never read those
+  restrictions. Load balancers now carry their security groups' entry (the groups' rules
+  together, as for EC2, against the listener ports; one batched DescribeSecurityGroups): "SG
+  restricted ✓" (rated) when no listener port is open to the internet. An internet-facing load
+  balancer exists to take internet traffic on its listeners, so a group open on them is the
+  exposure itself, not a missing protection: "SG open to internet on listener ports … (public by
+  design)" is shown, not rated (a WAF-protected public website stays INFO); ports that are no
+  listener's reach nothing. An ALB / NLB reached over IPv4 only (or IPv6 only:
+  `dualstack-without-public-ipv4`) is judged on that family, a Classic LB on IPv4 (it has no IPv6
+  address in a VPC). An NLB created without security groups lets "all client traffic ... reach
+  the Network Load Balancer listeners" and its targets' groups decide (ELB User Guide for Network
+  Load Balancers): not read, shown as unknown, not rated, as are groups or listeners that cannot
+  be read (the truth is restricted or open by design, never a missing protection). Security groups
+  of EC2 instances, RDS and Redshift are unchanged: an open port there is a missing restriction.
+  CloudFront: a cache behavior with a trusted key group or
+  trusted signer requires signed URLs or cookies for its files ("Specify signers", CloudFront
+  Developer Guide), and the first behavior a path matches wins: "Signed URLs / cookies ✓" only
+  when every behavior requires them; on some paths only, the others public (the site's purpose),
+  shown, not rated; no entry when none does (a public site); geo restriction is shown, not rated.
+- **Public exposure and iam-001 / iam-009, review of lot 176:** an OpenSearch domain without an
+  access policy had no access-policy entry (CRITICAL with lot 176's rating), though a request is
+  then allowed only by an identity-based policy of the account (neither allowed nor denied in
+  either policy: Deny, OpenSearch Service Developer Guide, "When policies collide"): "Access Policy
+  ✓ (none: IAM principals of the account only)", as a policy naming the account's principals. A
+  load balancer's listener ports were compared with the rules of any protocol (a UDP rule open to
+  the internet "opened" an HTTPS listener): HTTP / HTTPS / TCP / TLS / SSL listeners now meet the
+  TCP rules, UDP / QUIC (over UDP, RFC 9000) / GENEVE (UDP 6081) ones the UDP rules, TCP_UDP /
+  TCP_QUIC and unknown protocols both (all-traffic rules both; ICMP none). An AWS_IAM
+  Lambda URL whose policy grants `lambda:InvokeFunctionUrl` to Principal `*` without a caller
+  pinned lets any principal of any AWS account invoke it (as S3 AuthenticatedUsers): "Auth AWS_IAM
+  (any AWS account allowed by the policy) ✗" instead of "Auth AWS_IAM ✓"; when that policy cannot
+  be read, "Auth AWS_IAM ✓" stays (authentication is known) next to "Resource policy unknown
+  (unreadable)", which counts as none: HIGH "Partially Protected"; the same case for API
+  Gateway AWS_IAM methods (a resource policy open to `*`) is not modelled yet. iam-001 without the
+  IAM snapshot reads the permissions boundary GetRole returns (it was ignored), and looks the
+  snapshot's roles up by name. iam-009 adds `gamelift:GetInstanceAccess` (a user name and a
+  password or RSA private key), `gamelift:GetComputeAccess` (temporary AWS credentials) and
+  `ivs:GetStreamKey` / `BatchGetStreamKey` (the stream key's value) to the sensitive reads (API
+  references); `connect:GetFederationToken` (the caller's own Connect token) is not one. Known
+  limits: security-group sources given as prefix lists are not expanded (a customer-managed list
+  may hold 0.0.0.0/0; the CloudFront origin-facing list admits any distribution); a Lambda alias
+  URL reads only the alias's policy (whether a grant on the unqualified function covers it is not
+  settled); a Deny in a Lambda function policy is not read.
+- **iam-009: credential-issuing reads (lot 176):** `redshift:GetClusterCredentials`,
+  `GetClusterCredentialsWithIAM`, `redshift-serverless:GetCredentials` (temporary database
+  credentials), `glue:GetConnection(s)` (the connection password unless `HidePassword`),
+  `lambda:GetLayerVersion` (a link to the layer's code, as `GetFunction`),
+  `lightsail:GetInstanceAccessDetails`, `GetRelationalDatabaseMasterUserPassword` and
+  `emr-containers:GetManagedEndpointSessionCredentials` on every resource were LOW "read-only"
+  (Get prefix); they are HIGH "sensitive reads" (Service Authorization Reference: access level
+  Write for all but the Glue and Lambda ones).
+- **cloudtrail-001 wording (lot 176):** "Zero audit trail — blind to all API activity" (no trail)
+  and "No API activity is being recorded" (trail stopped) ignored the CloudTrail Event history,
+  always on, separate from any trail, with the last 90 days of management events of each region
+  (CloudTrail User Guide). The risk now says so: no data events, nothing kept beyond 90 days or
+  delivered to S3 / CloudWatch Logs.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
