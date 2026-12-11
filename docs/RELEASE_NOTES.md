@@ -44,11 +44,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   failure events (RDS.20) that can deliver, and ignores DocumentDB / Neptune; cloudtrail-001
   accepts read and write from different selectors; the RDS checks skip the Neptune and
   DocumentDB instances the RDS API returns where the setting they read does not apply to them
-  or its price / metric is RDS's (rds-001 to 005, 010, 012, 013, 015, 016 skip both; rds-007 /
-  rds-009 judge DocumentDB, rds-008 / rds-014 Neptune, rds-006 / rds-011 both; rds-014 only a
+  or its price / metric is RDS's (rds-001 to 005, 010, 012, 013, 015, 016 skip both; rds-007
+  judges DocumentDB, rds-008 / rds-014 Neptune, rds-006 / rds-009 / rds-011 both; rds-014 only a
   Neptune cluster's writer, from engine 1.3.0.0, outside a global database; rds-006 reads a
-  cluster member's retention on its DB cluster); eip-001 skips service-managed addresses
-  (an ALB's, an NLB's, a regional NAT gateway's or RDS's: not the user's to release).
+  cluster member's retention on its DB cluster; rds-009 reads a Neptune instance's encryption on
+  its DB cluster and reports an unencrypted Neptune cluster once, under the cluster ARN, where
+  3.13.0 reported each of its instances, read on the instance); eip-001 skips service-managed
+  addresses (an ALB's, an NLB's, a regional NAT gateway's or RDS's: not the user's to release).
   - rds-004 skips a DB instance of a Multi-AZ DB cluster (not Aurora) reported with `MultiAZ`:
     the cluster is judged as a whole by rds-001 / rds-002. rds-006 reports an Aurora cluster once,
     under its cluster ARN (it was once per DB instance). rds-003 skips Oracle mounted replicas
@@ -65,6 +67,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     to a new, smaller volume; sc1 / st1 only from 125 GiB and not for a boot volume), not
     "Oversized — consider smaller volume or downgrade type"; sagemaker-002's names the price
     basis of its "≈ $36.50/mo".
+  - secretsmanager-002 skips the secrets another service manages (`OwningService`: EventBridge,
+    AppFlow, DataSync ...), which only that service updates (fewer findings); those of the
+    services with managed rotation (`rds`, `redshift`, `cognito-idp`, `ecs-sc`) are still
+    reported when their rotation is off.
 - **Config:** a tag exclusion with a field other than `key` / `value` (e.g. `Value:`) is a
   configuration error (exit 1): it excluded every value of the key. An empty `save_to` is
   refused: `--save-to ""` exits 2 and `save_to: ""` in kosty.yaml exits 1 (3.13.0 wrote the
@@ -425,6 +431,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     SAML ways in stay open). Fewer findings.
   - ec2-008 reports an instance whose web ports are open to no public IPv4 source (443 from
     private or other non-global ranges, another security group or `::/0` only): more findings.
+  - iam-018 reports a role allowed `iam:PutRolePolicy` / `iam:AttachRolePolicy` on its own
+    ARN, and a user or role allowed `iam:CreatePolicyVersion` on a customer-managed policy
+    attached to it (or to its groups), or `iam:SetDefaultPolicyVersion` on one with another
+    version: both grant themselves administrator access (no finding in 3.13.0: more findings).
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
@@ -1755,7 +1765,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   setting it reads does not apply to them, or its price / metric is RDS's: rds-008 judges
   Neptune (DocumentDB's `PubliclyAccessible` is "always false"); rds-011 both (their security
   groups control access, as for a private RDS instance); rds-009 DocumentDB (a Neptune
-  instance's `StorageEncrypted` is "Not supported", the cluster's); rds-007 DocumentDB, except
+  instance's `StorageEncrypted` is "Not supported", the cluster's; a later fix of this version
+  reads it on the cluster); rds-007 DocumentDB, except
   in the GovCloud Regions (Neptune has no Performance Insights); rds-006 both, one finding per
   cluster (retention is a cluster setting, 1 to 35 days); rds-014 the writer of a Neptune
   cluster on engine release 1.3.0.0 or later outside a global database (the only instance
@@ -1905,6 +1916,41 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   another `BaseException` failing alone. Bullets
   superseded by later fixes say so. DOCUMENTATION.md no longer says the Snapshots service finds
   public snapshots (ebs-005 does; snapshots-001 reports old ones).
+- **rds-009 reads a Neptune cluster's encryption:** since the fix judging Neptune and DocumentDB
+  where the setting applies, rds-009 skipped every Neptune instance (its `StorageEncrypted` is
+  "Not supported: The encryption for DB instances is managed by the DB cluster", Neptune API
+  reference) without reading the cluster's: an unencrypted Neptune cluster had no finding
+  (3.13.0 reported each of its instances, CRITICAL, from the instance's value). It is now judged
+  on its DB cluster's `StorageEncrypted` (DescribeDBClusters, one listing per region with a
+  Neptune instance): one CRITICAL "Storage not encrypted" per cluster, under the cluster ARN, as
+  rds-006 reports a cluster; a member excluded by tags or by ARN is skipped as there, and a
+  listing error is recorded (the other databases are still judged). RDS, Aurora and DocumentDB
+  instances keep their own value ("Indicates whether the DB instance is encrypted", RDS API
+  reference; "Specifies whether or not the instance is encrypted", DocumentDB).
+- **iam-018: one's own role and attached policies:** a literal ARN counted as one specific
+  resource and was ignored, so a role allowed `iam:PutRolePolicy` / `iam:AttachRolePolicy` on
+  its own ARN (`arn:aws:iam::<account>:role/<path><name>`), whose permission policies apply to
+  its sessions, was not reported, nor a principal allowed `iam:CreatePolicyVersion` on a
+  customer-managed policy attached to it or to its groups (a new default version applies to
+  it). Both are now reported: the role's own ARN as written (path included, case-sensitive as
+  IAM names in an ARN; `*` account or partition accepted), and `iam:SetDefaultPolicyVersion` on
+  an attached policy that has another version (GetAccountAuthorizationDetails lists them; the
+  per-principal fallback reads no versions and does not report it). A Deny on that ARN or
+  policy (literal or a pattern matching it, `Action` or `NotAction`), in the identity policies
+  or the permissions boundary, removes the grant; another role's ARN, a policy not attached or
+  an AWS-managed policy is no path. No finding in 3.13.0. A path open only on the principal
+  itself says so in its risk text ("Can write an admin inline policy on itself", "Can attach an
+  admin policy to itself", "Can write an admin version of a policy attached to itself", "Can
+  make another version of a policy attached to itself the default"); the other findings keep
+  theirs.
+- **secretsmanager-002 and secrets managed by another service:** every secret without rotation
+  was reported, including those another service manages (`OwningService`), which that service
+  updates ("To update the secret, you must use EventBridge rather than Secrets
+  Manager", Secrets Manager User Guide): an EventBridge API destination's connection secret was
+  MEDIUM "Secret rotation not enabled". They are skipped now, as secretsmanager-001 skips them,
+  except those of the services offering managed rotation (RDS, Aurora and DocumentDB master user
+  secrets under `rds`, Redshift, Cognito, ECS Service Connect), whose schedule the user sets with
+  `RotateSecret` ("Managed rotation for AWS Secrets Manager secrets"): reported when it is off.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

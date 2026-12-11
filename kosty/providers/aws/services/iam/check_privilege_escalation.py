@@ -4,7 +4,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.services.iam._permissions import (  # noqa: F401  (re-exported)
     _Permissions, _as_list, _extract, _extract_managed, _get_actions, _is_aws_managed, _is_broad_resource,
-    grants_everything, is_service_linked_role, permissions_from_snapshot,
+    grants_everything, is_service_linked_role, permissions_from_snapshot, without_self_scope,
 )
 from kosty.providers.aws.services.iam import _authz as authz
 from typing import List, TYPE_CHECKING
@@ -36,6 +36,15 @@ ESCALATION_PATTERNS = {
     'PassRole+DataPipeline': {'actions': [['iam:PassRole'], ['datapipeline:CreatePipeline']], 'risk': 'Can create pipeline with admin role', 'passed_to': 'datapipeline.amazonaws.com'},
     'PassRole+Glue': {'actions': [['iam:PassRole'], ['glue:CreateDevEndpoint']], 'risk': 'Can create Glue endpoint with admin role', 'passed_to': 'glue.amazonaws.com'},
     'AssumeRoleWildcard': {'actions': [['sts:AssumeRole']], 'risk': 'Can assume any role in the account'},
+}
+
+# Risk of a path open only on the principal itself: its own role ARN, a policy
+# attached to it (lot 166). The texts above name other principals' resources.
+SELF_RISKS = {
+    'PutRolePolicy': 'Can write an admin inline policy on itself',
+    'AttachRolePolicy': 'Can attach an admin policy to itself',
+    'CreatePolicyVersion': 'Can write an admin version of a policy attached to itself',
+    'SetDefaultPolicyVersion': 'Can make another version of a policy attached to itself the default',
 }
 
 
@@ -91,12 +100,15 @@ def check_privilege_escalation(session: 'boto3.Session', region: str, deep=False
                         confirmed = _simulate(iam, arn, pattern)
                         if confirmed is False:
                             continue
+                    risk = pattern['risk']
+                    if pattern_name in SELF_RISKS and not _matches(without_self_scope(actions), pattern):
+                        risk = SELF_RISKS[pattern_name]
                     findings.append(Finding(
                         check_id="aws-iam-018", service="IAM",
                         resource_id=name, region=region, account_id=account_id,
                         issue=f"{ptype} can escalate via {pattern_name}" + (" [CONFIRMED]" if confirmed else ""),
                         severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                        risk=pattern['risk'], arn=arn,
+                        risk=risk, arn=arn,
                     ))
         except Exception as _exc:
             handle_check_error(_exc)
