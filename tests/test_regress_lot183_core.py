@@ -485,7 +485,7 @@ def test_image_smoke_script_runs_the_checks_offline(tmp_path):
                PYTHONPATH=os.pathsep.join([str(tmp_path / 'guard'), ROOT]),
                KOSTY_TEST_GUARD_LOG=str(tmp_path / 'blocked.log'))
     result = subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'smoke_image_checks.py')],
-                            cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=240)
+                            cwd=str(tmp_path), env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=240)
     output = result.stdout + result.stderr
     assert result.returncode == 5, output[-2000:]
     assert 'could not complete' in output and 'AWS STS could not be reached' not in output
