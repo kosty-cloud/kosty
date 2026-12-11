@@ -637,7 +637,7 @@ CHANGES = [
     ('iam-009: credential-issuing reads HIGH (were LOW)',
      'iam-009: credential-issuing reads (lot 176)', 'Security',
      # lot 182: one generated note lists every LOW -> HIGH change of iam-009 since 3.13.0
-     'iam-009 rates these 195 Get / BatchGet actions on every resource HIGH "sensitive reads"'),
+     'iam-009 rates these 190 Get / BatchGet actions on every resource HIGH "sensitive reads"'),
     # lot 177 (audit 46)
     ('--profiles: profiles pricing no resource in common total the sum of their lines',
      '`audit --profiles` total and lines (lot 177)', 'Reports',
@@ -720,7 +720,7 @@ CHANGES = [
      'a profile\n  whose organization scan could not start', 'Exit codes',
      'with `--profiles`, an organization scan denied that way: 4'),
     # lot 182 (audit 48)
-    ('iam-009: 129 more Get / BatchGet actions returning secrets, environment, code or data are HIGH',
+    ('iam-009: 124 more Get / BatchGet actions returning secrets, environment, code or data are HIGH',
      'iam-009: the Get sweep redone (lot 182)', 'Security',
      '`amplifybackend:GetBackendAuth`, `wickr:GetOidcInfo`'),
     ('iam-009: earlier lots made kinesis / athena / codecommit / ec2 / dynamodb / lambda reads HIGH',
