@@ -94,9 +94,10 @@ def _modes() -> str:
 
 def retry_settings_problems(session: Any, config_manager: Any = None) -> list:
     """The AWS retry settings botocore refuses in kosty's clients of *session*, one line each
-    (empty when none): an invalid AWS_RETRY_MODE raised InvalidRetryModeError when kosty set
-    its client config, reported as a credentials failure (exit 3); an invalid
-    AWS_MAX_ATTEMPTS failed every client, so every check of a "completed" scan.
+    (empty when none), refused before any client is made: botocore raises on them
+    (InvalidRetryModeError, ValueError) for every client, so 3.13.0 failed every check of a
+    "completed" scan (exit 1), or the AssumeRole of kosty.yaml role_arn ("Failed to assume
+    role", exit 3).
 
     As build_boto_config passes them: the mode is AWS_RETRY_MODE when set (passed as is);
     the attempts are botocore's own (AWS_MAX_ATTEMPTS, else the profile's max_attempts, an
