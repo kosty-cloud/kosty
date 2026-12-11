@@ -422,7 +422,21 @@ policies attached to the principal or its groups (`iam:CreatePolicyVersion` on t
 policy not attached to it stays one specific resource, not counted (the patterns read broad
 grants). Removing or replacing one's own permissions boundary (`iam:Delete/Put*PermissionsBoundary`
 on one's own ARN) or rewriting one's own customer-managed boundary policy is a path only when
-the identity policies alone give an escalation path the boundary blocks.
+the identity policies alone give an escalation path the boundary blocks. Under a permissions
+boundary, the identity policies and the boundary must allow the action on the same resource
+(one's own ARN, that attached policy), and writing an admin policy onto oneself is a path only
+when the boundary admits more than the principal has now (another escalation path,
+administrator access, or lifting the boundary): the boundary still caps what it writes, as the
+maximum permissions it sets. A gain inside the boundary that is no escalation path (data access
+such as `s3:*` or `bedrock:*`) is not reported. A policy another principal holds too (attached
+to another user, role or group, attached through a group, or another principal's boundary; or
+holders kosty cannot tell) is no write onto oneself only: writing it is a path. Known limit:
+paths are compared by pattern, so a write that only widens a path the principal already has
+(`iam:CreateAccessKey` on `user/team/*` now, on every user after the write) is not reported for
+itself; the principal is still reported CRITICAL for that path. `iam:Put*PermissionsBoundary`
+allowed only with an `iam:PermissionsBoundary` condition (StringEquals / StringLike / ArnEquals /
+ArnLike, literal ARNs) sets only the policies it names: a path when one of them admits what the
+current boundary blocks; a named policy kosty cannot read is not reported.
 
 ---
 
