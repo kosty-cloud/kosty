@@ -347,12 +347,12 @@ def bedrock_check_cross_account(ctx, profile, organization, region, max_workers,
 
 
 @bedrock.command('check-model-sizing')
-@click.option('--deep', is_flag=True, help='Analyze CloudWatch Logs to detect premium models used for simple tasks')
+@click.option('--deep', is_flag=True, help='Analyze CloudWatch Logs to detect premium Claude models used for simple tasks')
 @click.option('--days', default=None, type=AGE_DAYS, help='Days of logs to analyze (default: 7) (1-36500)')
 @common_options
 @click.pass_context
 def bedrock_check_model_sizing(ctx, deep, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
-    """Detect premium models used for simple tasks (requires --deep)"""
+    """Detect premium Claude models used for simple tasks (requires --deep)"""
     execute_engine_command(ctx, 'Bedrock', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-bedrock-011', deep=deep, days=days)
 
 

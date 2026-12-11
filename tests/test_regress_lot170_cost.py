@@ -84,6 +84,7 @@ def _run(module_name, func, rows):
 
 
 SONNET = 'anthropic.claude-sonnet-4-5-20250929-v1:0'
+HAIKU = 'anthropic.claude-3-haiku-20240307-v1:0'
 
 
 def _sizing(row):
@@ -93,32 +94,32 @@ def _sizing(row):
 def test_bedrock_011_counts_prompt_cache_tokens_as_input():
     """A Sonnet agent with a large cached context and short new turns (200 new input tokens a
     call, 20000 read from the prompt cache) is no "simple task"."""
-    assert _sizing({'modelId': SONNET, 'sumIn': 200 * 500, 'sumCacheRead': 20000 * 500, 'avgOut': 80, 'nIn': 500, 'n': 500}) == []
-    assert _sizing({'modelId': SONNET, 'sumIn': 200 * 500, 'sumCacheWrite': 900 * 500, 'avgOut': 80, 'nIn': 500, 'n': 500}) == []
-    found = _sizing({'modelId': SONNET, 'sumIn': 200 * 500, 'sumCacheRead': 100 * 500, 'avgOut': 80, 'nIn': 500, 'n': 500})
+    assert _sizing({'modelId': SONNET, 'sumIn': 200 * 500, 'sumCacheRead': 20000 * 500, 'avgOut': 80, 'nIn': 500, 'nOut': 500, 'n': 500}) == []
+    assert _sizing({'modelId': SONNET, 'sumIn': 200 * 500, 'sumCacheWrite': 900 * 500, 'avgOut': 80, 'nIn': 500, 'nOut': 500, 'n': 500}) == []
+    found = _sizing({'modelId': SONNET, 'sumIn': 200 * 500, 'sumCacheRead': 100 * 500, 'avgOut': 80, 'nIn': 500, 'nOut': 500, 'n': 500})
     assert len(found) == 1 and 'avg 300 in / 80 out, 500 calls' in found[0].issue
     assert 'prompt-cache' in found[0].risk
 
 
 @pytest.mark.parametrize('value', ['500.0', '500'])
 def test_bedrock_011_reads_decimal_strings(value):
-    found = _sizing({'modelId': SONNET, 'sumIn': '100000.0', 'avgOut': '80.5', 'nIn': value, 'n': value})
+    found = _sizing({'modelId': SONNET, 'sumIn': '100000.0', 'avgOut': '80.5', 'nIn': value, 'nOut': value, 'n': value})
     assert len(found) == 1 and '500 calls' in found[0].issue
 
 
 def test_bedrock_011_odd_row_does_not_drop_the_others():
     found = _run('check_premium_model_sizing', 'check_premium_model_for_simple_tasks', [
-        {'modelId': SONNET, 'sumIn': 'n/a', 'avgOut': '80', 'nIn': 'x', 'n': 'x'},
-        {'modelId': SONNET, 'sumIn': 100000, 'avgOut': 80, 'nIn': 500, 'n': 500}])
+        {'modelId': SONNET, 'sumIn': 'n/a', 'avgOut': '80', 'nIn': 'x', 'nOut': 'x', 'n': 'x'},
+        {'modelId': SONNET, 'sumIn': 100000, 'avgOut': 80, 'nIn': 500, 'nOut': 500, 'n': 500}])
     assert len(found) == 1
 
 
 def test_bedrock_012_says_per_active_hour_and_reads_decimals():
     found = _run('check_batch_eligible', 'check_on_demand_batch_eligible', [
-        {'modelId': 'm', 'peak': '400.0', 'perActiveHour': '20.75'},
-        {'modelId': 'm2', 'peak': 'bad', 'perActiveHour': '1'},
-        {'modelId': 'm3', 'peak': '60', 'perActiveHour': '2'}])
-    assert [f.resource_id for f in found] == ['m', 'm3']
+        {'modelId': HAIKU, 'peak': '400.0', 'perActiveHour': '20.75'},
+        {'modelId': 'us.' + HAIKU, 'peak': 'bad', 'perActiveHour': '1'},
+        {'modelId': SONNET, 'peak': '60', 'perActiveHour': '2'}])   # lot 173: models with batch inference
+    assert [f.resource_id for f in found] == [HAIKU, SONNET]
     assert 'Burst pattern (400 req/h peak vs 21 per active hour)' in found[0].issue
 
 
@@ -150,14 +151,14 @@ def test_as_number(value, number):
 
 
 def test_bedrock_011_threshold_is_strictly_under_500_input_tokens():
-    assert _sizing({'modelId': SONNET, 'sumIn': 500 * 500, 'avgOut': 80, 'nIn': 500, 'n': 500}) == []
-    assert len(_sizing({'modelId': SONNET, 'sumIn': 499 * 500, 'avgOut': 80, 'nIn': 500, 'n': 500})) == 1
+    assert _sizing({'modelId': SONNET, 'sumIn': 500 * 500, 'avgOut': 80, 'nIn': 500, 'nOut': 500, 'n': 500}) == []
+    assert len(_sizing({'modelId': SONNET, 'sumIn': 499 * 500, 'avgOut': 80, 'nIn': 500, 'nOut': 500, 'n': 500})) == 1
 
 
 def test_bedrock_011_averages_over_calls_that_logged_tokens():
     """Review of lot 170: 600 throttled / failed calls without a token count must not pull a
     2000-token average under 500 (count() would divide by 800)."""
-    assert _sizing({'modelId': SONNET, 'sumIn': 2000 * 200, 'avgOut': 80, 'nIn': 200, 'n': 800}) == []
-    assert _sizing({'modelId': SONNET, 'avgOut': 80, 'nIn': 0, 'n': 800}) == []
-    found = _sizing({'modelId': SONNET, 'sumIn': 300 * 200, 'avgOut': 80, 'nIn': 200, 'n': 800})
-    assert len(found) == 1 and 'avg 300 in / 80 out, 800 calls' in found[0].issue
+    assert _sizing({'modelId': SONNET, 'sumIn': 2000 * 200, 'avgOut': 80, 'nIn': 200, 'nOut': 200, 'n': 800}) == []
+    assert _sizing({'modelId': SONNET, 'avgOut': 80, 'nIn': 0, 'nOut': 0, 'n': 800}) == []
+    found = _sizing({'modelId': SONNET, 'sumIn': 300 * 200, 'avgOut': 80, 'nIn': 200, 'nOut': 200, 'n': 800})
+    assert len(found) == 1 and 'avg 300 in / 80 out, 200 calls' in found[0].issue   # lot 173: the calls judged
