@@ -334,7 +334,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - What these two checks report (nothing in 3.13.0, above): bedrock-012 reports only the
     models the Bedrock user guide lists as supporting batch inference (not a provisioned model
     or one without batch inference: Claude Opus 4.1, Cohere, Stability, Titan Text ...; an
-    unknown, custom or imported model is not judged) and counts only non-streaming calls (`Converse`, `InvokeModel`); bedrock-011
+    unknown, custom or imported model is not judged) and counts only non-streaming calls
+    (`Converse`, `InvokeModel`); bedrock-011
     judges the model behind an application inference profile (`bedrock:GetInferenceProfile`),
     skips a model whose calls logged no output token count and reads every model (not the 20
     with the most calls); "N calls" is the calls judged, those that logged a token count.
@@ -2371,7 +2372,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   counted. Only the models of that table are reported now; a model kosty cannot match to it is
   not judged (no finding: an unknown id, a context-length variant such as `:200k`, a custom or
   imported model, although the table lists batch support for some custom models), the model
-  behind an application inference profile read with `GetInferenceProfile`, and the hourly counts are of the logged `operation`
+  behind an application inference profile read with `GetInferenceProfile`, and the hourly counts
+  are of the logged `operation`
   `Converse` and `InvokeModel` only. The burst filters (peak above 5 times the mean per active
   hour, above 50 calls) run in the query, which returns every model (`limit 10` let ten
   bursting models without batch inference hide the others). The risk text follows the AWS
