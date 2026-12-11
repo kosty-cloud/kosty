@@ -489,8 +489,9 @@ def test_same_name_in_another_account_does_not_count():
     (['WAF ✗', 'HTTPS unknown (listeners unreadable)'], 'critical', 'Exposed & Unprotected'),
     ([], 'critical', 'Exposed & Unprotected'),
     (['HTTPS ✓ on 443, ✗ on 80'], 'critical', 'Exposed & Unprotected'),   # a ✗ in it: does not hold
-    (['WAF ✓', 'HTTPS ✗'], 'high', 'Exposed & Partially Protected'),
-    (['WAF ✓', 'HTTPS unknown (listeners unreadable)'], 'high', 'Exposed & Partially Protected'),
+    # HTTPS is shown, not rated, since lot 176 (high before): see test_regress_lot176_security.py
+    (['WAF ✓', 'HTTPS ✗'], 'info', 'Exposed & Protected'),
+    (['WAF ✓', 'HTTPS unknown (listeners unreadable)'], 'info', 'Exposed & Protected'),
     (['WAF ✓', 'HTTPS ✓'], 'info', 'Exposed & Protected'),
 ])
 def test_classification_counts_only_protections_that_hold(protections, level, label):

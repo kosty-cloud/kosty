@@ -603,6 +603,28 @@ CHANGES = [
      'bedrock-005 / sagemaker-005 count a FIPS endpoint'),
     # lot 175 review (audit 45): variables only in Version 2012-10-17 documents is no change from
     # 3.13.0 (which did not model own-user / own-policy grants): a bullet only, no upgrade note
+    # lot 176 (audit 46)
+    ('public exposure rates only access restrictions (encryption, HTTPS ... not rated): severities change',
+     'Public exposure: only access restrictions are rated (lot 176)', 'Severity and scope',
+     'Public exposure rates only the entries that restrict who can reach or use a resource'),
+    ('public exposure: EC2 behind closed security groups carries "SG restricted"',
+     'Public exposure: EC2 behind closed security groups (lot 176)', 'Severity and scope',
+     'carries "SG restricted ✓"'),
+    ('public exposure: a REST API never deployed is not reported',
+     'A REST API\n  with no stage is not reported', 'Severity and scope',
+     'A REST API never deployed (no stage) is no longer reported'),
+    ('public exposure: a NONE Lambda URL is reported only when its policy grants it to everyone',
+     'Public exposure: Lambda function URLs and their resource policy (lot 176)', 'Severity and scope',
+     'reports a Lambda function URL with AuthType NONE only when'),
+    ('cloudtrail-001 risk text names the Event history',
+     'cloudtrail-001 wording (lot 176)', 'Severity and scope',
+     "cloudtrail-001's risk text without a logging trail names the CloudTrail Event history"),
+    ('iam-001: inline / customer-managed admin roles CRITICAL, bounded / denied AdministratorAccess HIGH',
+     'iam-001: admin roles (lot 176)', 'Security',
+     'iam-001 calls a role "admin" (CRITICAL "Unused admin role") by iam-008\'s test'),
+    ('iam-009: credential-issuing reads HIGH (were LOW)',
+     'iam-009: credential-issuing reads (lot 176)', 'Security',
+     'iam-009 rates credential-issuing reads on every resource HIGH'),
 ]
 
 

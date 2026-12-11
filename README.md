@@ -97,6 +97,10 @@ Each finding is classified:
 - 🟡 **Exposed & Partially Protected** — gaps remain
 - 🟢 **Exposed & Protected** — all protections verified
 
+Only the protections that restrict who can reach or use the resource are rated (security groups,
+CIDRs, authentication, resource policies, Block Public Access, WAF, IMDSv2); encryption, HTTPS / TLS,
+throttling, audit logging and CORS are shown but not rated.
+
 ### 🔐 Security Audit
 
 105 security checks (151 checks in all, 46 of them cost checks). Highlights:

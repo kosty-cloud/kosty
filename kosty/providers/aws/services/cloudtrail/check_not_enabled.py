@@ -35,7 +35,10 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
                 resource_id="cloudtrail", region=region, account_id=account_id,
                 issue="No CloudTrail trail configured",
                 severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                risk="Zero audit trail — blind to all API activity",
+                # Not "blind": the Event history keeps the last 90 days of management
+                # events of each region, always on, separate from any trail (CloudTrail
+                # User Guide, "Working with CloudTrail event history") (lot 176).
+                risk=_EVENT_HISTORY_ONLY,
             ))
         else:
             logging = [t for t in covering if _is_logging(ct, t)]
@@ -59,7 +62,7 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
                     account_id=account_id,
                     issue="CloudTrail trail(s) exist but logging is stopped",
                     severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                    risk="No API activity is being recorded",
+                    risk=_EVENT_HISTORY_ONLY,
                     arn=covering[0].get('TrailARN', ''),
                 ))
             elif not any(complete(i) for i in indexes):
@@ -101,6 +104,10 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
         handle_check_error(_exc)
 
     return findings
+
+
+_EVENT_HISTORY_ONLY = ("No trail records API activity: only the 90-day Event history of management events"
+                       " remains (no data events, nothing kept beyond 90 days or delivered to S3 / CloudWatch Logs)")
 
 
 def _is_logging(ct, trail) -> bool:
