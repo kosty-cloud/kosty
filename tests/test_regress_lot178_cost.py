@@ -446,8 +446,8 @@ def test_other_engines_keep_the_mysql_baseline(engine):
 @pytest.mark.parametrize("klass,standard,advanced", _rows(DB2), ids=lambda v: v if v.startswith("db.") else "")
 @pytest.mark.parametrize("model", ["bring-your-own-license", "marketplace-license"])
 def test_every_db2_class_is_priced(klass, standard, advanced, model):
-    """Review of lot 178: Db2 was priced at the MySQL rate (up to 7% low, no note for
-    bring-your-own-license)."""
+    """Review of lot 178: Db2 was priced at the MySQL rate in 3.13.0 (up to 6.2% low: db.t3.large
+    / xlarge / 2xlarge; 61 of its 84 classes unpriced; no note for bring-your-own-license)."""
     for engine, hourly in (("db2-se", standard), ("db2-ae", advanced)):
         if hourly != "-":
             assert rds_monthly(klass, engine, model) == round(float(hourly) * HOURS_PER_MONTH, 2)
@@ -456,8 +456,9 @@ def test_every_db2_class_is_priced(klass, standard, advanced, model):
 @pytest.mark.parametrize("klass,hourly", _rows(ORACLE_BYOL), ids=lambda v: v if v.startswith("db.") else "")
 @pytest.mark.parametrize("engine", ["oracle-ee", "oracle-se2", "oracle-ee-cdb", "oracle-se2-cdb"])
 def test_every_oracle_byol_class_is_priced(klass, hourly, engine):
-    """Review of lot 178: Oracle bring-your-own-license was priced at the MySQL rate with no
-    note (up to 8% high, .metal a third high, 95 classes unpriced)."""
+    """Review of lot 178: Oracle bring-your-own-license was priced at the MySQL rate in 3.13.0,
+    with no note: up to 7.3% high (db.r6i), .metal priced as a large size (db.m6i.metal $124.83
+    instead of $5,991.84), 197 of its 256 classes unpriced."""
     if engine.startswith("oracle-se2") and klass in ("db.m8i.metal-96xl", "db.r8i.metal-96xl"):
         hourly = {"db.m8i.metal-96xl": "26.914", "db.r8i.metal-96xl": "37.801"}[klass]
     expected = round(float(hourly) * HOURS_PER_MONTH, 2)
