@@ -34,7 +34,9 @@ def test_completion_line(errors, incomplete):
     (["Integrity check failed: x.py"], "— 1 plugin loader error(s) (see ❌ above)"),
     (["Refused all plugins in x (strict mode)"], "— incomplete: the plugin loader refused every plugin"),
 ])
-def test_ai_total_names_loader_errors(tmp_path, monkeypatch, loader, expected):
+def test_ai_total_names_loader_errors(tmp_path, monkeypatch, loader, expected, loaded_registry):
+    """(loaded_registry: the Bedrock / SageMaker checks the patched loader does not load; run
+    alone, the lot 183 guard said "No Bedrock, SageMaker check is available", exit 1, lot 186)"""
     from tests.test_regress_lot78_core import _ai
     with patch("kosty.cli.ai_commands._ensure_plugins_loaded", return_value=loader):
         result = _ai(tmp_path, monkeypatch, [])
