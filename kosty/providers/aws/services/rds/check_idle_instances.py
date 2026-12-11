@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
-from kosty.core.models import Finding, FindingType, Severity
+from kosty.core.models import Finding, FindingType, Severity, plain_sum
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
@@ -127,7 +127,7 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
             db = idle[0][0]
             # the cluster's own price (readable standbys) when listed, else
             # the sum of its instances
-            monthly = rds_cluster_monthly(db['DBInstanceClass']) or sum(m for _db, _avg, m in idle)
+            monthly = rds_cluster_monthly(db['DBInstanceClass']) or plain_sum(m for _db, _avg, m in idle)
             share = round(monthly / len(idle), 2)
             last = round(monthly - share * (len(idle) - 1), 2)   # the shares add up to the total
             findings.append(Finding(

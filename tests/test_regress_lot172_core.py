@@ -409,7 +409,8 @@ def test_read_only_hard_linked_sidecar_is_left(tmp_path, monkeypatch):
     os.link(tmp_path / 'r.json.sha256', tmp_path / 'backup')
     with pytest.raises(SidecarNotSaved) as caught:
         _write_with_hash('{}', 'r.json')
-    assert str(caught.value).endswith("; the r.json.sha256 left there does not match it")
+    # a hard link of another file is not read (lot 174): the neutral note
+    assert str(caught.value).endswith("; the r.json.sha256 there was not rewritten")
     assert (tmp_path / 'r.json.sha256').read_text(encoding='utf-8') == '0000  r.json\n'
 
 
@@ -444,7 +445,7 @@ def test_directory_at_the_sidecar_name_is_left_and_named(tmp_path, monkeypatch, 
     assert (tmp_path / 'r.json').read_text(encoding='utf-8') == '{}'
     assert (tmp_path / 'r.json.sha256' / 'keep').read_text(encoding='utf-8') == 'k'
     assert str(caught.value).startswith('r.json saved without its .sha256: [Errno ')
-    assert str(caught.value).endswith("'r.json.sha256'; the r.json.sha256 left there does not match it")
+    assert str(caught.value).endswith("'r.json.sha256'; the r.json.sha256 there was not rewritten")   # lot 174
 
 
 def test_sidecar_write_failure_names_the_partial_sidecar(tmp_path, monkeypatch, no_deletion):
@@ -757,8 +758,9 @@ def test_derived_name_refused_before_the_scan(out, capsys, name, output, kind):
     with _within(10):   # a FIFO is not opened
         assert _validate('out/report.json', output) is False
     err = capsys.readouterr().err
-    if kind == 'symlink loop' and name == 'report.json' and 'Symlink loop from' in err:
-        reason = 'Symlink loop from'   # Python < 3.13: resolve() of the --save-to value itself raises
+    if kind == 'symlink loop' and name == 'report.json' and 'Too many levels of symbolic links' in err:
+        # Python < 3.13: resolve() of the --save-to value itself raises (an OSError, lot 174)
+        reason = 'Too many levels of symbolic links'
     assert 'Path access validation failed' in err and reason in err
     assert str(out.resolve() / 'out' / name) in err
     assert (out / 'victim').read_text(encoding='utf-8') == 'ORIGINAL\n'
