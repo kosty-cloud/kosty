@@ -130,11 +130,11 @@ def _bedrock(check_name, rows):
 
 
 @pytest.mark.parametrize("row,flagged", [
-    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "sumIn": 100000, "avgOut": 80, "nIn": 500, "n": 500}, True),
-    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "sumIn": 1000000, "avgOut": 80, "nIn": 500, "n": 500}, False),
-    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "sumIn": 100000, "avgOut": 800, "nIn": 500, "n": 500}, False),
-    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "sumIn": 10000, "avgOut": 80, "nIn": 50, "n": 50}, False),
-    ({"modelId": "anthropic.claude-3-haiku-20240307-v1:0", "sumIn": 100000, "avgOut": 80, "nIn": 500, "n": 500}, False),
+    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "sumIn": 100000, "avgOut": 80, "nIn": 500, "nOut": 500, "n": 500}, True),
+    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "sumIn": 1000000, "avgOut": 80, "nIn": 500, "nOut": 500, "n": 500}, False),
+    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "sumIn": 100000, "avgOut": 800, "nIn": 500, "nOut": 500, "n": 500}, False),
+    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "sumIn": 10000, "avgOut": 80, "nIn": 50, "nOut": 50, "n": 50}, False),
+    ({"modelId": "anthropic.claude-3-haiku-20240307-v1:0", "sumIn": 100000, "avgOut": 80, "nIn": 500, "nOut": 500, "n": 500}, False),
 ])
 def test_bedrock_011_premium_model_for_short_prompts(row, flagged):
     """No test reached the bedrock-011 finding (mutations of its thresholds survived)."""
@@ -142,9 +142,9 @@ def test_bedrock_011_premium_model_for_short_prompts(row, flagged):
 
 
 @pytest.mark.parametrize("row,flagged", [
-    ({"modelId": "m", "peak": 400, "perActiveHour": 20}, True),
-    ({"modelId": "m", "peak": 40, "perActiveHour": 2}, False),     # peak at or below 50 req/h
-    ({"modelId": "m", "peak": 400, "perActiveHour": 0}, False),
+    ({"modelId": "anthropic.claude-3-haiku-20240307-v1:0", "peak": 400, "perActiveHour": 20}, True),
+    ({"modelId": "anthropic.claude-3-haiku-20240307-v1:0", "peak": 40, "perActiveHour": 2}, False),     # peak at or below 50 req/h
+    ({"modelId": "anthropic.claude-3-haiku-20240307-v1:0", "peak": 400, "perActiveHour": 0}, False),
 ])
 def test_bedrock_012_burst_pattern(row, flagged):
     assert bool(_bedrock("check_batch_eligible", [row])) is flagged

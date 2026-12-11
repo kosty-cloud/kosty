@@ -10,7 +10,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **Dependencies:** boto3 / botocore 1.43.1 at least (was 1.41.2): the first botocore whose
   SageMaker model has `ProductionVariant.InstancePools`; older ones drop the field, and
   sagemaker-001 / -008 never saw a variant's instance pools there.
-- **New IAM permissions:** 13 actions the 3.13.0 policy did not grant (added to the
+- **New IAM permissions:** 14 actions the 3.13.0 policy did not grant (added to the
   documented policy). A role built from the 3.13.0 policy needs them: without them, the
   checks record an AccessDenied and the run exits 4.
   - `ec2:GetSnapshotBlockPublicAccessState`, called only in regions with a public EBS
@@ -26,6 +26,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - for s3-009, public exposure and bedrock-010, on a bucket whose policy delegates to its
     access points: `s3:ListAccessPoints`, `s3:GetAccessPointPolicyStatus` and
     `s3:GetAccessPoint`.
+  - `bedrock:GetInferenceProfile`, only with `--deep`, for an application inference profile
+    whose logged calls pass bedrock-011's or bedrock-012's thresholds (once per profile and
+    region): it names the model the profile invokes.
 - **Findings that change:** lb-001 says "No registered targets" ($16.43, $9.13 for a Gateway
   Load Balancer) for a
   load balancer whose targets are absent, stopped or draining, and a LOW "All targets unhealthy
@@ -266,6 +269,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   says nothing is written; with `--profiles` a failed role is one "✗ Failed" line per profile.
   - bedrock-011 / bedrock-012 (`--deep`) warn when their CloudWatch Logs Insights query does
     not complete (the exit code is unchanged).
+  - bedrock-011 / bedrock-012 (`--deep`) warn when Bedrock invocation logging goes to Amazon S3
+    only: they read it with CloudWatch Logs Insights, so nothing was analysed (3.13.0 said
+    nothing; the exit code is unchanged, 0).
   - The "Pricing basis:" line is printed under a dollar figure the console shows (a new line,
     with the reports' `pricing_basis`: **Reports** below): per-service and `kosty ai` findings
     print it when a finding with a saving shows an amount (its "Savings:" line, with
@@ -325,6 +331,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `--deep` now really scans the Bedrock invocation log group (the last 7 days, or `--days`):
     Logs Insights bills per GB scanned, and invocation logs can hold full prompts and answers.
     bedrock-011 counts prompt-cache tokens as input; bedrock-012 says "per active hour".
+  - What these two checks report (nothing in 3.13.0, above): bedrock-012 reports only the
+    models the Bedrock user guide lists as supporting batch inference (not a provisioned model,
+    an unknown model or one without batch inference: Claude Opus 4.1, Cohere, Stability, Titan
+    Text ...) and counts only non-streaming calls (`Converse`, `InvokeModel`); bedrock-011
+    judges the model behind an application inference profile (`bedrock:GetInferenceProfile`),
+    skips a model whose calls logged no output token count and reads every model (not the 20
+    with the most calls); "N calls" is the calls judged, those that logged a token count.
   - `.metal` / `metal-NNxl` instances are priced as their real size (an m6a.metal was $63/mo
     instead of $6,055); an unknown size is "price unknown".
   - ec2-003 / rds-002 save the difference with the next real size and name it
@@ -1150,7 +1163,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `total_issues` and `total_savings` alike (it was keyed by the address of a temporary object:
   two such findings could share a key and their savings be counted once, while two profiles of
   one account counted one issue and both savings).
-- **Docs:** the upgrade notes above name the 13 IAM actions the 3.13.0 policy did not grant
+- **Docs:** the upgrade notes above name the 14 IAM actions the 3.13.0 policy did not grant
   (the 8 waf-001 actions were missing), and DOCUMENTATION.md no longer says a role built from
   an older policy keeps working; acm-001's description (`kosty acm check-expiring --help`,
   SERVICES.md) says it also reports expired certificates still in use; the `--profiles`
@@ -2350,6 +2363,40 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   1). DOCUMENTATION.md and CONFIGURATION.md describe the checks before the scan, the `.sha256`
   failures and the `--profiles` failure list; CONFIGURATION.md says which reports a current
   directory longer than PATH_MAX allows.
+- **bedrock-012 reported models without batch inference:** any bursting `modelId` was
+  "batch-eligible ... 50% cheaper": a provisioned model ("Batch inference isn't supported for
+  provisioned models"), models absent from the "Supported Regions and models for batch
+  inference" table (Stability, Cohere Rerank / Command R+, Titan Text Express, Claude Opus 4.1
+  ...) and streaming calls (`ConverseStream`, `InvokeModelWithResponseStream`, interactive) all
+  counted. Only the models of that table are reported now (an unknown model is not, nor a
+  context-length variant such as `:200k`), the model behind an application inference profile
+  read with `GetInferenceProfile`, and the hourly counts are of the logged `operation`
+  `Converse` and `InvokeModel` only. The burst filters (peak above 5 times the mean per active
+  hour, above 50 calls) run in the query, which returns every model (`limit 10` let ten
+  bursting models without batch inference hide the others). The risk text follows the AWS
+  wording (select models at a 50% lower price, asynchronous). The baseline stays the mean per
+  active hour: an interactive service busy by day with a trickle of calls the other hours can
+  still be flagged (a median would flag it too); DOCUMENTATION.md says so.
+- **bedrock-011 missed models behind an application inference profile:** the logged
+  `modelId` ("The model ID or inference profile ID used for the invocation") of such a call is
+  an opaque `...:application-inference-profile/<id>` ARN, never premium. It is resolved with
+  `GetInferenceProfile` (`models[].modelArn`), once per profile, region and credentials and only
+  for a row the token thresholds flag; an AccessDenied is recorded (exit 4, new IAM action
+  `bedrock:GetInferenceProfile`), a deleted profile skipped. A row with input but no output
+  token count read as "0 out" (short answers): `count(output.outputTokenCount)` is queried and
+  such a model is skipped; "N calls" and the 100-call floor count the calls judged (with a token
+  count), not throttled ones. The query reads every model (`limit 10000`; `limit 20` by call
+  count could hide a premium model). Its description says "premium Claude models": Opus,
+  Sonnet, Mythos and Fable are judged, not other providers' large models.
+- **bedrock-011 / bedrock-012 with logging to Amazon S3 only:** both returned a clean "no
+  findings" although nothing was analysed (they read the logs with CloudWatch Logs Insights).
+  It is recorded as a check that could not analyse ("delivered to Amazon S3 only ... nothing
+  analysed", a warning; the exit code is unchanged). No logging at all stays a clean result
+  (bedrock-001 reports it).
+- **Logs Insights query left running:** only the 30 s timeout stopped a query; a
+  `GetQueryResults` error (throttling after the retries) or Ctrl-C left it running and billed.
+  Any query the deep checks started and that did not finish is stopped now (a `StopQuery`
+  error is ignored, the first error kept).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

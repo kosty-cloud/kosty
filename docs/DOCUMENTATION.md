@@ -151,6 +151,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "bedrock:ListInferenceProfiles",
                 "bedrock:ListProvisionedModelThroughputs",
                 "bedrock:GetCustomModel",
+                "bedrock:GetInferenceProfile",
                 "bedrock:GetModelInvocationLoggingConfiguration",
                 "sagemaker:List*",
                 "sagemaker:Describe*",
@@ -214,12 +215,21 @@ The three statements:
   which scan the Bedrock invocation log group over the last 7 days, or `--days` on `kosty ai
   bedrock check-model-sizing` / `check-batch-eligible`; Logs Insights bills per GB scanned).
   Omit it otherwise; to keep it narrow, set `logs:StartQuery`'s resource to your Bedrock
-  invocation log group (`arn:aws:logs:<region>:<account>:log-group:<group>:*`).
+  invocation log group (`arn:aws:logs:<region>:<account>:log-group:<group>:*`). Both checks
+  need invocation logging to CloudWatch Logs: logging to Amazon S3 only is reported as a
+  check that could not analyse (a warning, exit code unchanged). A model called through an
+  application inference profile is judged as the model the profile names
+  (`bedrock:GetInferenceProfile`, in `KostyReadOnlyAudit`). `aws-bedrock-011` judges the
+  premium Claude families (Opus, Sonnet, Mythos, Fable), not other providers' large models;
+  `aws-bedrock-012` counts only non-streaming calls (`Converse`, `InvokeModel`) of models the
+  Bedrock user guide lists as supporting batch inference (never a provisioned model), and its
+  baseline, the mean per active hour, can still flag an interactive service busy by day with
+  a trickle of calls the other hours: check that the calls can wait before moving them.
 
 Upgrading: a role built from an older policy does not keep working as is. This policy is
 narrower than the 3.9 one (wildcards removed), but it grants actions older policies did not:
 add the new IAM permissions named in the [release notes](RELEASE_NOTES.md) of each version
-since yours (3.13.1 adds 13 to the 3.13.0 policy, among them the `aws-waf-001` actions above),
+since yours (3.13.1 adds 14 to the 3.13.0 policy, among them the `aws-waf-001` actions above),
 or the checks that call them record an AccessDenied and the run exits 4. In [organization mode](#-organization-mode) the identity that runs Kosty
 also needs `sts:AssumeRole` on the cross-account role of each member account
 (`arn:aws:iam::*:role/OrganizationAccountAccessRole`, or the `--cross-account-role` you pass),

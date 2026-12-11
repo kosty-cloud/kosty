@@ -147,7 +147,7 @@ kosty ai bedrock security-audit  # Run Bedrock security audit
 kosty ai bedrock check-batch-eligible [--deep] [--days INTEGER RANGE]  # Detect On-Demand workloads eligible for Batch Inference API (requires --deep)
 kosty ai bedrock check-cross-account-model-access                      # Check S3 bucket policies on custom model training data for cross-account access
 kosty ai bedrock check-custom-model-no-kms                             # Check if custom models are encrypted with customer-managed KMS
-kosty ai bedrock check-model-sizing [--deep] [--days INTEGER RANGE]    # Detect premium models used for simple tasks (requires --deep)
+kosty ai bedrock check-model-sizing [--deep] [--days INTEGER RANGE]    # Detect premium Claude models used for simple tasks (requires --deep)
 kosty ai bedrock check-no-budget-limits                                # Check if AWS Budget exists for Bedrock spend
 kosty ai bedrock check-no-guardrails                                   # Check if Bedrock Guardrails are configured
 kosty ai bedrock check-no-inference-profiles                           # Check if Application Inference Profiles are configured
