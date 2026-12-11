@@ -10,6 +10,7 @@ Statement, and policies inherited from groups.
 import copy
 import fnmatch
 import functools
+import json
 import re
 
 
@@ -616,10 +617,10 @@ def _resolved(pattern, perms, unknown):
     no value", same page). Any other variable (a principal tag ...) is *unknown*: '*'
     where a match keeps a path (an Allow, a Deny's exception), None where it would remove
     one (a Deny): never a reading that loses a path (lot 175; they were all skipped, an
-    Allow on policy/${aws:username}-boundary covered no policy). ${aws:userid} is a
-    unique ID: AIDA... for a user, role-id:session-name for a role (same page): no IAM
-    user, role or policy name the model compares it with (no IAM name or path holds ':';
-    a user or policy named after the caller's own unique ID is not read)."""
+    Allow on policy/${aws:username}-boundary covered no policy). ${aws:userid} is read as
+    matching no resource: AIDA... for a user, role-id:session-name for a role (same page);
+    no IAM name or path holds ':', and a user or policy named after the caller's own
+    unique ID (a valid name) is not modelled."""
     text = str(pattern)
     if '${' not in text:
         return text
@@ -1627,6 +1628,33 @@ def _normalized_resources(stmt, perms):
     return out if out is not None else stmt
 
 
+def _policy_version(doc):
+    """The Version element of a policy document (a dict or its JSON text), None without one."""
+    if isinstance(doc, (str, bytes)):
+        try:
+            doc = json.loads(doc)
+        except ValueError:
+            return None
+    return doc.get('Version') if isinstance(doc, dict) else None
+
+
+def _literal_dollars(stmt):
+    """*stmt* with every '$' of its Resource / NotResource read as the plain character: a
+    document without Version "2012-10-17" (none, or "2008-10-17") has no policy variables,
+    "variables like ${aws:username} are treated as literal strings in the policy" (IAM User
+    Guide, "Using variables in policies"). The special characters ${*} ... are variables too
+    (lot 175 review: such a Deny on policy/${aws:username}-* was applied to the user's own
+    policy)."""
+    if not isinstance(stmt, dict):
+        return stmt
+    out = stmt
+    for key in ('Resource', 'NotResource'):
+        if key in stmt and any(isinstance(v, str) and '$' in v for v in _as_list(stmt[key])):
+            out = dict(out) if out is stmt else out
+            out[key] = [v.replace('$', _LITERAL_DOLLAR) if isinstance(v, str) else v for v in _as_list(stmt[key])]
+    return out
+
+
 def _extract(doc, perms):
     """Add the grants and denials of a policy document on broad resources to *perms*.
 
@@ -1637,7 +1665,10 @@ def _extract(doc, perms):
     specific resources are ignored because escalation patterns require broad
     permissions.
     """
+    literal = _policy_version(doc) != '2012-10-17'
     for stmt in statements(doc):
+        if literal:
+            stmt = _literal_dollars(stmt)
         stmt = _normalized_resources(stmt, perms)
         effect = stmt.get('Effect')
         if effect not in ('Allow', 'Deny'):

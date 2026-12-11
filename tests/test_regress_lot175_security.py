@@ -131,6 +131,7 @@ def test_role_rewriting_the_named_boundary_through_a_variable(resource, reported
 @pytest.mark.parametrize('resource,left', [
     ('arn:aws:iam::*:user/${aws:PrincipalTag/name}', ['PutUserPolicy']),   # may name dev
     ('arn:aws:iam::*:user/${aws:userid}', []),                             # AIDA...: not its name
+    ('arn:aws:iam::*:user/${AWS:UserId}', []),                             # key names: any case
     ('arn:aws:iam::*:user/${aws:username}', ['PutUserPolicy']),
 ])
 def test_user_self_write_through_a_variable(resource, left):
@@ -221,6 +222,8 @@ def test_stringlike_source_arn_with_a_wildcard_before_the_account_pins_nothing(v
     ('aws:SourceArn', f'arn:aws:cloudwatch:us-east-1:{ACCOUNT_ID}:*'),       # nothing before moves it
     ('s3:DataAccessPointArn', f'arn:aws:s3:*:{ACCOUNT_ID}:accesspoint/*'),   # access point names: no ':'
     ('aws:SourceArn', 'arn:aws:s3:*:*:my-bucket'),                           # a bucket name is global
+    ('aws:SourceArn', f'arn:aws-cn:sns:*:{ACCOUNT_ID}:*'),                   # any literal partition
+    ('aws:SourceArn', f'arn:aws-us-gov:sqs:us-gov-*:{ACCOUNT_ID}:*'),
 ])
 def test_stringlike_arn_values_that_still_pin(key, value):
     from kosty.providers.aws.policy_utils import public_statements
@@ -485,6 +488,7 @@ def test_same_name_in_another_account_does_not_count():
     (['WAF ✗', 'HTTPS ✗'], 'critical', 'Exposed & Unprotected'),
     (['WAF ✗', 'HTTPS unknown (listeners unreadable)'], 'critical', 'Exposed & Unprotected'),
     ([], 'critical', 'Exposed & Unprotected'),
+    (['HTTPS ✓ on 443, ✗ on 80'], 'critical', 'Exposed & Unprotected'),   # a ✗ in it: does not hold
     (['WAF ✓', 'HTTPS ✗'], 'high', 'Exposed & Partially Protected'),
     (['WAF ✓', 'HTTPS unknown (listeners unreadable)'], 'high', 'Exposed & Partially Protected'),
     (['WAF ✓', 'HTTPS ✓'], 'info', 'Exposed & Protected'),
@@ -520,3 +524,127 @@ def test_literal_dollar_meets_a_written_dollar():
     assert patterns == frozenset({'a$b', f'c{_LITERAL_STAR}d'})
     assert _patterns_meet('a$b', 'a$b') and _patterns_meet(f'c{_LITERAL_STAR}d', 'c*')
     assert not _patterns_meet(f'c{_LITERAL_STAR}d', 'cxd')
+
+
+@pytest.mark.parametrize('value', ['arn:*:s3:::mybucket', 'arn:aws*:s3:::mybucket', 'arn:a?s:s3:::mybucket'])
+def test_stringlike_bucket_arn_needs_a_literal_partition(value):
+    """Review of lot 175: the bucket-name reading ran before the StringLike rule: arn:*:s3:::mybucket
+    was pinned, yet a foreign alarm named x:s3:::mybucket matches it."""
+    import fnmatch
+    from kosty.providers.aws.policy_utils import public_statements
+    if '?' not in value:
+        assert fnmatch.fnmatchcase('arn:aws:cloudwatch:us-east-1:999988887777:alarm:x:s3:::mybucket', value)
+    assert public_statements(_doc('StringLike', 'aws:SourceArn', value))
+    assert not public_statements(_doc('ArnLike', 'aws:SourceArn', value))   # per field: one bucket
+    assert not public_statements(_doc('StringLike', 'aws:SourceArn', 'arn:aws:s3:::mybucket'))
+
+
+# --- review of lot 175: policy variables only in Version 2012-10-17 documents ----------------------
+def _docv(version, *statements):
+    from urllib.parse import quote
+    doc = {'Statement': list(statements)}
+    if version is not None:
+        doc['Version'] = version
+    return quote(json.dumps(doc))
+
+
+def _alice(version, *statements, where='inline', name='alice', attached_name=None):
+    """User *name* (attached policy <name>-perms, s3 only) whose *statements* sit in a document
+    of *version*: inline, in a group policy, or in another attached managed policy."""
+    perms_name = attached_name or f'{name}-perms'
+    mine = _named(_allow('s3:GetObject', '*'), name=perms_name)
+    mine['AttachmentCount'] = 1
+    user = _user(name=name, attached=[mine])
+    user['UserPolicyList'] = []
+    groups, policies = [], [mine]
+    if where == 'inline':
+        user['UserPolicyList'] = [{'PolicyName': 'p', 'PolicyDocument': _docv(version, *statements)}]
+    elif where == 'group':
+        user['GroupList'] = ['g']
+        groups = [{'GroupName': 'g', 'Arn': f'arn:aws:iam::{ACCOUNT_ID}:group/g', 'Path': '/',
+                   'GroupPolicyList': [{'PolicyName': 'gp', 'PolicyDocument': _docv(version, *statements)}],
+                   'AttachedManagedPolicies': []}]
+    else:   # another managed policy attached to the user
+        other = _named(name='extra')
+        other['AttachmentCount'] = 1
+        other['PolicyVersionList'][0]['Document'] = _docv(version, *statements)
+        user['AttachedManagedPolicies'].append({'PolicyName': 'extra', 'PolicyArn': other['Arn']})
+        policies.append(other)
+    return _iam018(users=[user], policies=policies, groups=groups)
+
+
+OWN_POLICY = POLICY + 'alice-perms'
+LITERAL = [None, '2008-10-17']   # no variable: "${aws:username}" is the text itself
+
+
+@pytest.mark.parametrize('where', ['inline', 'group', 'managed'])
+@pytest.mark.parametrize('version', [None, '2008-10-17', '2012-10-17'])
+def test_deny_through_username_only_with_variables(version, where):
+    """Review of lot 175 (regression): a Deny on policy/${aws:username}-* in a document without
+    Version 2012-10-17 was applied to policy/alice-perms: [] although IAM reads the text
+    literally (IAM User Guide, "Using variables in policies")."""
+    deny = _deny('iam:CreatePolicyVersion', POLICY + '${aws:username}-*')
+    found = _alice(version, _allow('iam:CreatePolicyVersion', OWN_POLICY), deny, where=where)
+    assert (('alice', 'CreatePolicyVersion') in found) is (version in LITERAL)
+
+
+@pytest.mark.parametrize('version', [None, '2008-10-17', '2012-10-17'])
+def test_allow_through_username_only_with_variables(version):
+    # (an exact name: a prefix pattern such as policy/x-* is read as broad over policies anyway)
+    found = _alice(version, _allow('iam:CreatePolicyVersion', POLICY + '${aws:username}-perms'))
+    assert (('alice', 'CreatePolicyVersion') in found) is (version not in LITERAL)
+
+
+@pytest.mark.parametrize('version', [None, '2008-10-17', '2012-10-17'])
+def test_own_user_deny_and_allow_only_with_variables(version):
+    """The own-user rules too (lot 168): a Deny on user/${aws:username} in a document without
+    variables names a user called "${aws:username}", not alice; nor does such an Allow."""
+    found = _alice(version, _allow('iam:PutUserPolicy', f'arn:aws:iam::{ACCOUNT_ID}:user/alice'),
+                   _deny('iam:PutUserPolicy', f'arn:aws:iam::{ACCOUNT_ID}:user/${{aws:username}}'))
+    assert (('alice', 'PutUserPolicy') in found) is (version in LITERAL)
+    found = _alice(version, _allow('iam:PutUserPolicy', f'arn:aws:iam::{ACCOUNT_ID}:user/${{aws:username}}'))
+    assert (('alice', 'PutUserPolicy') in found) is (version not in LITERAL)
+
+
+@pytest.mark.parametrize('version', [None, '2008-10-17', '2012-10-17'])
+def test_boundary_document_without_variables(version):
+    """A boundary policy version without Version 2012-10-17: its policy/${aws:username}-boundary
+    rewrite names a policy called that, not dev-boundary."""
+    b = _managed('DevBoundary')
+    b['PermissionsBoundaryUsageCount'] = 1
+    b['PolicyVersionList'][0]['Document'] = _docv(version, _guarded_put(named=NAMED),
+                                                   _allow('iam:CreatePolicyVersion', BY_NAME), S3)
+    user = _user(ADMIN_STMT, boundary=b['Arn'], name='dev')
+    found = _iam018(users=[user], policies=[b, _named(S3)])
+    assert (('dev', 'PutUserPermissionsBoundary') in found) is (version not in LITERAL)
+
+
+def test_policy_version_unit():
+    from kosty.providers.aws.services.iam._permissions import _LITERAL_DOLLAR, _literal_dollars, _policy_version
+    assert _policy_version('{"Version": "2012-10-17"}') == '2012-10-17'
+    assert _policy_version('not json') is None and _policy_version(None) is None
+    assert _policy_version({'Statement': []}) is None
+    stmt = {'Effect': 'Deny', 'Resource': ['a${aws:username}', 'b'], 'NotResource': 'c${*}', 'Action': 'x:${y}'}
+    out = _literal_dollars(stmt)
+    assert out['Resource'] == [f'a{_LITERAL_DOLLAR}{{aws:username}}', 'b']
+    assert out['NotResource'] == [f'c{_LITERAL_DOLLAR}{{*}}'] and out['Action'] == 'x:${y}'
+    assert stmt['Resource'] == ['a${aws:username}', 'b']   # the document is not changed
+    assert _literal_dollars({'Resource': 'plain'}) == {'Resource': 'plain'}
+
+
+# --- review of lot 175: tests on the unsafe direction -------------------------------------------------
+def test_deny_through_an_unknown_variable_leaves_the_own_user_write():
+    """A Deny on user/${aws:PrincipalTag/team} may not name alice: her own PutUserPolicy stays
+    (reading the tag as any value on a Deny would drop the path)."""
+    found = _iam018(users=[_user(_allow('iam:PutUserPolicy', f'arn:aws:iam::{ACCOUNT_ID}:user/alice'),
+                                 _deny('iam:PutUserPolicy', f'arn:aws:iam::{ACCOUNT_ID}:user/${{aws:PrincipalTag/team}}'))])
+    assert found == [('alice', 'PutUserPolicy')]
+
+
+def test_username_keeps_its_case():
+    """A name "is case-sensitive when you use it in a policy or as part of an ARN" (IAM
+    identifiers): ${aws:username} for user Alice is Alice."""
+    allow = _allow('iam:CreatePolicyVersion', POLICY + '${aws:username}-perms')
+    assert ('Alice', 'CreatePolicyVersion') in _alice('2012-10-17', allow, name='Alice')
+    assert ('Alice', 'CreatePolicyVersion') not in _alice('2012-10-17', allow, name='Alice',
+                                                          attached_name='alice-perms')

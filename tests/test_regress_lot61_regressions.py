@@ -79,7 +79,8 @@ def test_fallback_deny_on_another_accounts_own_user_is_not_counted():
     from kosty.providers.aws.services.iam._permissions import _Permissions, _extract
     perms = _Permissions()
     perms.user_path = "/"
-    _extract({"Statement": [
+    # (Version 2012-10-17: without it ${aws:username} is literal text, lot 175 review)
+    _extract({"Version": "2012-10-17", "Statement": [
         {"Effect": "Allow", "Action": "iam:PutUserPolicy", "Resource": "arn:aws:iam::*:user/${aws:username}"},
         {"Effect": "Deny", "Action": "iam:PutUserPolicy",
          "Resource": "arn:aws:iam::999999999999:user/${aws:username}"}]}, perms)
