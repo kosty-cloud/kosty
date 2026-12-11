@@ -18,12 +18,13 @@ from tests.test_regress_lot131_cost import _db
 from tests.test_regress_lot163_cost import _cluster, _idle_run, _member, _no_bg, _oversized_run
 
 
-def _targets(*readers, writer_class="db.r6g.2xlarge"):
+def _targets(*readers, writer_class="db.r6g.2xlarge", max_acu=None):
     """The failover targets of a cluster with a writer of *writer_class* and *readers*
-    ((name, class, tier)), as a sorted list."""
+    ((name, class, tier)), as a sorted list; *max_acu*: the cluster's Serverless v2
+    MaxCapacity (None: unknown)."""
     dbs = [_db("w", DBInstanceClass=writer_class)] + [_db(name, DBInstanceClass=klass) for name, klass, _t in readers]
     members = [_member("w", True, 1)] + [_member(name, False, tier) for name, _k, tier in readers]
-    result = aurora_failover_readers({"c": members}, dbs)
+    result = aurora_failover_readers({"c": members}, dbs, max_acus={} if max_acu is None else {"c": max_acu})
     assert result["c"][1] == "w"
     return sorted(result["c"][0])
 
@@ -108,19 +109,61 @@ def test_only_the_best_tier_is_compared():
     assert _targets(("tiny", "db.t4g.medium", 0), ("big", "db.r6g.4xlarge", 1)) == ["tiny"]
 
 
-def test_serverless_reader_of_tier_0_1_sized_as_the_writer():
-    """A Serverless v2 reader in tier 0 / 1 is "at least as large as the writer": a
+@pytest.mark.parametrize("max_acu", [32, 64, 256.0])
+def test_serverless_reader_of_tier_0_1_sized_as_the_writer(max_acu):
+    """A Serverless v2 reader in tier 0 / 1 whose cluster MaxCapacity reaches the writer's
+    memory (db.r6g.2xlarge: 64 GiB = 32 ACUs) is "at least as large as the writer": a
     provisioned reader of the same tier smaller than the writer is no target; one larger
     than the writer, or that cannot be ordered, still is."""
     sv = ("sv", "db.serverless", 1)
-    assert _targets(sv, ("tiny", "db.t4g.medium", 1)) == ["sv"]
-    assert _targets(sv, ("small", "db.m6g.xlarge", 1)) == ["sv"]          # 4/16 < 8/64
-    assert _targets(sv, ("big", "db.x2g.4xlarge", 1)) == ["big"]          # 16/256 > 8/64
-    assert _targets(sv, ("odd", "db.m6g.2xlarge", 1)) == ["odd", "sv"]    # 8 vCPUs each
+    assert _targets(sv, ("tiny", "db.t4g.medium", 1), max_acu=max_acu) == ["sv"]
+    assert _targets(sv, ("small", "db.m6g.xlarge", 1), max_acu=max_acu) == ["sv"]          # 4/16 < 8/64
+    assert _targets(sv, ("big", "db.x2g.4xlarge", 1), max_acu=max_acu) == ["big"]          # 16/256 > 8/64
+    assert _targets(sv, ("odd", "db.m6g.2xlarge", 1), max_acu=max_acu) == ["odd", "sv"]    # 8 vCPUs each
+    assert _targets(sv, ("r", "db.r6g.large", 1), max_acu=max_acu) == ["sv"]               # same family
     # tiers 2-15: sizes unknown, nothing dropped
     assert _targets(("sv", "db.serverless", 2), ("tiny", "db.t4g.medium", 2)) == ["sv", "tiny"]
     # a Serverless v2 writer: its readers' sizes are not compared with it
-    assert _targets(sv, ("tiny", "db.t4g.medium", 1), writer_class="db.serverless") == ["sv", "tiny"]
+    assert _targets(sv, ("tiny", "db.t4g.medium", 1), writer_class="db.serverless", max_acu=256) == ["sv", "tiny"]
+
+
+def test_serverless_reader_capped_by_the_cluster_max_capacity():
+    """Review (audit 42): its "maximum capacity is the maximum ACU value specified for the
+    cluster" (Aurora User Guide, "How Aurora Serverless v2 works"): below the writer's
+    memory, it is the writer scaled down to MaxCapacity x 2 GiB, not the writer."""
+    sv = ("sv", "db.serverless", 1)
+    big = dict(writer_class="db.r6g.16xlarge")   # 64 vCPUs, 512 GiB = 256 ACUs
+    # 64 ACUs: (16 vCPUs, 128 GiB), db.x2g.4xlarge (16, 256) is not smaller
+    assert _targets(sv, ("x", "db.x2g.4xlarge", 1), max_acu=64, **big) == ["sv", "x"]
+    assert _targets(sv, ("x", "db.x2g.4xlarge", 1), max_acu=256, **big) == ["sv"]
+    # nor the writer's family: a db.r6g.4xlarge (16, 128) is no smaller than it
+    assert _targets(sv, ("r", "db.r6g.4xlarge", 1), max_acu=64, **big) == ["r", "sv"]
+    assert _targets(sv, ("r", "db.r6g.4xlarge", 1), max_acu=255.5, **big) == ["sv"]
+    # still larger than a small reader, smaller than a large one
+    assert _targets(sv, ("tiny", "db.t4g.medium", 1), max_acu=64, **big) == ["sv"]
+    assert _targets(sv, ("r", "db.r6g.2xlarge", 1), max_acu=64, **big) == ["sv"]           # 8/64
+    assert _targets(sv, ("x", "db.x2g.8xlarge", 1), max_acu=64, **big) == ["x"]            # 32/512
+    assert _targets(sv, ("r", "db.r6g.8xlarge", 1), max_acu=64, **big) == ["r"]            # 32/256
+    # scaled down in vCPUs too: 16 vCPUs, not the writer's 64, against db.m6g.4xlarge (16, 64)
+    assert _targets(sv, ("m", "db.m6g.4xlarge", 1), max_acu=64, **big) == ["m", "sv"]
+    # MaxCapacity exactly the writer's memory: the writer's class (same size: the first id)
+    assert _targets(sv, ("r", "db.r6g.2xlarge", 1), max_acu=32) == ["r"]
+    assert _targets(sv, ("r", "db.r6g.2xlarge", 1), max_acu=31.5) == ["r"]   # (7.9, 63) < (8, 64)
+    # a max capacity that is no number: unknown
+    assert _targets(sv, ("x", "db.x2g.4xlarge", 1), max_acu="64", **big) == ["sv", "x"]
+    assert _targets(sv, ("x", "db.x2g.4xlarge", 1), max_acu=True, **big) == ["sv", "x"]
+
+
+def test_serverless_reader_of_unknown_max_capacity_beats_no_other_family():
+    """MaxCapacity unknown: sized as the writer within its family only (lot 163), it pushes
+    no reader of another family out; a larger reader still pushes it out."""
+    sv = ("sv", "db.serverless", 1)
+    big = dict(writer_class="db.r6g.16xlarge")
+    assert _targets(sv, ("x", "db.x2g.4xlarge", 1), **big) == ["sv", "x"]
+    assert _targets(sv, ("tiny", "db.t4g.medium", 1)) == ["sv", "tiny"]
+    assert _targets(sv, ("r", "db.r6g.large", 1)) == ["sv"]                    # its family
+    assert _targets(sv, ("r", "db.r7g.large", 1)) == ["r", "sv"]               # another one
+    assert _targets(sv, ("big", "db.x2g.4xlarge", 1)) == ["big"]               # 16/256 > 8/64
 
 
 # --------------------------------------------------------------------------
@@ -148,7 +191,8 @@ def test_rds001_reader_smaller_than_a_serverless_one_sized_as_the_writer_is_repo
         [_db("o-1", cluster="orders", DBInstanceClass="db.x2g.xlarge"),
          _db("o-sv", cluster="orders", DBInstanceClass="db.serverless"),
          _db("o-2", cluster="orders", DBInstanceClass="db.r6g.large")],
-        _cluster(_member("o-1", True, 1), _member("o-sv", False, tier), _member("o-2", False, tier)),
+        _cluster(_member("o-1", True, 1), _member("o-sv", False, tier), _member("o-2", False, tier),
+                 ServerlessV2ScalingConfiguration={"MinCapacity": 0.5, "MaxCapacity": 32.0}),
         {"o-1": 35.0, "o-2": 2.0}, {"o-2": 0.0}, blue_green=_no_bg())
     assert errors == [] and [f.resource_id for f in findings] == ["o-2"]
     assert "(Aurora reader: o-sv stays the cluster's failover target)" in findings[0].risk
@@ -173,3 +217,35 @@ def test_rds002_small_reader_is_no_longer_floored_at_the_writer():
         blue_green=_no_bg())
     assert errors == [] and [f.resource_id for f in findings] == ["orders-3"]
     assert "downsize to db.m6g.large" in findings[0].risk and "failover" not in findings[0].risk
+
+
+def test_rds001_serverless_reader_capped_below_the_writer_keeps_a_larger_reader():
+    """Review (audit 42): writer db.r6g.16xlarge, a Serverless v2 reader of a cluster capped
+    at 64 ACUs and an idle db.x2g.4xlarge reader: the x2g reader may be the target, kept."""
+    dbs = [_db("o-1", cluster="orders", DBInstanceClass="db.r6g.16xlarge"),
+           _db("o-sv", cluster="orders", DBInstanceClass="db.serverless"),
+           _db("o-x", cluster="orders", DBInstanceClass="db.x2g.4xlarge")]
+    members = (_member("o-1", True, 1), _member("o-sv", False, 1), _member("o-x", False, 1))
+    for extra in ({"ServerlessV2ScalingConfiguration": {"MinCapacity": 0.5, "MaxCapacity": 64.0}}, {}):
+        findings, errors = _idle_run(dbs, _cluster(*members, **extra), {"o-1": 35.0, "o-x": 2.0}, {"o-x": 0.0})
+        assert (findings, errors) == ([], [])
+    findings, errors = _idle_run(
+        dbs, _cluster(*members, ServerlessV2ScalingConfiguration={"MinCapacity": 0.5, "MaxCapacity": 256.0}),
+        {"o-1": 35.0, "o-x": 2.0}, {"o-x": 0.0}, blue_green=_no_bg())
+    assert errors == [] and [f.resource_id for f in findings] == ["o-x"]
+
+
+def test_rds002_serverless_reader_capped_below_the_writer_keeps_the_floor():
+    """rds-002 reads the same MaxCapacity: the x2g reader stays floored at the writer's class."""
+    dbs = [_db("o-1", cluster="orders", DBInstanceClass="db.r6g.16xlarge"),
+           _db("o-sv", cluster="orders", DBInstanceClass="db.serverless"),
+           _db("o-x", cluster="orders", DBInstanceClass="db.x2g.4xlarge")]
+    members = (_member("o-1", True, 1), _member("o-sv", False, 1), _member("o-x", False, 1))
+    findings, errors = _oversized_run(
+        dbs, _cluster(*members, ServerlessV2ScalingConfiguration={"MinCapacity": 0.5, "MaxCapacity": 64.0}),
+        {"o-1": 35.0, "o-x": 2.0})
+    assert (findings, errors) == ([], [])
+    findings, errors = _oversized_run(
+        dbs, _cluster(*members, ServerlessV2ScalingConfiguration={"MinCapacity": 0.5, "MaxCapacity": 256.0}),
+        {"o-1": 35.0, "o-x": 2.0}, blue_green=_no_bg())
+    assert errors == [] and [f.resource_id for f in findings] == ["o-x"]

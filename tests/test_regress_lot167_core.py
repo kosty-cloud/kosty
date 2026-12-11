@@ -13,8 +13,10 @@ read, a profile name that is not UTF-8, an unreadable ~/.kosty).
    `audit --profiles --output json|csv|all` after the whole scan (UnicodeEncodeError in the
    report file name), no report written. Refused at the config load now (exit 1, before the
    credentials), and the file name is built without a crash anyway.
-4. (L4) ~/.kosty not searchable: Path.exists() raised PermissionError (a traceback) where the
-   ./kosty.yaml lookups (os.path.exists) take the file for absent. Absent now, as those.
+4. (L4) ~/.kosty not searchable: Path.exists() raised PermissionError (a traceback, Python
+   3.10-3.13) where the ./kosty.yaml lookups (os.path.exists) took the file for absent. Every
+   lookup now tells "absent" from "cannot be looked for": the latter is a config error (exit 1),
+   not a scan with the default credentials (review).
 """
 import builtins
 import os
@@ -233,6 +235,24 @@ def test_non_utf8_profile_name_refused_at_load(tmp_path, name):
     message.encode('ascii')   # printable on any console
 
 
+@pytest.mark.parametrize('name, escape', [('"\\ud83d\\ude00"', '\\U0001F600'),
+                                          ('"a\\udbff\\udfffb"', '\\U0010FFFF'),
+                                          ('"\\ud800\\udc00"', '\\U00010000')])
+def test_escaped_surrogate_pair_refused_with_the_character_to_write(tmp_path, name, escape):
+    """Review: JSON's "\\ud83d\\ude00" for U+1F600 is two lone surrogates in YAML: still refused,
+    the message says to write the character itself."""
+    (tmp_path / 'k.yaml').write_text(f'profiles:\n  {name}: {{}}\n', encoding='utf-8')
+    with pytest.raises(ConfigValidationError) as caught:
+        ConfigManager(config_file=str(tmp_path / 'k.yaml'))
+    message = str(caught.value)
+    assert 'YAML does not join the escape pair' in message
+    assert message.endswith(f'write the character itself, or {escape}'), message
+    message.encode('ascii')
+    # the character itself (or its \U escape) is a name like any other
+    (tmp_path / 'k.yaml').write_text(f'profiles:\n  "{escape}": {{}}\n', encoding='utf-8')
+    assert ConfigManager(config_file=str(tmp_path / 'k.yaml'), profile=escape.encode().decode('unicode_escape'))
+
+
 def test_non_utf8_profile_name_from_the_command_line_refused(tmp_path):
     (tmp_path / 'k.yaml').write_text('profiles:\n  a: {}\n', encoding='utf-8')
     with pytest.raises(ConfigValidationError, match='is not UTF-8 text'):
@@ -288,7 +308,7 @@ def test_safe_filename_unchanged_for_utf8_names():
 
 
 # --------------------------------------------------------------------------
-# 4. ~/.kosty that cannot be searched
+# 4. A config file that cannot be looked for
 # --------------------------------------------------------------------------
 
 posix_user = pytest.mark.skipif(os.name != 'posix' or os.geteuid() == 0,
@@ -305,8 +325,9 @@ def locked(tmp_path):
 
 
 @posix_user
-def test_unsearchable_home_kosty_is_absent(tmp_path, monkeypatch, locked):
-    """Bug (pre-3.13.0): PermissionError traceback (Path.exists)."""
+def test_unsearchable_home_kosty_is_a_config_error(tmp_path, monkeypatch, locked):
+    """Bug (pre-3.13.0): PermissionError traceback (Path.exists, Python 3.10-3.13). Review: taking
+    it for absent scanned with the default credentials, without its role_arn / regions."""
     home, work = tmp_path / 'home', tmp_path / 'work'
     (home / '.kosty').mkdir(parents=True)
     work.mkdir()
@@ -316,22 +337,58 @@ def test_unsearchable_home_kosty_is_absent(tmp_path, monkeypatch, locked):
     assert ConfigManager(profile='a').config['regions'] == ['us-east-1']
     os.chmod(home / '.kosty', 0)
     locked.append(home / '.kosty')
-    manager = ConfigManager()
-    assert manager.loaded is None and manager.raw_config == {'default': {}}
+    with pytest.raises(ConfigValidationError) as caught:
+        ConfigManager()
+    assert str(caught.value) == (
+        f"Config file {home / '.kosty' / 'config.yaml'}: cannot tell whether it exists "
+        f"({home / '.kosty'} cannot be searched: permission denied); fix the permissions, "
+        "or give --config-file")
 
 
 @posix_user
-def test_unsearchable_cwd_is_absent_too(tmp_path, monkeypatch, locked):
-    """The ./kosty.yaml lookups the HOME one now behaves like."""
+def test_unsearchable_cwd_is_a_config_error_too(tmp_path, monkeypatch, locked):
+    """The ./kosty.yaml lookups the same way (they took it for absent), --config-file too."""
     home, work = tmp_path / 'home', tmp_path / 'work'
     home.mkdir()
     work.mkdir()
     (work / 'kosty.yaml').write_text(CONFIG, encoding='utf-8')
+    (work / 'sub').mkdir()
     monkeypatch.setenv('HOME', str(home))
-    monkeypatch.chdir(work)
+    monkeypatch.chdir(work / 'sub')
     os.chmod(work, 0o200)
     locked.append(work)
+    with pytest.raises(ConfigValidationError) as caught:
+        ConfigManager(config_file='../kosty.yaml')
+    assert str(caught.value) == ("Config file ../kosty.yaml: cannot tell whether it exists "
+                                 "(.. cannot be searched: permission denied)")
+    os.chmod(work, 0o755)
+    monkeypatch.chdir(work)
+    os.chmod(work, 0o200)
+    with pytest.raises(ConfigValidationError) as caught:
+        ConfigManager()
+    assert str(caught.value) == ("Config file kosty.yaml: cannot tell whether it exists (the current "
+                                 "directory cannot be searched: permission denied); fix the permissions, "
+                                 "or give --config-file")
+
+
+def test_absent_config_files_still_absent(tmp_path, monkeypatch):
+    """No ~/.kosty, ~/.kosty a file (NotADirectoryError), a dangling link: no config, as before."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
     assert ConfigManager().loaded is None
+    (tmp_path / 'home').mkdir()
+    (tmp_path / 'home' / '.kosty').write_text('not a directory', encoding='utf-8')
+    assert ConfigManager().loaded is None
+    (tmp_path / 'home' / '.kosty').unlink()
+    (tmp_path / 'home' / '.kosty').mkdir()
+    (tmp_path / 'home' / '.kosty' / 'config.yaml').symlink_to(tmp_path / 'none.yaml')
+    (tmp_path / 'kosty.yml').symlink_to(tmp_path / 'none.yaml')
+    assert ConfigManager().loaded is None
+    from kosty.core.exceptions import ConfigNotFoundError
+    with pytest.raises(ConfigNotFoundError, match='Config file not found: x\\.yaml'):
+        ConfigManager(config_file='x.yaml')
+    with pytest.raises(ConfigNotFoundError, match='Config file not found'):
+        ConfigManager(config_file='k\0.yaml')   # os.stat: ValueError, as os.path.exists: absent
 
 
 @posix_user
@@ -349,15 +406,16 @@ def test_unreadable_home_config_still_a_config_error(tmp_path, monkeypatch, lock
 
 
 @posix_user
-def test_unsearchable_home_kosty_cli_runs_without_config(tmp_path, kosty, locked):
-    """`kosty audit` with ~/.kosty locked: no traceback, the run goes on without a config."""
+def test_unsearchable_home_kosty_cli_exits_1(tmp_path, kosty, locked):
+    """`kosty audit` with ~/.kosty locked: exit 1 and the message, no traceback, no scan."""
     (tmp_path / '.kosty').mkdir()
     (tmp_path / '.kosty' / 'config.yaml').write_text(CONFIG, encoding='utf-8')
     os.chmod(tmp_path / '.kosty', 0)
     locked.append(tmp_path / '.kosty')
     result = kosty(['ec2', 'audit'])
-    assert 'Traceback' not in result.stderr and 'PermissionError' not in result.stderr, result.stderr
-    assert 'Config: no config file' in result.stderr
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert 'Traceback' not in result.stderr and 'cannot be searched: permission denied' in result.stderr
+    assert 'Auth:' not in result.stderr
 
 
 def test_home_lookup_on_a_share_still_timed(timeouts, share, monkeypatch, tmp_path):

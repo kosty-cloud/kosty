@@ -84,8 +84,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - `regions: "us-east-1,eu-west-1"` is read as `--regions` reads it (it was refused as an
     invalid region); `regions: ""` is the "regions is empty" error of `regions: []`.
   - NaN / infinite thresholds and timeouts are refused (exit 1).
-  - `~/.kosty` that kosty cannot search (no `x` permission) holds no configuration file, as a
-    current directory it cannot search: 3.13.0 stopped with a PermissionError traceback (exit 1).
+  - A configuration file kosty cannot look for (`~/.kosty`, the current directory or the
+    directory of `--config-file` without `x` permission) is a configuration error, exit 1
+    ("cannot tell whether it exists (... cannot be searched: permission denied)"), before the
+    credentials. 3.13.0 took `./kosty.yaml` there for absent (the scan went on without it, with
+    the default credentials), said "Config file not found" for `--config-file`, and for
+    `~/.kosty` stopped with a PermissionError traceback (exit 1) on Python 3.10 to 3.13, took
+    it for absent on 3.14.
   - `save_to: "~/reports"` is the `reports` directory of your home (3.13.0 wrote to a
     `./~/reports/` directory and the scan went on): outside the current directory, the save
     location is refused before the scan, exit 1, unless `--allow-outside-cwd` or
@@ -308,7 +313,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     reader an Aurora failover would promote while the writer is in use (fewer findings; the
     other idle readers are reported): the lowest promotion tier, then "the replica that is
     largest in size", so a reader with fewer vCPUs and less memory than another of its tier (a
-    `db.t4g.medium` next to a `db.r6g.4xlarge`) is not one and is still judged. rds-001 /
+    `db.t4g.medium` next to a `db.r6g.4xlarge`) is not one and is still judged; a Serverless v2
+    reader of tier 0 or 1 counts as its writer up to the cluster's `MaxCapacity` (2 GiB per
+    ACU). rds-001 /
     rds-003 skip the databases of an RDS Blue/Green deployment not switched over (`rds:DescribeBlueGreenDeployments`, under the documented
     `rds:Describe*`), rds-002 its green copies; an idle green copy of a deployment in
     `INVALID_CONFIGURATION` is reported, with the action. When the deployments cannot be read,
@@ -1938,23 +1945,37 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   --output json|csv|all` after the whole scan, naming its report file (UnicodeEncodeError
   traceback, no report written). Such a name, in kosty.yaml or in `--profile`, is now a
   configuration error (exit 1, "profile name '\udcff' is not UTF-8 text"), before the
-  credentials, as a save_to that is not UTF-8; the report file name is built from any name
-  without raising.
-- **`~/.kosty` that cannot be searched:** `~/.kosty/config.yaml` was looked for with
-  `Path.exists()`, which raises PermissionError when `~/.kosty` has no `x` permission: a
-  traceback, exit 1, on every command (3.13.0 too). It is looked for as `./kosty.yaml` is
-  (`os.path.exists`): such a directory holds no configuration file, as a current directory
-  kosty cannot search; a `config.yaml` found but unreadable is still a configuration error.
+  credentials, as a save_to that is not UTF-8; a JSON-style escape pair (`"\ud83d\ude00"`, which
+  YAML keeps as two lone surrogates) is refused with "write the character itself, or
+  \U0001F600". The report file name is built from any name without raising.
+- **A configuration file kosty cannot look for:** `~/.kosty/config.yaml` was looked for with
+  `Path.exists()`, which raises PermissionError when `~/.kosty` has no `x` permission on Python
+  3.10 to 3.13: a traceback, exit 1, on every command (3.13.0 too; Python 3.14 returns False:
+  no config). `./kosty.yaml` / `kosty.yml` / `.kosty.yaml` / `.kosty.yml` in a current directory
+  kosty cannot search were taken for absent: the scan ran without them, with the default
+  credentials' own account, and `--config-file` in a directory kosty cannot search said
+  "Config file not found". Each lookup now tells "absent" (no such file, a parent that is no
+  directory, a dangling link: no config file, as before) from "cannot be looked for" (permission
+  denied): "Config file <path>: cannot tell whether it exists (<directory> cannot be searched:
+  permission denied); fix the permissions, or give --config-file", a configuration error, exit 1,
+  before the credentials, on every Python. A `config.yaml` found but unreadable is still the
+  read's configuration error.
 - **The largest Aurora reader of a tier is the failover target:** of the readers of the best
   promotion tier, rds-001 and rds-002 kept the largest of EACH instance family as a possible
   failover target: a `db.t4g.medium` reader next to a `db.r6g.4xlarge` one was never reported
   idle, nor downsized below its writer's class. AWS promotes "the replica that is largest in
   size" (Aurora User Guide, "High availability for Amazon Aurora"): a reader with fewer vCPUs
-  and less memory than another reader of its tier (a Serverless v2 reader of tier 0 or 1 sized
-  as the writer included) is no longer one, from the vCPU / memory figures of the RDS classes
-  (`db.t2` / `db.t3` / `db.t4g`, `db.m4`+, `db.r3`+, `db.x1` / `db.x1e` / `db.x2g` /
-  `db.x2iedn` / `db.x2iezn`, `db.z1d`, `db.c6gd`). Readers that cannot be ordered so (more
-  vCPUs but no more memory) all stay possible targets, and so does a reader kosty cannot size.
+  and less memory than another reader of its tier is no longer one, from the vCPU / memory
+  figures of the RDS classes (`db.t2` / `db.t3` / `db.t4g`, `db.m4`+, `db.r3`+, `db.x1` /
+  `db.x1e` / `db.x2g` / `db.x2iedn` / `db.x2iezn`, `db.z1d`, `db.c6gd`). Readers that cannot be
+  ordered so (more vCPUs but no more memory) all stay possible targets, and so does a reader
+  kosty cannot size. A Serverless v2 reader of tier 0 or 1 counts as its writer, whose capacity
+  sets its minimum, up to "the maximum ACU value specified for the cluster" (Aurora User Guide,
+  "How Aurora Serverless v2 works"; DescribeDBClusters `ServerlessV2ScalingConfiguration`,
+  already read): a `MaxCapacity` below the writer's memory (2 GiB per ACU) makes it the writer
+  scaled down to that memory; a `MaxCapacity` kosty cannot read leaves it larger than smaller
+  readers of its writer's family only (a `db.x2g.4xlarge` reader next to a `db.r6g.16xlarge`
+  writer stays a possible target).
 - **Release notes, against 3.13.0:** the Costs upgrade note said that when the Blue/Green
   deployments cannot be read no MySQL, MariaDB, PostgreSQL or Aurora database is reported,
   while the instances of a Multi-AZ DB cluster (MySQL / PostgreSQL engines) and RDS Custom still

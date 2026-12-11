@@ -451,15 +451,19 @@ CHANGES = [
     ('a profile name that is not UTF-8 exits 1 before the credentials',
      'A profile name that is not UTF-8', 'Exit codes',
      '1: a profile name that is not UTF-8 text'),
-    ('~/.kosty that cannot be searched holds no config (it was a traceback)',
-     '`~/.kosty` that cannot be searched', 'Config',
-     '`~/.kosty` that kosty cannot search (no `x` permission) holds no configuration file'),
+    ('a config file that cannot be looked for (~/.kosty, cwd, --config-file dir) exits 1',
+     'A configuration file kosty cannot look for', 'Config',
+     'A configuration file kosty cannot look for (`~/.kosty`, the current directory or the\n    directory of `--config-file` without `x` permission) is a configuration error, exit 1'),
     ('rds-001 / rds-002: a reader smaller in vCPUs and memory than another of its tier is no failover target',
      'The largest Aurora reader of a tier is the failover target', 'Costs',
      'a reader with fewer vCPUs and less memory than another of its tier'),
     ('lb-001 static listeners: the change against 3.13.0 is target groups attached or authenticate-*',
      '3.13.0 already skipped those without a\n  target group', 'Findings that change',
      '(3.13.0\n  skipped it only without any target group and without such an action)'),
+    # lot 167 review (audit 42)
+    ('rds-001 / rds-002: a Serverless v2 reader of tier 0 / 1 counts as its writer up to MaxCapacity',
+     'up to "the maximum ACU value specified for the cluster"', 'Costs',
+     "counts as its writer up to the cluster's `MaxCapacity`"),
 ]
 
 
