@@ -1,9 +1,8 @@
-from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.services.bedrock._logs_insights import run_query
+from kosty.providers.aws.services.bedrock._logs_insights import query_window, run_query
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -43,12 +42,11 @@ def check_premium_model_for_simple_tasks(session: 'boto3.Session', region: str, 
         if not log_group:
             return findings
 
-        end_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-        start_ms = int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp() * 1000)
+        start_s, end_s = query_window(days)
 
         rows = run_query(
             logs,
-            logGroupName=log_group, startTime=start_ms, endTime=end_ms,
+            logGroupName=log_group, startTime=start_s, endTime=end_s,
             queryString="fields modelId, input.inputTokenCount, output.outputTokenCount | stats avg(input.inputTokenCount) as avgIn, avg(output.outputTokenCount) as avgOut, count() as n by modelId | sort n desc | limit 20"
         )
         if rows is None:

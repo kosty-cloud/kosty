@@ -305,6 +305,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     without non-ASCII characters, or the API id when none is left): an API named with
     non-ASCII characters is no longer reported unused while it serves requests.
 - **Costs:**
+  - bedrock-011 / bedrock-012 (`--deep`) query the right period: they passed milliseconds to
+    CloudWatch Logs StartQuery, which wants seconds, so the window started in the year 58,893
+    and these checks never reported anything since 3.0.0; they now find what the invocation logs
+    show (more findings). A `--days` reaching before 1970 starts at 1970.
   - `.metal` / `metal-NNxl` instances are priced as their real size (an m6a.metal was $63/mo
     instead of $6,055); an unknown size is "price unknown".
   - ec2-003 / rds-002 save the difference with the next real size and name it
@@ -2220,6 +2224,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   path still. A report written whose `.sha256` is refused said "JSON report not saved": it says
   "<report> saved without its .sha256: ...". A threshold above its maximum written under the
   old name `snapshot_days` was reported as `old_snapshot_days`.
+
+- **bedrock-011 / bedrock-012 never queried the right period:** both `--deep` checks passed
+  epoch milliseconds to CloudWatch Logs `StartQuery`, whose `startTime` / `endTime` are "epoch
+  time, the number of seconds since January 1, 1970, 00:00:00 UTC" (CloudWatch Logs API
+  reference): the 7-day window started in the year 58,893 and the queries returned no row, so
+  neither check ever reported a finding (since 3.0.0). The window is now in seconds, and a
+  `--days` reaching before 1970 (up to 36500 is accepted) starts at the epoch instead of a
+  negative time botocore refuses.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
