@@ -222,7 +222,8 @@ The three statements:
   (`bedrock:GetInferenceProfile`, in `KostyReadOnlyAudit`). `aws-bedrock-011` judges the
   premium Claude families (Opus, Sonnet, Mythos, Fable), not other providers' large models;
   `aws-bedrock-012` counts only non-streaming calls (`Converse`, `InvokeModel`) of models the
-  Bedrock user guide lists as supporting batch inference (never a provisioned model), and its
+  Bedrock user guide lists as supporting batch inference (never a provisioned model; custom,
+  imported or unknown models are not judged), and its
   baseline, the mean per active hour, can still flag an interactive service busy by day with
   a trickle of calls the other hours: check that the calls can wait before moving them.
 

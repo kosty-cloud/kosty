@@ -332,9 +332,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     Logs Insights bills per GB scanned, and invocation logs can hold full prompts and answers.
     bedrock-011 counts prompt-cache tokens as input; bedrock-012 says "per active hour".
   - What these two checks report (nothing in 3.13.0, above): bedrock-012 reports only the
-    models the Bedrock user guide lists as supporting batch inference (not a provisioned model,
-    an unknown model or one without batch inference: Claude Opus 4.1, Cohere, Stability, Titan
-    Text ...) and counts only non-streaming calls (`Converse`, `InvokeModel`); bedrock-011
+    models the Bedrock user guide lists as supporting batch inference (not a provisioned model
+    or one without batch inference: Claude Opus 4.1, Cohere, Stability, Titan Text ...; an
+    unknown, custom or imported model is not judged) and counts only non-streaming calls (`Converse`, `InvokeModel`); bedrock-011
     judges the model behind an application inference profile (`bedrock:GetInferenceProfile`),
     skips a model whose calls logged no output token count and reads every model (not the 20
     with the most calls); "N calls" is the calls judged, those that logged a token count.
@@ -2368,9 +2368,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   provisioned models"), models absent from the "Supported Regions and models for batch
   inference" table (Stability, Cohere Rerank / Command R+, Titan Text Express, Claude Opus 4.1
   ...) and streaming calls (`ConverseStream`, `InvokeModelWithResponseStream`, interactive) all
-  counted. Only the models of that table are reported now (an unknown model is not, nor a
-  context-length variant such as `:200k`), the model behind an application inference profile
-  read with `GetInferenceProfile`, and the hourly counts are of the logged `operation`
+  counted. Only the models of that table are reported now; a model kosty cannot match to it is
+  not judged (no finding: an unknown id, a context-length variant such as `:200k`, a custom or
+  imported model, although the table lists batch support for some custom models), the model
+  behind an application inference profile read with `GetInferenceProfile`, and the hourly counts are of the logged `operation`
   `Converse` and `InvokeModel` only. The burst filters (peak above 5 times the mean per active
   hour, above 50 calls) run in the query, which returns every model (`limit 10` let ten
   bursting models without batch inference hide the others). The risk text follows the AWS
@@ -2394,9 +2395,12 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   analysed", a warning; the exit code is unchanged). No logging at all stays a clean result
   (bedrock-001 reports it).
 - **Logs Insights query left running:** only the 30 s timeout stopped a query; a
-  `GetQueryResults` error (throttling after the retries) or Ctrl-C left it running and billed.
-  Any query the deep checks started and that did not finish is stopped now (a `StopQuery`
-  error is ignored, the first error kept).
+  `GetQueryResults` error (throttling after the retries) left it running and billed. A query
+  the deep checks started is now stopped when the wait times out or `GetQueryResults` fails
+  (a `StopQuery` error is ignored, the first error kept). Ctrl-C / SIGTERM of kosty still
+  abandon a running query (kosty exits at once and makes no AWS call on that path): AWS ends
+  it, "Queries time out after 60 minutes of runtime" (CloudWatch Logs API reference,
+  StartQuery).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
