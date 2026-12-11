@@ -1024,3 +1024,14 @@ def test_nan_savings_skipped():
     reporter.add_results('ec2', 'a', [_cost('i-1', float('nan')), _cost('i-2', 1.25)], '1')
     assert 'Potential Monthly Savings: $1.25' in reporter.generate_summary_report()
     assert reporter.results['1']['ec2']['a']['monthly_savings'] == 1.25
+
+
+def test_rds001_cluster_share_uses_the_left_fold():
+    """Review of lot 174: rds-001 split an unrounded sum() into per-instance shares; with four
+    different amounts the share could differ between Python 3.10 and 3.12+. It adds left to
+    right like every other savings total."""
+    import inspect
+    from kosty.providers.aws.services.rds import check_idle_instances as mod
+    source = inspect.getsource(mod)
+    assert 'plain_sum(m for _db, _avg, m in idle)' in source
+    assert 'or sum(m for' not in source
