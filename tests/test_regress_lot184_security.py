@@ -36,6 +36,9 @@ EVERY_KEY = ['arn:aws:apigateway:*::/usageplans/*/keys', 'arn:aws:apigateway:*::
              'arn:aws:apigateway:*::/apikeys*', 'arn:aws:apigateway:*::/apikeys/?*',
              'arn:aws:apigateway:us-east-1::/usageplans/?*/keys/?*', 'arn:aws:apigateway:*::/usageplans*',
              'arn:aws:apigateway:*::/usageplans/*/keys*', 'arn:aws:apigateway:*::/*keys*',
+             # ids of their real lengths: usage plans 6 characters, API keys 10 (review of lot 184)
+             'arn:aws:apigateway:*::/usageplans/??????/keys', 'arn:aws:apigateway:*::/apikeys/??????????',
+             'arn:aws:apigateway:*::/usageplans/??????/keys/??????????',
              # lot 182's forms
              'arn:aws:apigateway:*::/apikeys', 'arn:aws:apigateway:*::/apikeys/*',
              'arn:aws:apigateway:us-east-1::/apikeys/*', 'arn:aws:apigateway:*::/usageplans/*']
@@ -55,6 +58,7 @@ def test_api_gateway_every_key(resource):
     'arn:aws:apigateway:*::/usageplans/p1/keys', 'arn:aws:apigateway:*::/usageplans/p1/keys/*',   # one plan
     'arn:aws:apigateway:*::/usageplans/*/keys/k1', 'arn:aws:apigateway:*::/usageplans/a*/keys/*',
     'arn:aws:apigateway:*::/usageplans/*/keys/k*', 'arn:aws:apigateway:*::/usageplans/a*/keys',   # id prefixes
+    'arn:aws:apigateway:*::/usageplans/??????????/*', 'arn:aws:apigateway:*::/apikeys/??????',   # wrong id lengths
     'arn:aws:apigateway:*::/usageplans/*/keysx', 'arn:aws:apigateway:*::/usageplans',
     'arn:aws:apigateway:*::/usageplansx/*', 'arn:aws:apigateway:*::/apikeysx/*', 'arn:aws:apigateway:*::/restapis/*',
     'arn:aws:apigateway:*::/restapis/*/stages/*', 'arn:aws:apigateway:*::/ApiKeys/*'])
@@ -92,31 +96,28 @@ NEW_HIGH = [
     'amplifygen3:GetDeployment', 'amplifygen3:GetIntegrationConfiguration', 'arc-region-switch:GetPlan',
     'arc-region-switch:GetPlanExecution', 'arc-region-switch:GetPlanInRegion', 'bedrock-agentcore:GetHarness',
     'bedrock-agentcore:GetPaymentInstrument', 'bedrock-agentcore:GetRecommendation', 'bedrock:GetEvaluationJob',
-    'chime:GetAttendee', 'chime:GetProxySession', 'cloudfront:GetDistribution', 'cloudfront:GetDistributionConfig',
-    'codebuild:BatchGetCommandExecutions', 'datazone:GetNotebook', 'datazone:GetNotebookRun',
-    'deadline:BatchGetJobEntity', 'deadline:GetFleet', 'deadline:GetQueueEnvironment',
+    'chime:GetAttendee', 'chime:GetProxySession', 'cloudfront:GetDistribution',
+    'cloudfront:GetDistributionConfig', 'codebuild:BatchGetCommandExecutions', 'datazone:GetNotebook',
+    'datazone:GetNotebookRun', 'deadline:BatchGetJobEntity', 'deadline:GetFleet', 'deadline:GetQueueEnvironment',
     'devicefarm:GetRemoteAccessSession', 'ec2:GetVpnConnectionDeviceSampleConfiguration',
-    'elemental-inference:GetFunction', 'emr-serverless:GetApplication', 'emr-serverless:GetJobRun',
-    'emr-serverless:GetSession', 'evs:GetEnvironment', 'frauddetector:GetEvent', 'frauddetector:GetListElements',
-    'geo:BatchGetDevicePosition', 'geo:GetDevicePosition', 'geo:GetDevicePositionHistory', 'glue:GetEntityRecords',
-    'health-agent:GetMedicalCodingJob', 'healthlake:GetDataTransformationProfile', 'iot:GetPackageVersion',
-    'iotmanagedintegrations:GetManagedThingState', 'lambda:GetDurableExecution', 'lambda:GetDurableExecutionState',
-    'lambda:GetWebFunctionRevision', 'launchwizard:GetDeployment', 'partnercentral:GetAwsOpportunitySummary',
-    'partnercentral:GetChannelContract', 'partnercentral:GetCustomerAccount',
-    'partnercentral:GetCustomerAccountBulkJobReportUrl', 'partnercentral:GetEngagement',
-    'partnercentral:GetEngagementInvitation', 'partnercentral:GetOpportunity',
-    'partnercentral:GetOpportunityBulkJobReportUrl', 'partnercentral:GetResourceSnapshot',
+    'emr-serverless:GetApplication', 'emr-serverless:GetJobRun', 'emr-serverless:GetSession',
+    'evs:GetEnvironment', 'frauddetector:GetEvent', 'geo:BatchGetDevicePosition', 'geo:GetDevicePosition',
+    'geo:GetDevicePositionHistory', 'glue:GetEntityRecords', 'health-agent:GetMedicalCodingJob',
+    'iot:GetPackageVersion', 'iotmanagedintegrations:GetManagedThingState', 'lambda:GetDurableExecution',
+    'lambda:GetWebFunctionRevision', 'partnercentral:GetAwsOpportunitySummary',
+    'partnercentral:GetChannelContract', 'partnercentral:GetCustomerAccountBulkJobReportUrl',
+    'partnercentral:GetEngagement', 'partnercentral:GetOpportunity', 'partnercentral:GetResourceSnapshot',
     'personalize:GetPersonalizedRanking', 'personalize:GetRecommendations', 'profile:BatchGetProfile',
     'profile:GetSegmentMembership', 'quicksight:GetDashboardEmbedUrl', 'quicksight:GetSessionEmbedUrl',
-    'sagemaker:GetSamplingOperationResult', 'ses:GetArchiveSearchResults', 'ses:GetMessageInsights',
-    'ssm:GetMaintenanceWindowExecutionTask', 'ssm:GetMaintenanceWindowExecutionTaskInvocation',
-    'thinclient:GetEnvironment', 'wisdom:GetRecommendations', 'workdocs:GetDocument', 'workdocs:GetDocumentVersion',
-    'workdocs:GetResources', 'workspaces-web:GetIdentityProvider']
+    'sagemaker:GetSamplingOperationResult', 'ses:GetArchiveSearchResults', 'ses:GetExportJob',
+    'ses:GetMessageInsights', 'ssm:GetMaintenanceWindowExecutionTask',
+    'ssm:GetMaintenanceWindowExecutionTaskInvocation', 'thinclient:GetEnvironment', 'wisdom:GetRecommendations',
+    'workdocs:GetDocumentVersion']
 # ... and the wildcards that now cover one on every resource
-NEW_WILDCARDS = ['agent-registry:Get*', 'agent-registry:BatchGet*', 'airflow:Get*', 'arc-region-switch:Get*',
-                 'deadline:Get*', 'deadline:BatchGet*', 'elemental-inference:Get*', 'evs:Get*', 'geo:Get*',
-                 'geo:BatchGet*', 'healthlake:Get*', 'launchwizard:Get*', 'partnercentral:Get*', 'personalize:Get*',
-                 'quicksight:Get*', 'sagemaker:Get*', 'thinclient:Get*', 'workdocs:Get*', 'workspaces-web:Get*']
+NEW_WILDCARDS = [
+    'agent-registry:Get*', 'agent-registry:BatchGet*', 'airflow:Get*', 'arc-region-switch:Get*', 'deadline:Get*',
+    'deadline:BatchGet*', 'evs:Get*', 'geo:Get*', 'geo:BatchGet*', 'partnercentral:Get*', 'personalize:Get*',
+    'quicksight:Get*', 'sagemaker:Get*', 'thinclient:Get*', 'workdocs:Get*']
 
 
 @pytest.mark.parametrize('action', AUDIT_49 + NEW_HIGH + NEW_WILDCARDS)
@@ -138,7 +139,15 @@ REVIEWED_LOW = ['account:GetContactInformation', 'account:GetAlternateContact', 
                 # known limits
                 'cloudformation:GetResourceRequestStatus', 'cloudwatch:GetSpaceCredentialsForOrganization',
                 'cloudwatch:GetLookupData', 'cloudwatch:Get*', 'lex:GetBotChannelAssociation',
-                'lex:GetBotChannelAssociations', 'invoicing:GetProcurementPortalPreference', 'cloudformation:Get*']
+                'lex:GetBotChannelAssociations', 'invoicing:GetProcurementPortalPreference', 'cloudformation:Get*',
+                'launchwizard:GetDeployment', 'launchwizard:Get*', 'workspaces-web:GetIdentityProvider',
+                'workspaces-web:Get*',
+                # review of lot 184: HIGH only for a verified secret, credential or stored content
+                'elemental-inference:GetFunction', 'elemental-inference:Get*', 'healthlake:GetDataTransformationProfile',
+                'healthlake:Get*', 'lambda:GetDurableExecutionState', 'workdocs:GetDocument', 'workdocs:GetResources',
+                'frauddetector:GetListElements', 'partnercentral:GetEngagementInvitation',
+                'partnercentral:GetCustomerAccount', 'partnercentral:GetOpportunityBulkJobReportUrl',
+                'gamelift:GetPlayerConnectionDetails']
 
 
 @pytest.mark.parametrize('action', REVIEWED_LOW)
@@ -147,17 +156,18 @@ def test_reviewed_reads_stay_low(action):
 
 
 @pytest.mark.parametrize('name, statements, level', [
-    # AWS-managed policies (moto's copy) newly HIGH, and the action responsible
+    # customer-managed copies of AWS-managed policy documents (moto's copy) newly HIGH, and the
+    # action responsible (iam-009 rates inline and customer-managed policies, never AWS-managed ones)
     ('AmazonWorkSpacesThinClientReadOnlyAccess', [(['thinclient:GetDevice', 'thinclient:GetEnvironment',
                                                     'thinclient:ListEnvironments'], '*')], 'high'),
-    ('AmazonWorkSpacesWebReadOnly', [(['workspaces-web:GetIdentityProvider', 'workspaces-web:GetPortal',
-                                       'workspaces-web:ListIdentityProviders'], 'arn:aws:workspaces-web:*:*:*')], 'high'),
     ('CloudWatchInternetMonitorServiceRolePolicy', [(['cloudfront:GetDistribution', 'ec2:DescribeVpcs'], '*'),
                                                     (['logs:CreateLogGroup'], 'arn:aws:logs:*:*:log-group:/aws/im/*')],
      'high'),
     # ... and policies that stay LOW: their reads are known limits
     ('AmazonLexReadOnly', [(['lex:GetBot', 'lex:GetBotChannelAssociation', 'lex:GetBotChannelAssociations'], '*')], 'low'),
     ('AmazonRedshiftReadOnlyAccess', [(['redshift:Describe*', 'cloudwatch:Get*', 'cloudwatch:List*'], '*')], 'low'),
+    ('AmazonWorkSpacesWebReadOnly', [(['workspaces-web:GetIdentityProvider', 'workspaces-web:GetPortal',
+                                       'workspaces-web:ListIdentityProviders'], 'arn:aws:workspaces-web:*:*:*')], 'low'),
 ])
 def test_managed_policies(name, statements, level):
     from kosty.providers.aws.services.iam.check_wildcard_policies import _wildcard_finding
@@ -175,6 +185,8 @@ def test_docs_say_what_the_sensitive_trait_pass_covered():
         assert 'marks "sensitive" in a Get / BatchGet answer, whatever its name (581 operations, 2,275 members)' in text
         assert 'cloudwatch:GetLookupData' in text and 'lex:GetBotChannelAssociation' in text
         assert 'cloudformation:GetResourceRequestStatus' in text
+        assert 'launchwizard:GetDeployment' in text and 'workspaces-web:GetIdentityProvider' in text
+        assert 'Treat header names and values as secure credentials' in text
     assert '/usageplans/*/keys' in services and '/apikeys*' in services
 
 
