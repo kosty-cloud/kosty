@@ -790,13 +790,13 @@ CHANGES = [
      'rds-002 moves an instance to the largest smaller class of its family that its engine'),
     ('rds-002: a class several sizes down only while the scaled CPU stays below twice the threshold',
      'stays below twice the threshold (the\n  most the next size, half, could reach)', 'Costs',
-     'A class several sizes down is suggested only while'),
+     'A class several sizes down (not the family\'s\n    next size) is suggested only while'),
     ('Multi-AZ SQL Server: the standby Windows fee is billed (rds-001 to rds-004, rds-004 $394.20)',
      'Multi-AZ SQL Server: the standby\'s Windows licence fee (lot 185)', 'Costs',
      '$259.88 + $134.32 = $394.20'),
     ('sg-003: a group another group\'s rules reference is not reported (fewer findings)',
      'sg-003: groups other groups reference (lot 185)', 'Costs',
-     'sg-003 no longer reports a security group that another group\'s rules reference'),
+     'sg-003 no longer reports a security group that another group\'s rules in the account'),
 ]
 
 

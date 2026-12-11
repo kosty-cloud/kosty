@@ -744,3 +744,24 @@ def test_upgrade_note_range_on_the_right_price():
     notes = (pathlib.Path(__file__).resolve().parents[1] / "docs" / "RELEASE_NOTES.md").read_text(encoding="utf-8")
     assert _flat("3.13.0 had them 0.6% to 6.9% too high (`db.m6g.16xlarge` $3,796.00 a month, now $3,550.72;") \
         in _flat(notes.split("## Version 3.13.0", 1)[0])
+
+
+# --------------------------------------------------------------------------
+# Review of lot 185: the CPU guard is for skipped sizes only
+# --------------------------------------------------------------------------
+
+M4 = ["db.m4.large", "db.m4.xlarge", "db.m4.2xlarge", "db.m4.4xlarge", "db.m4.10xlarge", "db.m4.16xlarge"]
+
+
+@pytest.mark.parametrize("path,kwargs", PATHS, ids=[p[0] for p in PATHS])
+@pytest.mark.parametrize("engine,model", [("mysql", "general-public-license"), ("postgres", "postgresql-license"),
+                                          ("oracle-ee", "bring-your-own-license"),
+                                          ("sqlserver-ee", "license-included")])
+def test_next_size_above_half_is_not_guarded(path, kwargs, engine, model):
+    """db.m4 goes 4xlarge, 10xlarge, 16xlarge: db.m4.10xlarge to db.m4.4xlarge is the next size
+    (2.5x smaller), not a skipped one: at 17% CPU it is reported as before lot 185 (the guard
+    stopped it: 17% x 2.5 = 42.5%, over twice the threshold)."""
+    kwargs = dict({"answers": {(engine, model): [(klass, True) for klass in M4]}}, **kwargs)
+    [finding], _calls = _rds002(_dbs(engine, model, ["db.m4.10xlarge"]), cpu=17.0, **kwargs)
+    assert finding.risk.startswith("Low CPU — downsize to db.m4.4xlarge")
+    assert "offers" not in finding.risk and finding.monthly_savings > 0

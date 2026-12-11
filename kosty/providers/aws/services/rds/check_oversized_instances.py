@@ -137,9 +137,12 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                         if not fits_burst_baseline(instance_class, target, avg):
                             continue  # above the smaller class's CPU baseline: surplus credits billed
                         units, target_units = _class_units(instance_class), _class_units(target)
-                        if units and target_units and avg * units / target_units >= 2 * cpu_threshold:
+                        if (target != next_smaller_size(instance_class) and units and target_units
+                                and avg * units / target_units >= 2 * cpu_threshold):
                             # a class several sizes down (the next ones not offered): it would run
-                            # above twice the threshold, more than the next size (half) is allowed
+                            # above twice the threshold, more than the next size (half) is allowed.
+                            # Not the family's next size, even 2.5x smaller (db.m4.10xlarge to
+                            # db.m4.4xlarge): the step the check has always suggested
                             continue
                         writer = failover.get(db['DBInstanceIdentifier'])
                         floor = classes.get(writer)
