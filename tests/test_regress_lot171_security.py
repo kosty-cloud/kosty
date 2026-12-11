@@ -6,7 +6,8 @@
    another version admits more), or create it when it does not exist (iam:CreatePolicy on its
    ARN), makes it an administrator policy and sets it: the AWS delegated-admin example adds
    the NoBoundaryPolicyEdit Deny for exactly this (IAM User Guide, "Permissions boundaries for
-   IAM entities"). 3.13.0 reported these Puts (any policy), lot 168 did not.
+   IAM entities"). An earlier 3.13.1 fix reported every such Put (any policy), lot 168 dropped
+   them; v3.13.0 had no boundary pattern at all.
 2. Lifting or replacing the boundary was judged without the grants on the boundary policy,
    even when that policy is shared (another principal's boundary or identity policy): a write
    on a shared policy is a path (lot 168), so a lift that unlocks it is a gain.
@@ -443,3 +444,99 @@ def test_unreadable_boundary_helper_returns_none():
     with collect_contained_errors('lot171', 'global') as errors:
         assert _extract_attached(Failing(), f'arn:aws:iam::{ACCOUNT_ID}:policy/mine', _Permissions()) is False
     assert len(errors.messages) == 1
+
+
+# --- review: iam-008 and bedrock-004 read the same boundaries -------------------------------------
+def test_unreadable_aws_managed_boundary_hides_no_admin_nor_ai_grant():
+    """iam-008 and bedrock-004 use permissions_from_snapshot too: under a ReadOnlyAccess
+    boundary whose read fails, an Allow * user is administrator and a role allowed
+    bedrock:InvokeModel has an AI grant (both False in 3.13.0 and before this fix)."""
+    from botocore.exceptions import ClientError
+    from kosty.providers.aws.services.bedrock.check_shadow_ai import _ai_grant
+    from kosty.providers.aws.services.iam import _authz
+    from kosty.providers.aws.services.iam._authz import AuthzSnapshot
+    from kosty.providers.aws.services.iam._permissions import grants_everything, permissions_from_snapshot
+    read_only = 'arn:aws:iam::aws:policy/ReadOnlyAccess'
+
+    class Denying:
+        def get_policy(self, PolicyArn):
+            raise ClientError({'Error': {'Code': 'AccessDenied', 'Message': 'no'}}, 'GetPolicy')
+
+    class Reading:
+        def get_policy(self, PolicyArn):
+            return {'Policy': {'DefaultVersionId': 'v1'}}
+
+        def get_policy_version(self, PolicyArn, VersionId):
+            return {'PolicyVersion': {'Document': {'Version': '2012-10-17', 'Statement': [
+                _allow(['iam:Get*', 'iam:List*', 's3:Get*'], '*')]}}}
+    doc = lambda *s: {'Version': '2012-10-17', 'Statement': list(s)}   # noqa: E731
+    bound = {'PermissionsBoundaryType': 'Policy', 'PermissionsBoundaryArn': read_only}
+    user = {'UserName': 'u', 'Arn': f'arn:aws:iam::{ACCOUNT_ID}:user/u', 'Path': '/', 'GroupList': [],
+            'UserPolicyList': [{'PolicyName': 'i', 'PolicyDocument': doc(ADMIN_STMT)}], 'AttachedManagedPolicies': [],
+            'PermissionsBoundary': bound}
+    role = {'RoleName': 'r', 'Arn': f'arn:aws:iam::{ACCOUNT_ID}:role/r', 'Path': '/', 'AttachedManagedPolicies': [],
+            'RolePolicyList': [{'PolicyName': 'i', 'PolicyDocument': doc(_allow('bedrock:InvokeModel', '*'))}],
+            'PermissionsBoundary': bound}
+    snap = AuthzSnapshot([{'UserDetailList': [user], 'RoleDetailList': [role], 'GroupDetailList': [], 'Policies': []}])
+    for iam, unread in ((Denying(), True), (Reading(), False)):
+        _authz.clear_cache()
+        with collect_contained_errors('lot171', 'global') as errors:
+            admin = grants_everything(permissions_from_snapshot(snap, 'User', snap.users[0], iam))
+            ai = bool(_ai_grant(permissions_from_snapshot(snap, 'Role', snap.roles[0], iam)))
+        assert (admin, ai) == (unread, unread)
+        assert bool(errors.messages) == unread and all('AccessDenied' in m for m in errors.messages)
+
+
+# --- review: the resource intersection stays cheap ------------------------------------------------
+def test_many_resource_patterns_on_both_sides_stay_fast():
+    """Review: 150 user and 150 role patterns on each side, none meeting, took 42 s (every
+    allows() crossed every pair again); cached per statement list and action, it takes a
+    fraction of a second. Loose bound, and the verdict: no path."""
+    import time
+    from kosty.providers.aws.services.iam import _permissions as P
+    from kosty.providers.aws.services.iam._authz import AuthzSnapshot
+    from kosty.providers.aws.services.iam.check_privilege_escalation import ESCALATION_PATTERNS, _matches
+    for cached in (P._patterns_meet, getattr(P, '_sets_meet', None)):
+        getattr(cached, 'cache_clear', lambda: None)()
+    getattr(P, '_RESOURCE_PATTERNS', {}).clear()
+    n, acts = 150, ['iam:*', 'sts:AssumeRole', 'lambda:*', 'ec2:*', 'glue:*', 'cloudformation:*']
+    side = lambda tag: [f'arn:aws:iam::{ACCOUNT_ID}:user/{tag}-{i}/*' for i in range(n)] + [   # noqa: E731
+        f'arn:aws:iam::{ACCOUNT_ID}:role/{tag}-{i}-*' for i in range(n)]
+    doc = lambda *s: {'Version': '2012-10-17', 'Statement': list(s)}   # noqa: E731
+    bnd = doc(_allow(acts, side('team')))
+    pol = {'PolicyName': 'B', 'Arn': B, 'DefaultVersionId': 'v1', 'PermissionsBoundaryUsageCount': 1,
+           'PolicyVersionList': [{'VersionId': 'v1', 'IsDefaultVersion': True, 'Document': bnd}]}
+    user = {'UserName': 'alice', 'Arn': f'arn:aws:iam::{ACCOUNT_ID}:user/alice', 'Path': '/', 'GroupList': [],
+            'AttachedManagedPolicies': [], 'UserPolicyList': [{'PolicyName': 'i', 'PolicyDocument': doc(_allow(acts, side('dev')))}],
+            'PermissionsBoundary': {'PermissionsBoundaryType': 'Policy', 'PermissionsBoundaryArn': B}}
+    snap = AuthzSnapshot([{'UserDetailList': [user], 'RoleDetailList': [], 'GroupDetailList': [], 'Policies': [pol]}])
+    start = time.perf_counter()
+    perms = P.permissions_from_snapshot(snap, 'User', snap.users[0], None)
+    assert [name for name, p in ESCALATION_PATTERNS.items() if _matches(perms, p)] == []
+    assert time.perf_counter() - start < 10
+    # each pair of patterns was crossed once, whatever the number of actions asked
+    assert hasattr(P._patterns_meet, 'cache_info') and P._patterns_meet.cache_info().misses <= (2 * n) ** 2
+
+
+def test_literal_ends_prefilter_is_sound_and_catches_plain_clashes():
+    """The cheap test before the automaton: it only says "no common string" when there is
+    none (exhaustive over short patterns), and says it for the plain cases."""
+    import itertools
+    import re
+    from kosty.providers.aws.services.iam._permissions import _literal_ends_clash
+
+    def regex(p):
+        return re.compile(''.join('.*' if c == '*' else '.' if c == '?' else re.escape(c) for c in p) + r'\Z', re.S)
+    patterns = [''.join(t) for n in range(4) for t in itertools.product('ab*?', repeat=n)]
+    strings = [''.join(t) for n in range(7) for t in itertools.product('abc', repeat=n)]
+    matched = {p: {s for s in strings if regex(p).match(s)} for p in patterns}
+    for a, b in itertools.product(patterns, repeat=2):
+        if _literal_ends_clash(a, b):
+            assert not matched[a] & matched[b], (a, b)
+    for a, b in [('user/dev/*', 'user/team/*'),   # heads differ
+                 ('abc', 'abd'),                  # both literal, different
+                 ('ab', 'abc*'), ('abc*', 'ab'),  # a literal shorter than the other's head
+                 ('*dev', '*team'),               # tails differ
+                 ('x*dev', 'x*v')]:               # (consistent tails: no clash)
+        assert _literal_ends_clash(a, b) == ((a, b) != ('x*dev', 'x*v')), (a, b)
+    assert not _literal_ends_clash('a*', 'ab*') and not _literal_ends_clash('', '*') and not _literal_ends_clash('ab', 'ab')
