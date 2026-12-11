@@ -13,6 +13,9 @@
    whose regions are all excluded, 3; STS unavailable for it, 3 (not 5). kosty's configuration
    errors and AWSUnavailableError are never credential errors, and botocore's own errors are
    judged by their type (their text quotes profile names, endpoints and values).
+4. (review) An AWS answer whose message quotes a name containing a credentials code (an SCP
+   ExpiredTokenGuard, a tag value ExpiredTokenCleanup) exited 3 and stopped its check: an AWS
+   answer is a credentials error by its code only (is_credential_error, exit_code_for_errors).
 """
 import os
 
@@ -376,3 +379,158 @@ def test_warnings_do_not_leak_to_the_next_test():
     """conftest _reset_kosty_caches clears them (the previous test recorded one)."""
     from kosty.core import config
     assert config._RETRY_MODE_WARNED == set()
+
+
+# --------------------------------------------------------------------------
+# 4. Review of lot 180: a resource name in an AWS error message decides nothing
+# --------------------------------------------------------------------------
+# AWS error messages quote the user's names: an SCP named ExpiredTokenGuard in an
+# UnauthorizedOperation (N1: exit 3, should be 4), a tag value ExpiredTokenCleanup in an
+# InvalidParameterValue (N2: exit 3, and handle_check_error re-raised it as a credentials
+# error, stopping the check; should be contained, exit 0). 3.13.0 did the same.
+
+N1_MESSAGE = ('You are not authorized to perform this operation. User: arn:aws:iam::123456789012:user/audit is not'
+              ' authorized to perform: ec2:DescribeInstances with an explicit deny in a service control policy'
+              ' (policy ExpiredTokenGuard)')
+N2_MESSAGE = 'Value (ExpiredTokenCleanup) for parameter tag-value is invalid.'
+
+
+def _client_error(code, message, operation='DescribeInstances'):
+    return ClientError({'Error': {'Code': code, 'Message': message}}, operation)
+
+
+@pytest.mark.parametrize('exc', [
+    _client_error('UnauthorizedOperation', N1_MESSAGE),
+    _client_error('InvalidParameterValue', N2_MESSAGE),
+    _client_error('ResourceNotFoundException', 'Requested resource not found: Table: SignatureDoesNotMatchLog'),
+], ids=['N1', 'N2', 'not-found'])
+def test_aws_answer_judged_by_its_code(exc):
+    assert not is_credential_error(exc)
+
+
+def test_handle_check_error_contains_a_named_invalid_parameter():
+    """N2: the check goes on (the error recorded), it is not stopped as a credentials error."""
+    from kosty.providers.aws.error_utils import collect_contained_errors, handle_check_error
+    with collect_contained_errors('aws-ec2-001', 'us-east-1') as collector:
+        handle_check_error(_client_error('InvalidParameterValue', N2_MESSAGE))
+    assert len(collector.messages) == 1 and 'ExpiredTokenCleanup' in collector.messages[0]
+
+
+def test_handle_check_error_still_stops_on_expired_credentials():
+    from kosty.providers.aws.error_utils import collect_contained_errors, handle_check_error
+    with collect_contained_errors('aws-ec2-001', 'us-east-1'):
+        with pytest.raises(ClientError):
+            handle_check_error(_client_error('ExpiredToken', 'The security token included in the request is expired'))
+
+
+def _recorded(exc, contained=True):
+    from kosty.providers.aws.error_utils import CONTAINED_SUFFIX, describe_error
+    return f"aws-ec2-001 [us-east-1]: {describe_error(exc)}" + (f" {CONTAINED_SUFFIX}" if contained else '')
+
+
+@pytest.mark.parametrize('message, code', [
+    # N1: a denial naming ExpiredTokenGuard: permission denied
+    (_recorded(_client_error('UnauthorizedOperation', N1_MESSAGE)), 4),
+    (_recorded(_client_error('UnauthorizedOperation', N1_MESSAGE), contained=False), 4),
+    # N2: a contained error, whatever the name it quotes
+    (_recorded(_client_error('InvalidParameterValue', N2_MESSAGE)), 0),
+    (_recorded(_client_error('InvalidParameterValue', N2_MESSAGE), contained=False), 1),
+    # the retries note between the operation and the message
+    ('aws-ec2-001 [us-east-1]: ClientError: An error occurred (InvalidParameterValue) when calling the'
+     ' DescribeInstances operation (reached max retries: 4): ' + N2_MESSAGE, 1),
+], ids=['N1', 'N1-failed', 'N2', 'N2-failed', 'retries'])
+def test_exit_code_of_a_named_aws_answer(message, code):
+    from kosty.core.exit_codes import exit_code_for_errors
+    assert exit_code_for_errors([message]) == code
+
+
+@pytest.mark.parametrize('message', [
+    _recorded(_client_error('ExpiredToken', 'The security token included in the request is expired')),
+    _recorded(_client_error('ExpiredTokenException', 'expired'), contained=False),
+    _recorded(_client_error('RequestExpired', 'Request has expired.')),
+    _recorded(_client_error('SignatureDoesNotMatch', 'The request signature we calculated does not match')),
+    'aws-ec2-001 [us-east-1]: ClientError: An error occurred (ExpiredToken) when calling the DescribeInstances'
+    ' operation (reached max retries: 4): expired',
+    'organization: access validation failed: ClientError: An error occurred (ExpiredTokenException) when calling'
+    ' the DescribeOrganization operation: The security token included in the request is expired',
+    'aws-ec2-001 [us-east-1]: NoCredentialsError: Unable to locate credentials',
+    'aws-ec2-001 [us-east-1]: SSOTokenLoadError: Error loading SSO Token: Token for x does not exist',
+    # a credential error type wrapping an AWS answer of another code: its type decides
+    'aws-ec2-001 [us-east-1]: CredentialRetrievalError: Error when retrieving credentials from custom-process:'
+    ' An error occurred (AccessDenied) when calling the GetSecretValue operation: denied',
+    # an AWS answer listed after the credentials error that stopped the check
+    '222222222222: account not scanned: ExpiredToken; ClientError: An error occurred (AccessDenied) when calling'
+    ' the AssumeRole operation: denied',
+], ids=range(10))
+def test_credentials_still_exit_3(message):
+    from kosty.core.exit_codes import exit_code_for_errors
+    assert exit_code_for_errors([message]) == 3
+
+
+def test_permission_text_matching_unchanged():
+    """N3 (an InvalidParameterValue quoting AccessDeniedAlerts) stays a permission error (4):
+    permission codes are still matched in the text (WAF, lot 129)."""
+    from kosty.core.exit_codes import exit_code_for_errors
+    message = _recorded(_client_error('InvalidParameterValue', 'Value (AccessDeniedAlerts) for parameter tag-value'))
+    assert exit_code_for_errors([message]) == 4
+
+
+def _ec2_fake(status, body):
+    """EC2 on 127.0.0.1 answering every call with *body*."""
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get('Content-Length') or 0))
+            data = body.encode()
+            self.send_response(status)
+            self.send_header('Content-Type', 'text/xml')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        do_GET = do_POST
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+@posix
+@pytest.mark.parametrize('status, code, message, expected', [
+    (403, 'UnauthorizedOperation', N1_MESSAGE, 4),
+    (400, 'InvalidParameterValue', N2_MESSAGE, 0),
+    (400, 'RequestExpired', 'Request has expired.', 3),
+], ids=['N1', 'N2', 'expired'])
+def test_subprocess_named_aws_answers(kosty, status, code, message, expected):
+    """End to end (python -m kosty ec2 audit, EC2 answering every call with the error)."""
+    server = _ec2_fake(status, f'<Response><Errors><Error><Code>{code}</Code><Message>{message}</Message></Error>'
+                               f'</Errors><RequestID>r</RequestID></Response>')
+    try:
+        result = kosty(['ec2', 'audit'], AWS_ENDPOINT_URL_EC2=f'http://127.0.0.1:{server.server_address[1]}')
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert result.returncode == expected, result.stderr[-2000:]
+
+
+TWO_ANSWERS = ('222222222222: account not scanned: ClientError: An error occurred ({first}) when calling the'
+               ' AssumeRole operation: {message}; ClientError: An error occurred ({second}) when calling the'
+               ' ListAccounts operation: denied')
+
+
+@pytest.mark.parametrize('first, message, second, code', [
+    # the second answer's code counts too
+    ('AccessDenied', 'denied', 'ExpiredToken', 3),
+    ('ExpiredToken', 'expired', 'AccessDenied', 3),
+    # the first answer's message is an AWS message: the names it quotes do not count
+    ('AccessDenied', 'explicit deny (policy ExpiredTokenGuard)', 'AccessDenied', 4),
+])
+def test_message_recording_two_answers(first, message, second, code):
+    from kosty.core.exit_codes import exit_code_for_errors
+    assert exit_code_for_errors([TWO_ANSWERS.format(first=first, message=message, second=second)]) == code
