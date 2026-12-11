@@ -64,7 +64,7 @@
             </div>
         );
 
-        const IssueCard = ({ service, items, count, type, totalMonthlySavings, onIssueClick, onViewAll, severityColors }) => {
+        const IssueCard = ({ service, items, count, type, totalMonthlySavings, onIssueClick, onViewAll, severityColors, money }) => {
             const typeColors = {
                 cost: 'border-orange-500',
                 security: 'border-red-500',
@@ -92,7 +92,7 @@
                             {groupSavings > 0 && (
                                 <span className="text-xs font-semibold text-green-600 mt-1">
                                     <i className="fas fa-dollar-sign mr-0.5" aria-hidden="true"></i>
-                                    ${groupSavings.toFixed(2)}/mo
+                                    ${money(groupSavings)}/mo
                                 </span>
                             )}
                         </div>
@@ -125,7 +125,7 @@
                                     {item.monthly_savings > 0 && (
                                         <p className="text-xs text-green-600 font-semibold mt-1">
                                             <i className="fas fa-dollar-sign mr-1" aria-hidden="true"></i>
-                                            ${item.monthly_savings.toFixed(2)}/month
+                                            ${money(item.monthly_savings)}/month
                                         </p>
                                     )}
                                     <p className="text-xs text-blue-600 mt-1">
@@ -276,6 +276,15 @@
                 if (/^50*$/.test(rest)) return Math.round(down * 100) % 2 === 0 ? down : up;
                 return rest[0] >= '5' ? up : down;
             };
+            // A money amount as the dashboard writes it: as the CLI writes it (Python's
+            // f"{x:.2f}"), roundCents then two decimals. toFixed(2) rounded the binary value, up on
+            // a tie: $0.125 read "0.13" here and "0.12" in the CLI. From 1e21 on, a float is a whole
+            // number toFixed writes in exponent form: its exact digits (BigInt), as Python does.
+            const money = (x) => {
+                const cents = roundCents(Number(x) || 0);
+                if (!Number.isFinite(cents)) return String(cents);
+                return Math.abs(cents) >= 1e21 ? `${BigInt(cents)}.00` : cents.toFixed(2);
+            };
             const dedupSavings = (items) => {
                 const best = {};
                 items.forEach(item => savingsEntries(item).forEach(([key, value]) => {
@@ -415,7 +424,7 @@
             const getSavingsByService = (currentData) => {
                 const services = attributedSavings(getItems(currentData, 'cost'), serviceOf);
                 const sorted = Object.entries(services).filter(([,v]) => v > 0).sort(([,a], [,b]) => b - a);
-                return { labels: sorted.map(([s]) => s), values: sorted.map(([,v]) => Number(v.toFixed(2))) };
+                return { labels: sorted.map(([s]) => s), values: sorted.map(([,v]) => roundCents(v)) };
             };
 
             // Colours follow the label, not the position: with no critical
@@ -602,7 +611,7 @@
                             },
                             options: {
                                 indexAxis: 'y', responsive: true, maintainAspectRatio: false,
-                                plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `$${c.parsed.x.toFixed(2)}/mo` } } },
+                                plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `$${money(c.parsed.x)}/mo` } } },
                                 scales: { x: { beginAtZero: true } }
                             }
                         });
@@ -778,7 +787,7 @@
                             <div role="note" className="mt-4 bg-blue-50 text-blue-900 rounded-lg px-4 py-3 text-sm">
                                 <i className="fas fa-circle-info mr-2" aria-hidden="true"></i>
                                 This is a --profiles summary ({Number(data.total_profiles) || 0} profile(s),
-                                ${(Number(data.total_savings) || 0).toFixed(2)}/month in total): it holds no findings.
+                                ${money(data.total_savings)}/month in total): it holds no findings.
                                 Open a profile's report (kosty_audit_&lt;profile&gt;_*.json) to see them.
                                 {basis && Number(data.total_savings) > 0 && (
                                     <span className="block mt-1">Pricing basis: {basis}</span>
@@ -873,7 +882,7 @@
                                         {/* Cost card */}
                                         <button type="button"
                                                 onClick={() => enterView('cost')}
-                                                aria-label={`Open the cost dashboard, ${costStats.costIssues} optimizations, $${costStats.totalMonthlySavings.toFixed(2)} monthly savings`}
+                                                aria-label={`Open the cost dashboard, ${costStats.costIssues} optimizations, $${money(costStats.totalMonthlySavings)} monthly savings`}
                                                 className="text-left bg-gradient-to-br from-green-500 to-emerald-600 rounded-2xl p-8 card-shadow text-white hover:scale-[1.02] transition-transform focus:outline-none focus:ring-4 focus:ring-green-300">
                                             <div className="flex items-center justify-between mb-6">
                                                 <div className="flex items-center space-x-3">
@@ -890,11 +899,11 @@
                                             <div className="grid grid-cols-2 gap-6 mb-6">
                                                 <div>
                                                     <p className="text-green-100 text-sm font-medium">Monthly savings</p>
-                                                    <p className="text-4xl font-bold">${costStats.totalMonthlySavings.toFixed(2)}</p>
+                                                    <p className="text-4xl font-bold">${money(costStats.totalMonthlySavings)}</p>
                                                 </div>
                                                 <div>
                                                     <p className="text-green-100 text-sm font-medium">Annual savings</p>
-                                                    <p className="text-4xl font-bold">${annualSavings.toFixed(2)}</p>
+                                                    <p className="text-4xl font-bold">${money(annualSavings)}</p>
                                                 </div>
                                             </div>
                                             {basis && costStats.totalMonthlySavings > 0 && (
@@ -991,7 +1000,7 @@
                                                 {item.monthly_savings > 0 && (
                                                     <p className="text-xs text-green-600 font-semibold mb-1">
                                                         <i className="fas fa-dollar-sign mr-1" aria-hidden="true"></i>
-                                                        ${item.monthly_savings.toFixed(2)}/month
+                                                        ${money(item.monthly_savings)}/month
                                                     </p>
                                                 )}
                                                 <p className="text-xs text-blue-600">
@@ -1085,8 +1094,8 @@
                                                 <div className="flex items-center justify-between">
                                                     <div>
                                                         <p className="text-sm font-semibold text-green-900">Potential Monthly Savings</p>
-                                                        <p className="text-2xl font-bold text-green-700 mt-1">${selectedIssue.monthly_savings.toFixed(2)}</p>
-                                                        <p className="text-xs text-green-600 mt-1">Annual: ${(selectedIssue.monthly_savings * 12).toFixed(2)}</p>
+                                                        <p className="text-2xl font-bold text-green-700 mt-1">${money(selectedIssue.monthly_savings)}</p>
+                                                        <p className="text-xs text-green-600 mt-1">Annual: ${money(selectedIssue.monthly_savings * 12)}</p>
                                                     </div>
                                                     <i className="fas fa-piggy-bank text-4xl text-green-600" aria-hidden="true"></i>
                                                 </div>
@@ -1151,11 +1160,11 @@
                                             <div className="flex items-center space-x-8">
                                                 <div>
                                                     <p className="text-green-100 text-sm font-medium">Monthly Savings</p>
-                                                    <p className="text-4xl font-bold">${stats.totalMonthlySavings.toFixed(2)}</p>
+                                                    <p className="text-4xl font-bold">${money(stats.totalMonthlySavings)}</p>
                                                 </div>
                                                 <div>
                                                     <p className="text-green-100 text-sm font-medium">Annual Savings</p>
-                                                    <p className="text-4xl font-bold">${(stats.totalMonthlySavings * 12).toFixed(2)}</p>
+                                                    <p className="text-4xl font-bold">${money(stats.totalMonthlySavings * 12)}</p>
                                                 </div>
                                             </div>
                                             <p className="text-green-100 text-sm mt-2">
@@ -1273,7 +1282,7 @@
                                                 <IssueCard key={idx} {...issue}
                                                            onIssueClick={setSelectedIssue}
                                                            onViewAll={(service, type, items) => setViewAllModal({ service, type, items })}
-                                                           severityColors={severityColors} />
+                                                           severityColors={severityColors} money={money} />
                                             ))}
                                         </div>
                                     </>

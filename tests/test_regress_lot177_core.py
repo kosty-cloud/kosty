@@ -7,9 +7,10 @@
    + $1.00 under "Total Savings: $2.01". Profiles that price no resource both are now simply
    added; profiles that do count it once, never above their lines added.
 2. An invalid AWS_RETRY_MODE (botocore InvalidRetryModeError), AWS_MAX_ATTEMPTS or AWS profile
-   retry_mode / max_attempts was a credentials failure (exit 3, "default credential chain
-   unusable") or failed every check (exit 1 after a "completed" scan): exit 1, a
-   configuration error naming the setting and the values allowed, before the scan.
+   max_attempts was a credentials failure (exit 3, "default credential chain unusable") or
+   failed every check (exit 1 after a "completed" scan): exit 1, a configuration error naming
+   the setting and the values allowed, before the scan. An invalid AWS profile retry_mode
+   (which botocore never sees: kosty passes `standard` in its place) gets a warning only.
 3. models.attributed_cents / the dashboard's attributedCents handed out at most one cent per
    row per pass: figures of ~1e25 $/month left ~1e16 cents to hand out (an endless loop).
    Beyond exact float cents, each row is rounded alone (as 3.13.0, and as for an infinite
@@ -300,10 +301,10 @@ PROFILE = [{}, {'retry_mode': 'legacy'}, {'retry_mode': 'Standard'}, {'retry_mod
 @pytest.mark.parametrize('profile', PROFILE, ids=str)
 def test_refused_exactly_when_botocore_refuses(tmp_path, monkeypatch, profile):
     """Every mix of AWS_RETRY_MODE, AWS_MAX_ATTEMPTS, the AWS profile's retry_mode / max_attempts
-    and kosty.yaml max_retries: refused exactly when botocore refuses kosty's client, plus an
-    invalid profile retry_mode (kosty put `standard` silently in its place; botocore and the AWS
-    CLI refuse it)."""
-    from kosty.providers.aws.boto_session import retry_settings_problems
+    and kosty.yaml max_retries: refused exactly when botocore refuses kosty's client; a warning
+    exactly when the profile's retry_mode is read (no AWS_RETRY_MODE) and is no mode (kosty
+    passes `standard` in its place, as 3.13.0 did silently)."""
+    from kosty.providers.aws.boto_session import ignored_profile_retry_mode, retry_settings_problems
     session = _aws_profile(tmp_path, monkeypatch, **profile)
     refused = 0
     for mode in ENV_MODES:
@@ -315,9 +316,10 @@ def test_refused_exactly_when_botocore_refuses(tmp_path, monkeypatch, profile):
                     else:
                         monkeypatch.setenv(name, value)
                 problems = retry_settings_problems(session, manager)
-                silent = not mode and profile.get('retry_mode') not in (None, '', 'legacy', 'standard', 'adaptive')
-                assert bool(problems) == (_botocore_refuses(session, manager) or silent), \
+                assert bool(problems) == _botocore_refuses(session, manager), \
                     (mode, attempts, manager and manager.file_config, problems)
+                ignored = not mode and profile.get('retry_mode') not in (None, '', 'legacy', 'standard', 'adaptive')
+                assert bool(ignored_profile_retry_mode(session)) == ignored, (mode, profile)
                 refused += bool(problems)
     assert refused
 
@@ -327,7 +329,6 @@ def test_refused_exactly_when_botocore_refuses(tmp_path, monkeypatch, profile):
     ({'AWS_RETRY_MODE': 'Adaptive'}, {}, "AWS_RETRY_MODE is 'Adaptive'"),
     ({'AWS_MAX_ATTEMPTS': 'abc'}, {}, "AWS_MAX_ATTEMPTS is 'abc': it must be a whole number of attempts, 1 or more"),
     ({'AWS_MAX_ATTEMPTS': '-1'}, {}, "AWS_MAX_ATTEMPTS is '-1'"),
-    ({}, {'retry_mode': 'bogus'}, "retry_mode in AWS profile 'p' (AWS config file) is 'bogus'"),
     ({}, {'max_attempts': 'x'}, "max_attempts in AWS profile 'p' (AWS config file) is 'x'"),
     # the environment first, even empty, as botocore reads it
     ({'AWS_MAX_ATTEMPTS': ''}, {'max_attempts': '5'}, "AWS_MAX_ATTEMPTS is ''"),
@@ -349,7 +350,18 @@ def test_profile_retry_mode_as_a_section_is_not_a_mode(tmp_path, monkeypatch):
     assert isinstance(session._session.get_scoped_config()['retry_mode'], dict)
     assert not _botocore_refuses(session, _Manager())
     assert retry_settings_problems(session, _Manager()) == []
+    from kosty.providers.aws.boto_session import ignored_profile_retry_mode
+    assert ignored_profile_retry_mode(session) is None
 
+
+def test_profile_retry_mode_warning_text(tmp_path, monkeypatch):
+    from kosty.providers.aws.boto_session import ignored_profile_retry_mode
+    session = _aws_profile(tmp_path, monkeypatch, retry_mode='Adaptive')
+    assert ignored_profile_retry_mode(session) == (
+        "retry_mode in AWS profile 'p' (AWS config file) is 'Adaptive', not a retry mode (legacy, standard or"
+        " adaptive, in lower case): kosty uses 'standard'")
+    monkeypatch.setenv('AWS_RETRY_MODE', 'adaptive')   # the profile's is not read then
+    assert ignored_profile_retry_mode(session) is None
 
 def test_both_settings_said_at_once(tmp_path, monkeypatch):
     from kosty.providers.aws.boto_session import retry_settings_problems
@@ -439,22 +451,53 @@ def _cli(tmp_path, monkeypatch, args, config='default: {}\n', profile=None, **en
     return outcome, scans
 
 
-@pytest.mark.parametrize('env', [{'AWS_RETRY_MODE': 'bogus'}, {'AWS_MAX_ATTEMPTS': 'abc'}, {'AWS_PROFILE': 'p'}],
-                         ids=['AWS_RETRY_MODE', 'AWS_MAX_ATTEMPTS', 'profile retry_mode'])
+@pytest.mark.parametrize('env', [{'AWS_RETRY_MODE': 'bogus'}, {'AWS_MAX_ATTEMPTS': 'abc'},
+                                 {'AWS_PROFILE': 'p', 'AWS_MAX_ATTEMPTS': '0'}],
+                         ids=['AWS_RETRY_MODE', 'AWS_MAX_ATTEMPTS', 'with a profile retry_mode'])
 @pytest.mark.parametrize('args', [['audit', '--region', 'us-east-1'], ['ec2', 'audit', '--region', 'us-east-1'],
                                   ['audit', '--organization', '--region', 'us-east-1']], ids=' '.join)
 def test_cli_exits_1_before_the_scan(tmp_path, monkeypatch, env, args):
     """Bug: exit 3 "default credential chain unusable: InvalidRetryModeError" (AWS_RETRY_MODE);
-    every check failed in a "completed" scan (AWS_MAX_ATTEMPTS); the profile's retry_mode was
-    silently replaced by `standard`."""
+    every check failed in a "completed" scan (AWS_MAX_ATTEMPTS)."""
     outcome, scans = _cli(tmp_path, monkeypatch, args, profile={'retry_mode': 'bogus'}, **env)
     assert outcome.exit_code == 1, outcome.output
     assert 'Configuration validation failed' in outcome.output
     said = {'AWS_RETRY_MODE': "AWS_RETRY_MODE is 'bogus'", 'AWS_MAX_ATTEMPTS': "AWS_MAX_ATTEMPTS is 'abc'",
-            'AWS_PROFILE': "retry_mode in AWS profile 'p' (AWS config file) is 'bogus'"}[next(iter(env))]
+            'AWS_PROFILE': "AWS_MAX_ATTEMPTS is '0'"}[next(iter(env))]
     assert said in outcome.output
     assert 'unusable' not in outcome.output
     assert scans == []
+
+
+def test_invalid_profile_retry_mode_warns_and_scans(tmp_path, monkeypatch, capsys):
+    """3.13.0 ran with `standard` in place of the profile's invalid retry_mode (botocore never
+    sees it): the run goes on, the session's clients in `standard` mode, one warning (role_arn
+    applies the client config to two sessions)."""
+    from kosty.core import config
+    _aws_profile(tmp_path, monkeypatch, retry_mode='bogus')
+    monkeypatch.setattr(config, '_RETRY_MODE_WARNED', set())
+    manager = _manager(tmp_path, monkeypatch, 'default:\n  aws_profile: p\n')
+    session = manager.get_aws_session(region='us-east-1')
+    assert session.client('sts', endpoint_url='http://127.0.0.1:9').meta.config.retries['mode'] == 'standard'
+    manager.get_aws_session(region='us-east-1')
+    err = capsys.readouterr().err
+    assert err.count("⚠️  retry_mode in AWS profile 'p' (AWS config file) is 'bogus'") == 1
+    assert "kosty uses 'standard'" in err
+
+
+@posix
+def test_invalid_profile_retry_mode_exit_code_unchanged(kosty, tmp_path):
+    """End to end: the same exit code as with a valid retry_mode, the warning on stderr."""
+    codes = {}
+    for mode in ('standard', 'bogus'):
+        config = tmp_path / f'awsconfig-{mode}'
+        config.write_text(f'[default]\nregion = us-east-1\nretry_mode = {mode}\n', encoding='utf-8')
+        result = kosty(['ec2', 'audit'], AWS_CONFIG_FILE=str(config))
+        codes[mode] = result.returncode
+        warned = "retry_mode in AWS profile 'default' (AWS config file) is 'bogus'" in result.stderr
+        assert warned == (mode == 'bogus'), result.stderr
+        assert 'Configuration validation failed' not in result.stderr
+    assert codes['bogus'] == codes['standard'], codes
 
 
 def test_profiles_fail_with_exit_1_not_3(tmp_path, monkeypatch):
@@ -644,3 +687,39 @@ def test_paths_without_a_loop_unchanged(tmp_path, monkeypatch):
     assert storage.confine_local_path('f.json') == (tmp_path / 'f.json').resolve()
     with patch('kosty.core.storage.os.stat', side_effect=PermissionError(errno.EACCES, 'denied')):
         assert storage.confine_local_path('real') == (tmp_path / 'real').resolve()
+
+
+# --------------------------------------------------------------------------
+# Review: every amount the dashboard writes is written as the CLI writes it
+# --------------------------------------------------------------------------
+
+MONEY = [0, 0.125, 0.375, 2.675, 10.045, 1.005, 26.125, 0.005, 0.015, 1 / 3, 7.59, 3.796, 0.0049999,
+         45035996273704.96, 1e15 + 0.3, 1e20 + 0.5, 1e21, 1.5e22, 123456789.125, 1e300]
+
+
+def test_dashboard_money_is_the_clis():
+    """Review (audit 46): a finding of $0.125 read "$0.13" on the dashboard (toFixed rounds the
+    binary value, a tie up) and "$0.12" in the CLI (Python's f"{x:.2f}", round(x, 2))."""
+    rng = random.Random(177)
+    values = MONEY + [round(rng.random() * 10 ** rng.randint(0, 7), 3) for _ in range(3000)] + \
+        [rng.randint(1, 10 ** 6) / 8 for _ in range(1000)]
+    written = _node(f"console.log(JSON.stringify({json.dumps(values)}.map(money)))")
+    differ = [(v, f'{v:.2f}', w) for v, w in zip(values, written) if f'{v:.2f}' != w]
+    assert differ == []
+    # an infinite figure (a corrupt price) is written, not a crash (BigInt(Infinity) throws)
+    assert _node("console.log(JSON.stringify([money(Infinity), money('12.5'), money(null), money('n/a')]))") == \
+        ['Infinity', '12.50', '0.00', '0.00']
+
+
+def test_dashboard_writes_every_amount_with_money():
+    """No amount is written with toFixed(2) any more (only roundCents and money use it); the
+    issue cards, defined outside the data helpers, are given money."""
+    root = Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    text = (root / 'dashboard' / 'index.html').read_text(encoding='utf-8')
+    lines = [line for line in text.splitlines() if 'toFixed(2)' in line and not line.strip().startswith('//')]
+    assert len(lines) == 2 and 'const up = ' in lines[0] and 'cents.toFixed(2)' in lines[1], lines
+    assert 'severityColors, money }) => {' in text and 'severityColors={severityColors} money={money} />' in text
+    for shown in ('${money(groupSavings)}/mo', '${money(item.monthly_savings)}/month', '${money(annualSavings)}',
+                  '${money(selectedIssue.monthly_savings * 12)}', '${money(stats.totalMonthlySavings * 12)}',
+                  '`$${money(c.parsed.x)}/mo`', '${money(data.total_savings)}/month in total'):
+        assert shown in text, shown
