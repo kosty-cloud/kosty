@@ -69,8 +69,12 @@ def test_notes_no_longer_say_3130_scanned_on_every_path():
     'a ~/.aws/config role profile',
     # --organization stopped at its access validation (exit 1)
     'organization: access validation failed',
-    # AWS_RETRY_MODE=ExpiredToken: "expired or unusable", exit 3
-    'exited 3, "credentials are expired or unusable"',
+    # AWS_RETRY_MODE=ExpiredToken: "expired or unusable" (role_arn: "Failed to assume role"), exit 3
+    'exit 3 on every path',
+    'Reason: InvalidRetryModeError',
+    # review of lot 180: an SSO profile refused an invalid profile retry_mode too
+    'an `aws_profile` naming an SSO profile',
+    'invalid attempts under `max_retries`',
     # role_arn + max_retries + AWS_MAX_ATTEMPTS=abc: 3 -> 0
     'max_retries',
     '--profiles',
@@ -82,8 +86,8 @@ def test_notes_say_the_role_paths(words):
 
 def test_bullet_says_the_role_paths():
     _note, bullet = _retry_texts()
-    for words in ('Failed to assume role', 'every check', 'role profile', 'these now scan',
-                  'reported as expired credentials (exit 3)'):
+    for words in ('Failed to assume role', 'every check', 'role profile', 'These now scan',
+                  'exited 3 everywhere', 'SSO profile', 'are not read (nor checked)'):
         assert words in bullet, words
 
 
@@ -146,6 +150,16 @@ def test_another_profile_of_the_credentials_file_is_not_the_source(tmp_path, mon
     session = _session(tmp_path, monkeypatch, config='[profile p]\nmax_attempts = abc\n',
                        credentials=KEYS + '[q]\nmax_attempts = abc\n')
     assert '(AWS config file)' in _problem(session)
+
+
+def test_profile_absent_from_the_credentials_file(tmp_path, monkeypatch):
+    """Review of lot 180: p has no block in the credentials file, whose only block (another
+    profile's) has the key: the value is the config file's."""
+    session = _session(tmp_path, monkeypatch,
+                       config='[profile p]\naws_access_key_id = AKIAFAKEFAKEFAKEFAKE\n'
+                              'aws_secret_access_key = fake\nmax_attempts = abc\n',
+                       credentials='[q]\nmax_attempts = abc\n')
+    assert _problem(session).startswith("max_attempts in AWS profile 'p' (AWS config file) is 'abc'")
 
 
 def test_profile_prefixed_section_of_the_credentials_file_is_another_profile(tmp_path, monkeypatch):
@@ -327,3 +341,38 @@ def test_subprocess_profiles_exit_code(kosty):
     result = kosty(['audit', '--profiles'], config='profiles:\n  a: {}\n', AWS_RETRY_MODE='ExpiredToken')
     assert result.returncode == 1, result.stderr
     assert "[a] ✗ Failed: AWS_RETRY_MODE is 'ExpiredToken'" in result.stderr
+
+
+# --------------------------------------------------------------------------
+# Review of lot 180: the retry_mode warnings printed once hold warnings only, per test
+# --------------------------------------------------------------------------
+
+def test_no_warning_is_not_recorded(tmp_path, monkeypatch, capsys):
+    """Bug: a session without a warning added None to _RETRY_MODE_WARNED."""
+    from kosty.core import config
+    from kosty.core.config import ConfigManager
+    _session(tmp_path, monkeypatch, config='[profile p]\nregion = us-east-1\n', credentials=KEYS)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'kosty.yaml').write_text('default:\n  aws_profile: p\n', encoding='utf-8')
+    ConfigManager(config_file='kosty.yaml').get_aws_session(region='us-east-1')
+    assert config._RETRY_MODE_WARNED == set()
+    err = capsys.readouterr().err
+    assert '⚠️' not in err and 'None' not in err, err
+
+
+def test_warning_recorded_once(tmp_path, monkeypatch, capsys):
+    from kosty.core import config
+    from kosty.core.config import ConfigManager
+    _session(tmp_path, monkeypatch, config='[profile p]\nretry_mode = bogus\n', credentials=KEYS)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'kosty.yaml').write_text('default:\n  aws_profile: p\n', encoding='utf-8')
+    for _ in range(2):
+        ConfigManager(config_file='kosty.yaml').get_aws_session(region='us-east-1')
+    assert len(config._RETRY_MODE_WARNED) == 1
+    assert capsys.readouterr().err.count("retry_mode in AWS profile 'p'") == 1
+
+
+def test_warnings_do_not_leak_to_the_next_test():
+    """conftest _reset_kosty_caches clears them (the previous test recorded one)."""
+    from kosty.core import config
+    assert config._RETRY_MODE_WARNED == set()

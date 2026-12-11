@@ -1527,8 +1527,9 @@ class ConfigManager:
             with _RETRY_MODE_LOCK:   # --profiles: sessions built in parallel threads
                 # once per run and value (role_arn applies this to two sessions; --profiles
                 # profiles may share an AWS profile)
-                first = warning and warning not in _RETRY_MODE_WARNED
-                _RETRY_MODE_WARNED.add(warning)
+                first = bool(warning) and warning not in _RETRY_MODE_WARNED
+                if warning:
+                    _RETRY_MODE_WARNED.add(warning)   # warnings only (no None entry)
             if first:
                 print(f"⚠️  {warning}", file=sys.stderr)
             session._session.set_default_client_config(build_boto_config(
@@ -1654,7 +1655,7 @@ class ConfigManager:
                 return self._apply_client_config(session_refuses_html_pages(
                     boto3.Session(region_name=region) if region else boto3.Session()))
             except ConfigValidationError:
-                raise   # an invalid AWS_RETRY_MODE was "default credential chain unusable" (exit 3)
+                raise   # a refused retry setting: a configuration error (exit 1), not the credentials
             except Exception as e:
                 # e.g. AWS_PROFILE names a profile missing from ~/.aws/config:
                 # a credentials error (exit 3), not a traceback.
