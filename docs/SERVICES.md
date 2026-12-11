@@ -416,8 +416,7 @@ policies attached to the principal or its groups (`iam:CreatePolicyVersion` on t
 policy not attached to it stays one specific resource, not counted (the patterns read broad
 grants). Removing or replacing one's own permissions boundary (`iam:Delete/Put*PermissionsBoundary`
 on one's own ARN) or rewriting one's own customer-managed boundary policy is a path only when
-the identity policies grant more than the boundary: administrator access, or a path the
-boundary blocks.
+the identity policies alone give an escalation path the boundary blocks.
 
 ---
 

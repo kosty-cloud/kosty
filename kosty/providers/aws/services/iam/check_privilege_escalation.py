@@ -171,19 +171,17 @@ def _allowed(perms, pattern) -> bool:
 
 
 def _boundary_gain(perms) -> bool:
-    """Without its permissions boundary the principal would be administrator, or
-    have an escalation path it lacks with it: what removing, replacing or
-    rewriting its own boundary gains. Effective permissions are the
-    intersection of the identity policies and the boundary (IAM User Guide,
-    "Permissions boundaries for IAM entities"); when the identity policies grant
-    nothing more (on these paths), lifting the boundary gains nothing. The
-    bounded side is read without the rewrite of the boundary policy itself
+    """Without its permissions boundary the principal would have an escalation
+    path it lacks with it: what removing, replacing or rewriting its own
+    boundary gains. Effective permissions are the intersection of the identity
+    policies and the boundary (IAM User Guide, "Permissions boundaries for IAM
+    entities"); a boundary withholding only what no path uses (sts resources,
+    say) gains nothing to lift (lot 166 review 2: not "administrator or not").
+    The bounded side is read without the rewrite of the boundary policy itself
     (the path being judged)."""
     bounded = without_boundary_policy(perms)
     free = copy.copy(bounded)   # (no boundary left to rewrite)
     free.boundary = None
-    if grants_everything(free) and not grants_everything(bounded):
-        return True
     return any(_matches(free, p) and not _matches(bounded, p)
                for p in ESCALATION_PATTERNS.values() if not p.get('own_boundary'))
 

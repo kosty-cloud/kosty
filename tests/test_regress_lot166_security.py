@@ -663,6 +663,7 @@ def test_boundary_deny_not_resource_reaching_ones_own_user(excepted, reported):
     (['arn:aws:iam::*:role*', 'arn:aws:ec2:*:*:*'], False),    # its exceptions leave out one's own user
     (['arn:aws:iam::*:user/*/alice', 'arn:aws:s3:::b'], False),
     (['arn:aws:iam::*:user/al*', 'arn:aws:ec2:*:*:*'], True),  # they cover it: still allowed there
+    (['arn:aws:IAM::*:user/*', 'arn:aws:ec2:*:*:*'], True),    # the service read as `iam`, as elsewhere
 ])
 def test_deny_not_resource_leaving_out_ones_own_user_removes_the_own_user_grant(not_resource, reported):
     """Review: a Deny ... NotResource whose exceptions mix a role pattern and another service's
@@ -690,10 +691,69 @@ def test_two_denies_each_sparing_another_own_scope_close_both():
     assert _iam018([role], policies=[mine]) == []
 
 
-def test_lifting_a_boundary_that_leaves_every_path_but_not_administrator():
-    """The bounded role already has every path, not administrator access: lifting its boundary
-    makes it administrator, a gain."""
-    services = ['iam:*', 'sts:*', 'lambda:*', 'ec2:*', 'ecs:*', 'cloudformation:*', 'datapipeline:*', 'glue:*']
-    role, b = _bounded([ADMIN_STMT], _allow(services, '*'))
+@pytest.mark.parametrize('boundary,gain', [
+    # every path already open within the boundary (not administrator): nothing to gain
+    ([_allow(['iam:*', 'sts:*', 'lambda:*', 'ec2:*', 'ecs:*', 'cloudformation:*', 'datapipeline:*', 'glue:*'], '*')],
+     False),
+    # everything but sts resources (review 2: was a gain, "not administrator")
+    ([{'Effect': 'Allow', 'Action': '*', 'NotResource': 'arn:aws:sts'}], False),
+    # one path blocked (no Glue): a gain
+    ([_allow(['iam:*', 'sts:*', 'lambda:*', 'ec2:*', 'ecs:*', 'cloudformation:*', 'datapipeline:*'], '*')], True),
+])
+def test_lifting_a_boundary_gains_only_a_path_it_blocks(boundary, gain):
+    """Review 2: the gain is an escalation path the boundary blocks, not "administrator or not"."""
+    role, b = _bounded([ADMIN_STMT], *boundary)
     found = [name for _resource, name in _iam018([role], policies=[b])]
-    assert 'DeleteRolePermissionsBoundary' in found and 'PutRolePolicy' in found
+    assert ('DeleteRolePermissionsBoundary' in found) == gain
+    assert 'PutRolePolicy' in found or found == ['path)']   # (the sts case reads as full administrator)
+
+
+ADMIN_ACCESS = {'PolicyName': 'AdministratorAccess', 'PolicyArn': 'arn:aws:iam::aws:policy/AdministratorAccess'}
+
+
+def _alice(*statements, boundary=None, groups=()):
+    uarn = f'arn:aws:iam::{ACCOUNT_ID}:user/alice'
+    user = {'UserName': 'alice', 'Arn': uarn, 'Path': '/', 'GroupList': list(groups), 'AttachedManagedPolicies': [],
+            'UserPolicyList': [{'PolicyName': 'p', 'PolicyDocument': _doc(*statements)}]}
+    if boundary:
+        user['PermissionsBoundary'] = {'PermissionsBoundaryType': 'Policy', 'PermissionsBoundaryArn': boundary}
+    return user
+
+
+def test_administrator_access_attached_reaches_oneself():
+    """Review 2: AWS-managed AdministratorAccess is read without a call (Allow * on *) and
+    carried no own scope: the boundary patterns and a Deny NotResource on oneself dropped it."""
+    b = _managed('b', _allow('s3:*', '*'), _allow('iam:DeleteRolePermissionsBoundary', OWN))
+    role = _app(_allow('s3:GetObject', '*'), boundary=b['Arn'])
+    role['AttachedManagedPolicies'] = [ADMIN_ACCESS]
+    assert _iam018([role], policies=[b]) == [('app', 'DeleteRolePermissionsBoundary')]
+    role = _app(_allow('s3:GetObject', '*'), {'Effect': 'Deny', 'Action': 'iam:*', 'NotResource': OWN})
+    role['AttachedManagedPolicies'] = [ADMIN_ACCESS]
+    assert _iam018([role]) == [('app', 'AssumeRoleWildcard'), ('app', 'AttachRolePolicy'), ('app', 'PutRolePolicy')]
+    b = _managed('bu', _allow('s3:*', '*'), _allow('iam:DeleteUserPermissionsBoundary', 'arn:aws:iam::*:user/${aws:username}'))
+    user = _alice(_allow('s3:GetObject', '*'), boundary=b['Arn'])
+    user['AttachedManagedPolicies'] = [ADMIN_ACCESS]
+    assert _iam018(users=[user], policies=[b]) == [('alice', 'DeleteUserPermissionsBoundary')]
+    group = {'GroupName': 'admins', 'Arn': f'arn:aws:iam::{ACCOUNT_ID}:group/admins', 'Path': '/', 'GroupPolicyList': [],
+             'AttachedManagedPolicies': [ADMIN_ACCESS]}
+    user = _alice(_allow('s3:GetObject', '*'), boundary=b['Arn'], groups=['admins'])
+    assert _iam018(users=[user], groups=[group], policies=[b]) == [('alice', 'DeleteUserPermissionsBoundary')]
+
+
+@pytest.mark.parametrize('excepted,reported', [('arn:aws:iam::*:group/*', True), ('arn:aws:iam::*:user/al*', False),
+                                              ('arn:aws:iam::*:user/${aws:username}', False)])
+def test_allow_not_resource_leaving_oneself_in_reaches_oneself(excepted, reported):
+    """Review 2: `Allow * NotResource group/*` covers one's own user; one excepting it does not."""
+    b = _managed('bu', _allow('s3:*', '*'), _allow('iam:DeleteUserPermissionsBoundary', '*'))
+    user = _alice({'Effect': 'Allow', 'Action': '*', 'NotResource': excepted}, boundary=b['Arn'])
+    found = [name for _resource, name in _iam018(users=[user], policies=[b])]
+    assert ('DeleteUserPermissionsBoundary' in found) == reported
+
+
+@pytest.mark.parametrize('excepted,reported', [('arn:aws:iam::*:group/*', True), ('arn:aws:iam::*:role/a*', False),
+                                              (OWN, False), ('arn:aws:IAM::*:role/*', False)])
+def test_allow_not_action_not_resource_leaving_the_role_in_under_a_deny_on_others(excepted, reported):
+    """The NotAction form, under a Deny everywhere but the role's own ARN: only oneself is left."""
+    role = _app({'Effect': 'Allow', 'NotAction': 's3:*', 'NotResource': excepted},
+                {'Effect': 'Deny', 'Action': ['iam:*', 'sts:*'], 'NotResource': OWN})
+    assert _iam018([role]) == ([('app', 'AttachRolePolicy'), ('app', 'PutRolePolicy')] if reported else [])

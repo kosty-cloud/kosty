@@ -251,6 +251,14 @@ def only_self_scope(perms, marker):
     return other
 
 
+def _self_markers(perms) -> set:
+    """The scope of the principal's own ARN: {'iam/role-self'} for a role,
+    {'iam/user-self'} for a user, empty when its ARN is unknown."""
+    if getattr(perms, 'role_arn', None):
+        return {'iam/role-self'}
+    return {'iam/user-self'} if getattr(perms, 'user_arn', None) else set()
+
+
 def _covers_arn(pattern, arn) -> bool:
     """An Allow resource pattern matching *arn* (no policy variable)."""
     return '${' not in str(pattern) and _glob(arn, pattern)
@@ -1071,6 +1079,15 @@ def _pattern_matches_own_user(resource, perms) -> bool:
     return '${' not in pattern and _glob(perms.user_arn, pattern)
 
 
+def _excepts_self(resource, perms) -> bool:
+    """A NotResource exception covering the principal's own ARN, as written or
+    with the service field lower-cased (the case the rest of the model reads it
+    in: `arn:aws:IAM::*:role/*` excepts every role there)."""
+    parts = str(resource).split(':', 5)
+    lowered = ':'.join(parts[:2] + [parts[2].lower()] + parts[3:]) if len(parts) > 2 else str(resource)
+    return _pattern_matches_own_user(resource, perms) or _pattern_matches_own_user(lowered, perms)
+
+
 def _names_own_user(value, user_arn) -> bool:
     """An ARN pattern naming exactly the principal's user (its account or *,
     its partition), not a wildcard over several users. Also used for a role's
@@ -1137,7 +1154,7 @@ def _extract(doc, perms):
                    or _pattern_matches_own_user(r, perms)
                    for r in _as_list(stmt.get('Resource', []))) or (
                     'NotResource' in stmt and (perms.user_arn or perms.role_arn)
-                    and not any(_pattern_matches_own_user(r, perms) for r in _as_list(stmt['NotResource']))):
+                    and not any(_excepts_self(r, perms) for r in _as_list(stmt['NotResource']))):
                 # A Deny listing one's own user (alone or with other ARNs), or
                 # a Deny ... NotResource whose exceptions leave out one's own
                 # user or role (lot 166 review): removes the own part of the grants.
@@ -1150,6 +1167,16 @@ def _extract(doc, perms):
             # leaves no IAM resource (and no role for sts:AssumeRole).
             excluded = _whole_services(_as_list(stmt['NotResource']), perms.account, perms.partition)
             services = {f'-{s}' for s in excluded} if excluded else {'*'}
+            if effect == 'Allow' and not any(_excepts_self(r, perms) for r in _as_list(stmt['NotResource'])):
+                # its exceptions leave oneself in: a separate entry on oneself (the
+                # NotResource entry itself keeps its '-' form, read by _full_grant)
+                for marker in _self_markers(perms):
+                    if 'NotAction' in stmt:
+                        perms.not_action_grants.append(({str(a).lower() for a in _as_list(stmt['NotAction'])},
+                                                        frozenset({marker})))
+                    else:
+                        perms.grants.extend((str(a).lower(), frozenset({marker}))
+                                            for a in _as_list(stmt.get('Action', [])))
         else:
             services = _resource_services(_as_list(stmt.get('Resource', [])), perms.account, perms.user_path,
                                           perms.partition)
@@ -1280,8 +1307,9 @@ def _extract_attached(iam, arn, perms):
         _extract_managed(iam, arn, perms)
         return
     if str(arn).endswith(':policy/AdministratorAccess'):
-        # well-known document: Allow * on *, no call needed
-        perms.grants.append(('*', frozenset({'*'})))
+        # well-known document: Allow * on *, no call needed (oneself included, as
+        # an inline Allow * on * is: lot 166 review 2)
+        perms.grants.append(('*', frozenset({'*'} | _self_markers(perms))))
         perms.named.add('*')
         perms.passrole_unlimited = True   # Allow * passes any role to any service
         return
