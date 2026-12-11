@@ -466,9 +466,11 @@ def test_every_oracle_byol_class_is_priced(klass, hourly, engine):
         assert rds_monthly(klass, engine, "bring-your-own-license") == expected
 
 
-@pytest.mark.parametrize("engine,model", [("oracle-se2", "license-included"), ("oracle-se2", None),
+# (lot 181: Oracle SE2 licence-included and SQL Server bring-your-own-media have their own
+# prices, tests/test_regress_lot181_cost.py)
+@pytest.mark.parametrize("engine,model", [("oracle-ee", "license-included"), ("sqlserver-ee", "license-included"),
                                           ("custom-oracle-ee", "bring-your-own-license"),
-                                          ("sqlserver-ee", "bring-your-own-media"), ("mariadb", None)])
+                                          ("custom-sqlserver-ee", "bring-your-own-media"), ("mariadb", None)])
 def test_engines_without_own_prices_keep_the_mysql_table(engine, model):
     assert rds_monthly("db.r5.large", engine, model) == round(0.24 * HOURS_PER_MONTH, 2)
 
@@ -488,11 +490,12 @@ def test_oracle_byol_unknown_class_is_not_a_mysql_guess():
     ("oracle-se2-cdb", "bring-your-own-license", ""),
     ("custom-oracle-ee", "bring-your-own-license", " (MySQL baseline price: the RDS Custom for Oracle price differs)"),
     ("custom-oracle-ee", None, " (MySQL baseline price: the RDS Custom for Oracle price differs)"),
-    ("sqlserver-ee", "bring-your-own-media", " (MySQL baseline price: this engine's price differs)"),
+    ("sqlserver-ee", "bring-your-own-media", ""),   # its own prices since lot 181
     ("custom-sqlserver-ee", "bring-your-own-media", " (MySQL baseline price: this engine's price differs)"),
     ("sqlserver-web", "license-included",
      " (MySQL baseline price: this engine's licence-included price is usually higher)"),
-    ("oracle-se2", "license-included",
+    ("oracle-se2", "license-included", ""),   # its own prices since lot 181
+    ("oracle-ee", "license-included",
      " (MySQL baseline price: this engine's licence-included price is usually higher)"),
     ("custom-sqlserver-se", None, " (MySQL baseline price: this engine's licence-included price is usually higher)"),
     ("postgres", "postgresql-license", ""), ("mysql", "general-public-license", ""), ("mariadb", None, ""),
@@ -765,7 +768,8 @@ def test_rds_002_unpriced_class_still_says_so():
 # AmazonRDS us-east-1 bulk file (2026-12-10), OnDemand Single-AZ / Multi-AZ instance rows (Aurora
 # with I/O-Optimized; SQL Server and Oracle editions with every licence model, RDS Custom apart;
 # Outposts left out): the engines (RDS Engine names) and, for each family, its smallest size
-# ("m5.large" = db.m5 starts at large). SQL Server "Standard Developer" has no RDS engine name.
+# ("m5.large" = db.m5 starts at large). SQL Server "Standard Developer" is sqlserver-dev-se
+# (botocore's engine names; added by lot 181).
 ENGINE_MINIMA = """
 aurora aurora-mysql: r3.large r4.large r5.large r6g.large r6i.large r7g.large r7i.large r8a.large r8g.large
     r9g.large t2.small t3.small t4g.medium x2g.large
@@ -801,6 +805,7 @@ oracle-se2 oracle-se2-cdb: m3.medium m4.large m5.large m5d.large m6i.large m6id.
     r8i.large t2.micro t3.small x1e.xlarge x2iedn.xlarge x2iezn.2xlarge z1d.large
 sqlserver-dev-ee: m6i.xlarge m7i.xlarge m8a.large m8i.large m8id.large r6i.xlarge r7i.xlarge r8a.large
     r8i.large r8id.large x2m.xlarge
+sqlserver-dev-se: m7i.large m8a.large m8i.large m8id.large r7i.large r8a.large r8i.large r8id.large x2m.xlarge
 sqlserver-ee: m4.xlarge m5.xlarge m5d.xlarge m6i.xlarge m7i.xlarge m8a.xlarge m8i.xlarge m8id.xlarge
     r4.xlarge r5.xlarge r5b.xlarge r5d.xlarge r6i.xlarge r7i.xlarge r8a.xlarge r8i.xlarge r8id.xlarge
     t3.xlarge x1.16xlarge x1e.xlarge x2iedn.xlarge x2m.xlarge z1d.xlarge
@@ -828,7 +833,7 @@ def _engine_minima():
 
 def test_engine_minima_are_read():
     cases = _engine_minima()
-    assert len({engine for engine, _f, _s in cases}) == 26 and len(cases) == 428
+    assert len({engine for engine, _f, _s in cases}) == 27 and len(cases) == 437
 
 
 @pytest.mark.parametrize("engine,family,smallest", _engine_minima(), ids=lambda v: str(v))

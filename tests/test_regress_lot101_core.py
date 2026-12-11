@@ -215,7 +215,8 @@ def test_rds003_multi_az_replica_and_engine_note():
     from kosty.providers.aws.services._pricing import rds_monthly
     from tests.test_regress_lot90_cost import _db
     mod = importlib.import_module("kosty.providers.aws.services.rds.check_unused_read_replicas")
-    replica = _db("r", "oracle-se2", MultiAZ=True, LicenseModel="license-included", ReadReplicaSourceDBInstanceIdentifier="p",
+    # an engine priced at the MySQL baseline (lot 181: Oracle SE2 licence-included has its own prices)
+    replica = _db("r", "sqlserver-se", MultiAZ=True, LicenseModel="license-included", ReadReplicaSourceDBInstanceIdentifier="p",
                   InstanceCreateTime=datetime(2025, 1, 1, tzinfo=timezone.utc))
     with patch.object(mod, "iter_items", return_value=iter([replica])), patch.object(mod, "get_account_id", return_value="1"), \
             patch.object(mod, "metric_values", return_value={"r": [0.0]}):
