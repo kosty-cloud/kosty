@@ -13,7 +13,8 @@ from kosty.providers.aws.error_utils import (
 )
 from kosty.providers.aws.policy_utils import covers_the_internet, public_statements
 from kosty.core.tag_utils import excluded_by_tags
-from kosty.providers.aws.sg_utils import (format_ranges, public_interfaces, public_ipv4, ranges_within,
+from kosty.providers.aws.sg_utils import (WORLD_IPV4, WORLD_IPV6, format_ranges, public_interfaces, public_ipv4,
+                                          ranges_within,
                                           security_groups_contained,
                                           world_open_ranges)
 
@@ -28,10 +29,11 @@ def _passes(protection: str) -> bool:
 # rest, HTTPS / TLS, throttling, audit logging, CORS (it only tells browsers which
 # pages may read the answers: any other client calls the URL) and EKS's private
 # endpoint (enabling it leaves the public endpoint as open as its CIDR list: EKS
-# User Guide, "Cluster API server endpoint"). Shown, never rated (lot 176): an
+# User Guide, "Cluster API server endpoint"), CloudFront geo restriction (countries, not
+# callers). Shown, never rated (lot 176): an
 # open database counted "Encrypted ✓" as half a protection.
 _NOT_RATED = ('Encrypted ', 'Encryption ', 'HTTPS', 'TLS ', 'Throttling ', 'Audit logging ', 'CORS ',
-              'Private endpoint ')
+              'Private endpoint ', 'Geo restriction ')
 
 
 def _rated(protection: str) -> bool:
@@ -199,19 +201,21 @@ class PublicExposureService:
             account_id = self._get_account_id(session)
             waf_protected = self._get_waf_acl_resource_arns(session, region)
 
-            for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers'):
-                if lb.get('Scheme') != 'internet-facing':
-                    continue
-
+            balancers = [lb for lb in iter_items(elb, 'describe_load_balancers', 'LoadBalancers')
+                         if lb.get('Scheme') == 'internet-facing']
+            groups = self._lb_groups(session, region, balancers)
+            for lb in balancers:
                 protections = []
                 if lb.get('Type', 'application') == 'application':  # NLB/GWLB cannot use WAF
                     protections.append('WAF ✓' if lb['LoadBalancerArn'] in waf_protected else 'WAF ✗')
 
                 # Check listeners for HTTPS (TLS on an NLB); one failing load
                 # balancer (deleted meanwhile, throttled) does not drop the others.
+                ports = None   # listener ports (None: unreadable)
                 try:
                     listeners = elb.describe_listeners(LoadBalancerArn=lb['LoadBalancerArn'])
                     protections.append(self._https_protection(elb, lb, listeners['Listeners']))
+                    ports = [l.get('Port') for l in listeners['Listeners']]
                 except Exception as _exc:
                     handle_check_error(_exc)
                     if is_absent_resource_error(_exc):
@@ -219,6 +223,11 @@ class PublicExposureService:
                     # still listed: an exposed load balancer whose listeners
                     # could not be read (throttled, denied) is not "not exposed"
                     protections.append('HTTPS unknown (listeners unreadable)')
+                # ipv4: reached from 0.0.0.0/0 only; dualstack-without-public-ipv4 from ::/0 only
+                families = {'ipv4': {WORLD_IPV4}, 'dualstack-without-public-ipv4': {WORLD_IPV6}}.get(
+                    lb.get('IpAddressType'), {WORLD_IPV4, WORLD_IPV6})
+                kind = 'NLB' if lb.get('Type') == 'network' else 'load balancer'
+                protections.append(self._lb_sg_protection(kind, lb.get('SecurityGroups') or [], groups, ports, families))
 
                 results.append(self._build_finding(
                     account_id, region, lb['LoadBalancerName'], 'ALB/NLB', protections,
@@ -229,6 +238,36 @@ class PublicExposureService:
         results.extend(self._check_classic_load_balancers(session, region))
         return results
 
+    @staticmethod
+    def _lb_groups(session, region, balancers) -> Dict[str, Any]:
+        """The security groups of *balancers*, one batched lookup ({} when none has any; a
+        failed lookup is recorded, its groups then unknown)."""
+        ids = [g for lb in balancers for g in lb.get('SecurityGroups') or []]
+        return security_groups_contained(session.client('ec2', region_name=region), ids) if ids else {}
+
+    @staticmethod
+    def _lb_sg_protection(kind, group_ids, groups, ports, families=None) -> str:
+        """The security-group entry of an internet-facing load balancer: its groups' rules
+        together (as for EC2) against its listener ports. "SG restricted ✓" when no listener
+        port is open to the internet (to some sources only), "SG open to internet (ports …) ✗"
+        otherwise. Without a security group "all client traffic can reach the Network Load
+        Balancer listeners" and the targets' groups decide (ELB User Guide for Network Load
+        Balancers, "Update the security groups"): not read, unknown (lot 176)."""
+        if not group_ids:
+            return f"SG unknown (no security group on the {kind}: the targets' groups decide)"
+        unreadable = [g for g in group_ids if g not in groups]
+        if unreadable:
+            return f"SG {', '.join(unreadable)} unknown"
+        ranges = world_open_ranges([rule for g in group_ids for rule in groups[g].get('IpPermissions', []) or []],
+                                   families)
+        if ports is None:
+            # listeners unreadable: restricted only when no port at all is open
+            return 'SG unknown (listeners unreadable)' if ranges else 'SG restricted ✓'
+        exposed = sorted({p for p in ports if p is not None and any(low <= p <= high for low, high in ranges)})
+        if exposed:
+            return f"SG open to internet (ports {format_ranges([(p, p) for p in exposed])}) ✗"
+        return 'SG restricted ✓'
+
     def _check_classic_load_balancers(self, session: boto3.Session, region: str) -> List[Dict[str, Any]]:
         """Internet-facing Classic Load Balancers (the elb API). Like an NLB,
         a CLB cannot use WAF (not listed); HTTPS ✓ only with an HTTPS / SSL
@@ -238,9 +277,9 @@ class PublicExposureService:
         try:
             _elb, balancers = classic_load_balancers(session, region)
             account_id = self._get_account_id(session)
+            balancers = [lb for lb in balancers if lb.get('Scheme') == 'internet-facing']
+            groups = self._lb_groups(session, region, balancers)
             for lb in balancers:
-                if lb.get('Scheme') != 'internet-facing':
-                    continue
                 secure, clear = listeners(lb, 'HTTPS', 'SSL'), listeners(lb, 'HTTP')
                 if secure and not clear:
                     https = 'HTTPS ✓'
@@ -249,8 +288,11 @@ class PublicExposureService:
                     https = 'HTTPS unknown (TCP 443: TLS may end at the targets)'   # as for an NLB
                 else:
                     https = 'HTTPS ✗'
+                ports = [(d.get('Listener') or {}).get('LoadBalancerPort') for d in lb.get('ListenerDescriptions') or []]
+                # IPv4 only: a Classic Load Balancer in a VPC has no IPv6 address
+                sg = self._lb_sg_protection('Classic LB', lb.get('SecurityGroups') or [], groups, ports, {WORLD_IPV4})
                 results.append(self._build_finding(
-                    account_id, region, lb['LoadBalancerName'], 'Classic LB', [https],
+                    account_id, region, lb['LoadBalancerName'], 'Classic LB', [https, sg],
                     {'DNSName': lb.get('DNSName'), 'Type': 'classic',
                      'ARN': classic_arn(region, account_id, lb['LoadBalancerName'])}
                 ))
@@ -808,6 +850,21 @@ class PublicExposureService:
 
                 tls_version = dist.get('ViewerCertificate', {}).get('MinimumProtocolVersion', '')
                 protections.append('TLS 1.2 ✓' if tls_version.startswith(('TLSv1.2', 'TLSv1.3')) else 'TLS 1.2 ✗')
+
+                # Signed URLs / cookies: a behavior with a trusted key group (or trusted
+                # signer) "requires that viewers use signed URLs or signed cookies" for its
+                # files; one without serves its own to anyone, and the first behavior a path
+                # matches wins (CloudFront Developer Guide, "Specify signers"): ✓ only on
+                # every behavior. Absent on all: no entry (a public site uses none) (lot 176).
+                signed = [b for b in behaviors if (b.get('TrustedKeyGroups') or {}).get('Enabled')
+                          or (b.get('TrustedSigners') or {}).get('Enabled')]
+                if signed:
+                    protections.append('Signed URLs / cookies ✓' if len(signed) == len(behaviors)
+                                       else 'Signed URLs / cookies ✗ (not on every path)')
+                # Geo restriction narrows countries, not who: shown, not rated.
+                geo = ((dist.get('Restrictions') or {}).get('GeoRestriction') or {}).get('RestrictionType')
+                if geo in ('whitelist', 'blacklist'):
+                    protections.append(f"Geo restriction ({'allow' if geo == 'whitelist' else 'block'} list) ✓")
 
                 results.append(self._build_finding(
                     account_id, 'global', dist['Id'], 'CloudFront', protections,

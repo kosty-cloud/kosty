@@ -498,3 +498,189 @@ def test_cloudtrail_001_risk_names_the_event_history(trails, stopped):
     assert errors == [] and finding.severity.value == 'critical'
     assert finding.risk == ('No trail records API activity: only the 90-day Event history of management events remains'
                             ' (no data events, nothing kept beyond 90 days or delivered to S3 / CloudWatch Logs)')
+
+
+# --- review of lot 176: load balancer security groups, CloudFront signed URLs ---------------------
+LB_ARN = f'arn:aws:elasticloadbalancing:us-east-1:{ACCOUNT_ID}:loadbalancer/app/web/1'
+V4, V6 = {'0.0.0.0/0'}, {'::/0'}
+
+
+def _rule6(port, cidr):
+    return {'IpProtocol': 'tcp', 'FromPort': port, 'ToPort': port, 'Ipv6Ranges': [{'CidrIpv6': cidr}]}
+
+
+@pytest.mark.parametrize('groups,ports,families,entry', [
+    ([_group('sg-1', _rule(443, '0.0.0.0/0'))], [443], None, 'SG open to internet (ports 443) ✗'),
+    ([_group('sg-1', _rule(443, '0.0.0.0/0'), _rule(80, '0.0.0.0/0'))], [80, 443], None,
+     'SG open to internet (ports 80, 443) ✗'),
+    ([_group('sg-1', _rule(443, '203.0.113.0/24'))], [443], None, 'SG restricted ✓'),
+    ([_group('sg-1', _rule(22, '0.0.0.0/0'))], [443], None, 'SG restricted ✓'),        # no listener on 22
+    ([_group('sg-1', _rule(443, '0.0.0.0/1')), _group('sg-2', _rule(443, '128.0.0.0/1'))], [443], None,
+     'SG open to internet (ports 443) ✗'),                                              # two groups together
+    ([_group('sg-1', _rule6(443, '::/0'))], [443], V4, 'SG restricted ✓'),             # IPv4-only balancer
+    ([_group('sg-1', _rule6(443, '::/0'))], [443], V4 | V6, 'SG open to internet (ports 443) ✗'),
+    ([_group('sg-1', _rule(443, '0.0.0.0/0'))], [443], V6, 'SG restricted ✓'),        # no public IPv4
+    ([_group('sg-1', _rule(443, '0.0.0.0/0'))], None, None, 'SG unknown (listeners unreadable)'),
+    ([_group('sg-1', _rule(443, '10.0.0.0/8'))], None, None, 'SG restricted ✓'),      # nothing open at all
+    ([_group('sg-1')], [], None, 'SG restricted ✓'),
+])
+def test_lb_security_group_entry(groups, ports, families, entry):
+    by_id = {g['GroupId']: g for g in groups}
+    assert _service()._lb_sg_protection('load balancer', list(by_id), by_id, ports, families) == entry
+
+
+def test_lb_security_group_entry_unknowns():
+    entry = _service()._lb_sg_protection
+    assert entry('NLB', [], {}, [443]) == "SG unknown (no security group on the NLB: the targets' groups decide)"
+    assert entry('load balancer', ['sg-1', 'sg-2'], {'sg-1': _group('sg-1')}, [443]) == 'SG sg-2 unknown'
+
+
+def _balancers(lbs, groups, listeners, waf=()):
+    """public exposure of elbv2 load balancers *lbs* (listeners by name), the groups described once."""
+    from kosty.providers.aws.services.public_exposure import service as mod
+    aws = StubbedAWS()
+    elb = aws.stub('elbv2')
+    elb.add_response('describe_load_balancers', {'LoadBalancers': lbs})
+    ids = sorted({g for lb in lbs for g in lb.get('SecurityGroups') or []})
+    if ids:
+        aws.stub('ec2').add_response('describe_security_groups', {'SecurityGroups': groups}, {'GroupIds': ids})
+    for lb in lbs:
+        elb.add_response('describe_listeners', {'Listeners': listeners[lb['LoadBalancerName']]},
+                         {'LoadBalancerArn': lb['LoadBalancerArn']})
+    aws.no_classic_load_balancers()
+    with patch.object(mod.PublicExposureService, '_get_waf_acl_resource_arns', return_value=set(waf)):
+        results, errors = _run(aws, lambda: _service()._check_load_balancers(aws.session, aws.region))
+    assert errors == []
+    return {r['ResourceName']: (r['severity'], r['Protections']) for r in results}
+
+
+def _alb(name, *groups, kind='application', address='ipv4'):
+    lb = {'LoadBalancerName': name, 'Scheme': 'internet-facing', 'Type': kind, 'DNSName': 'x', 'IpAddressType': address,
+          'LoadBalancerArn': LB_ARN.replace('/web/', f'/{name}/')}
+    if groups:
+        lb['SecurityGroups'] = list(groups)
+    return lb
+
+
+HTTPS = [{'Protocol': 'HTTPS', 'Port': 443}]
+TLS = [{'Protocol': 'TLS', 'Port': 443}]
+
+
+def test_alb_and_nlb_security_groups_are_rated():
+    """Review (lot 176): HTTPS not rated, an ALB / NLB had no rated entry but WAF: every NLB was
+    CRITICAL whatever its security groups."""
+    lbs = [_alb('open', 'sg-open'), _alb('closed', 'sg-closed'), _alb('waf-open', 'sg-open'), _alb('waf-closed', 'sg-closed'),
+           _alb('nlb-closed', 'sg-closed', kind='network'), _alb('nlb-none', kind='network'),
+           _alb('v6', 'sg-open', address='dualstack-without-public-ipv4'),
+           _alb('v4-six', 'sg-six'), _alb('dual-six', 'sg-six', address='dualstack')]
+    groups = [_group('sg-open', _rule(443, '0.0.0.0/0')), _group('sg-closed', _rule(443, '203.0.113.0/24')),
+              _group('sg-six', _rule6(443, '::/0'))]
+    listeners = {lb['LoadBalancerName']: TLS if lb['Type'] == 'network' else HTTPS for lb in lbs}
+    waf = {lb['LoadBalancerArn'] for lb in lbs if lb['LoadBalancerName'].startswith('waf')}
+    found = _balancers(lbs, groups, listeners, waf)
+    assert found == {
+        'open': ('critical', ['WAF ✗', 'HTTPS ✓', 'SG open to internet (ports 443) ✗']),
+        'closed': ('high', ['WAF ✗', 'HTTPS ✓', 'SG restricted ✓']),
+        'waf-open': ('high', ['WAF ✓', 'HTTPS ✓', 'SG open to internet (ports 443) ✗']),
+        'waf-closed': ('info', ['WAF ✓', 'HTTPS ✓', 'SG restricted ✓']),
+        'nlb-closed': ('info', ['HTTPS ✓', 'SG restricted ✓']),
+        'nlb-none': ('critical', ['HTTPS ✓', "SG unknown (no security group on the NLB: the targets' groups decide)"]),
+        'v6': ('high', ['WAF ✗', 'HTTPS ✓', 'SG restricted ✓']),   # the IPv4 rule reaches no public address
+        'v4-six': ('high', ['WAF ✗', 'HTTPS ✓', 'SG restricted ✓']),   # ::/0 reaches no IPv6 address
+        'dual-six': ('critical', ['WAF ✗', 'HTTPS ✓', 'SG open to internet (ports 443) ✗']),
+    }
+
+
+def test_alb_listeners_unreadable():
+    from kosty.providers.aws.services.public_exposure import service as mod
+    aws = StubbedAWS()
+    elb = aws.stub('elbv2')
+    lb = _alb('web', 'sg-1')
+    elb.add_response('describe_load_balancers', {'LoadBalancers': [lb]})
+    aws.stub('ec2').add_response('describe_security_groups', {'SecurityGroups': [_group('sg-1', _rule(443, '0.0.0.0/0'))]},
+                                 {'GroupIds': ['sg-1']})
+    elb.add_client_error('describe_listeners', 'AccessDenied', expected_params={'LoadBalancerArn': lb['LoadBalancerArn']})
+    aws.no_classic_load_balancers()
+    with patch.object(mod.PublicExposureService, '_get_waf_acl_resource_arns', return_value=set()):
+        (result,), errors = _run(aws, lambda: _service()._check_load_balancers(aws.session, aws.region))
+    assert result['Protections'] == ['WAF ✗', 'HTTPS unknown (listeners unreadable)', 'SG unknown (listeners unreadable)']
+    assert errors
+
+
+def _classic(name, *groups, ports=(443,)):
+    lb = {'LoadBalancerName': name, 'Scheme': 'internet-facing', 'DNSName': 'x',
+          'ListenerDescriptions': [{'Listener': {'Protocol': 'HTTPS', 'LoadBalancerPort': p, 'InstancePort': 80}}
+                                   for p in ports]}
+    if groups:
+        lb['SecurityGroups'] = list(groups)
+    return lb
+
+
+def test_classic_lb_security_groups_are_rated():
+    aws = StubbedAWS()
+    aws.stub('elbv2').add_response('describe_load_balancers', {'LoadBalancers': []})
+    aws.stub('wafv2').add_response('list_web_acls', {'WebACLs': []}, {'Scope': 'REGIONAL'})
+    aws.stub('elb').add_response('describe_load_balancers', {'LoadBalancerDescriptions': [
+        _classic('open', 'sg-open'), _classic('closed', 'sg-closed'), _classic('v6', 'sg-v6'), _classic('none'),
+        _classic('alt', 'sg-open', ports=(8443,)), _classic('inner', 'sg-open') | {'Scheme': 'internal'}]})
+    aws.stub('ec2').add_response('describe_security_groups', {'SecurityGroups': [
+        _group('sg-open', _rule(443, '0.0.0.0/0')), _group('sg-closed', _rule(443, '10.0.0.0/8')),
+        _group('sg-v6', _rule6(443, '::/0'))]}, {'GroupIds': ['sg-closed', 'sg-open', 'sg-v6']})
+    results, errors = _run(aws, lambda: _service()._check_load_balancers(aws.session, aws.region))
+    assert errors == []
+    assert {r['ResourceName']: (r['severity'], r['Protections'][1]) for r in results} == {
+        'open': ('critical', 'SG open to internet (ports 443) ✗'),
+        'closed': ('info', 'SG restricted ✓'),
+        'v6': ('info', 'SG restricted ✓'),        # a Classic LB in a VPC has no IPv6 address
+        'alt': ('info', 'SG restricted ✓'),       # 443 open, but its listener is on 8443
+        'none': ('critical', "SG unknown (no security group on the Classic LB: the targets' groups decide)"),
+    }
+
+
+def _behavior(signed=None):
+    behavior = {'TargetOriginId': 'o', 'ViewerProtocolPolicy': 'https-only'}
+    if signed == 'keys':
+        behavior['TrustedKeyGroups'] = {'Enabled': True, 'Quantity': 1, 'Items': ['kg-1']}
+    elif signed == 'signers':
+        behavior['TrustedSigners'] = {'Enabled': True, 'Quantity': 1, 'Items': ['self']}
+    elif signed == 'off':
+        behavior['TrustedKeyGroups'] = {'Enabled': False, 'Quantity': 0}
+        behavior['TrustedSigners'] = {'Enabled': False, 'Quantity': 0}
+    return behavior
+
+
+def _cloudfront(default, *others, waf='', geo='none'):
+    from unittest.mock import MagicMock
+    from kosty.providers.aws.services.public_exposure import service as mod
+    dist = {'Id': 'E1', 'ARN': 'arn:aws:cloudfront::1:distribution/E1', 'Enabled': True, 'DomainName': 'd.cloudfront.net',
+            'WebACLId': waf, 'DefaultCacheBehavior': default,
+            'CacheBehaviors': {'Quantity': len(others), 'Items': list(others)},
+            'ViewerCertificate': {'MinimumProtocolVersion': 'TLSv1.2_2021'},
+            'Restrictions': {'GeoRestriction': {'RestrictionType': geo, 'Quantity': 0}}}
+    with patch.object(mod, 'iter_pages', return_value=iter([{'DistributionList': {'Items': [dist]}}])), \
+            patch.object(mod.PublicExposureService, '_get_account_id', return_value=ACCOUNT_ID):
+        with collect_contained_errors('lot176', 'us-east-1') as errors:
+            (result,) = _service()._check_cloudfront(MagicMock(), 'us-east-1', 'us-east-1')
+    assert list(errors.messages) == []
+    return result['severity'], result['Protections'][3:]
+
+
+@pytest.mark.parametrize('default,others,waf,expected', [
+    (_behavior('keys'), [], '', ('high', ['Signed URLs / cookies ✓'])),
+    (_behavior('signers'), [_behavior('keys')], '', ('high', ['Signed URLs / cookies ✓'])),
+    (_behavior('keys'), [_behavior('keys')], 'acl', ('info', ['Signed URLs / cookies ✓'])),
+    (_behavior('keys'), [_behavior()], '', ('critical', ['Signed URLs / cookies ✗ (not on every path)'])),
+    (_behavior(), [_behavior('signers')], 'acl', ('high', ['Signed URLs / cookies ✗ (not on every path)'])),
+    (_behavior('off'), [], '', ('critical', [])),              # a public site: no entry
+    (_behavior(), [], 'acl', ('info', [])),
+])
+def test_cloudfront_signed_urls_are_rated(default, others, waf, expected):
+    """Review (lot 176): signed URLs / cookies (trusted key groups or signers) authenticate the
+    viewers of the behaviors that have them; only on every behavior is the distribution restricted."""
+    assert _cloudfront(default, *others, waf=waf) == expected
+
+
+@pytest.mark.parametrize('geo,entry', [('whitelist', 'Geo restriction (allow list) ✓'),
+                                       ('blacklist', 'Geo restriction (block list) ✓')])
+def test_cloudfront_geo_restriction_is_shown_not_rated(geo, entry):
+    assert _cloudfront(_behavior(), geo=geo) == ('critical', [entry])
