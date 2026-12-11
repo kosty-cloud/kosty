@@ -1,4 +1,5 @@
 import boto3
+import fnmatch
 from kosty.providers.aws.pagination import iter_items, iter_pages
 from kosty.providers.aws.services.s3._regions import bucket_location
 from kosty.providers.aws.services.s3._pab import delegates_to_access_points, public_access_points
@@ -21,6 +22,21 @@ from kosty.providers.aws.sg_utils import (format_ranges, public_interfaces, publ
 def _passes(protection: str) -> bool:
     """A protection entry that holds (✓, wherever the mark is, and no ✗)."""
     return '✓' in protection and '✗' not in protection
+
+
+# Entries that do not restrict who can reach or use the resource: encryption at
+# rest, HTTPS / TLS, throttling, audit logging, CORS (it only tells browsers which
+# pages may read the answers: any other client calls the URL) and EKS's private
+# endpoint (enabling it leaves the public endpoint as open as its CIDR list: EKS
+# User Guide, "Cluster API server endpoint"). Shown, never rated (lot 176): an
+# open database counted "Encrypted ✓" as half a protection.
+_NOT_RATED = ('Encrypted ', 'Encryption ', 'HTTPS', 'TLS ', 'Throttling ', 'Audit logging ', 'CORS ',
+              'Private endpoint ')
+
+
+def _rated(protection: str) -> bool:
+    """A protection entry that restricts who can reach or use the resource."""
+    return not protection.startswith(_NOT_RATED)
 
 
 def _serves(actions) -> bool:
@@ -114,7 +130,11 @@ class PublicExposureService:
         so a resource with no ✓ is "Exposed & Unprotected" ("no protections"; "Partially
         Protected" means "some protections in place, gaps remain"). Counting them as
         protections made every public S3 bucket, which always carries its account Block
-        Public Access entry (✗ or unknown), "Partially Protected" (lot 175)."""
+        Public Access entry (✗ or unknown), "Partially Protected" (lot 175). Only the
+        entries that restrict who can reach or use the resource are rated (_rated:
+        network, authentication, resource policy, WAF, IMDS); encryption, HTTPS,
+        throttling, audit logging and CORS are shown, never rated (lot 176)."""
+        protections = [p for p in protections if _rated(p)]
         if not any(_passes(p) for p in protections):
             return {'level': 'critical', 'label': 'Exposed & Unprotected', 'emoji': '🔴'}
         all_good = all(_passes(p) for p in protections)
@@ -138,9 +158,11 @@ class PublicExposureService:
     def _build_finding(self, account_id, region, resource_id, resource_type, protections, details=None):
         classification = self._classify(protections)
         
-        prot_fail = [p for p in protections if '✗' in p]
-        prot_pass = [p for p in protections if _passes(p)]
-        prot_unknown = [p for p in protections if p not in prot_fail and p not in prot_pass]
+        rated = [p for p in protections if _rated(p)]
+        prot_fail = [p for p in rated if '✗' in p]
+        prot_pass = [p for p in rated if _passes(p)]
+        prot_unknown = [p for p in rated if p not in prot_fail and p not in prot_pass]
+        not_rated = [p for p in protections if not _rated(p)]
 
         protection_summary = ''
         if prot_fail:
@@ -149,6 +171,8 @@ class PublicExposureService:
             protection_summary += f" | Unknown: {', '.join(prot_unknown)}"
         if prot_pass:
             protection_summary += f" | OK: {', '.join(prot_pass)}"
+        if not_rated:
+            protection_summary += f" | Not rated: {', '.join(not_rated)}"
         
         return {
             'AccountId': account_id,
@@ -306,6 +330,7 @@ class PublicExposureService:
                 protections = []
                 open_ranges = []
                 unreadable = []
+                unread_rules = False   # rules that could not be evaluated
                 for group_ids, families in public_interfaces(inst):
                     for group_id in group_ids:
                         if group_id not in groups and group_id not in unreadable:
@@ -316,21 +341,31 @@ class PublicExposureService:
                         # all-traffic rules, the rules of all the interface's groups
                         # together (0.0.0.0/1 in one + 128.0.0.0/1 in another is open);
                         # computed once per set of groups (instances share them).
-                        opened[key] = []
+                        opened[key] = None
                         try:
                             opened[key] = world_open_ranges(
                                 [rule for g in group_ids if g in groups
                                  for rule in groups[g].get('IpPermissions', []) or []], families)
                         except Exception as _exc:
                             handle_check_error(_exc)
-                    open_ranges.extend(opened[key])
+                    if opened[key] is None:
+                        unread_rules = True
+                    else:
+                        open_ranges.extend(opened[key])
 
                 if open_ranges and ranges_within(open_ranges, {80, 443, 8080, 8443}):
                     protections.append('SG web-only ✓')
                 elif open_ranges:
                     protections.append(f'SG open ports: {format_ranges(open_ranges)} ✗')
+                elif not unreadable and not unread_rules:
+                    # Nothing admitted from the internet: the network restriction RDS and
+                    # Redshift report too. Without this entry the IMDS one alone rated
+                    # such an instance (IMDSv1: "Exposed & Unprotected") (lot 176).
+                    protections.append('SG restricted ✓')
                 if unreadable:
                     protections.append(f"SG {', '.join(unreadable)} unknown")
+                elif unread_rules:
+                    protections.append('SG rules unknown')
 
                 options = inst.get('MetadataOptions', {}) or {}
                 if options.get('HttpEndpoint') == 'disabled':
@@ -445,14 +480,14 @@ class PublicExposureService:
                     if not is_public:
                         continue
 
-                    if account_block:
-                        protections.append('Account PublicAccessBlock ✓')
-                    elif account_block is False:
-                        protections.append('Account PublicAccessBlock ✗')
-                    else:
-                        # unreadable: not a protection, and the rating must not
-                        # depend on the permissions of the scan
-                        protections.append('Account PublicAccessBlock unknown')
+                    # An account Block Public Access with its four settings on ignores
+                    # public ACLs and restricts public policies (ignore_acls /
+                    # restrict_policy above): no bucket is public then, so the entry is
+                    # ✗ (not all on) or unknown (unreadable: not a protection, and the
+                    # rating must not depend on the permissions of the scan) (lot 176:
+                    # its "✓" was never reached).
+                    protections.append('Account PublicAccessBlock ✗' if account_block is False
+                                       else 'Account PublicAccessBlock unknown')
                     protections.extend(access_points)
                     details = {}
 
@@ -629,10 +664,27 @@ class PublicExposureService:
                 protections = []
                 try:
                     stages = apigw.get_stages(restApiId=api['id'])
+                    if not stages.get('item'):
+                        # Never deployed: a REST API is invoked through a stage
+                        # (https://{api-id}.execute-api.{region}.amazonaws.com/{stage}/; "Before
+                        # you can invoke an API, you must deploy it", API Gateway Developer
+                        # Guide, "Invoke REST APIs"): nothing is reachable (lot 176).
+                        continue
                 except Exception as _exc:
                     handle_check_error(_exc)  # recorded; the API is still listed (it was dropped)
                     stages = {'item': []}
                     protections.append('WAF / throttling unknown (stages unreadable)')
+                policy_text = api.get('policy')
+                if policy_text:
+                    # A resource policy without a statement open to everyone (callers pinned
+                    # by aws:SourceIp / aws:SourceVpce, named principals, or "Deny unless")
+                    # restricts who may invoke the API. The API returns it with its quotes
+                    # escaped (as apigateway-010 reads it).
+                    try:
+                        if not public_statements(json.loads(policy_text.replace('\\', ''))):
+                            protections.append('Resource policy restricted ✓')
+                    except Exception as _exc:
+                        handle_check_error(_exc)
                 for stage in stages.get('item', []):
                     stage_arn = (f"arn:{partition_of(region)}:apigateway:{region}::/restapis/{api['id']}"
                                  f"/stages/{stage['stageName']}")
@@ -689,6 +741,24 @@ class PublicExposureService:
                         auth_type = url_config.get('AuthType', 'NONE')
                         protections.append(f'Auth {auth_type} {"✓" if auth_type == "AWS_IAM" else "✗"}')
 
+                        qualifier = str(url_config.get('FunctionArn', '')).split(':function:', 1)[-1]
+                        resource_id = qualifier if ':' in qualifier else func['FunctionName']
+                        if auth_type != 'AWS_IAM':
+                            # AuthType NONE skips authentication, but "the function's
+                            # resource-based policy is always in effect and must grant public
+                            # access": without lambda:InvokeFunctionUrl granted to everyone
+                            # every call answers 403 Forbidden (Lambda Developer Guide,
+                            # "Control access to Lambda function URLs"). Not exposed then, as
+                            # a bucket or a queue whose policy opens nothing (lot 176).
+                            granted = _public_url_grant(
+                                lam, func['FunctionName'], resource_id.split(':', 1)[1] if ':' in resource_id else None)
+                            if granted is False:
+                                continue
+                            protections.append('Resource policy ✗ (lambda:InvokeFunctionUrl granted to everyone)'
+                                               if granted else 'Resource policy unknown (unreadable)')
+
+                        # CORS only tells browsers which pages may read the answers: any
+                        # other client calls the URL. Shown, never rated (_NOT_RATED).
                         cors = url_config.get('Cors', {})
                         allow_origins = cors.get('AllowOrigins', [])
                         if '*' in allow_origins:
@@ -696,8 +766,6 @@ class PublicExposureService:
                         elif allow_origins:
                             protections.append('CORS restricted ✓')
 
-                        qualifier = str(url_config.get('FunctionArn', '')).split(':function:', 1)[-1]
-                        resource_id = qualifier if ':' in qualifier else func['FunctionName']
                         results.append(self._build_finding(
                             account_id, region, resource_id, 'Lambda URL', protections,
                             {'URL': url_config.get('FunctionUrl'), 'Runtime': func.get('Runtime')}
@@ -785,6 +853,20 @@ class PublicExposureService:
                         protections.append('Access Policy ✗ (wildcard)' if has_wildcard else 'Access Policy ✓')
                     except Exception as _exc:
                         handle_check_error(_exc)
+
+                # Fine-grained access control authenticates every request the access
+                # policy lets through (HTTP basic, IAM, SAML / Cognito): with it AWS
+                # recommends an access policy that does not require signed requests.
+                # Its migration period (AnonymousAuthEnabled) lets requests without
+                # credentials through (OpenSearch Service Developer Guide, "Fine-grained
+                # access control") (lot 176).
+                security = domain.get('AdvancedSecurityOptions') or {}
+                if security.get('Enabled') and not security.get('AnonymousAuthEnabled'):
+                    protections.append('Fine-grained access control ✓')
+                elif security.get('Enabled'):
+                    protections.append('Fine-grained access control ✗ (anonymous access on)')
+                else:
+                    protections.append('Fine-grained access control ✗')
 
                 encryption = domain.get('EncryptionAtRestOptions', {}).get('Enabled', False)
                 protections.append('Encryption ✓' if encryption else 'Encryption ✗')
@@ -952,6 +1034,65 @@ class PublicExposureService:
         except Exception as e:
             handle_check_error(e)
         return results
+
+
+def _public_url_grant(lam, function_name, qualifier=None):
+    """Whether the resource-based policy of the function (of its alias *qualifier*)
+    grants lambda:InvokeFunctionUrl to everyone: True / False (no policy, or no such
+    statement), None when the policy could not be read (error recorded).
+
+    lambda:InvokeFunction is not required as well: AWS requires it for the function
+    URLs created since October 2025 ("new function URLs"), and an older URL may answer
+    without it."""
+    params = {'FunctionName': function_name}
+    if qualifier:
+        params['Qualifier'] = qualifier
+    try:
+        policy = lam.get_policy(**params).get('Policy') or '{}'
+    except Exception as _exc:
+        if is_absent_resource_error(_exc):
+            return False   # no resource-based policy: nothing granted
+        handle_check_error(_exc)   # AccessDenied (lambda:GetPolicy) recorded as any other
+        return None
+    for statement in public_statements(policy):
+        if _grants_url_invoke(statement):
+            return True
+    return False
+
+
+def _grants_url_invoke(statement) -> bool:
+    """A statement allowing lambda:InvokeFunctionUrl on a URL whose AuthType is NONE."""
+    if 'NotAction' in statement:
+        excluded = statement['NotAction'] if isinstance(statement['NotAction'], list) else [statement['NotAction']]
+        if any(fnmatch.fnmatchcase(_URL_INVOKE, str(a).lower()) for a in excluded):
+            return False
+    else:
+        actions = statement.get('Action') if isinstance(statement.get('Action'), list) else [statement.get('Action')]
+        if not any(fnmatch.fnmatchcase(_URL_INVOKE, str(a).lower()) for a in actions):
+            return False
+    # lambda:FunctionUrlAuthType pinned to AWS_IAM: the statement does not apply here
+    for operator, block in (statement.get('Condition') or {}).items():
+        if str(operator).lower() not in ('stringequals', 'stringequalsignorecase', 'stringlike'):
+            continue
+        for key, values in block.items() if isinstance(block, dict) else ():
+            if str(key).lower() == 'lambda:functionurlauthtype':
+                values = values if isinstance(values, list) else [values]
+                if not any(_matches_none(operator, str(v)) for v in values):
+                    return False
+    return True
+
+
+def _matches_none(operator, value) -> bool:
+    """Whether a String condition *operator* with *value* matches the AuthType NONE."""
+    operator = str(operator).lower()
+    if operator == 'stringlike':
+        return fnmatch.fnmatchcase('NONE', value)
+    if operator == 'stringequalsignorecase':
+        return value.lower() == 'none'
+    return value == 'NONE'
+
+
+_URL_INVOKE = 'lambda:invokefunctionurl'
 
 
 def _public_address(inst) -> str:

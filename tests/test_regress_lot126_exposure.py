@@ -55,7 +55,8 @@ def test_internet_facing_classic_lbs_are_listed():
     by_name = {r["ResourceName"]: r for r in result}
     assert set(by_name) == {"web", "api", "mixed"}
     assert by_name["web"]["Protections"] == ["HTTPS ✗"] and by_name["mixed"]["Protections"] == ["HTTPS ✗"]
-    assert by_name["api"]["Protections"] == ["HTTPS ✓"] and by_name["api"]["ExposureLevel"] == "Exposed & Protected"
+    # HTTPS is shown, not rated, since lot 176: nothing restricts who reaches a CLB ("Protected" before)
+    assert by_name["api"]["Protections"] == ["HTTPS ✓"] and by_name["api"]["ExposureLevel"] == "Exposed & Unprotected"
     assert by_name["web"]["ResourceType"] == "Classic LB"
     assert by_name["web"]["Details"]["ARN"] == \
         f"arn:aws:elasticloadbalancing:us-east-1:{ACCOUNT_ID}:loadbalancer/web"

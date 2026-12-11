@@ -1,0 +1,500 @@
+"""Regression tests of lot 176 (audit 46, security).
+
+1. Public exposure: an EC2 instance whose security groups admit nothing from the internet had
+   no SG entry (RDS / Redshift say "SG … restricted ✓"): with IMDSv1 its only entry, "IMDSv2 ✗",
+   made it CRITICAL "Exposed & Unprotected" (3.13.0: HIGH).
+2. Lambda function URL with AuthType NONE: the resource-based policy was never read. Without
+   lambda:InvokeFunctionUrl granted to everyone every call answers 403 Forbidden (Lambda
+   Developer Guide, "Control access to Lambda function URLs"); "CORS restricted ✓" counted as a
+   protection though CORS only governs browsers.
+3. iam-001 called a role "admin" only for the AWS-managed AdministratorAccess: an inline or
+   customer-managed Allow *:* role was HIGH "Unused role" ("admin roles flagged critical").
+4. Public exposure rated encryption, HTTPS / TLS, throttling, audit logging, CORS (and EKS's
+   private endpoint) as protections: an open database "Encrypted ✓" was "Partially Protected".
+   They are shown, not rated. A REST API never deployed (no stage) is not reachable. The
+   restrictions kosty read without rating are rated now: an API Gateway resource policy that
+   opens nothing to everyone, OpenSearch fine-grained access control. The S3 "Account
+   PublicAccessBlock ✓" branch could not be reached.
+5. iam-009 rated credential-issuing Get actions on Resource:* (redshift:GetClusterCredentials,
+   redshift-serverless:GetCredentials, glue:GetConnection ...) LOW "read-only".
+6. cloudtrail-001 said "Zero audit trail — blind to all API activity": the CloudTrail Event
+   history keeps 90 days of management events, always on.
+"""
+# Offline: every AWS call is stubbed (tests/aws_stubs.py); a test fails on an unstubbed call.
+import json
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+import pytest
+
+from kosty.providers.aws.error_utils import collect_contained_errors
+from tests.aws_stubs import ACCOUNT_ID, StubbedAWS
+from tests.test_regress_lot20_security_high import FILTER, _managed, _role
+
+ADMIN = {'Effect': 'Allow', 'Action': '*', 'Resource': '*'}
+
+
+def _service():
+    from kosty.providers.aws.services.public_exposure.service import PublicExposureService
+    return PublicExposureService()
+
+
+def _run(aws, call):
+    with aws:
+        with collect_contained_errors('lot176', 'us-east-1') as errors:
+            result = call()
+    return result, list(errors.messages)
+
+
+# --- 1. EC2: a security group admitting nothing from the internet is a restriction ---------------
+def _instance(tokens='optional', groups=('sg-1',), endpoint='enabled'):
+    return {'InstanceId': 'i-1', 'InstanceType': 't3.micro', 'State': {'Name': 'running'},
+            'PublicIpAddress': '198.51.100.7', 'SecurityGroups': [{'GroupId': g, 'GroupName': g} for g in groups],
+            'MetadataOptions': {'HttpTokens': tokens, 'HttpEndpoint': endpoint}}
+
+
+def _group(group_id, *rules):
+    return {'GroupId': group_id, 'GroupName': group_id, 'OwnerId': ACCOUNT_ID, 'Description': 'd',
+            'IpPermissions': list(rules)}
+
+
+def _rule(port, cidr):
+    return {'IpProtocol': 'tcp', 'FromPort': port, 'ToPort': port, 'IpRanges': [{'CidrIp': cidr}]}
+
+
+def _ec2(inst, *groups, ids=None):
+    aws = StubbedAWS()
+    ec2 = aws.stub('ec2')
+    ec2.add_response('describe_instances', {'Reservations': [{'Instances': [inst]}]})
+    ec2.add_response('describe_security_groups', {'SecurityGroups': list(groups)},
+                     {'GroupIds': ids or sorted(g['GroupId'] for g in groups)})
+    (result,), errors = _run(aws, lambda: _service()._check_ec2_public_ips(aws.session, aws.region))
+    assert errors == []
+    return result
+
+
+@pytest.mark.parametrize('tokens,level,label', [
+    ('optional', 'high', 'Exposed & Partially Protected'),    # observed (56ea70a): critical "Unprotected"
+    ('required', 'info', 'Exposed & Protected'),
+])
+def test_ec2_closed_security_group_is_a_restriction(tokens, level, label):
+    """Bug (audit 46): no SG entry for a group admitting nothing from the internet."""
+    result = _ec2(_instance(tokens), _group('sg-1', _rule(22, '10.0.0.0/16')))
+    assert result['Protections'][0] == 'SG restricted ✓'
+    assert (result['severity'], result['ExposureLevel']) == (level, label)
+
+
+def test_ec2_other_security_group_entries_unchanged():
+    assert _ec2(_instance(), _group('sg-1', _rule(22, '0.0.0.0/0')))['Protections'] == \
+        ['SG open ports: 22 ✗', 'IMDSv2 ✗']
+    assert _ec2(_instance(), _group('sg-1', _rule(443, '0.0.0.0/0')))['Protections'] == ['SG web-only ✓', 'IMDSv2 ✗']
+    # one group not returned (deleted, lookup failed): unknown, never "restricted"
+    result = _ec2(_instance(groups=('sg-1', 'sg-2')), _group('sg-1'), ids=['sg-1', 'sg-2'])
+    assert result['Protections'] == ['SG sg-2 unknown', 'IMDSv2 ✗']
+    assert result['severity'] == 'critical'
+
+
+def test_ec2_rules_that_could_not_be_evaluated_are_unknown():
+    """world_open_ranges failing: the rules are unknown, not "restricted" (the error is recorded)."""
+    from kosty.providers.aws.services.public_exposure import service as mod
+    aws = StubbedAWS()
+    ec2 = aws.stub('ec2')
+    ec2.add_response('describe_instances', {'Reservations': [{'Instances': [_instance('required')]}]})
+    ec2.add_response('describe_security_groups', {'SecurityGroups': [_group('sg-1')]}, {'GroupIds': ['sg-1']})
+    with patch.object(mod, 'world_open_ranges', side_effect=ValueError('bad rule')):
+        (result,), errors = _run(aws, lambda: _service()._check_ec2_public_ips(aws.session, aws.region))
+    assert result['Protections'] == ['SG rules unknown', 'IMDSv2 ✓'] and errors
+
+
+# --- 2. Lambda function URLs: the resource-based policy decides ----------------------------------
+FN_ARN = f'arn:aws:lambda:us-east-1:{ACCOUNT_ID}:function:fn'
+
+
+def _statement(action='lambda:InvokeFunctionUrl', principal='*', condition=None, key='Action'):
+    statement = {'Effect': 'Allow', 'Principal': principal, key: action, 'Resource': FN_ARN}
+    if condition:
+        statement['Condition'] = condition
+    return statement
+
+
+NONE_ONLY = {'StringEquals': {'lambda:FunctionUrlAuthType': 'NONE'}}
+DEFAULT_NONE_POLICY = [_statement(condition=NONE_ONLY),   # what the console / AWS SAM create
+                       _statement('lambda:InvokeFunction', condition={'Bool': {'lambda:InvokedViaFunctionUrl': 'true'}})]
+
+
+def _lambda_url(statements=None, error=None, auth='NONE', cors=None, alias=None):
+    """The exposure of one function URL whose policy holds *statements* (None: no policy)."""
+    aws = StubbedAWS()
+    lam = aws.stub('lambda')
+    lam.add_response('list_functions', {'Functions': [{'FunctionName': 'fn', 'FunctionArn': FN_ARN,
+                                                       'Runtime': 'python3.12'}]})
+    config = {'FunctionUrl': 'https://abc.lambda-url.us-east-1.on.aws/',
+              'FunctionArn': FN_ARN + (f':{alias}' if alias else ''), 'AuthType': auth,
+              'CreationTime': '2024-01-01T00:00:00Z', 'LastModifiedTime': '2024-01-01T00:00:00Z'}
+    if cors:
+        config['Cors'] = cors
+    lam.add_response('list_function_url_configs', {'FunctionUrlConfigs': [config]}, {'FunctionName': 'fn'})
+    if auth == 'NONE':
+        params = {'FunctionName': 'fn', **({'Qualifier': alias} if alias else {})}
+        if error:
+            lam.add_client_error('get_policy', error, expected_params=params)
+        elif statements is None:
+            lam.add_client_error('get_policy', 'ResourceNotFoundException', http_status_code=404,
+                                 expected_params=params)
+        else:
+            lam.add_response('get_policy', {'Policy': json.dumps({'Version': '2012-10-17', 'Statement': statements})},
+                             params)
+    return _run(aws, lambda: _service()._check_lambda_urls(aws.session, aws.region))
+
+
+@pytest.mark.parametrize('statements', [
+    None,                                                          # no resource-based policy
+    [],
+    [_statement('lambda:InvokeFunction')],                         # not the URL action
+    [_statement(principal={'AWS': f'arn:aws:iam::{ACCOUNT_ID}:root'})],   # one account only
+    [_statement(condition={'StringEquals': {'aws:SourceAccount': ACCOUNT_ID}})],   # caller pinned
+    [_statement(condition={'StringEquals': {'lambda:FunctionUrlAuthType': 'AWS_IAM'}})],   # not for NONE
+    [_statement(condition={'StringEquals': {'lambda:FunctionUrlAuthType': 'none'}})],   # StringEquals: case
+    [_statement(condition={'StringLike': {'lambda:FunctionUrlAuthType': 'A*'}})],
+    [_statement(condition={'StringEqualsIgnoreCase': {'lambda:FunctionUrlAuthType': 'aws_iam'}})],
+    [_statement(condition={'StringEquals': {'LAMBDA:FunctionUrlAuthType': 'AWS_IAM'}})],   # keys: any case
+    [_statement(['lambda:InvokeFunctionUrl', 'lambda:GetPolicy'], key='NotAction')],
+    [_statement('lambda:Invoke*Url', key='NotAction')],
+    [{'Effect': 'Deny', 'Principal': '*', 'Action': 'lambda:InvokeFunctionUrl', 'Resource': FN_ARN}],
+])
+def test_function_url_without_a_public_grant_is_not_exposed(statements):
+    """Bug (audit 46): reported "Exposed & Unprotected" though every call answers 403."""
+    results, errors = _lambda_url(statements)
+    assert results == [] and errors == []
+
+
+@pytest.mark.parametrize('statements', [
+    DEFAULT_NONE_POLICY,
+    [_statement()],                                                # InvokeFunctionUrl only (older URLs)
+    [_statement('lambda:*')], [_statement('*')], [_statement('lambda:invokefunctionurl')],
+    [_statement(['lambda:GetPolicy', 'lambda:InvokeFunctionUrl'])],
+    [_statement(principal={'AWS': '*'})],
+    [_statement(condition={'StringEqualsIgnoreCase': {'lambda:FunctionUrlAuthType': 'none'}})],
+    [_statement(condition={'StringLike': {'Lambda:FunctionUrlAuthType': 'N*'}})],
+    [_statement(condition={'StringEquals': {'lambda:FunctionUrlAuthType': ['AWS_IAM', 'NONE']}})],
+    [_statement(condition={'StringNotEquals': {'lambda:FunctionUrlAuthType': 'NONE'}})],   # not read: kept
+    [_statement('lambda:GetPolicy', key='NotAction')],
+    [_statement('lambda:GetPolicy'), _statement()],
+])
+def test_function_url_granted_to_everyone_is_exposed(statements):
+    (result,), errors = _lambda_url(statements)
+    assert errors == []
+    assert result['Protections'] == ['Auth NONE ✗', 'Resource policy ✗ (lambda:InvokeFunctionUrl granted to everyone)']
+    assert (result['severity'], result['ExposureLevel']) == ('critical', 'Exposed & Unprotected')
+
+
+def test_function_url_policy_of_an_alias_is_read():
+    (result,), errors = _lambda_url(DEFAULT_NONE_POLICY, alias='prod')
+    assert result['ResourceId'] == 'fn:prod' and errors == []
+    assert _lambda_url(None, alias='prod')[0] == []
+
+
+def test_function_url_policy_unreadable_is_unknown():
+    """AccessDenied on lambda:GetPolicy: recorded as any access error, the URL kept with an unknown entry."""
+    (result,), errors = _lambda_url(error='AccessDeniedException')
+    assert result['Protections'] == ['Auth NONE ✗', 'Resource policy unknown (unreadable)']
+    assert result['severity'] == 'critical' and errors
+
+
+@pytest.mark.parametrize('cors,entry', [({'AllowOrigins': ['https://example.com']}, 'CORS restricted ✓'),
+                                        ({'AllowOrigins': ['*']}, 'CORS wildcard ✗')])
+def test_cors_is_shown_never_rated(cors, entry):
+    """Bug (audit 46): "CORS restricted ✓" made an open URL "Partially Protected"."""
+    (result,), _ = _lambda_url(DEFAULT_NONE_POLICY, cors=cors)
+    assert result['Protections'][-1] == entry
+    assert (result['severity'], result['ExposureLevel']) == ('critical', 'Exposed & Unprotected')
+    assert result['Issue'].endswith(f'| Not rated: {entry}')
+
+
+def test_iam_auth_url_reads_no_policy():
+    (result,), errors = _lambda_url(auth='AWS_IAM', cors={'AllowOrigins': ['*']})
+    assert result['Protections'] == ['Auth AWS_IAM ✓', 'CORS wildcard ✗'] and errors == []
+    assert result['severity'] == 'info'
+
+
+# --- 3. iam-001: the admin test of iam-008 / iam-018 ---------------------------------------------
+def _listed(name):
+    return {'Path': '/', 'RoleName': name, 'RoleId': 'AROA' + name.upper().ljust(17, 'X'),
+            'Arn': f'arn:aws:iam::{ACCOUNT_ID}:role/{name}', 'CreateDate': datetime(2020, 1, 1, tzinfo=timezone.utc)}
+
+
+def _iam001(roles, policies=(), snapshot=True, extra=None):
+    """iam-001 on *roles* (snapshot role details), every role unused; [(name, severity, issue)]."""
+    from kosty.providers.aws.services.iam.check_unused_roles import check_unused_roles
+    aws = StubbedAWS()
+    iam = aws.stub('iam')
+    iam.add_response('list_roles', {'Roles': [_listed(r['RoleName']) for r in roles]})
+    for index, role in enumerate(roles):
+        iam.add_response('get_role', {'Role': dict(_listed(role['RoleName']), RoleLastUsed={})},
+                         {'RoleName': role['RoleName']})
+        if index == 0:
+            if snapshot:
+                iam.add_response('get_account_authorization_details', {
+                    'UserDetailList': [], 'GroupDetailList': [], 'RoleDetailList': list(roles),
+                    'Policies': list(policies), 'IsTruncated': False}, FILTER)
+            else:
+                iam.add_client_error('get_account_authorization_details', 'AccessDenied', expected_params=FILTER)
+        if extra:
+            extra(iam, role)
+    findings, errors = _run(aws, lambda: check_unused_roles(session=aws.session, region='global'))
+    assert errors == []
+    return sorted((f.resource_id, f.severity.value, f.issue) for f in findings)
+
+
+ADMIN_ROLE = ('critical', 'Unused admin role (30+ days)')
+PLAIN_ROLE = ('high', 'Unused role (30+ days)')
+
+
+def _attached(role, *arns):
+    role['AttachedManagedPolicies'] = [{'PolicyName': a.rsplit('/', 1)[-1], 'PolicyArn': a} for a in arns]
+    return role
+
+
+def test_iam_001_inline_and_customer_managed_admin_roles():
+    """Bug (audit 46): an inline / customer-managed Allow *:* role was HIGH "Unused role"."""
+    everything = _managed('Everything', ADMIN)
+    roles = [_role('inline-admin', ADMIN), _attached(_role('customer-admin', {'Effect': 'Allow', 'Action': 's3:GetObject',
+                                                                              'Resource': '*'}), everything['Arn']),
+             _role('reader', {'Effect': 'Allow', 'Action': 's3:*', 'Resource': '*'})]
+    assert _iam001(roles, [everything]) == [('customer-admin',) + ADMIN_ROLE, ('inline-admin',) + ADMIN_ROLE,
+                                            ('reader',) + PLAIN_ROLE]
+
+
+def test_iam_001_admin_semantics_of_iam_008():
+    """AdministratorAccess stays admin (its well-known document: no call); a Deny on iam:* or
+    a narrower boundary is not admin (iam-008's grants_everything), whatever grants Allow *:*."""
+    boundary = _managed('ReadOnly', {'Effect': 'Allow', 'Action': 's3:Get*', 'Resource': '*'})
+    roles = [_attached(_role('aws-admin', {'Effect': 'Allow', 'Action': 's3:GetObject', 'Resource': '*'}),
+                       'arn:aws:iam::aws:policy/AdministratorAccess'),
+             _role('denied', ADMIN, {'Effect': 'Deny', 'Action': 'iam:*', 'Resource': '*'}),
+             _role('bounded', ADMIN, boundary=boundary['Arn']),
+             _role('guardrail', ADMIN, {'Effect': 'Deny', 'Action': 'organizations:LeaveOrganization', 'Resource': '*'})]
+    assert _iam001(roles, [boundary]) == [
+        ('aws-admin',) + ADMIN_ROLE, ('bounded',) + PLAIN_ROLE, ('denied',) + PLAIN_ROLE, ('guardrail',) + ADMIN_ROLE]
+
+
+def _fallback_reads(iam, role):
+    name = role['RoleName']
+    iam.add_response('list_role_policies', {'PolicyNames': ['p']}, {'RoleName': name})
+    iam.add_response('get_role_policy', {'RoleName': name, 'PolicyName': 'p',
+                                         'PolicyDocument': role['RolePolicyList'][0]['PolicyDocument']},
+                     {'RoleName': name, 'PolicyName': 'p'})
+    iam.add_response('list_attached_role_policies', {'AttachedPolicies': []}, {'RoleName': name})
+
+
+def test_iam_001_without_the_snapshot_reads_each_role():
+    """GetAccountAuthorizationDetails denied: the policies are read role by role (as iam-008)."""
+    roles = [_role('inline-admin', ADMIN), _role('reader', {'Effect': 'Allow', 'Action': 's3:*', 'Resource': '*'})]
+    assert _iam001(roles, snapshot=False, extra=_fallback_reads) == [('inline-admin',) + ADMIN_ROLE,
+                                                                     ('reader',) + PLAIN_ROLE]
+
+
+def test_iam_001_role_missing_from_the_snapshot_reads_its_policies():
+    """A role created after the (cached) snapshot: read role by role."""
+    from kosty.providers.aws.services.iam.check_unused_roles import check_unused_roles
+    role = _role('late', ADMIN)
+    aws = StubbedAWS()
+    iam = aws.stub('iam')
+    iam.add_response('list_roles', {'Roles': [_listed('late')]})
+    iam.add_response('get_role', {'Role': dict(_listed('late'), RoleLastUsed={})}, {'RoleName': 'late'})
+    iam.add_response('get_account_authorization_details', {
+        'UserDetailList': [], 'GroupDetailList': [], 'RoleDetailList': [], 'Policies': [], 'IsTruncated': False}, FILTER)
+    _fallback_reads(iam, role)
+    findings, errors = _run(aws, lambda: check_unused_roles(session=aws.session, region='global'))
+    assert [(f.resource_id, f.severity.value) for f in findings] == [('late', 'critical')] and errors == []
+
+
+# --- 4. rating: only restrictions on who reaches or uses the resource ---------------------------
+@pytest.mark.parametrize('protections,level', [
+    # r_classify.py (audit 46): observed (56ea70a) high "Partially Protected" for all four
+    (['VPC ✗ (public endpoint)', 'Access Policy ✗ (wildcard)', 'Encryption ✓', 'HTTPS enforced ✓'], 'critical'),
+    (['SG sg-1 open to internet (ports 3306) ✗', 'Encrypted ✓'], 'critical'),
+    (['WAF (prod) ✗', 'Throttling (prod) ✓', 'Auth ✗ (NONE endpoints)'], 'critical'),
+    (['Private endpoint ✗', 'Public CIDR 0.0.0.0/0 ✗', 'Audit logging ✓'], 'critical'),
+    (['Private endpoint ✓', 'Public CIDR 0.0.0.0/0 ✗', 'Audit logging ✓'], 'critical'),   # public one still open
+    (['WAF ✗', 'HTTPS ✓', 'TLS 1.2 ✓'], 'critical'),
+    (['Auth NONE ✗', 'CORS restricted ✓'], 'critical'),
+    (['HTTPS ✓'], 'critical'),
+    # a missing hygiene entry does not lower a resource whose access is restricted
+    (['SG restricted ✓', 'Encrypted ✗'], 'info'),
+    (['Private endpoint ✗', 'Public CIDR restricted ✓', 'Audit logging ✗'], 'info'),
+    (['WAF ✓', 'HTTPS ✗', 'TLS 1.2 ✗'], 'info'),
+    (['WAF (prod) ✓', 'Throttling (prod) ✗', 'Auth ✗ (NONE endpoints)'], 'high'),
+    (['SG web-only ✓', 'IMDSv2 ✗'], 'high'),
+    (['IMDS disabled ✓', 'SG open ports: 22 ✗'], 'high'),
+    (['Resource policy restricted ✓', 'Auth ✗ (NONE endpoints)'], 'high'),
+    (['VPC ✗ (public endpoint)', 'Access Policy ✗ (wildcard)', 'Fine-grained access control ✓'], 'high'),
+])
+def test_only_access_restrictions_are_rated(protections, level):
+    """Bug (audit 46): encryption / HTTPS / throttling / audit logging / CORS counted as protections."""
+    finding = _service()._build_finding(ACCOUNT_ID, 'us-east-1', 'r', 'X', protections)
+    assert finding['severity'] == level
+    assert finding['Protections'] == protections   # every entry still shown
+
+
+def test_issue_groups_the_entries_not_rated():
+    finding = _service()._build_finding(ACCOUNT_ID, 'us-east-1', 'db', 'RDS', [
+        'SG sg-1 open to internet (ports 3306) ✗', 'SG sg-2 unknown', 'IMDSv2 ✓', 'Encrypted ✓', 'Throttling (p) ✗',
+        'HTTPS unknown (listeners unreadable)'])
+    assert finding['Issue'] == ('🟡 RDS [Exposed & Partially Protected] | Missing: SG sg-1 open to internet (ports 3306) ✗'
+                                ' | Unknown: SG sg-2 unknown | OK: IMDSv2 ✓ | Not rated: Encrypted ✓, Throttling (p) ✗,'
+                                ' HTTPS unknown (listeners unreadable)')
+
+
+def _apigw(api, stages=None, resources=None):
+    aws = StubbedAWS()
+    gw = aws.stub('apigateway')
+    gw.add_response('get_rest_apis', {'items': [api]})
+    aws.stub('wafv2').add_response('list_web_acls', {'WebACLs': []}, {'Scope': 'REGIONAL'})
+    if isinstance(stages, str):
+        gw.add_client_error('get_stages', stages, expected_params={'restApiId': api['id']})
+    else:
+        gw.add_response('get_stages', {'item': stages or []}, {'restApiId': api['id']})
+    if resources is not None:
+        gw.add_response('get_resources', {'items': resources}, {'restApiId': api['id'], 'embed': ['methods']})
+    return _run(aws, lambda: _service()._check_apigateway(aws.session, aws.region))
+
+
+OPEN_METHOD = [{'id': 'r1', 'path': '/', 'resourceMethods': {'GET': {'authorizationType': 'NONE'}}}]
+
+
+def test_rest_api_never_deployed_is_not_exposed():
+    """Bug (audit 46): an API with no stage was "Exposed & Unprotected" (nothing can be invoked)."""
+    results, errors = _apigw({'id': 'a1', 'name': 'draft'}, stages=[])
+    assert results == [] and errors == []
+    # stages unreadable: kept, unknown
+    (result,), errors = _apigw({'id': 'a1', 'name': 'shop'}, stages='AccessDenied', resources=OPEN_METHOD)
+    assert result['Protections'] == ['WAF / throttling unknown (stages unreadable)', 'Auth ✗ (NONE endpoints)']
+    assert errors
+
+
+def _escaped(*statements):
+    return json.dumps({'Version': '2012-10-17', 'Statement': list(statements)}).replace('"', '\\"')
+
+
+INVOKE = {'Effect': 'Allow', 'Principal': '*', 'Action': 'execute-api:Invoke', 'Resource': 'execute-api:/*'}
+
+
+@pytest.mark.parametrize('policy,entry', [
+    (_escaped(dict(INVOKE, Condition={'IpAddress': {'aws:SourceIp': '203.0.113.0/24'}})), ['Resource policy restricted ✓']),
+    (_escaped(INVOKE, {'Effect': 'Deny', 'Principal': '*', 'Action': 'execute-api:Invoke', 'Resource': 'execute-api:/*',
+                       'Condition': {'NotIpAddress': {'aws:SourceIp': '203.0.113.0/24'}}}), ['Resource policy restricted ✓']),
+    (_escaped(dict(INVOKE, Principal={'AWS': f'arn:aws:iam::{ACCOUNT_ID}:root'})), ['Resource policy restricted ✓']),
+    (_escaped(INVOKE), []),                       # open to everyone: no restriction
+    (None, []),
+])
+def test_rest_api_resource_policy_restricting_callers(policy, entry):
+    api = {'id': 'a1', 'name': 'shop', **({'policy': policy} if policy else {})}
+    (result,), errors = _apigw(api, stages=[{'stageName': 'prod'}], resources=OPEN_METHOD)
+    assert errors == []
+    assert result['Protections'] == entry + ['WAF (prod) ✗', 'Throttling (prod) ✗', 'Auth ✗ (NONE endpoints)']
+    assert result['severity'] == ('high' if entry else 'critical')
+
+
+def test_rest_api_resource_policy_unreadable_is_recorded():
+    (result,), errors = _apigw({'id': 'a1', 'name': 'shop', 'policy': '{not json'}, stages=[{'stageName': 'prod'}],
+                               resources=OPEN_METHOD)
+    assert not any(p.startswith('Resource policy') for p in result['Protections']) and errors
+
+
+@pytest.mark.parametrize('security,entry,level', [
+    ({'Enabled': True, 'InternalUserDatabaseEnabled': True}, 'Fine-grained access control ✓', 'high'),
+    ({'Enabled': True, 'AnonymousAuthEnabled': True}, 'Fine-grained access control ✗ (anonymous access on)', 'critical'),
+    ({'Enabled': False}, 'Fine-grained access control ✗', 'critical'),
+    (None, 'Fine-grained access control ✗', 'critical'),
+])
+def test_opensearch_fine_grained_access_control(security, entry, level):
+    """An open access policy with fine-grained access control is what AWS recommends: every
+    request is authenticated (the anonymous migration period excepted)."""
+    domain = {'DomainId': f'{ACCOUNT_ID}/search', 'DomainName': 'search', 'ARN': f'arn:aws:es:us-east-1:{ACCOUNT_ID}:domain/search',
+              'ClusterConfig': {}, 'Endpoint': 'search-abc.us-east-1.es.amazonaws.com',
+              'EncryptionAtRestOptions': {'Enabled': True}, 'DomainEndpointOptions': {'EnforceHTTPS': True},
+              'AccessPolicies': json.dumps({'Version': '2012-10-17', 'Statement': [
+                  {'Effect': 'Allow', 'Principal': {'AWS': '*'}, 'Action': 'es:ESHttp*', 'Resource': '*'}]})}
+    if security is not None:
+        domain['AdvancedSecurityOptions'] = security
+    aws = StubbedAWS()
+    stub = aws.stub('opensearch')
+    stub.add_response('list_domain_names', {'DomainNames': [{'DomainName': 'search'}]}, {})
+    stub.add_response('describe_domains', {'DomainStatusList': [domain]}, {'DomainNames': ['search']})
+    (result,), errors = _run(aws, lambda: _service()._check_opensearch(aws.session, aws.region))
+    assert errors == []
+    assert result['Protections'] == ['VPC ✗ (public endpoint)', 'Access Policy ✗ (wildcard)', entry,
+                                     'Encryption ✓', 'HTTPS enforced ✓']
+    assert result['severity'] == level
+
+
+@pytest.mark.parametrize('account,entry', [
+    ({'BlockPublicAcls': True, 'IgnorePublicAcls': False, 'BlockPublicPolicy': True, 'RestrictPublicBuckets': False},
+     'Account PublicAccessBlock ✗'),
+    (None, 'Account PublicAccessBlock ✗'),            # not configured
+    ('AccessDenied', 'Account PublicAccessBlock unknown'),
+])
+def test_s3_account_block_entry(account, entry):
+    """The "✓" branch is gone (a block with its four settings on leaves no public bucket)."""
+    aws = StubbedAWS()
+    control = aws.stub('s3control')
+    if account is None:
+        control.add_client_error('get_public_access_block', 'NoSuchPublicAccessBlockConfiguration',
+                                 expected_params={'AccountId': ACCOUNT_ID})
+    elif isinstance(account, str):
+        control.add_client_error('get_public_access_block', account, expected_params={'AccountId': ACCOUNT_ID})
+    else:
+        control.add_response('get_public_access_block', {'PublicAccessBlockConfiguration': account},
+                             {'AccountId': ACCOUNT_ID})
+    s3 = aws.stub('s3')
+    s3.add_response('list_buckets', {'Buckets': [{'Name': 'b'}]})
+    s3.add_client_error('get_public_access_block', 'NoSuchPublicAccessBlockConfiguration', expected_params={'Bucket': 'b'})
+    s3.add_response('get_bucket_acl', {'Grants': [{'Grantee': {'Type': 'Group', 'URI': 'http://acs.amazonaws.com/groups/global/AllUsers'},
+                                                   'Permission': 'READ'}]}, {'Bucket': 'b'})
+    aws.stub('cloudfront').add_response('list_distributions', {'DistributionList': {
+        'Marker': '', 'MaxItems': 100, 'IsTruncated': False, 'Quantity': 0}})
+    s3.add_response('get_bucket_location', {'LocationConstraint': 'eu-west-1'}, {'Bucket': 'b'})
+    (result,), errors = _run(aws, lambda: _service()._check_s3_public(aws.session, aws.region))
+    assert result['Protections'] == [entry] and result['severity'] == 'critical'
+    assert bool(errors) == isinstance(account, str)
+
+
+# --- 5. iam-009: credential-issuing Get actions are sensitive reads ------------------------------
+@pytest.mark.parametrize('action', [
+    'redshift:GetClusterCredentials', 'redshift:GetClusterCredentialsWithIAM', 'redshift-serverless:GetCredentials',
+    'glue:GetConnection', 'glue:GetConnections', 'lambda:GetLayerVersion', 'lightsail:GetInstanceAccessDetails',
+    'lightsail:GetRelationalDatabaseMasterUserPassword', 'emr-containers:GetManagedEndpointSessionCredentials',
+    'glue:Get*', 'redshift:GetCluster*',
+])
+def test_iam_009_credential_issuing_reads(action):
+    """Bug (audit 46): LOW "grants read-only actions on Resource:*"."""
+    from kosty.providers.aws.services.iam.check_wildcard_policies import _wildcard_finding
+    doc = {'Version': '2012-10-17', 'Statement': [{'Effect': 'Allow', 'Action': action, 'Resource': '*'}]}
+    assert _wildcard_finding(doc) == ('high', 'allows sensitive reads on Resource:*')
+
+
+@pytest.mark.parametrize('action', ['glue:GetTables', 'redshift:DescribeClusters', 'lambda:GetLayerVersionPolicy',
+                                    'redshift-serverless:GetWorkgroup', 'lightsail:GetInstances'])
+def test_iam_009_other_reads_stay_low(action):
+    from kosty.providers.aws.services.iam.check_wildcard_policies import _wildcard_finding
+    doc = {'Version': '2012-10-17', 'Statement': [{'Effect': 'Allow', 'Action': action, 'Resource': '*'}]}
+    assert _wildcard_finding(doc) == ('low', 'grants read-only actions on Resource:*')
+
+
+# --- 6. cloudtrail-001: the Event history is always there ----------------------------------------
+@pytest.mark.parametrize('trails,stopped', [([], False), ([{'Name': 't', 'TrailARN': 'arn:aws:cloudtrail:us-east-1:'
+                                                             f'{ACCOUNT_ID}:trail/t', 'HomeRegion': 'us-east-1',
+                                                             'IsMultiRegionTrail': True}], True)])
+def test_cloudtrail_001_risk_names_the_event_history(trails, stopped):
+    """Bug (audit 46): "Zero audit trail — blind to all API activity"."""
+    from kosty.providers.aws.services.cloudtrail.check_not_enabled import check_not_enabled
+    aws = StubbedAWS()
+    ct = aws.stub('cloudtrail')
+    ct.add_response('describe_trails', {'trailList': trails}, {'includeShadowTrails': True})
+    if stopped:
+        ct.add_response('get_trail_status', {'IsLogging': False}, {'Name': trails[0]['TrailARN']})
+    (finding,), errors = _run(aws, lambda: check_not_enabled(session=aws.session, region=aws.region))
+    assert errors == [] and finding.severity.value == 'critical'
+    assert finding.risk == ('No trail records API activity: only the 90-day Event history of management events remains'
+                            ' (no data events, nothing kept beyond 90 days or delivered to S3 / CloudWatch Logs)')

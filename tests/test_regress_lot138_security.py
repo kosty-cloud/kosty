@@ -404,7 +404,9 @@ def test_eks_public_cidrs_covering_the_internet_are_open(cidrs):
     """Bug: 0.0.0.0/1 + 128.0.0.0/1 was "Public CIDR restricted ✓" (literal comparison),
     though security groups (sg_utils) already read it as the internet."""
     result = _eks(cidrs)
-    assert 'Public CIDR 0.0.0.0/0 ✗' in result['Protections'] and result['severity'] == 'high'
+    # critical since lot 176: the private endpoint and audit logging (✓ here) do not restrict
+    # who reaches the public endpoint (high before)
+    assert 'Public CIDR 0.0.0.0/0 ✗' in result['Protections'] and result['severity'] == 'critical'
 
 
 @pytest.mark.parametrize('cidrs', [['203.0.113.0/24'], ['0.0.0.0/1'], ['0.0.0.0/1', '::/1'], [], ['not-a-cidr']])
@@ -725,7 +727,8 @@ def test_ec2_008_reads_only_the_groups_of_public_ipv4_interfaces():
 def test_public_exposure_reads_the_families_and_every_group_of_the_interface():
     inst = _instance({}, dict(EIP, Groups=_groups('sg-ssh6')), instance_groups=('sg-ssh6',))
     result, = _exposure(inst, SSH_V6_ONLY)
-    assert not [p for p in result['Protections'] if p.startswith('SG ')], result['Protections']
+    # nothing open on the interface's IPv4: restricted (lot 176; no SG entry before)
+    assert [p for p in result['Protections'] if p.startswith('SG ')] == ['SG restricted ✓'], result['Protections']
     inst = _instance({}, dict(EIP, Groups=_groups('sg-web', 'sg-ssh')), instance_groups=('sg-web', 'sg-ssh'))
     result, = _exposure(inst, SSH_OPEN, WEB_ONLY)   # described sorted
     assert [p for p in result['Protections'] if p.startswith('SG ')] == ['SG open ports: 22, 443 ✗']

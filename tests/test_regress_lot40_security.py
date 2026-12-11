@@ -194,4 +194,5 @@ def test_public_exposure_imds_disabled_is_a_protection():
     aws.stub("ec2").add_response("describe_instances", {"Reservations": [{"Instances": [inst]}]})
     with aws:
         [result] = PublicExposureService()._check_ec2_public_ips(aws.session, aws.region)
-    assert result["Protections"] == ["IMDS disabled ✓"]
+    # no security group admits anything from the internet: "SG restricted ✓" (lot 176)
+    assert result["Protections"] == ["SG restricted ✓", "IMDS disabled ✓"]
