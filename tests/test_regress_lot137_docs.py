@@ -410,7 +410,7 @@ CHANGES = [
      'an idle green copy of a deployment in `INVALID_CONFIGURATION` is reported, with the action'),
     ('Blue/Green unreadable: engines without Blue/Green still judged',
      'Oracle, SQL Server, Db2, RDS Custom and Multi-AZ DB clusters, which have no Blue/Green deployment',
-     'Costs', '(Oracle, SQL Server and Db2 still are)'),
+     'Costs', '(Oracle, SQL Server, Db2, RDS Custom and the\n    instances of a Multi-AZ DB cluster, which have no Blue/Green deployment, still are)'),
     # lot 165 (audit 41)
     ('save_to: an Egyptian hieroglyph format control around a segment is refused (Unicode 17.0 tables)',
      'save_to rules the same on every Python', 'Exit codes',
@@ -459,6 +459,33 @@ CHANGES = [
     ('iam-018: a Deny NotResource leaving out one\'s own user removes the own-user escalation',
      'now removes the grants on oneself', 'Severity and scope',
      'not under a Deny that reaches that user, `NotResource` form included'),
+    # lot 167 (audit 42)
+    ('the "Config:" line of the credentials no longer looks kosty.yaml up again (no hang, no traceback)',
+     'The "Config:" line no longer looks kosty.yaml up again', 'Exit codes',
+     'Once read, the file is not touched again'),
+    ('configuration warnings no longer stat kosty.yaml (a hung share hung kosty)',
+     'Configuration warnings touch no file', 'Exit codes',
+     'a share that stops\n    answering after the read no longer stops the run'),
+    ('a profile name that is not UTF-8 exits 1 before the credentials',
+     'A profile name that is not UTF-8', 'Exit codes',
+     '1: a profile name that is not UTF-8 text'),
+    ('a config file that cannot be looked for (~/.kosty, --config-file dir) exits 1',
+     'A configuration file kosty cannot look for', 'Config',
+     'A configuration file kosty cannot look for in `~/.kosty` or in the directory of\n    `--config-file` (no `x` permission) is a configuration error, exit 1'),
+    # lot 167 review 2 (audit 42)
+    ('an unsearchable current directory still holds no kosty.yaml, now with a warning',
+     'in a current directory kosty cannot search are still taken for absent, as in\n  3.13.0', 'Config',
+     'A current directory kosty cannot search still holds no `./kosty.yaml`, as\n    in 3.13.0, now with a warning on stderr'),
+    ('rds-001 / rds-002: a reader smaller in vCPUs and memory than another of its tier is no failover target',
+     'The largest Aurora reader of a tier is the failover target', 'Costs',
+     'a reader with fewer vCPUs and less memory than another of its tier'),
+    ('lb-001 static listeners: the change against 3.13.0 is target groups attached or authenticate-*',
+     '3.13.0 already skipped those without a\n  target group', 'Findings that change',
+     '(3.13.0\n  skipped it only without any target group and without such an action)'),
+    # lot 167 review (audit 42)
+    ('rds-001 / rds-002: a Serverless v2 reader of tier 0 / 1 counts as its writer up to MaxCapacity',
+     'up to "the maximum ACU value specified for the cluster"', 'Costs',
+     "counts as its writer up to the cluster's `MaxCapacity`"),
 ]
 
 

@@ -1,5 +1,7 @@
 """Engines DescribeDBInstances returns that are not RDS databases."""
 
+import re
+
 # Neptune and DocumentDB instances come back from the RDS API too (Neptune API
 # reference, DescribeDBInstances: "can also return information for Amazon RDS
 # instances and Amazon DocDB instances"): they are not RDS and are priced and
@@ -88,7 +90,7 @@ def cluster_arn(db) -> str:
     return db['DBInstanceArn'].rsplit(':db:', 1)[0] + f":cluster:{db['DBClusterIdentifier']}"
 
 
-def aurora_dr_clusters(rds, instances, members=None) -> set:
+def aurora_dr_clusters(rds, instances, members=None, max_acus=None) -> set:
     """Ids of the Aurora clusters of *instances* kept for disaster recovery:
     the secondary cluster of a global database (a DescribeGlobalClusters
     member with IsWriter false; IsWriter: "the primary cluster (that is, has
@@ -99,7 +101,8 @@ def aurora_dr_clusters(rds, instances, members=None) -> set:
     cluster ARN. No call when no Aurora instance is listed; an error is
     recorded and skips nothing (the cluster is still judged). *members*, a
     dict, receives {cluster id: DBClusterMembers} of the other Aurora clusters
-    of *instances* (aurora_failover_readers), from the same listing."""
+    of *instances* (aurora_failover_readers), from the same listing; *max_acus*,
+    a dict, their ServerlessV2ScalingConfiguration MaxCapacity when set."""
     from kosty.providers.aws.error_utils import handle_check_error
     from kosty.providers.aws.pagination import iter_items
     aurora = [db for db in instances
@@ -124,12 +127,14 @@ def aurora_dr_clusters(rds, instances, members=None) -> set:
                 dr.add(cluster['DBClusterIdentifier'])
             elif members is not None:
                 members[cluster['DBClusterIdentifier']] = cluster.get('DBClusterMembers') or []
+                if max_acus is not None and 'MaxCapacity' in (cluster.get('ServerlessV2ScalingConfiguration') or {}):
+                    max_acus[cluster['DBClusterIdentifier']] = cluster['ServerlessV2ScalingConfiguration']['MaxCapacity']
     except Exception as _exc:
         handle_check_error(_exc)
     return dr
 
 
-def aurora_failover_readers(members, instances) -> dict:
+def aurora_failover_readers(members, instances, max_acus=None) -> dict:
     """{cluster id: (targets, writer id)}: the readers of each Aurora cluster a
     failover may promote. "If the primary instance fails, Amazon RDS promotes
     the Aurora Replica with the highest priority" (promotion tier 0 the
@@ -142,15 +147,23 @@ def aurora_failover_readers(members, instances) -> dict:
     standby of a Multi-AZ DB instance, not an idle database.
 
     *members*: {cluster id: DBClusterMembers} (aurora_dr_clusters);
-    *instances*: the DescribeDBInstances listing (classes). Sizes are compared
-    within one instance family only (db.x2g has twice db.r6g's memory per
-    size): the largest reader of each family of the best tier may be the
-    target, and so may a reader whose size kosty cannot read (bare metal, a
-    Serverless v2 reader in tiers 2-15, which "scale independently from the
-    writer"). A Serverless v2 reader in tier 0 or 1 is "at least as large as
-    the writer" (its minimum capacity is the writer's, or "the ACU equivalent
-    of the writer's memory size" for a provisioned writer; Aurora User Guide,
-    "How Aurora Serverless v2 works"): sized as the writer. Same family and
+    *instances*: the DescribeDBInstances listing (classes). Of the readers of
+    the best tier, the largest of each instance family may be the target, then
+    a reader smaller than another one in both vCPUs and memory (class_shape:
+    db.t4g.medium next to db.r6g.4xlarge) is not; readers that cannot be
+    ordered so (db.x2g.2xlarge: half db.r6g.4xlarge's vCPUs, the same memory)
+    stay possible targets, and so does a reader whose size kosty cannot read
+    (bare metal, a Serverless v2 reader in tiers 2-15, which "scale
+    independently from the writer"), which makes no other reader smaller
+    either. A Serverless v2 reader in tier 0 or 1 is "at least as large as the
+    writer" (its minimum capacity is the writer's, or "the ACU equivalent of
+    the writer's memory size" for a provisioned writer; Aurora User Guide,
+    "How Aurora Serverless v2 works"): sized as the writer, unless "the
+    maximum ACU value specified for the cluster" (*max_acus*: {cluster id:
+    MaxCapacity}, aurora_dr_clusters) gives it less memory than the writer
+    (an ACU is "approximately 2 gibibytes (GiB) of memory, corresponding CPU"):
+    the writer scaled down to MaxCapacity x 2 GiB then. Its MaxCapacity unknown,
+    it may be larger than the readers of its writer's family only. Same family and
     size: AWS promotes an arbitrary one, the first identifier is kept (the
     other is no standby)."""
     by_id = {db.get('DBInstanceIdentifier'): db for db in instances}
@@ -165,17 +178,35 @@ def aurora_failover_readers(members, instances) -> dict:
             value = member.get('PromotionTier', (by_id.get(member['DBInstanceIdentifier']) or {}).get('PromotionTier', 1))
             return value if isinstance(value, int) else 1
         best = min(tier(m) for m in candidates)
+        writer_class = (by_id.get(writer) or {}).get('DBInstanceClass')
+        max_acu = (max_acus or {}).get(cluster)
+        max_acu = max_acu if isinstance(max_acu, (int, float)) and not isinstance(max_acu, bool) else None
         largest = {}   # family (None: size unknown, each its own) -> (size, id)
+        shapes = {}    # id -> (vCPUs, GiB, family, larger than another family's reader possible)
         for m in sorted((m for m in candidates if tier(m) == best), key=lambda m: m['DBInstanceIdentifier']):
             klass = (by_id.get(m['DBInstanceIdentifier']) or {}).get('DBInstanceClass')
+            shape, any_family = class_shape(klass), True
             if klass == 'db.serverless' and best <= 1:
-                klass = (by_id.get(writer) or {}).get('DBInstanceClass')   # follows the writer
+                klass = writer_class   # follows the writer
+                shape, any_family = class_shape(klass), max_acu is not None
+                if shape and max_acu is not None and max_acu * 2 < shape[1]:
+                    # capped below the writer: the writer scaled down, of no family
+                    shape, klass = (shape[0] * max_acu * 2 / shape[1], max_acu * 2), None
             size = size_units(klass)
             family = instance_family(klass) if size else None
             key = family or m['DBInstanceIdentifier']
             if key not in largest or size > largest[key][0]:
                 largest[key] = (size or 0, m['DBInstanceIdentifier'])
-        readers[cluster] = (frozenset(name for _size, name in largest.values()), writer)
+            if shape:
+                shapes[m['DBInstanceIdentifier']] = (shape[0], shape[1], family, any_family)
+        # "the replica that is largest in size": one with fewer vCPUs AND less
+        # memory than another reader of the tier is not it, whatever its family
+        readers[cluster] = (frozenset(name for _size, name in largest.values()
+                                      if not any(cpus > shapes[name][0] and memory > shapes[name][1]
+                                                 and (any_family or family == shapes[name][2])
+                                                 for cpus, memory, family, any_family in shapes.values()
+                                                 if name in shapes)),
+                            writer)
     return readers
 
 
@@ -189,6 +220,36 @@ def size_units(instance_class):
 def instance_family(instance_class) -> str:
     """'db.r6g' for db.r6g.2xlarge: sizes compare within one family only."""
     return str(instance_class or '').rpartition('.')[0]
+
+
+# GiB of memory per vCPU of the RDS instance families whose classes have 2
+# vCPUs per 'large' unit (db.r6g.4xlarge: 16 vCPUs, 128 GiB), from the "DB
+# instance classes" hardware specifications (RDS / Aurora User Guides).
+_GIB_PER_VCPU = ((re.compile(r'^r[3-4]$'), 7.625), (re.compile(r'^r[5-9][a-z]*$'), 8),
+                 (re.compile(r'^m[4-9][a-z]*$'), 4), (re.compile(r'^x2g$'), 16),
+                 (re.compile(r'^x2ie[dz]n$'), 32), (re.compile(r'^x1$'), 15.25), (re.compile(r'^x1e$'), 30.5),
+                 (re.compile(r'^z1d$'), 8), (re.compile(r'^c6gd$'), 2))
+# Burstable classes (db.t2 / db.t3 / db.t4g): GiB by size; the vCPUs are _pricing's.
+_BURSTABLE_GIB = {'micro': 1, 'small': 2, 'medium': 4, 'large': 8, 'xlarge': 16, '2xlarge': 32}
+
+
+def class_shape(instance_class):
+    """(vCPUs, GiB of memory) of a DB instance class (db.r6g.4xlarge: (16, 128)),
+    or None: a class kosty cannot size (db.serverless, bare metal, an older or
+    unlisted family, the db.*.tpc*.mem*x classes)."""
+    from kosty.providers.aws.services._pricing import _BURSTABLE, _size_units
+    parts = str(instance_class or '').split('.')
+    if len(parts) != 3 or parts[0] != 'db':
+        return None
+    family, size = parts[1], parts[2]
+    if family in ('t2', 't3', 't4g'):
+        burst = _BURSTABLE[family].get(size)
+        return (burst[0], _BURSTABLE_GIB[size]) if burst and size in _BURSTABLE_GIB else None
+    units = _size_units(size)
+    per_vcpu = next((gib for pattern, gib in _GIB_PER_VCPU if pattern.match(family)), None)
+    if not units or per_vcpu is None:
+        return None
+    return (units * 2, units * 2 * per_vcpu)
 
 
 # "Currently, Blue/Green Deployments are supported for RDS for MariaDB, RDS for

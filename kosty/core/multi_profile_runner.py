@@ -534,7 +534,9 @@ class MultiProfileRunner:
         clash = any(other != profile and re.sub(r'[^\w-]', '_', other).lower() == safe.lower()
                     for other in profiles)
         if safe != profile or clash:
-            safe = f"{safe}_{hashlib.sha256(profile.encode('utf-8')).hexdigest()[:8]}"
+            # surrogatepass: a lone surrogate (a name that is not UTF-8, refused by
+            # ConfigManager) hashes instead of raising UnicodeEncodeError
+            safe = f"{safe}_{hashlib.sha256(profile.encode('utf-8', 'surrogatepass')).hexdigest()[:8]}"
         return safe
 
     def _generate_csv_for_profile(self, reporter, profile: str) -> str:
