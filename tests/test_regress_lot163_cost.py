@@ -670,11 +670,13 @@ def test_rds001_serverless_tier1_reader_is_sized_as_the_writer():
 
 @pytest.mark.parametrize("tier", [0, 1])
 def test_rds001_serverless_low_tier_takes_a_provisioned_writer_size(tier):
-    """Tier 0 too; with a writer of another family, the reader is not comparable: kept."""
+    """Tier 0 too; with a writer of another family, a reader that cannot be ordered with it
+    (db.r6g.2xlarge: more vCPUs, the same memory as db.x2g.xlarge) is kept (lot 167: one
+    smaller in both, db.r6g.large, is reported, tests/test_regress_lot167_cost.py)."""
     findings, errors = _idle_run(
         [_db("o-1", cluster="orders", DBInstanceClass="db.x2g.xlarge"),
          _db("o-sv", cluster="orders", DBInstanceClass="db.serverless"),
-         _db("o-2", cluster="orders", DBInstanceClass="db.r6g.large")],
+         _db("o-2", cluster="orders", DBInstanceClass="db.r6g.2xlarge")],
         _cluster(_member("o-1", True, 1), _member("o-sv", False, tier), _member("o-2", False, tier)),
         {"o-1": 35.0, "o-2": 2.0}, {"o-2": 0.0})
     assert (findings, errors) == ([], [])
