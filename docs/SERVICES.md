@@ -416,6 +416,21 @@ DeleteBlueGreenDeployment --delete-target". After switchover, the old blue (`-ol
 any database. If the deployments cannot be read, the error is recorded and no database of those
 engines is reported idle, unused or oversized; the others are judged as usual.
 
+`aws-rds-002` suggests the largest smaller class of the instance's family that its engine
+version offers with its licence model (`DescribeOrderableDBInstanceOptions` with `Engine`,
+`EngineVersion` and `LicenseModel`; for a Multi-AZ instance, a class offered Multi-AZ). If
+that call fails or does not list the family, the classes of the AmazonRDS price list are used
+(Oracle Standard Edition 2 skips sizes: bring-your-own-license offers up to 4xlarge then
+32xlarge or metal, licence-included only `db.x2iedn.4xlarge` in that family). The smallest
+class offered is not reported, and a class several sizes down only while the instance's
+average CPU, scaled to it, stays below twice the threshold.
+
+`aws-sg-003` reports a security group attached to no network interface and referenced by no
+other group's inbound or outbound rule (a group so referenced cannot be deleted). It does not
+read launch templates or launch configurations (an Auto Scaling group at zero capacity keeps
+its groups there): their versions carry user data, which the documented policy does not grant.
+Check them before deleting a reported group.
+
 `aws-secretsmanager-002` skips, as `aws-secretsmanager-001` does, the secrets another AWS service
 manages (`OwningService`: EventBridge, AppFlow, DataSync ...): only that service updates them.
 The secrets of the services with managed rotation (`rds` for RDS, Aurora and DocumentDB master

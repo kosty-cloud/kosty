@@ -2,9 +2,9 @@ from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.services._pricing import (downsize, downsized_processor_features, engine_price_note,
-                                                    fits_burst_baseline, rds_cluster_monthly, rds_monthly,
-                                                    standby_windows_monthly, standby_windows_note)
+from kosty.providers.aws.services._pricing import (_METAL_UNITS, _size_units, downsize, downsize_to,
+                                                    downsized_processor_features, engine_price_note, fits_burst_baseline,
+                                                    next_smaller_size, rds_cluster_monthly, rds_monthly)
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.core.config import resolve_threshold
 from kosty.providers.aws.error_utils import handle_check_error
@@ -30,9 +30,8 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
     account_id = get_account_id(session)
     cpu_threshold = resolve_threshold(kwargs, 'cpu_threshold', 'rds_cpu', 20)
     findings = []
-    size_order = ['nano', 'micro', 'small', 'medium', 'large', 'xlarge', '2xlarge', '4xlarge', '8xlarge',
-                  '12xlarge', '16xlarge', '24xlarge', '32xlarge']
-    min_cache = {}
+    offered_cache = {}
+    targets = {}
     try:
         end = datetime.now(timezone.utc)
         days = metric_window_days(days)   # at most the 455 days CloudWatch keeps
@@ -54,30 +53,43 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                 continue  # created inside the window: not enough history to judge
             engine, version = db['Engine'], db.get('EngineVersion', '')
             instance_class = db['DBInstanceClass']
-            cache_key = f"{engine}:{version}"
-            if cache_key not in min_cache:
-                # Smallest orderable class of each family (db.t3, db.t4g, db.r6g
-                # ...): a db.t4g.micro is the smallest of its family even when
-                # db.t3.micro is listed first.
+            licence = db.get('LicenseModel')
+            cache_key = (engine, version, licence)
+            if cache_key not in offered_cache:
+                # The classes the engine version offers with the instance's licence model,
+                # per family (DescribeOrderableDBInstanceOptions, LicenseModel filter: without
+                # it every licence model's classes came back, and an Oracle SE2
+                # licence-included db.x2iedn.4xlarge, the only size of that family it offers,
+                # was moved to the bring-your-own-license db.x2iedn.2xlarge). A class is
+                # Multi-AZ when one of its options (one per storage type ...) is.
                 try:
-                    smallest = {}
-                    for page in rds.get_paginator('describe_orderable_db_instance_options').paginate(Engine=engine, EngineVersion=version):
+                    families = {}
+                    params = {'Engine': engine, 'EngineVersion': version}
+                    if licence:
+                        params['LicenseModel'] = licence
+                    for page in rds.get_paginator('describe_orderable_db_instance_options').paginate(**params):
                         for opt in page['OrderableDBInstanceOptions']:
-                            family, _, size = opt['DBInstanceClass'].rpartition('.')
-                            rank = size_order.index(size) if size in size_order else 999
-                            if rank < smallest.get(family, (999, None))[0]:
-                                smallest[family] = (rank, opt['DBInstanceClass'])
-                    min_cache[cache_key] = {family: klass for family, (_, klass) in smallest.items()}
+                            klass = opt['DBInstanceClass']
+                            offered = families.setdefault(instance_family(klass), {})
+                            offered[klass] = offered.get(klass) or opt.get('MultiAZCapable') is not False
+                    offered_cache[cache_key] = families
                 except Exception as _exc:
-                    handle_check_error(_exc)  # recorded; fall back to the family rule below
-                    min_cache[cache_key] = None
-            smallest_of_family = (min_cache[cache_key] or {}).get(instance_class.rpartition('.')[0])
-            if smallest_of_family == instance_class:
+                    handle_check_error(_exc)  # recorded; the price list's classes below
+                    offered_cache[cache_key] = None
+            family = (offered_cache[cache_key] or {}).get(instance_family(instance_class))
+            if family is not None:
+                # a Multi-AZ instance moves to a class offered Multi-AZ
+                target = _largest_smaller(instance_class, [klass for klass, multi_az in family.items()
+                                                           if multi_az or not db.get('MultiAZ')])
+            elif _smallest_rds_size(instance_class, engine):
                 continue
-            # Orderable answer unknown, or without this (previous-generation)
-            # family: the family rule decides.
-            if smallest_of_family is None and _smallest_rds_size(instance_class, engine):
-                continue
+            else:
+                # Orderable answer unknown, or without this (previous-generation) family:
+                # the price list's classes of the engine and licence model
+                target = _price_list_target(instance_class, engine, licence)
+            if target == _SMALLEST:
+                continue   # the smallest class offered: nothing smaller to move to
+            targets[db['DBInstanceIdentifier']] = target
             candidates.append(db)
         # the readers of an Aurora global database's secondary cluster or of an
         # Aurora replica cluster: DR, sized like their primary too
@@ -119,10 +131,16 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
 
                         def monthly(klass, multi_az=False):
                             return rds_monthly(klass, db.get('Engine'), db.get('LicenseModel'), features(klass), multi_az)
-                        saving, target = downsize(instance_class, monthly)
-                        saving = max(saving, 0.0)   # a dearer smaller class saves nothing (_no_saving_note)
+                        target = targets[db['DBInstanceIdentifier']]
+                        saving = max(downsize_to(instance_class, target, monthly), 0.0)   # a dearer smaller
+                        # class saves nothing (_no_saving_note)
                         if not fits_burst_baseline(instance_class, target, avg):
                             continue  # above the smaller class's CPU baseline: surplus credits billed
+                        units, target_units = _class_units(instance_class), _class_units(target)
+                        if units and target_units and avg * units / target_units >= 2 * cpu_threshold:
+                            # a class several sizes down (the next ones not offered): it would run
+                            # above twice the threshold, more than the next size (half) is allowed
+                            continue
                         writer = failover.get(db['DBInstanceIdentifier'])
                         floor = classes.get(writer)
                         if writer and not (size_units(target) and size_units(floor)
@@ -134,14 +152,8 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                                 blue_green.append(blue_green_members(rds))
                             if blue_green_role(db, blue_green[0])[0] in ('target', 'invalid', 'unknown'):
                                 continue  # green copy (or deployments unreadable: error recorded)
-                        savings = (max(downsize(instance_class, lambda klass: monthly(klass, True))[0], 0.0)
+                        savings = (max(downsize_to(instance_class, target, lambda klass: monthly(klass, True)), 0.0)
                                    if db.get('MultiAZ') else saving)
-                        # Multi-AZ: the standby's Windows licence fee is not counted (rds_monthly)
-                        windows = (round(standby_windows_monthly(instance_class, db.get('Engine'), db.get('LicenseModel'),
-                                                                 features(instance_class))
-                                         - standby_windows_monthly(target, db.get('Engine'), db.get('LicenseModel'),
-                                                                   features(target)), 2)
-                                   if db.get('MultiAZ') and target and savings else 0.0)
                         if multi_az_cluster_member(db):
                             # its instances cannot be modified alone: the cluster is
                             # reported once every member is oversized
@@ -154,11 +166,11 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                             severity=Severity.HIGH, finding_type=FindingType.COST,
                             risk=f"Low CPU — downsize to {target or 'a smaller class'}"
                                  + (" (Multi-AZ: both instances)" if db.get('MultiAZ') else "")
+                                 + _skipped_sizes_note(db, target)
                                  + (f" (Aurora failover target: not below writer {writer}'s {floor})"
                                     if writer else "")
                                  + engine_price_note(db.get('Engine'), db.get('LicenseModel'), db['DBInstanceClass'],
                                                      db.get('ProcessorFeatures'))
-                                 + standby_windows_note(windows, lower=True)
                                  + ("" if savings else _no_saving_note(instance_class, target, monthly)),
                             arn=db['DBInstanceArn'],
                             monthly_savings=savings,
@@ -201,6 +213,16 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _skipped_sizes_note(db, target) -> str:
+    """Say why the smaller class is not the family's next size: the next ones are not offered
+    for the instance's engine and licence model (Multi-AZ)."""
+    if not target or target == next_smaller_size(db['DBInstanceClass']):
+        return ''
+    licence = db.get('LicenseModel')
+    return (f" (the next smaller {'Multi-AZ ' if db.get('MultiAZ') else ''}class {db.get('Engine')} offers"
+            + (f" with {licence})" if licence else ")"))
 
 
 def _no_saving_note(instance_class, target, monthly) -> str:
@@ -282,3 +304,62 @@ def _smallest_rds_size(instance_class: str, engine=None) -> bool:
                     'db.x2idn': '16xlarge', 'db.x2iezn': '2xlarge',
                     'db.m1': 'small', 'db.m2': 'xlarge', 'db.m3': 'medium'}.get(
         family, 'micro' if family.startswith('db.t') else 'large')
+
+
+# Families whose sizes, for an engine and licence model, skip sizes of the family ladder
+# (_pricing.next_smaller_size) other than at the bottom (_smallest_rds_size): the sizes
+# offered, from the AmazonRDS us-east-1 price list (2026-12-10; Single-AZ and Multi-AZ rows,
+# both offer the same sizes). Oracle SE2 bring-your-own-license offers up to 4xlarge, then
+# 32xlarge / metal only; SE2 licence-included only db.x2iedn.4xlarge in its family. Every
+# other engine and licence model of the price list offers its families' ladders
+# (tests/test_regress_lot185_cost.py checks each offered class).
+_SE2_METAL = ('large', 'xlarge', '2xlarge', '4xlarge', 'metal')
+_ENGINE_SIZES = {
+    ('oracle-se2', 'bring-your-own-license'): {
+        'db.m6i': _SE2_METAL[:4] + ('32xlarge', 'metal'), 'db.r6i': _SE2_METAL[:4] + ('32xlarge', 'metal'),
+        'db.m6id': _SE2_METAL, 'db.r6id': _SE2_METAL,
+        'db.m7i': _SE2_METAL[:4] + ('metal-24xl', 'metal-48xl'), 'db.r7i': _SE2_METAL[:4] + ('metal-24xl', 'metal-48xl'),
+        'db.m8i': _SE2_METAL[:4] + ('metal-48xl', 'metal-96xl'), 'db.r8i': _SE2_METAL[:4] + ('metal-48xl', 'metal-96xl'),
+        'db.x2idn': ('metal',), 'db.x2iedn': _SE2_METAL[1:], 'db.x2iezn': ('2xlarge', '4xlarge', 'metal'),
+    },
+    ('oracle-se2', 'license-included'): {'db.x2iedn': ('4xlarge',)},
+}
+
+# _largest_smaller: no smaller class offered
+_SMALLEST = 'smallest'
+
+
+def _class_units(instance_class):
+    """Size of a class in 'large' units (a bare metal one: its family's largest size), or None."""
+    family, _, size = str(instance_class or '').rpartition('.')
+    units = _size_units(size)
+    if units is None and size == 'metal':
+        units = _METAL_UNITS.get(family.split('.')[-1])
+    return units
+
+
+def _largest_smaller(instance_class, offered):
+    """The largest class of *offered* smaller than *instance_class* (at one size, the
+    virtualized class rather than the metal one), _SMALLEST when none is, None when its size
+    cannot be compared (Oracle's db.r5.2xlarge.tpc2.mem4x ...)."""
+    units = _class_units(instance_class)
+    if units is None:
+        return None
+    smaller = [(_class_units(klass), 'metal' not in klass.rpartition('.')[2], klass) for klass in offered
+               if (_class_units(klass) or units) < units]
+    return max(smaller)[2] if smaller else _SMALLEST
+
+
+def _price_list_target(instance_class, engine, licence):
+    """The smaller class to move to when the orderable classes are unknown: the largest one
+    the price list offers for the engine and licence model in _ENGINE_SIZES (the -cdb engine
+    as its engine; no licence model: licence-included, as _pricing prices it), else the
+    family's next size."""
+    engine = str(engine or '').strip().lower()
+    engine = engine[:-len('-cdb')] if engine.endswith('-cdb') else engine
+    model = str(licence or '').strip().lower() or 'license-included'
+    family = str(instance_class).rpartition('.')[0]
+    sizes = _ENGINE_SIZES.get((engine, model), {}).get(family)
+    if sizes is None:
+        return next_smaller_size(instance_class)
+    return _largest_smaller(instance_class, [f"{family}.{size}" for size in sizes])

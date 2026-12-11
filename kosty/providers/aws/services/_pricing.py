@@ -365,13 +365,12 @@ _SQLSERVER_EDITIONS = ('sqlserver-ee', 'sqlserver-se', 'sqlserver-web')
 # SQL Server instances"); "Microsoft charges for a minimum of 4 vCPUs for the SQL Server
 # licenses" ("DB instance classes that support Optimize CPU"; said of the SQL Server licence
 # only). Multi-AZ: the instance is billed twice (the price list's Multi-AZ instance prices are
-# twice the Single-AZ ones), the SQL Server licence once: "RDS optimizes to reduce SQL Server
-# software charges for only a single active node" (What's New, 2025-12, "Amazon RDS for SQL
-# Server launches optimize CPU with new generation instances"). Whether the standby's Windows
-# licence is billed is not documented (the fee file has no deployment option; "no additional
-# licensing requirements for Multi-AZ deployments", "Licensing Microsoft SQL Server on Amazon
-# RDS"): counted once too, so no saving is overstated, and the risk says what it would add
-# (standby_windows_note).
+# twice the Single-AZ ones), and so is the Windows licence: the AmazonRDS price list's
+# WindowsLicenseMultiplier column is 2 on every Multi-AZ "Unbundled Licensing" SQL Server row
+# (391 rows, 1 on the 431 Single-AZ ones, bulk file 2026-12-10). The SQL Server licence is
+# billed once (no such multiplier): "RDS optimizes to reduce SQL Server software charges for
+# only a single active node" (What's New, 2025-12, "Amazon RDS for SQL Server launches
+# optimize CPU with new generation instances").
 SQLSERVER_WINDOWS_VCPU_HOURLY = 0.046
 SQLSERVER_LICENCE_VCPU_HOURLY = {'sqlserver-ee': 0.375, 'sqlserver-se': 0.12, 'sqlserver-web': 0.017}
 _SQLSERVER_LICENCE_MIN_VCPUS = 4
@@ -677,11 +676,17 @@ def downsize(instance_type: str, monthly):
     not 50%. (0, target) when a price is unknown.
     """
     target = next_smaller_size(instance_type)
+    return downsize_to(instance_type, target, monthly), target
+
+
+def downsize_to(instance_type: str, target, monthly) -> float:
+    """Monthly saving of moving *instance_type* to the smaller *target*: the difference of
+    the two prices, 0 when a price (or the target) is unknown."""
     current = monthly(instance_type)
     if not target or not current:
-        return 0.0, target
+        return 0.0
     smaller = monthly(target)
-    return (round(current - smaller, 2) if smaller else 0.0), target
+    return round(current - smaller, 2) if smaller else 0.0
 
 
 # Burstable sizes: size -> (vCPUs, baseline CPU % per vCPU). EC2 User Guide, "Key
@@ -998,8 +1003,8 @@ def _rds_table(engine, license_model, instance_class=None) -> dict:
 
 def _sqlserver_fees(instance_class, engine, license_model, processor_features=None):
     """$/hour of the licence fees billed per vCPU on top of an RDS for SQL Server instance
-    price (unbundled families): (on each instance, on the active instance only), (0, 0)
-    when there are none, None when the vCPUs are unknown."""
+    price (unbundled families): (on each instance: Windows, on the active instance only: SQL
+    Server), (0, 0) when there are none, None when the vCPUs are unknown."""
     engine = str(engine or '').strip().lower()
     model = str(license_model or '').strip().lower()
     if (str(instance_class or '').rpartition('.')[0] not in _SQLSERVER_UNBUNDLED
@@ -1033,8 +1038,8 @@ def rds_monthly(instance_class: str, engine=None, license_model=None, processor_
     billed apart (with its licence fees per vCPU: *processor_features*, the instance's
     ProcessorFeatures, give its vCPUs) at their own prices, every other engine at the MySQL
     ones (MariaDB costs the same; engine_price_note says when the engine's price differs).
-    *multi_az*: both instances of a Multi-AZ deployment (twice the instance price, SQL
-    Server's licence fees once).
+    *multi_az*: both instances of a Multi-AZ deployment (twice the instance price and the
+    Windows licence fee, SQL Server's licence fee once).
     """
     single = _rds_instance_monthly(instance_class, engine, license_model)
     # (no fee without a price: the vCPUs are known for the priced classes only)
@@ -1042,22 +1047,7 @@ def rds_monthly(instance_class: str, engine=None, license_model=None, processor_
     single = round(single + round((each + active) * HOURS_PER_MONTH, 2), 2)
     if not multi_az:
         return single
-    return round(2 * single - round((each + active) * HOURS_PER_MONTH, 2), 2)
-
-
-def standby_windows_monthly(instance_class, engine=None, license_model=None, processor_features=None) -> float:
-    """The Windows licence fee of one SQL Server instance of the unbundled families, $/month
-    (0.0 when there is none or it is unknown): what a Multi-AZ standby would add if billed."""
-    fees = _sqlserver_fees(instance_class, engine, license_model, processor_features)
-    return round(fees[0] * HOURS_PER_MONTH, 2) if fees else 0.0
-
-
-def standby_windows_note(amount, lower=False) -> str:
-    """The standby's Windows licence fee, not counted (rds_monthly), when it is one (*lower*:
-    how much less it would be on a smaller class)."""
-    if amount <= 0:
-        return ''
-    return f" (the standby's Windows licence fee, ${amount:.2f}/mo {'lower ' if lower else ''}if billed, not included)"
+    return round(2 * single - round(active * HOURS_PER_MONTH, 2), 2)
 
 
 def sqlserver_max_vcpus(instance_class):
@@ -1125,7 +1115,7 @@ def downsized_processor_features(instance_class, target, processor_features):
 
 
 def rds_standby_monthly(instance_class: str, engine=None, license_model=None, processor_features=None) -> float:
-    """What the standby of a Multi-AZ DB instance costs: one instance, without SQL Server's
-    licence fees, counted for the active instance only (rds_monthly)."""
+    """What the standby of a Multi-AZ DB instance costs: one instance and its Windows licence
+    fee, without SQL Server's licence fee, billed for the active instance only (rds_monthly)."""
     return round(rds_monthly(instance_class, engine, license_model, processor_features, multi_az=True)
                  - rds_monthly(instance_class, engine, license_model, processor_features), 2)

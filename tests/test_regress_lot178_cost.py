@@ -752,13 +752,13 @@ def test_rds_002_unpriced_target_is_named():
     from kosty.providers.aws.services.rds import check_oversized_instances as mod
     with patch.object(mod, "rds_monthly", side_effect=lambda klass, *a: {"db.r5.4xlarge": 1360.72}.get(klass, 0.0)):
         [finding] = _oversized(_db("oracle-ee", "db.r5.4xlarge", LicenseModel="bring-your-own-license"),
-                               orderable=["db.r5.large"])
+                               orderable=["db.r5.large", "db.r5.2xlarge", "db.r5.4xlarge"])
     assert finding.monthly_savings == 0
     assert finding.risk == "Low CPU — downsize to db.r5.2xlarge (price unknown for db.r5.2xlarge)"
 
 
 def test_rds_002_unpriced_class_still_says_so():
-    [finding] = _oversized(_db("mysql", "db.zz9.2xlarge"), orderable=["db.zz9.large"])
+    [finding] = _oversized(_db("mysql", "db.zz9.2xlarge"), orderable=["db.zz9.large", "db.zz9.xlarge"])
     assert finding.risk == "Low CPU — downsize to db.zz9.xlarge (price unknown for db.zz9.2xlarge)"
 
 
