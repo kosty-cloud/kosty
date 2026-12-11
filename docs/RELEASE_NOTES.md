@@ -561,10 +561,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - Each "TOP COST SAVINGS" line counts its cost findings, not the security findings of the
     same service.
   - The per-command savings (console rows, top savings, CSV rows, `--profiles` CSV and JSON,
-    dashboard cards and chart) are whole cents adding up exactly to the total: each rounded
-    alone, a row could be a cent off (rows $7.59 + $3.80 + $3.80, account total $15.19, under a
-    $15.18 total, as in 3.13.0); a row may now show a cent less or more than before. The
-    dashboard total rounds as the CLI's (Python's `round`): it could be a cent above.
+    dashboard cards and chart) are whole cents adding up exactly to the total. Each was rounded
+    alone, so the rows could add up to a few cents more or less than the total (up to 4 cents
+    measured with 3.13.0; rows $7.59 + $3.80 + $3.80, account total $15.19, under a $15.18
+    total): each row now changes by at most a cent, an account total by up to a few cents.
+    Every savings total is added left to right, on every Python and on the dashboard: on Python
+    3.12 and later (not the Docker image, Python 3.11), whose `sum()` compensates rounding
+    errors, a total may differ by a cent from 3.13.0 there (0.001 + 0.092 + 0.302: $0.40, $0.39
+    with 3.13.0 on Python 3.13). The dashboard total rounds as the CLI's (Python's `round`) and
+    equals it; it could be a cent above.
   - Every JSON report has a top-level `pricing_basis`: the savings are estimates at us-east-1
     On-Demand list prices, in USD, whatever the region; the console prints it as a
     "Pricing basis:" line with the savings. The dollar figures are unchanged.
@@ -2386,7 +2391,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   dashboard cards and chart. The cents are now attributed by largest remainder from the
   unrounded amounts (each row within a cent of its exact value, the headline unchanged), the
   same way in the dashboard, whose total also rounds as Python does (it rounded `x * 100`,
-  itself rounded: $10.05 for a CLI total of $10.04).
+  itself rounded: $10.05 for a CLI total of $10.04). Review: every savings total (headline,
+  account, profile, `--profiles` summary) is added left to right as the dashboard adds it:
+  `sum()` compensates rounding errors since Python 3.12, so 0.001 + 0.092 + 0.302 was $0.39 on
+  Python 3.13 and $0.40 on 3.10 and on the dashboard. An infinite figure (a corrupt price) no
+  longer stops the report (OverflowError): its rows are rounded alone, `$inf` as in 3.13.0.
 - **`audit --profiles` and `./output` before the scan:** without save_to, `./output` was only
   checked for confinement before the scan: a read-only current directory or `./output` was
   found after scanning every profile ("Permission denied", exit 1), while `--save-to output`
@@ -2404,7 +2413,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   written only. A refused `.sha256` gets no note on what is left there.
 - **Tests:** the alarms of the lot 101 and lot 169 tests ended with `alarm(0)`, cancelling an
   alarm set around pytest (the merge gate's timeout); the alarm is put back, minus the time
-  spent. The IAM wildcard intersection (`_patterns_meet`) is tested on pairs whose literal
+  spent (with the default action when the handler before was not set from Python). The IAM wildcard intersection (`_patterns_meet`) is tested on pairs whose literal
   ends agree, so that the automaton decides (`?a?` and `?b?` meet nowhere).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)

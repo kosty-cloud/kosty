@@ -318,8 +318,12 @@
                 Object.values(best).forEach(([value, group]) => { owned.set(group, (owned.get(group) || 0) + value); });
                 // dedupSavings of the same values, in the same order
                 const total = roundCents(Object.values(best).reduce((a, [value]) => a + value, 0));
-                const cents = attributedCents([...owned.values()], total);
                 const out = {};
+                if (!Number.isFinite(total * 100)) {   // an infinite figure: each rounded alone, as the CLI
+                    owned.forEach((value, group) => { out[group] = Math.round(value * 100) / 100; });
+                    return out;
+                }
+                const cents = attributedCents([...owned.values()], total);
                 [...owned.keys()].forEach((group, i) => { out[group] = cents[i] / 100; });
                 return out;
             };

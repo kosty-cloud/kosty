@@ -34,6 +34,7 @@ from .interrupts import run_async
 import hashlib
 import json
 import csv
+import math
 import os
 from datetime import datetime, timezone
 from io import StringIO
@@ -210,11 +211,15 @@ class CostOptimizationReporter:
         # the same values in the same order); each rounded on its own, the rows and the
         # account totals could be a cent off the headline.
         headline = deduplicated_savings((key, value) for key, (value, _owner) in best.items())
-        cents = dict(zip(owned, attributed_cents(list(owned.values()), headline)))
+        if math.isfinite(headline * 100):
+            figures = {owner: cents / 100 for owner, cents in
+                       zip(owned, attributed_cents(list(owned.values()), headline))}
+        else:   # an infinite figure (a corrupt price): each row rounded alone, as 3.13.0 did ($inf)
+            figures = {owner: round(value, 2) for owner, value in owned.items()}
         for account_id, account_data in self.results.items():
             for service, service_data in account_data.items():
                 for command, command_data in service_data.items():
-                    command_data['monthly_savings'] = cents.get((account_id, service, command), 0) / 100
+                    command_data['monthly_savings'] = figures.get((account_id, service, command), 0)
 
     def generate_summary_report(self) -> str:
         """Build the console summary printed at the end of every scan.
