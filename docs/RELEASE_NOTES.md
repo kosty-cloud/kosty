@@ -559,10 +559,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     Deny's exception, none on a Deny: an own-user / own-role write through
     `user/${aws:PrincipalTag/name}` counts, so does a rewrite of a named boundary through
     `policy/${aws:username}-boundary` (more findings); `${*}`, `${?}`, `${$}` are the literal
-    characters (`role/${*}` is no wildcard: fewer findings). A document without
-    `"Version": "2012-10-17"` (none, or 2008-10-17) has no variables: `${aws:username}` there is
-    the text itself, so `user/${aws:username}` in it is not one's own user (3.13.0 read it as
-    such, Allow and Deny).
+    characters (`role/${*}` is no wildcard: fewer findings).
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
@@ -2388,8 +2385,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `policy/${aws:username}-boundary` now closes the rewrite it named. Only in a document with
   `"Version": "2012-10-17"`: without it (or with 2008-10-17), "variables like ${aws:username} are
   treated as literal strings" (IAM User Guide, "Using variables in policies"); a review of this
-  lot found such a Deny applied to the user's own policy, and kosty (3.13.0 included) read
-  `user/${aws:username}` in such a document as one's own user.
+  lot found such a Deny applied to the user's own policy, and earlier 3.13.1 builds read
+  `user/${aws:username}` in such a document as one's own user. No change from 3.13.0, which did
+  not model grants on one's own user or own policies.
 - **`${*}`, `${?}`, `${$}` (lot 175):** IAM's special characters were read as wildcards
   (`role/${*}` as `role/*`: AttachRolePolicy, AssumeRoleWildcard); they are the literal
   characters (IAM User Guide, "Special characters"), and no IAM name holds `*` or `?`.

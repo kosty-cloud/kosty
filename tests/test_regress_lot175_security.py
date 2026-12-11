@@ -526,14 +526,16 @@ def test_literal_dollar_meets_a_written_dollar():
     assert not _patterns_meet(f'c{_LITERAL_STAR}d', 'cxd')
 
 
-@pytest.mark.parametrize('value', ['arn:*:s3:::mybucket', 'arn:aws*:s3:::mybucket', 'arn:a?s:s3:::mybucket'])
+@pytest.mark.parametrize('value', ['arn:*:s3:::mybucket', 'arn:aws*:s3:::mybucket', 'arn:a?s:s3:::mybucket',
+                                   'ar*:aws:s3:::mybucket'])
 def test_stringlike_bucket_arn_needs_a_literal_partition(value):
     """Review of lot 175: the bucket-name reading ran before the StringLike rule: arn:*:s3:::mybucket
     was pinned, yet a foreign alarm named x:s3:::mybucket matches it."""
     import fnmatch
     from kosty.providers.aws.policy_utils import public_statements
     if '?' not in value:
-        assert fnmatch.fnmatchcase('arn:aws:cloudwatch:us-east-1:999988887777:alarm:x:s3:::mybucket', value)
+        assert fnmatch.fnmatchcase('arn:aws:cloudwatch:us-east-1:999988887777:alarm:x:s3:::mybucket', value) or \
+            fnmatch.fnmatchcase('arn:aws:cloudwatch:us-east-1:999988887777:alarm:x:aws:s3:::mybucket', value)
     assert public_statements(_doc('StringLike', 'aws:SourceArn', value))
     assert not public_statements(_doc('ArnLike', 'aws:SourceArn', value))   # per field: one bucket
     assert not public_statements(_doc('StringLike', 'aws:SourceArn', 'arn:aws:s3:::mybucket'))
