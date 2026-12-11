@@ -612,6 +612,26 @@ def _config_io(call, path: str):
             f"Config file {path}: not read, the network share does not answer ({exc})") from None
 
 
+def _config_present(path: str, searched: bool = True) -> bool:
+    """os.path.exists(*path*) that tells "absent" (no such file, a parent that is no
+    directory) from "cannot be looked for" (a directory on the way kosty cannot search):
+    a configuration error, not a run without the config file (its role_arn / regions
+    skipped: the default credentials' own account scanned). *searched*: one of the
+    places kosty looks in by itself (the error suggests --config-file)."""
+    if os.path.exists(path):
+        return True
+    try:
+        os.stat(path)
+    except PermissionError:
+        where = os.path.dirname(path) or 'the current directory'
+        raise ConfigValidationError(
+            f"Config file {path}: cannot tell whether it exists ({where} cannot be searched: permission "
+            f"denied){'; fix the permissions, or give --config-file' if searched else ''}") from None
+    except (OSError, ValueError):
+        return False   # as os.path.exists: absent
+    return True
+
+
 def _not_utf8(text: Any) -> bool:
     """*text* holds a lone surrogate: bytes that are not UTF-8 (PEP 383, `--profile $'\\xff'`)
     or a "\\udcff" escape in kosty.yaml, no text a console or a file name can take."""
@@ -621,6 +641,13 @@ def _not_utf8(text: Any) -> bool:
 def _not_utf8_profile(name: str) -> str:
     # `audit --profiles --output json|csv|all` crashed naming the profile's report
     # (UnicodeEncodeError) after the whole scan, no report written
+    pair = re.search('[\ud800-\udbff][\udc00-\udfff]', name)
+    if pair:
+        # "\ud83d\ude00" (JSON's way to write U+1F600): PyYAML keeps two lone surrogates
+        high, low = (ord(char) for char in pair.group())
+        code = 0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00)
+        return (f"profile name {name!r} is not UTF-8 text (YAML does not join the escape pair "
+                f"\\u{high:x}\\u{low:x}): write the character itself, or \\U{code:08X}")
     return (f"profile name {name!r} is not UTF-8 text (a byte that is not UTF-8, shown as \\udcXX, "
             "or a lone surrogate): write it in UTF-8")
 
@@ -827,19 +854,18 @@ class ConfigManager:
             if not str(self.config_file).strip():
                 # config_file="" (an unset variable) read ./kosty.yaml instead
                 raise ConfigValidationError("config_file is empty: a path to kosty.yaml (or None)")
-            if _config_io(lambda: os.path.exists(self.config_file), self.config_file):
+            if _config_io(lambda: _config_present(self.config_file, searched=False), self.config_file):
                 return self.config_file
             raise ConfigNotFoundError(f"Config file not found: {self.config_file}")
         
         for filename in ['kosty.yaml', 'kosty.yml', '.kosty.yaml', '.kosty.yml']:
-            if _config_io(lambda: os.path.exists(filename), filename):
+            if _config_io(lambda: _config_present(filename), filename):
                 return filename
 
         home_config = Path.home() / '.kosty' / 'config.yaml'
-        # os.path.exists, as for ./kosty.yaml: ~/.kosty that cannot be searched is no
-        # config file (Path.exists raised PermissionError there, a traceback); a
-        # config.yaml found but unreadable is the read's config error, as ./kosty.yaml's.
-        if _config_io(lambda: os.path.exists(home_config), str(home_config)):
+        # as ./kosty.yaml: ~/.kosty that cannot be searched is a config error (Path.exists
+        # raised PermissionError there, a traceback, on Python 3.10-3.13; False on 3.14)
+        if _config_io(lambda: _config_present(str(home_config)), str(home_config)):
             return str(home_config)
         
         return None

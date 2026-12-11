@@ -60,9 +60,11 @@ Kosty searches for configuration files in this order:
 3. **Home directory** (lowest priority)
    - `~/.kosty/config.yaml`
 
-If no configuration file is found, Kosty uses hardcoded defaults. A directory kosty cannot
-search (no `x` permission on the current directory or on `~/.kosty`) is taken as holding no
-configuration file; a configuration file found but unreadable is a configuration error (exit 1).
+If no configuration file is found, Kosty uses hardcoded defaults. A file kosty cannot look for
+(no `x` permission on the current directory, on `~/.kosty` or on the directory of
+`--config-file`) is a configuration error (exit 1, "cannot tell whether it exists"), not a run
+without it: fix the permissions, or name the file with `--config-file`. A configuration file
+found but unreadable is a configuration error too.
 The file is looked for and read once: the "Config:" line printed with the credentials names the
 file read, without looking for it again.
 
@@ -119,7 +121,8 @@ Profile names are kept as written: `123456789012:` or `012345670123:` (account i
 `no:` or `1.50:` are the profile names `123456789012`, `012345670123`, `no` and `1.50`,
 not the numbers or booleans YAML would read. A profile name must be UTF-8 text: a `"\udcff"`
 escape (a lone surrogate), or `--profile` with bytes that are not UTF-8, is a configuration
-error (exit 1) before the credentials. A key written twice in kosty.yaml (two
+error (exit 1) before the credentials. YAML does not join a JSON-style escape pair
+(`"\ud83d\ude00"`): write the character itself, or `"\U0001F600"`. A key written twice in kosty.yaml (two
 `default:` blocks, two profiles with the same name) is warned about: the last one wins.
 
 ### Profile Configuration Options

@@ -383,7 +383,10 @@ memory than another one is not (a `db.t4g.medium` next to a `db.r6g.4xlarge`); r
 cannot be ordered so (more vCPUs but no more memory: `db.m6g.8xlarge` and `db.r6g.4xlarge`, 128
 GiB each) all may be, and so may a reader of unknown size (bare metal, a family kosty has no
 vCPU / memory figures for, a Serverless v2 reader in tiers 2-15); a Serverless v2 reader in tier
-0 or 1 is sized as the writer ("at least as large as the writer"). While the writer
+0 or 1 is sized as the writer ("at least as large as the writer"), up to the cluster's
+`MaxCapacity` (DescribeDBClusters `ServerlessV2ScalingConfiguration`, 2 GiB per ACU): below the
+writer's memory it is the writer scaled down to that memory, and when `MaxCapacity` cannot be
+read it outsizes only readers of the writer's family. While the writer
 is in use, `aws-rds-001` does not call those readers idle, and `aws-rds-002` downsizes them only
 to a class of the writer's family at least the size of the writer's (or of the class it suggests
 for the writer); never when the sizes cannot be compared (`db.serverless`, another family). The

@@ -48,12 +48,12 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                and not created_after(db.get('InstanceCreateTime'), start)]  # too new to judge  # Serverless v2 scales itself
         # the readers of an Aurora global database's secondary cluster or of an
         # Aurora replica cluster: disaster recovery too
-        aurora = {}
-        dr = aurora_dr_clusters(rds, dbs, members=aurora)
+        aurora, max_acus = {}, {}
+        dr = aurora_dr_clusters(rds, dbs, members=aurora, max_acus=max_acus)
         dbs = [db for db in dbs if db.get('DBClusterIdentifier') not in dr]
         # the reader a failover promotes is the standby of its writer
         # (_engines.aurora_failover_readers): not idle while the writer is used
-        failover = aurora_failover_readers(aurora, listed)
+        failover = aurora_failover_readers(aurora, listed, max_acus)
         cpu = metric_values(cw, [(db['DBInstanceIdentifier'], 'AWS/RDS', 'CPUUtilization',
                                   [{'Name': 'DBInstanceIdentifier', 'Value': db['DBInstanceIdentifier']}])
                                  for db in dbs], start, end, 3600, 'Average') if dbs else {}
