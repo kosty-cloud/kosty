@@ -387,7 +387,13 @@ vCPU / memory figures for, a Serverless v2 reader in tiers 2-15); a Serverless v
 0 or 1 is sized as the writer ("at least as large as the writer"), up to the cluster's
 `MaxCapacity` (DescribeDBClusters `ServerlessV2ScalingConfiguration`, 2 GiB per ACU): below the
 writer's memory it is the writer scaled down to that memory, and when `MaxCapacity` cannot be
-read it outsizes only readers of the writer's family. While the writer
+read it outsizes only readers of the writer's family. "Each Aurora serverless writer or reader
+can scale between the minimum and maximum capacity values" (Aurora User Guide, "How Aurora
+serverless works"): with a `MinCapacity` above the writer's memory, a tier 0 / 1 Serverless v2
+reader is the writer scaled up to `MinCapacity` x 2 GiB, larger than the readers smaller than
+that; in tiers 2-15 `MinCapacity` is a floor only (the readers smaller than it are no target,
+the Serverless v2 reader always may be). No `MinCapacity` floor without a provisioned writer to
+take the vCPUs from. While the writer
 is in use, `aws-rds-001` does not call those readers idle, and `aws-rds-002` downsizes them only
 to a class of the writer's family at least the size of the writer's (or of the class it suggests
 for the writer); never when the sizes cannot be compared (`db.serverless`, another family). The
