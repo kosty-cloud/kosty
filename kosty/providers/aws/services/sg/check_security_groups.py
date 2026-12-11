@@ -111,10 +111,11 @@ def check_unused_security_groups(session: 'boto3.Session', region: str, **kwargs
         for eni in iter_items(ec2, 'describe_network_interfaces', 'NetworkInterfaces'):
             for sg in eni.get('Groups', []):
                 used_sgs.add(sg['GroupId'])
-        # A group another group's rules reference cannot be deleted ("The security group can't
-        # be referenced by a rule in another security group", Amazon VPC User Guide, "Delete a
-        # security group"; DependencyViolation): in use. A rule of the group on itself does
-        # not count ("another").
+        # A group another group's rules in the account reference cannot be deleted while they
+        # do ("The security group can't be referenced by a rule in another security group",
+        # Amazon VPC User Guide, "Delete a security group"; DependencyViolation): in use. A rule
+        # of the group on itself does not count ("another"); a peered VPC's stale rule in
+        # another account is not listed here (nor does it block deletion).
         for sg_id, sg in all_sgs.items():
             for rule in (sg.get('IpPermissions') or []) + (sg.get('IpPermissionsEgress') or []):
                 for pair in rule.get('UserIdGroupPairs') or []:

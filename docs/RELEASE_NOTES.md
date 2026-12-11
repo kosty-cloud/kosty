@@ -602,11 +602,12 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     prices (an Oracle Standard Edition 2 bring-your-own-license `db.r6i.32xlarge` moves to its
     `db.r6i.4xlarge`). 3.13.0 read the orderable classes of every licence model: a
     licence-included SE2 `db.x2iedn.4xlarge`, the only size of its family offered there, was
-    reported, and no longer is (fewer findings). A class several sizes down is suggested only
-    while the instance's CPU, scaled to it, stays below twice the threshold (fewer findings).
-  - sg-003 no longer reports a security group that another group's rules reference (it cannot
-    be deleted; fewer findings); its risk says launch templates and launch configurations are
-    not read.
+    reported, and no longer is (fewer findings). A class several sizes down (not the family's
+    next size) is suggested only while the instance's CPU, scaled to it, stays below twice the
+    threshold (fewer findings).
+  - sg-003 no longer reports a security group that another group's rules in the account
+    reference (deleting it fails while they do; fewer findings); its risk says launch templates
+    and launch configurations are not read.
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -3345,7 +3346,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   oracle-se2 offers with bring-your-own-license"), and it is suggested only while the
   instance's average CPU, scaled to the smaller class, stays below twice the threshold (the
   most the next size, half, could reach): a `db.r6i.32xlarge` at 5% CPU would run at 40% on a
-  `db.r6i.4xlarge`, it is not reported.
+  `db.r6i.4xlarge`, it is not reported. The family's next size is always suggested, as before,
+  even when it is more than half smaller (`db.m4.10xlarge` to `db.m4.4xlarge`).
 - **Multi-AZ SQL Server: the standby's Windows licence fee (lot 185):** lot 181 left the
   standby's Windows fee out of the Multi-AZ totals as undocumented, and named it in the risk
   ("if billed, not included"). The AmazonRDS price list bills it: its `WindowsLicenseMultiplier`
@@ -3359,8 +3361,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   Enterprise `db.m7i.large`, a class SQL Server Enterprise does not offer (its `db.m7i` start at
   xlarge); the example is a licence-included Standard `db.m7i.large`, $547.50/mo.
 - **sg-003: groups other groups reference (lot 185):** a security group attached to no network
-  interface was called "Orphaned" even when another group's rules reference it, which makes it
-  undeletable (DependencyViolation). Groups referenced by another group's inbound or outbound
+  interface was called "Orphaned" even when another group's rules in the account reference it:
+  deleting it fails while they do (DependencyViolation; a stale rule of a peered VPC in another
+  account, which kosty does not see, does not block it). Groups referenced by another group's inbound or outbound
   rules (`UserIdGroupPairs`, read from the same DescribeSecurityGroups answer) are not reported;
   a group referencing only itself still is. Launch templates (an Auto Scaling group at zero
   capacity) and launch configurations are not read: their versions carry user data, which the

@@ -422,11 +422,12 @@ version offers with its licence model (`DescribeOrderableDBInstanceOptions` with
 that call fails or does not list the family, the classes of the AmazonRDS price list are used
 (Oracle Standard Edition 2 skips sizes: bring-your-own-license offers up to 4xlarge then
 32xlarge or metal, licence-included only `db.x2iedn.4xlarge` in that family). The smallest
-class offered is not reported, and a class several sizes down only while the instance's
-average CPU, scaled to it, stays below twice the threshold.
+class offered is not reported, and a class several sizes down (not the family's next size) only
+while the instance's average CPU, scaled to it, stays below twice the threshold.
 
 `aws-sg-003` reports a security group attached to no network interface and referenced by no
-other group's inbound or outbound rule (a group so referenced cannot be deleted). It does not
+other group's inbound or outbound rule in the account (deleting a group so referenced fails while
+the rule exists; a stale rule of a peered VPC in another account does not block it). It does not
 read launch templates or launch configurations (an Auto Scaling group at zero capacity keeps
 its groups there): their versions carry user data, which the documented policy does not grant.
 Check them before deleting a reported group.
