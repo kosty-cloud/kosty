@@ -8,6 +8,16 @@ from kosty.providers.aws.error_utils import record_check_error
 TERMINAL_FAILURES = ('Failed', 'Cancelled', 'Timeout')
 
 
+def as_number(value):
+    """A Logs Insights result value (a string: "60", "60.0", "20.75") as a float; a missing or
+    unreadable one is 0, so one odd row does not drop the region's other rows."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return number if number == number and number not in (float('inf'), float('-inf')) else 0.0
+
+
 def query_window(days, now=None):
     """(startTime, endTime) of a Logs Insights query over the last *days* days, in epoch
     SECONDS as StartQuery wants them ("Specified as epoch time, the number of seconds since

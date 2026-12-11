@@ -307,8 +307,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **Costs:**
   - bedrock-011 / bedrock-012 (`--deep`) query the right period: they passed milliseconds to
     CloudWatch Logs StartQuery, which wants seconds, so the window started in the year 58,893
-    and these checks never reported anything since 3.0.0; they now find what the invocation logs
-    show (more findings). A `--days` reaching before 1970 starts at 1970.
+    and these checks never reported anything since they were added; they now find what the
+    invocation logs show (more findings). A `--days` reaching before 1970 starts at 1970.
+    `--deep` now really scans the Bedrock invocation log group over `--days` (7 by default):
+    Logs Insights bills per GB scanned, and invocation logs can hold full prompts and answers.
+    bedrock-011 counts prompt-cache tokens as input; bedrock-012 says "per active hour".
   - `.metal` / `metal-NNxl` instances are priced as their real size (an m6a.metal was $63/mo
     instead of $6,055); an unknown size is "price unknown".
   - ec2-003 / rds-002 save the difference with the next real size and name it
@@ -2228,10 +2231,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **bedrock-011 / bedrock-012 never queried the right period:** both `--deep` checks passed
   epoch milliseconds to CloudWatch Logs `StartQuery`, whose `startTime` / `endTime` are "epoch
   time, the number of seconds since January 1, 1970, 00:00:00 UTC" (CloudWatch Logs API
-  reference): the 7-day window started in the year 58,893 and the queries returned no row, so
-  neither check ever reported a finding (since 3.0.0). The window is now in seconds, and a
-  `--days` reaching before 1970 (up to 36500 is accepted) starts at the epoch instead of a
-  negative time botocore refuses.
+  reference): the 7-day window started in the year 58,893, so neither check ever reported a
+  finding (since they were added). The window is now in seconds, and a `--days` reaching before
+  1970 (up to 36500 is accepted) starts at the epoch instead of a negative time botocore
+  refuses. Reading real rows for the first time: bedrock-011 ("premium model for simple
+  tasks", under 500 input tokens a call) counts the prompt-cache tokens Bedrock logs apart
+  (`input.cacheReadInputTokenCount`, `input.cacheWriteInputTokenCount`) as input, so an agent
+  with a large cached context is not called simple; bedrock-012's baseline is the mean per
+  hour with at least one call, and its text says "per active hour" (it was "avg"); a value
+  such as "60.0" no longer drops the region's other rows.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

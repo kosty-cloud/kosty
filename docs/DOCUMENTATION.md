@@ -210,8 +210,9 @@ The three statements:
   whether an ACL is attached and records the access error instead of a finding.
 - `KostyApiGatewayRead`: `apigateway:GET` only on REST / HTTP APIs and custom domains, not
   on API keys (`/apikeys`) or exports.
-- `KostyDeepLogsInsightsOptional`: only for `--deep` (`aws-bedrock-011`, `aws-bedrock-012`).
-  Omit it otherwise; to keep it narrow, set `logs:StartQuery`'s resource to your Bedrock
+- `KostyDeepLogsInsightsOptional`: only for `--deep` (`aws-bedrock-011`, `aws-bedrock-012`,
+  which scan the Bedrock invocation log group over `--days`; Logs Insights bills per GB
+  scanned). Omit it otherwise; to keep it narrow, set `logs:StartQuery`'s resource to your Bedrock
   invocation log group (`arn:aws:logs:<region>:<account>:log-group:<group>:*`).
 
 Upgrading: a role built from an older policy does not keep working as is. This policy is

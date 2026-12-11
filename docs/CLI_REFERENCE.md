@@ -38,7 +38,7 @@ kosty audit [OPTIONS]
 - `--verbose` - Show full finding details (ARN, risk, savings, check ID) after the summary
 - `--debug` - Print check execution details, errors, and timing to stderr
 - `--allow-outside-cwd` - Allow a local `--save-to` path outside the current directory
-- `--deep` - Confirm privilege escalation paths via `iam:SimulatePrincipalPolicy` and run the deep-only checks (`aws-bedrock-011`, `aws-bedrock-012`, which query CloudWatch Logs Insights). Without it, privilege escalation still runs with pattern matching. A path the simulation explicitly denies (a Deny of the policies, boundary or SCPs) is dropped; one it denies only implicitly is kept, because the simulation runs on resource `*`, which an Allow scoped to some resources does not match as written.
+- `--deep` - Confirm privilege escalation paths via `iam:SimulatePrincipalPolicy` and run the deep-only checks (`aws-bedrock-011`, `aws-bedrock-012`, which query the Bedrock invocation log group with CloudWatch Logs Insights over `--days`, 7 by default; Logs Insights bills per GB scanned). Without it, privilege escalation still runs with pattern matching. A path the simulation explicitly denies (a Deny of the policies, boundary or SCPs) is dropped; one it denies only implicitly is kept, because the simulation runs on resource `*`, which an Allow scoped to some resources does not match as written.
 
 **Examples:**
 ```bash

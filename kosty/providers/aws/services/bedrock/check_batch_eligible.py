@@ -2,7 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.services.bedrock._logs_insights import query_window, run_query
+from kosty.providers.aws.services.bedrock._logs_insights import as_number, query_window, run_query
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -38,7 +38,7 @@ def check_on_demand_batch_eligible(session: 'boto3.Session', region: str, days=7
         rows = run_query(
             logs,
             logGroupName=log_group, startTime=start_s, endTime=end_s,
-            queryString="fields modelId | stats count() as n by modelId, datefloor(@timestamp, 1h) as hour | stats max(n) as peak, avg(n) as avg by modelId | filter peak > avg * 5 | sort peak desc | limit 10"
+            queryString="fields modelId | stats count() as n by modelId, datefloor(@timestamp, 1h) as hour | stats max(n) as peak, avg(n) as perActiveHour by modelId | filter peak > perActiveHour * 5 | sort peak desc | limit 10"
         )
         if rows is None:
             return findings  # failed, cancelled or timed out (recorded by run_query): no partial guess
@@ -46,13 +46,13 @@ def check_on_demand_batch_eligible(session: 'boto3.Session', region: str, days=7
         for row in rows:
             d = {f['field']: f['value'] for f in row}
             model = d.get('modelId', '')
-            peak = int(d.get('peak', 0) or 0)
-            avg = float(d.get('avg', 0) or 0)
+            peak = int(as_number(d.get('peak')))
+            avg = as_number(d.get('perActiveHour'))
             if peak > 50 and avg > 0:
                 findings.append(Finding(
                     check_id="aws-bedrock-012", service="Bedrock",
                     resource_id=model, region=region, account_id=account_id,
-                    issue=f"Burst pattern ({peak} req/h peak vs {round(avg)} avg) — batch-eligible",
+                    issue=f"Burst pattern ({peak} req/h peak vs {round(avg)} per active hour) — batch-eligible",
                     severity=Severity.MEDIUM, finding_type=FindingType.COST,
                     risk="Batch Inference API is 50% cheaper for non-real-time workloads",
                 ))
