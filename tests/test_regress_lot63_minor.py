@@ -67,7 +67,7 @@ def test_boundary_deny_on_own_user_keeps_a_grant_on_every_user():
     ("sqlserver-se", None, True),
     ("oracle-ee", "bring-your-own-license", False),
     ("custom-sqlserver-ee", None, True),
-    ("custom-oracle-ee", None, False),
+    ("custom-oracle-ee", None, True),   # its price differs from the MySQL baseline (lot 178)
     ("mysql", "general-public-license", False),
 ])
 def test_engine_price_note_follows_the_licence_model(engine, model, noted):

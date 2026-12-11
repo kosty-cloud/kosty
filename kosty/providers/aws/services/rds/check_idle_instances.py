@@ -87,13 +87,14 @@ def check_idle_instances(session: 'boto3.Session', region: str, cpu_threshold=5,
                 kept, writer = failover.get(db.get('DBClusterIdentifier'), ((), None))
                 names = ', '.join(sorted(kept))
                 avg = sum(values) / len(values)
-                monthly = rds_monthly(db['DBInstanceClass']) * (2 if db.get('MultiAZ') else 1)
+                monthly = (rds_monthly(db['DBInstanceClass'], db.get('Engine'), db.get('LicenseModel'))
+                           * (2 if db.get('MultiAZ') else 1))
                 if multi_az_cluster_member(db):
                     # its instances cannot be deleted alone: the cluster is
                     # reported once every member is idle (each member is one
                     # instance: no Multi-AZ doubling)
                     idle_members.setdefault(db['DBClusterIdentifier'], []).append(
-                        (db, avg, rds_monthly(db['DBInstanceClass'])))
+                        (db, avg, rds_monthly(db['DBInstanceClass'], db.get('Engine'), db.get('LicenseModel'))))
                     continue
                 findings.append(Finding(
                     check_id="aws-rds-001", service="RDS",

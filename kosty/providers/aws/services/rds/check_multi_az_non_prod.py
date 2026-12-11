@@ -27,15 +27,15 @@ def check_multi_az_non_prod(session: 'boto3.Session', region: str, **kwargs) -> 
                 continue   # (a Multi-AZ DB cluster's instances: judged as a whole by rds-001 / rds-002)
             name = db['DBInstanceIdentifier'].lower()
             if looks_non_production(name):
+                monthly = rds_monthly(db.get('DBInstanceClass', ''), db.get('Engine'), db.get('LicenseModel'))
                 findings.append(Finding(
                     check_id="aws-rds-004", service="RDS",
                     resource_id=db['DBInstanceIdentifier'], region=region, account_id=account_id,
                     issue="Multi-AZ on non-production", severity=Severity.MEDIUM, finding_type=FindingType.COST,
                     risk="The standby doubles the instance cost for dev/test HA: Single-AZ saves one instance"
                          + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
-                         + ("" if rds_monthly(db.get('DBInstanceClass', ''))
-                            else f" (price unknown for {db.get('DBInstanceClass')})"),
-                    arn=db['DBInstanceArn'], monthly_savings=rds_monthly(db.get('DBInstanceClass', '')),
+                         + ("" if monthly else f" (price unknown for {db.get('DBInstanceClass')})"),
+                    arn=db['DBInstanceArn'], monthly_savings=monthly,
                 ))
     except Exception as _exc:
         handle_check_error(_exc)
