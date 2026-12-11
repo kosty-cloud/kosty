@@ -183,11 +183,31 @@ def handle_check_error(exc: Exception) -> None:
 
 
 def is_credential_error(exc: BaseException) -> bool:
-    """True for missing / expired credentials (exit code 3)."""
+    """True for missing / expired credentials (exit code 3).
+
+    The error code or the exception type decide; the text only for an error that has
+    neither, a message wrapping another error ("organization: access validation failed:
+    ExpiredToken ..."). Never for kosty's configuration errors and AWSUnavailableError (exit
+    5), nor from the text of botocore's own errors or of an AWS answer with another code:
+    they quote the user's values and names (AWS_RETRY_MODE=ExpiredToken, a profile or source
+    profile named ExpiredToken, an endpoint URL, an SCP named ExpiredTokenGuard, a tag value
+    ExpiredTokenCleanup). `audit --profiles` made such a configuration error a credentials
+    failure (exit 3, the single run 1), and handle_check_error stopped the check on such an
+    AWS answer as on expired credentials.
+    """
+    from botocore.exceptions import BotoCoreError
+    from kosty.core.exceptions import AWSUnavailableError, ConfigNotFoundError, ConfigValidationError
+    if isinstance(exc, (ConfigValidationError, ConfigNotFoundError, AWSUnavailableError)):
+        return False
     if type(exc).__name__ in CREDENTIAL_ERROR_CODES or _error_code(exc) in CREDENTIAL_ERROR_CODES:
         return True
-    text = str(exc)
-    return any(code in text for code in CREDENTIAL_ERROR_CODES)
+    if isinstance(exc, BotoCoreError) or _error_code(exc):
+        return False
+    # A message wrapping another error: an AWS answer it records by its code, as the exit
+    # code reads it (an organization scan denied by an SCP named ExpiredTokenGuard is no
+    # credentials failure of its --profiles profile), the rest by its text.
+    from kosty.core.exit_codes import _credentials
+    return _credentials(str(exc))
 
 
 class CheckErrors(list):

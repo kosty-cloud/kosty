@@ -30,6 +30,25 @@ def _mentions(message: str, codes) -> bool:
     return any(code in message for code in codes)
 
 
+# botocore's ClientError text: "An error occurred (<Code>) when calling the <Op> operation
+# [(reached max retries: N)]: <the AWS message>"
+_AWS_ANSWER = re.compile(r'An error occurred \(([^)]*)\) when calling the \S+ operation')
+
+
+def _credentials(message: str) -> bool:
+    """A recorded error meaning the credentials failed (exit 3). An AWS answer is one by its
+    error code, never by its message, which quotes the user's names (an SCP named
+    ExpiredTokenGuard in an UnauthorizedOperation, a tag value ExpiredTokenCleanup in an
+    InvalidParameterValue: 3 where 4 and 0 were right); the text before the first answer
+    (the error type, an organization or account prefix) and a message recording no AWS
+    answer (NoCredentialsError, SSOTokenLoadError ...) are read as before."""
+    answers = list(_AWS_ANSWER.finditer(message))
+    if not answers:
+        return _mentions(message, CREDENTIAL_ERROR_CODES)
+    return (any(answer.group(1) in CREDENTIAL_ERROR_CODES for answer in answers)
+            or _mentions(message[:answers[0].start()], CREDENTIAL_ERROR_CODES))
+
+
 CONTAINED_MARKER = '(check continued'
 ORGANIZATION_MARKER = 'organization:'
 NOT_SCANNED_MARKER = 'account not scanned'
@@ -91,7 +110,8 @@ def _failed_outright(message: str) -> bool:
 def exit_code_for_errors(errors: Iterable[str]) -> int:
     """Map ScanResult.errors strings to the documented exit code (0 if none apply).
 
-    - credentials (3) and permission (4) errors count wherever they appear;
+    - credentials (3) and permission (4) errors count wherever they appear (credentials by
+      the code of an AWS answer, not by the names its message quotes: _credentials);
     - service unavailable (5) only counts for a check that *failed*: an
       endpoint error a check contained and continued past (e.g. Bedrock in a
       region without a Bedrock endpoint) leaves the code alone;
@@ -107,7 +127,7 @@ def exit_code_for_errors(errors: Iterable[str]) -> int:
       leave the code at 0: they are already reported as warnings.
     """
     errors = [str(e) for e in errors or []]
-    if any(_mentions(e, CREDENTIAL_ERROR_CODES) for e in errors):
+    if any(_credentials(e) for e in errors):
         return CREDENTIALS_ERROR
     if any(_mentions(e, PERMISSION_ERROR_CODES) for e in errors):
         return PERMISSION_DENIED
