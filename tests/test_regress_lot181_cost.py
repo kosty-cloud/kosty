@@ -548,9 +548,20 @@ def test_rds_002_review_2_repro():
     ("db.m8a.4xlarge", "db.m8a.2xlarge", [{"Name": "coreCount", "Value": "16"}], "8"),   # AMD: up to 8
     ("db.m8a.4xlarge", "db.m8a.2xlarge", [{"Name": "coreCount", "Value": "2"}], "2"),
     ("db.m7i.4xlarge", "db.m7i.2xlarge", PF, "4"),
-    ("db.m7i.2xlarge", "db.m7i.xlarge", [{"Name": "coreCount", "Value": "4"}], "4"),
-    ("db.m7i.xlarge", "db.m7i.large", [{"Name": "coreCount", "Value": "1"}], "2"),
+    ("db.m7i.2xlarge", "db.m7i.xlarge", [{"Name": "coreCount", "Value": "4"}], "2x2"),   # 2 cores x 2 threads
+    ("db.m7i.2xlarge", "db.m7i.xlarge", [{"Name": "coreCount", "Value": "3"}], "2x2"),   # 3 vCPUs: up to 4
+    ("db.m7i.xlarge", "db.m7i.large", [{"Name": "coreCount", "Value": "1"}], "1x2"),
     ("db.m8a.xlarge", "db.m8a.large", [{"Name": "coreCount", "Value": "4"}], "2"),
+    # review 3: rounded up to a core count the smaller class offers
+    ("db.m8a.16xlarge", "db.m8a.12xlarge", [{"Name": "coreCount", "Value": "10"}], "12"),
+    ("db.m8a.16xlarge", "db.m8a.12xlarge", [{"Name": "coreCount", "Value": "6"}], "6"),
+    ("db.r8a.12xlarge", "db.r8a.8xlarge", [{"Name": "coreCount", "Value": "5"}], "8"),
+    ("db.r8a.8xlarge", "db.r8a.4xlarge", [{"Name": "coreCount", "Value": "3"}], "4"),
+    ("db.r8a.8xlarge", "db.r8a.4xlarge", [{"Name": "coreCount", "Value": "13"}], "14"),
+    ("db.m8a.16xlarge", "db.m8a.12xlarge", [{"Name": "coreCount", "Value": "56"}], "48"),
+    ("db.m8i.48xlarge", "db.m8i.32xlarge", [{"Name": "coreCount", "Value": "7"}], "8"),
+    ("db.m8i.96xlarge", "db.m8i.48xlarge", [{"Name": "coreCount", "Value": "13"}], "15"),
+    ("db.r8id.32xlarge", "db.r8id.24xlarge", [{"Name": "coreCount", "Value": "1"}], "4"),
     ("db.m7i.4xlarge", "db.m7i.2xlarge", None, None), ("db.m7i.4xlarge", "db.m7i.2xlarge", [], None),
     # the instance's vCPUs unknown: the target's too (no fee on either side)
     ("db.m7i.4xlarge", "db.m7i.2xlarge", [{"Name": "coreCount", "Value": "x"}], "unknown"),
@@ -560,8 +571,77 @@ def test_rds_002_review_2_repro():
 ])
 def test_downsized_processor_features(klass, target, features, expected):
     result = _pricing.downsized_processor_features(klass, target, features)
+    cores, _, threads = expected.partition("x") if expected else ("", "", "")
     assert result == (None if expected is None else [{"Name": "coreCount", "Value": "unknown"}] if expected == "unknown"
-                      else [{"Name": "coreCount", "Value": expected}, {"Name": "threadsPerCore", "Value": "1"}])
+                      else [{"Name": "coreCount", "Value": cores}, {"Name": "threadsPerCore", "Value": threads or "1"}])
+
+
+# RDS User Guide, "DB instance classes that support Optimize CPU": threads per core and the
+# valid CPU cores of each class ("a-b" every count, "a-b/n" steps of n)
+OPTIMIZE_CPU = """
+m7i r7i m8i r8i m8id r8id x2m: xlarge 2 1-2 | 2xlarge 1 1-4 | 4xlarge 1 1-8 | 8xlarge 1 1-16 | 16xlarge 1 1-32
+m7i r7i m8i r8i m8id r8id: large 2 1-1 | 12xlarge 1 1-24
+m7i r7i x2m: 24xlarge 1 1-48
+m7i r7i: 48xlarge 1 4-96/2
+m8i r8i m8id r8id: 24xlarge 1 4-48/2 | 32xlarge 1 4-64/2 | 48xlarge 1 6-96/3 | 96xlarge 1 12-192/6
+x2m: 32xlarge 1 1-64
+m8a r8a: large 1 1-2 | xlarge 1 1-4 | 2xlarge 1 1-8 | 4xlarge 1 1-2,4-16/2 | 8xlarge 1 1-4,8-32/4
+m8a r8a: 12xlarge 1 1-6,12-48/6 | 16xlarge 1 1-8,16-64/8
+"""
+
+
+def _optimize_cpu():
+    table = {}
+    for line in OPTIMIZE_CPU.strip().splitlines():
+        families, _, entries = line.partition(":")
+        for entry in entries.split("|"):
+            size, threads, spec = entry.split()
+            cores = []
+            for part in spec.split(","):
+                span, _, step = part.partition("/")
+                low, high = map(int, span.split("-"))
+                cores += list(range(low, high + 1, int(step or 1)))
+            for family in families.split():
+                table[f"db.{family}.{size}"] = (int(threads), cores)
+    return table
+
+
+def test_optimize_cpu_table_covers_every_class():
+    assert set(_optimize_cpu()) == {r[0] for r in _rows(SQLSERVER)}
+
+
+@pytest.mark.parametrize("klass", [r[0] for r in _rows(SQLSERVER)])
+def test_valid_core_counts(klass):
+    threads, cores = _optimize_cpu()[klass]
+    assert _pricing._sqlserver_core_counts(klass) == (threads, cores)
+    assert max(cores) * threads == _pricing.sqlserver_max_vcpus(klass)
+
+
+def test_rds_002_rounded_up_core_count_dearer():
+    """A licence-included Enterprise db.m8a.16xlarge at 7 cores: the db.m8a.12xlarge offers 6
+    or 12, 12 keeps its vCPUs, and costs more (5 vCPUs of fees): no saving, said. Multi-AZ (the
+    instance twice, the fees once) still saves."""
+    seven = [{"Name": "coreCount", "Value": "7"}, {"Name": "threadsPerCore", "Value": "1"}]
+    [finding] = _rds("check_oversized_instances", _db("sqlserver-ee", "db.m8a.16xlarge", LicenseModel="license-included",
+                                                       ProcessorFeatures=seven))
+    assert finding.monthly_savings == 0
+    assert finding.risk == ("Low CPU — downsize to db.m8a.12xlarge (db.m8a.12xlarge costs more than db.m8a.16xlarge:"
+                            " no saving)")
+    [finding] = _rds("check_oversized_instances", _db("sqlserver-ee", "db.m8a.16xlarge", MultiAZ=True,
+                                                       LicenseModel="license-included", ProcessorFeatures=seven))
+    assert finding.monthly_savings == round(2 * (_month(6.5514) - _month(4.9136))
+                                            + _month(0.421 * 7) - _month(0.421 * 12), 2) == 854.53
+    assert finding.risk == "Low CPU — downsize to db.m8a.12xlarge (Multi-AZ: both instances)"
+
+
+def test_rds_002_amd_odd_core_count():
+    """Review 3: a db.m8a.16xlarge at 10 cores moves to a db.m8a.12xlarge, which offers 6 or 12:
+    priced with 12 (2 vCPUs of fees more), the saving not overstated."""
+    ten = [{"Name": "coreCount", "Value": "10"}, {"Name": "threadsPerCore", "Value": "1"}]
+    [finding] = _rds("check_oversized_instances", _db("sqlserver-se", "db.m8a.16xlarge", LicenseModel="license-included",
+                                                       ProcessorFeatures=ten))
+    assert finding.monthly_savings == round(round(_month(6.5514) + _month((0.046 + 0.12) * 10), 2)
+                                            - round(_month(4.9136) + _month((0.046 + 0.12) * 12), 2), 2)
 
 
 def test_rds_002_unknown_vcpus_on_both_sides():

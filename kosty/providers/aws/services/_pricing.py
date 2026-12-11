@@ -1075,11 +1075,34 @@ def sqlserver_max_vcpus(instance_class):
 _UNKNOWN_VCPUS = [{'Name': 'coreCount', 'Value': 'unknown'}]
 
 
+def _sqlserver_core_counts(instance_class):
+    """(threads per core, the valid core counts) of an RDS for SQL Server class of the
+    unbundled families, per the RDS User Guide's "DB instance classes that support Optimize
+    CPU": every count up to the most, but for the larger db.m8i / db.m8id / db.r8i / db.r8id
+    (steps of 2 from 4, 3 from 6, 6 from 12), db.m7i / db.r7i.48xlarge (2 from 4) and AMD from
+    4xlarge (all up to a few, then steps)."""
+    family, _, size = instance_class.rpartition('.')
+    bare = family.split('.')[-1]
+    threads = 2 if _size_units(size) <= 2 and family not in _AMD_FAMILIES else 1
+    cores = sqlserver_max_vcpus(instance_class) // threads
+    steps = {('m8a', '4xlarge'): (2, 4, 2), ('m8a', '8xlarge'): (4, 8, 4), ('m8a', '12xlarge'): (6, 12, 6),
+             ('m8a', '16xlarge'): (8, 16, 8)}
+    for intel in ('m8i', 'm8id', 'r8i', 'r8id'):
+        steps.update({(intel, '24xlarge'): (0, 4, 2), (intel, '32xlarge'): (0, 4, 2), (intel, '48xlarge'): (0, 6, 3),
+                      (intel, '96xlarge'): (0, 12, 6)})
+    steps.update({('m7i', '48xlarge'): (0, 4, 2), ('r7i', '48xlarge'): (0, 4, 2)})
+    step = steps.get(('m8a' if bare == 'r8a' else bare, size))
+    if step is None:
+        return threads, list(range(1, cores + 1))
+    upto, first, every = step
+    return threads, list(range(1, upto + 1)) + list(range(first, cores + 1, every))
+
+
 def downsized_processor_features(instance_class, target, processor_features):
     """The processor features to price *target* with, the smaller class rds-002 suggests for
     *instance_class*, so that it never carries more licence fees than the instance:
     - the instance has its own (Optimize CPU): as many vCPUs as it has, up to what *target*
-      allows;
+      allows, rounded up to a core count *target* offers;
     - the instance's vCPUs are unknown (unreadable features, a class not in the price list
       of the unbundled families): the target's too, both priced without the fees (the note
       says so);
@@ -1094,7 +1117,11 @@ def downsized_processor_features(instance_class, target, processor_features):
     most = sqlserver_max_vcpus(target)
     if most is None:
         return None
-    return [{'Name': 'coreCount', 'Value': str(min(current, most))}, {'Name': 'threadsPerCore', 'Value': '1'}]
+    # rounded up to a core count the target offers (db.m8a.12xlarge: 1 to 6, then 12, 18 ...):
+    # never fewer vCPUs, so never fewer licence fees, than it would have
+    threads, cores = _sqlserver_core_counts(target)
+    count = next(c for c in cores if c * threads >= min(current, most))
+    return [{'Name': 'coreCount', 'Value': str(count)}, {'Name': 'threadsPerCore', 'Value': str(threads)}]
 
 
 def rds_standby_monthly(instance_class: str, engine=None, license_model=None, processor_features=None) -> float:
