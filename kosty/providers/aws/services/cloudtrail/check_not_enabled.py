@@ -110,14 +110,20 @@ def check_not_enabled(session: 'boto3.Session', region: str, **kwargs) -> List[F
 # too, kept up to 3,653 days (CloudTrail User Guide, "Working with AWS CloudTrail Lake"),
 # but ListEventDataStores "returns information about all event data stores in the account,
 # in the current Region" (CloudTrail API Reference): a multi-region store of another
-# region is not seen from here (lot 179).
+# region is not seen from here (lot 179). Nor is an organization event data store from a
+# member account: "Member accounts can't see the organization event data store" (CloudTrail
+# User Guide, "Understanding organization event data stores"), so the text names it without
+# claiming it absent (lot 182). An organization trail is listed in member accounts
+# ("Creating a trail for an organization": they see it with describe-trails) and counts above.
+_ORGANIZATION_STORE = "an organization event data store (member accounts do not see it)"
 _EVENT_HISTORY_ONLY = ("No trail or CloudTrail Lake event data store of this region records management events:"
-                       " unless a multi-region event data store of another region does, only the 90-day Event"
-                       " history of management events remains (no data events, nothing kept beyond 90 days or"
-                       " delivered to S3 / CloudWatch Logs)")
+                       f" unless a multi-region event data store of another region or {_ORGANIZATION_STORE} does,"
+                       " only the 90-day Event history of management events remains (no data events, nothing kept"
+                       " beyond 90 days or delivered to S3 / CloudWatch Logs)")
 _LAKE_UNKNOWN = ("No trail records API activity and the CloudTrail Lake event data stores could not be read:"
-                 " unless one records management events, only the 90-day Event history of them remains (no data"
-                 " events, nothing kept beyond 90 days or delivered to S3 / CloudWatch Logs)")
+                 f" unless one of them or {_ORGANIZATION_STORE} records management events, only the 90-day Event"
+                 " history of them remains (no data events, nothing kept beyond 90 days or delivered to S3 /"
+                 " CloudWatch Logs)")
 
 
 def _without_trail(ct, region):

@@ -35,18 +35,89 @@ def _mentions(message: str, codes) -> bool:
 _AWS_ANSWER = re.compile(r'An error occurred \(([^)]*)\) when calling the \S+ operation')
 
 
+# "<prefix>: <Type>: <message>": the exception type describe_error recorded ("aws-ec2-001
+# [us-east-1]: ConnectionClosedError: ...", "123456789012: account not scanned: ClientError: ...").
+_RECORDED_TYPE = re.compile(r'(?:^|: )([A-Z][A-Za-z0-9_]*): ')
+# kosty's RuntimeError wraps another error's text (an aborted organization scan of an `audit
+# --profiles` profile, "organization: access validation failed: <Type>: ..."): what it wraps decides.
+_WRAPPERS = frozenset({'RuntimeError'})
+# the code of an answer: "An error occurred (<Code>)" (a WaiterError's "Waiter <name> failed: An
+# error occurred (<Code>): <message>", a ClientError's whose operation was cut off)
+_WAITER_ANSWER = re.compile(r'An error occurred \(([^)]*)\)')
+
+
+def _botocore_class(name: str):
+    """The botocore exception class (BotoCoreError, not ClientError) named *name*, or None."""
+    import botocore.exceptions
+    cls = getattr(botocore.exceptions, name, None)
+    return cls if isinstance(cls, type) and issubclass(cls, botocore.exceptions.BotoCoreError) else None
+
+
+def _recorded_error(message: str):
+    """(type name, botocore class or None, text after the type) of the error *message* records,
+    kosty's wrappers skipped; (None, None, the text left) when it records no type before its
+    first AWS answer (an answer's message may quote other names)."""
+    while True:
+        recorded = _RECORDED_TYPE.search(message)
+        answer = _AWS_ANSWER.search(message)
+        if recorded is None or (answer is not None and answer.start() < recorded.start()):
+            return None, None, message
+        name, rest = recorded.group(1), message[recorded.end():]
+        if name not in _WRAPPERS:
+            return name, _botocore_class(name), rest
+        message = rest
+
+
 def _credentials(message: str) -> bool:
-    """A recorded error meaning the credentials failed (exit 3). An AWS answer is one by its
-    error code, never by its message, which quotes the user's names (an SCP named
-    ExpiredTokenGuard in an UnauthorizedOperation, a tag value ExpiredTokenCleanup in an
-    InvalidParameterValue: 3 where 4 and 0 were right); the text before the first answer
-    (the error type, an organization or account prefix) and a message recording no AWS
-    answer (NoCredentialsError, SSOTokenLoadError ...) are read as before."""
-    answers = list(_AWS_ANSWER.finditer(message))
-    if not answers:
-        return _mentions(message, CREDENTIAL_ERROR_CODES)
-    return (any(answer.group(1) in CREDENTIAL_ERROR_CODES for answer in answers)
-            or _mentions(message[:answers[0].start()], CREDENTIAL_ERROR_CODES))
+    """A recorded error meaning the credentials failed (exit 3).
+
+    - a botocore error (BotoCoreError: NoCredentialsError, LoginRefreshRequired, SSOTokenLoadError,
+      ConnectionClosedError ...) by its type and its bases only (lot 182): its text carries the
+      request URL, profile names, values (a ConnectionClosedError on a Lambda function named
+      ExpiredTokenRotator exited 3); a WaiterError by the code of the answer it records;
+    - an AWS answer ("An error occurred (<Code>) when calling the <Op> operation") by its error
+      code, never by its message, which quotes the user's names (an SCP named ExpiredTokenGuard in
+      an UnauthorizedOperation, a tag value ExpiredTokenCleanup in an InvalidParameterValue: 3
+      where 4 and 0 were right); only the first answer counts: a recorded error holds one
+      exception, and an "An error occurred (...)" after it is its message quoting another (an
+      AccessDenied quoting an ExpiredToken answer exited 3 where is_credential_error judges it by
+      its own code: lot 182); the text before it (an organization or account prefix) counts;
+    - kosty's AuthenticationError (the session could not be built) is one;
+    - another recorded type (KeyError, ValueError ...: a programming error quoting a name)
+      by its name only;
+    - a message recording no type (a bare "organization: access validation failed: ExpiredToken")
+      by its text.
+    """
+    from kosty.providers.aws.error_utils import is_credential_type
+    name, cls, rest = _recorded_error(message)
+    if cls is not None:
+        if cls.__name__ == 'WaiterError':
+            answer = _WAITER_ANSWER.search(rest)
+            return bool(answer) and answer.group(1) in CREDENTIAL_ERROR_CODES
+        return is_credential_type(cls)
+    if name is not None:
+        # a ClientError (or a modeled exception) records its answer right after its type,
+        # "An error occurred (<Code>)" (its operation may be cut off: the code still decides)
+        answer = _WAITER_ANSWER.match(rest)
+        if answer is None:
+            return name == 'AuthenticationError' or name in CREDENTIAL_ERROR_CODES
+        before = message[:len(message) - len(rest)]
+    else:
+        answer = _AWS_ANSWER.search(rest)
+        if answer is None:
+            return _mentions(message, CREDENTIAL_ERROR_CODES)
+        before = message[:len(message) - len(rest) + answer.start()]
+    return answer.group(1) in CREDENTIAL_ERROR_CODES or _mentions(before, CREDENTIAL_ERROR_CODES)
+
+
+def _permission(message: str) -> bool:
+    """A recorded permission denial (exit 4): found in the text (an InvalidParameterValue quoting
+    AccessDeniedAlerts counts, lot 129), except for a botocore error without an AWS answer, judged
+    by its type (none is a denial: its text is a request URL, a profile name ...) (lot 182)."""
+    _name, cls, _rest = _recorded_error(message)
+    if cls is not None and cls.__name__ != 'WaiterError':
+        return False
+    return _mentions(message, PERMISSION_ERROR_CODES)
 
 
 CONTAINED_MARKER = '(check continued'
@@ -93,7 +164,7 @@ def errors_hint(errors) -> str:
     # the errors failed_check_count counts: not an account's refused AssumeRole
     texts = [str(e) for e in errors or [] if NOT_SCANNED_MARKER not in str(e)
              and not str(e).startswith((ORGANIZATION_MARKER, 'plugin loader:'))]
-    if any(_mentions(t, PERMISSION_ERROR_CODES) for t in texts):
+    if any(_permission(t) for t in texts):
         return " (e.g. missing permissions)"
     if any(is_unreachable_error(t) for t in texts):
         return " (AWS could not be reached or did not answer in time)"
@@ -111,7 +182,8 @@ def exit_code_for_errors(errors: Iterable[str]) -> int:
     """Map ScanResult.errors strings to the documented exit code (0 if none apply).
 
     - credentials (3) and permission (4) errors count wherever they appear (credentials by
-      the code of an AWS answer, not by the names its message quotes: _credentials);
+      the code of the first AWS answer, not by the names or answers its message quotes:
+      _credentials);
     - service unavailable (5) only counts for a check that *failed*: an
       endpoint error a check contained and continued past (e.g. Bedrock in a
       region without a Bedrock endpoint) leaves the code alone;
@@ -129,7 +201,7 @@ def exit_code_for_errors(errors: Iterable[str]) -> int:
     errors = [str(e) for e in errors or []]
     if any(_credentials(e) for e in errors):
         return CREDENTIALS_ERROR
-    if any(_mentions(e, PERMISSION_ERROR_CODES) for e in errors):
+    if any(_permission(e) for e in errors):
         return PERMISSION_DENIED
     if any(_mentions(e, UNAVAILABLE_ERROR_CODES) and CONTAINED_MARKER not in e for e in errors):
         return SERVICE_UNAVAILABLE

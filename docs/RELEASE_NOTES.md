@@ -99,7 +99,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `--profiles` profile as a single run):
     - default chain or an `aws_profile` with keys: an invalid `AWS_RETRY_MODE` or attempts
       scanned with every check failing (exit 1); an invalid profile `retry_mode`, and invalid
-      attempts under `max_retries`, were ignored silently (exit code unchanged);
+      attempts under `max_retries`, were ignored silently (exit code unchanged), except a
+      `retry_mode` containing an error code name (below);
     - an `aws_profile` naming an SSO profile (`sso_start_url` or `sso_session`): every check
       failing (exit 1) for an invalid `AWS_RETRY_MODE` or attempts, and also for an invalid
       profile `retry_mode` and for invalid attempts under `max_retries`: those two now scan;
@@ -116,10 +117,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     - `--organization` without `role_arn`: stopped at "organization: access validation
       failed", exit 1, for each of these, an invalid profile `retry_mode` and invalid attempts
       under `max_retries` included: those two now scan;
-    - an `AWS_RETRY_MODE` or attempts value containing an error code name, such as
-      `AWS_RETRY_MODE=ExpiredToken`: exit 3 on every path ("The AWS credentials are expired or
-      unusable (InvalidRetryModeError)"; with `role_arn`, "Failed to assume role ... Reason:
-      InvalidRetryModeError").
+    - an `AWS_RETRY_MODE`, attempts value or AWS profile `retry_mode` containing an error code
+      name, such as `AWS_RETRY_MODE=ExpiredToken` or `retry_mode = ExpiredToken`: exit 3 on every
+      path, before the scan ("The AWS credentials are expired or unusable
+      (InvalidRetryModeError)"; with `role_arn`, "Failed to assume role ... Reason:
+      InvalidRetryModeError"); such a profile `retry_mode` now scans, with the warning (default
+      chain, `aws_profile` with keys, SSO and ~/.aws/config role profiles, `--organization`,
+      `--profiles`: exit 0 where nothing else fails).
   - `role_arn: ""`, `aws_profile: ""`, `cross_account_role: ""`, `external_id: ""` and
     `mfa_serial: ""` are a configuration error, exit 1 (a profile's empty `role_arn` scanned
     the ambient account); `null` still unsets a key.
@@ -310,6 +314,18 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `ExpiredTokenCleanup` in an InvalidParameterValue the check goes on past: 0; with
     `--profiles`, an organization scan denied that way: 4): 3.13.0 exited 3, and stopped the
     check on the latter.
+  - 3: an `aws login` session that ends or cannot be refreshed during the scan (botocore's
+    LoginRefreshRequired, LoginInsufficientPermissions, LoginTokenLoadError, LoginError) or a
+    missing bearer token (NoAuthTokenError): the checks stop as for expired credentials; 3.13.0
+    exited 1 (0 for a check that went on past it) and every check went on failing.
+  - 4 / 0: an AWS error whose message quotes another AWS answer of a credentials code (an
+    AccessDenied quoting "An error occurred (ExpiredToken) ..."): 4, and 0 for an
+    InvalidParameterValue quoting one that the check goes on past (3.13.0: 3).
+  - 5 / 0: a botocore error without an AWS answer (ConnectionClosedError, ReadTimeoutError,
+    EndpointConnectionError ...) whose request URL names a credentials or permission code (a
+    Lambda function `ExpiredTokenRotator`, `SSOErrorNotifier`, `AccessDeniedAlerts`): 5 for a
+    check that failed, 0 for one that went on (3.13.0: 3, or 4 for `AccessDeniedAlerts`); a
+    programming error naming one (`KeyError: 'ExpiredTokenRotator'`): 1 / 0 (3.13.0: 3).
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -433,13 +449,19 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     stores: ingesting stores selecting every read and write management event make the finding
     MEDIUM (no trail delivers them to S3 / CloudWatch Logs), part of them (read or write only,
     or narrowed by event name, source, user ...) HIGH, none CRITICAL as before; its risk text
-    no longer says "only the Event history" when it cannot know.
+    no longer says "only the Event history" when it cannot know; it names an organization
+    event data store, which member accounts cannot see (lot 182).
   - Public exposure: a security-group rule admitting a public CIDR as wide as sg-005's "wide
     CIDR" (IPv4 /16 or wider, IPv6 /48 or wider, such as 0.0.0.0/1) counts as open to the
     internet: an RDS or Redshift group admitting one is "SG … open to wide public CIDR … ✗"
     (3.13.0: "restricted ✓"), an EC2 instance carries "SG open ports: … ✗" (3.13.0: no
     security-group entry), and a load balancer listener port it opens is public by design.
 - **Costs:**
+  - rds-001 / rds-002: 26 `db.m6g` / `db.r6g` / `db.r6i` / `db.t4g` classes (MySQL / MariaDB
+    prices, also used when the engine is unknown) cost what the us-east-1 price list says:
+    3.13.0 had them 0.6% to 6.5% too high (`db.m6g.16xlarge` $3,796.00 a month, now $3,550.72;
+    `db.r6g.16xlarge` $5,326.08, now $5,018.02) (nineteenth audit; measured on 3.13.0 and lot
+    182).
   - bedrock-011 / bedrock-012 (`--deep`) query the right period: they passed milliseconds to
     CloudWatch Logs StartQuery, which wants seconds, so the window started in the year 58,893
     and these checks never reported anything since they were added; they now find what the
@@ -701,26 +723,108 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     narrower boundary is HIGH (3.13.0: CRITICAL). It reads the IAM snapshot
     (GetAccountAuthorizationDetails) the other IAM checks share, else each role's policies and
     the permissions boundary GetRole returns.
-  - iam-009 rates credential-issuing reads on every resource HIGH "sensitive reads" (was LOW
-    "read-only"): `redshift:GetClusterCredentials` / `GetClusterCredentialsWithIAM`,
-    `redshift-serverless:GetCredentials`, `glue:GetConnection(s)`, `lambda:GetLayerVersion`,
-    `lightsail:GetInstanceAccessDetails` / `GetRelationalDatabaseMasterUserPassword`,
-    `emr-containers:GetManagedEndpointSessionCredentials`, `gamelift:GetInstanceAccess` /
-    `GetComputeAccess`, `ivs:GetStreamKey` / `BatchGetStreamKey`, and wildcards covering them
-    (`glue:Get*`).
-  - iam-009 rates more Get actions returning secrets or stored data HIGH "sensitive reads"
-    (were LOW "read-only"): `elasticmapreduce:GetClusterSessionCredentials`,
-    `redshift:GetIdentityCenterAuthToken`, `gamelift:GetComputeAuthToken`,
-    `ebs:GetSnapshotBlock` and 41 others (lot 179). So do the wildcards covering them on every
-    resource (`acm:Get*`, `amplify:Get*`, `appconfig:Get*`, `bedrock-agentcore:Get*`,
-    `codepipeline:Get*`, `cognito-identity:Get*`, `datazone:Get*`, `ebs:Get*`,
-    `elasticmapreduce:Get*`, `emr-serverless:Get*`, `finspace:Get*`, `glacier:Get*`, `iot:Get*`,
-    `kinesisvideo:Get*`, `mediastore:Get*`, `medical-imaging:Get*`,
-    `omics:Get*`, `pca-connector-scep:Get*`, `workmailmessageflow:Get*`, `glue:BatchGet*`) and
-    eight AWS-managed policies: AmazonGlacierReadOnlyAccess, AWSElementalMediaStoreReadOnly,
-    AWSHealthImagingReadOnlyAccess, AmazonKinesisVideoStreamsReadOnlyAccess,
-    AmazonOmicsReadOnlyAccess, AmazonWorkMailMessageFlowReadOnlyAccess,
-    AmazonRekognitionServiceRole and GameLiftContainerFleetPolicy (were LOW).
+  - iam-009 rates these 195 Get / BatchGet actions on every resource HIGH "sensitive reads" (3.13.0:
+    LOW "read-only"; listed by a script comparing 3.13.0 and 3.13.1 over every action of the
+    sensitive list, the Get* / BatchGet* wildcards of their services and the AWS-managed policies
+    moto ships): credentials, passwords and tokens issued for a cluster, a session, a connection or
+    another identity (`redshift:GetClusterCredentials`,
+    `elasticmapreduce:GetClusterSessionCredentials`, `ivs:GetStreamKey` ...), secrets kept in a
+    configuration (`amplifybackend:GetBackendAuth`, `wickr:GetOidcInfo`, API key values read with
+    `apigateway:GET` ...), environment variables returned in clear
+    (`lambda:GetFunctionConfiguration`, `codebuild:BatchGetProjects` ...), deployed code
+    (`cloudfront:GetFunction`, `ssm:GetDocument` ...) and stored data (`kinesis:GetRecords`,
+    `athena:GetQueryResults`, `codecommit:GetFile`, `ebs:GetSnapshotBlock`, `iot:GetRetainedMessage`
+    ...): `acm:` GetAcmeExternalAccountBindingCredentials; `aidevops:` GetAssetContent,
+    GetAssetFile; `airflow-serverless:` GetWorkflow; `amplify:` GetApp, GetBranch; `amplifybackend:`
+    GetBackendAuth; `amplifygen3:` GetApiKey, GetFile; `apigateway:` GET; `appconfig:`
+    GetConfiguration, GetHostedConfigurationVersion, GetLatestConfiguration; `appsync:` GetFunction,
+    GetGraphqlApiEnvironmentVariables, GetResolver; `athena:` GetQueryResults,
+    GetQueryResultsStream, GetQueryResultStream, GetSessionEndpoint; `backup-external:`
+    GetActivationCredentials; `bedrock-agentcore:` GetAgentRuntime, GetDataset, GetEvent,
+    GetMemoryRecord, GetResourceApiKey, GetResourceOauth2Token, GetResourcePaymentToken,
+    GetWorkloadAccessToken, GetWorkloadAccessTokenForJWT, GetWorkloadAccessTokenForUserId;
+    `bedrock:` GetDocumentContent, GetFlow, GetFlowVersion, GetInvocationStep; `cases:` GetCase;
+    `cassandra:` GetRecords; `chime:` GetBot, GetChannelMessage, GetMediaPipeline; `cleanrooms-ml:`
+    GetTrainedModelInferenceJob; `clouddirectory:` GetLinkAttributes, GetObjectAttributes;
+    `cloudextensions:` GetProfile, GetProfileEntry; `cloudfront-keyvaluestore:` GetKey;
+    `cloudfront:` GetConnectionFunction, GetFunction; `cloudwatch:`
+    GetSpaceCredentialsForOrganization; `codeartifact:` GetPackageVersionAsset; `codebuild:`
+    BatchGetBuildBatches, BatchGetBuilds, BatchGetProjects, BatchGetSandboxes; `codecommit:`
+    GetBlob, GetBlobDifferences, GetFile; `codepipeline:` GetJobDetails, GetPipeline,
+    GetThirdPartyJobDetails; `cognito-identity:` GetOpenIdTokenForDeveloperIdentity; `connect:`
+    GetAttachedFile; `credentialbroker:` GetApiKey, GetOAuthToken; `dataexchange:` GetAsset, GetJob;
+    `datazone:` GetConnection, GetEnvironmentCredentials; `devicefarm:` GetProject, GetRun;
+    `dynamodb:` GetRecords; `ebs:` GetSnapshotBlock; `ec2:` GetLaunchTemplateData;
+    `elasticloadbalancing:` GetProxyConfigurationContents; `elasticmapreduce:`
+    GetClusterSessionCredentials, GetSessionEndpoint; `emr-containers:`
+    GetManagedEndpointSessionCredentials; `emr-serverless:` GetSessionEndpoint; `finspace:`
+    GetKxConnectionString; `frauddetector:` GetEventPredictionMetadata; `gamelift:`
+    GetComputeAccess, GetComputeAuthToken, GetGameSessionLogUrl, GetInstanceAccess;
+    `gameliftstreams:` GetStreamSession, GetStreamUrl; `glacier:` GetJobOutput; `glue:`
+    BatchGetJobs, GetConnection, GetConnections, GetJob, GetJobs, GetSessionEndpoint; `greengrass:`
+    GetComponent, GetComponentVersionArtifact, GetFunctionDefinitionVersion; `health-agent:`
+    GetPatientInsightsJob; `imagebuilder:` GetComponent, GetImage, GetImageRecipe; `interconnect:`
+    GetConnection; `invoicing:` GetProcurementPortalPreference; `iot:` GetCommandExecution,
+    GetRetainedMessage, GetThingShadow, GetTopicRule, GetTopicRuleDestination;
+    `iotmanagedintegrations:` GetManagedThing; `iotsitewise:` BatchGetAssetPropertyAggregates,
+    BatchGetAssetPropertyValue, BatchGetAssetPropertyValueHistory, GetAssetPropertyAggregates,
+    GetAssetPropertyValue, GetAssetPropertyValueHistory, GetCaptureData,
+    GetInterpolatedAssetPropertyValues; `iottwinmaker:` GetPropertyValueHistory; `iotwireless:`
+    GetResourcePosition, GetWirelessDevice; `ivs:` BatchGetChannel, BatchGetStreamKey, GetChannel,
+    GetIngestConfiguration, GetStreamKey, GetStreamSession; `kinesis:` GetRecords; `kinesisvideo:`
+    GetClip, GetDASHStreamingSessionURL, GetHLSStreamingSessionURL, GetIceServerConfig, GetMedia,
+    GetMediaForFragmentList; `lambda:` GetDurableExecutionHistory, GetFunctionConfiguration,
+    GetLayerVersion, GetMicrovmImageVersion; `lex:` GetSession; `lightsail:`
+    GetContainerServiceDeployments, GetInstanceAccessDetails, GetRelationalDatabase,
+    GetRelationalDatabaseMasterUserPassword, GetRelationalDatabases; `logs:` GetLogObject,
+    GetLogRecord, GetQueryResults; `macie2:` GetSensitiveDataOccurrences; `mediastore:` GetObject;
+    `medical-imaging:` GetImageFrame, GetImageSetMetadata; `mobiletargeting:` GetBaiduChannel,
+    GetGcmChannel; `neptune-db:` GetStreamRecords; `omics:` GetReadSet, GetReference; `osm:`
+    BatchGetEvent, GetEvent, GetMemory; `pca-connector-scep:` GetChallengePassword; `polly:`
+    GetVoice; `profile:` BatchGetCalculatedAttributeForProfile, BatchGetIntentForProfile,
+    GetCalculatedAttributeForProfile, GetProfileHistoryRecord, GetProfileRecommendations;
+    `redshift-serverless:` GetCredentials, GetIdentityCenterAuthToken; `redshift:`
+    GetClusterCredentials, GetClusterCredentialsWithIAM, GetIdentityCenterAuthToken; `rekognition:`
+    GetFaceLivenessSessionResults; `route53globalresolver:` GetAccessToken; `s3:`
+    GetObjectAnnotation; `s3vectors:` GetVectors; `sdb:` GetAttributes; `security-ir:`
+    GetCaseAttachmentDownloadUrl; `ses:` GetArchiveMessageContent; `ssm:` GetDocument,
+    GetMaintenanceWindowTask; `states:` GetActivityTask, GetExecutionHistory; `textract:`
+    GetDocumentAnalysis, GetDocumentTextDetection, GetExpenseAnalysis, GetLendingAnalysis; `tnb:`
+    GetSolFunctionPackageContent, GetSolNetworkPackageContent; `waf-regional:` GetSampledRequests;
+    `waf:` GetSampledRequests; `wafv2:` GetSampledRequests; `wickr:` GetOidcInfo, GetOpentdfConfig;
+    `wisdom:` GetContent, GetImportJob, GetNextMessage; `workmailmessageflow:` GetRawMessageContent.
+    So do the 91 wildcards covering them on every resource (`acm:Get*`, `aidevops:Get*`,
+    `airflow-serverless:Get*`, `amplify:Get*`, `amplifybackend:Get*`, `amplifygen3:Get*`,
+    `apigateway:GET`, `apigateway:Get*`, `appconfig:Get*`, `appsync:Get*`, `athena:Get*`,
+    `backup-external:Get*`, `bedrock-agentcore:Get*`, `bedrock:Get*`, `cases:Get*`,
+    `cassandra:Get*`, `chime:Get*`, `cleanrooms-ml:Get*`, `clouddirectory:Get*`,
+    `cloudextensions:Get*`, `cloudfront-keyvaluestore:Get*`, `cloudfront:Get*`, `cloudwatch:Get*`,
+    `codeartifact:Get*`, `codebuild:BatchGet*`, `codecommit:Get*`, `codepipeline:Get*`,
+    `cognito-identity:Get*`, `connect:Get*`, `credentialbroker:Get*`, `dataexchange:Get*`,
+    `datazone:Get*`, `devicefarm:Get*`, `ebs:Get*`, `elasticloadbalancing:Get*`,
+    `elasticmapreduce:Get*`, `emr-containers:Get*`, `emr-serverless:Get*`, `finspace:Get*`,
+    `frauddetector:Get*`, `gamelift:Get*`, `gameliftstreams:Get*`, `glacier:Get*`, `glue:BatchGet*`,
+    `glue:Get*`, `greengrass:Get*`, `health-agent:Get*`, `imagebuilder:Get*`, `interconnect:Get*`,
+    `invoicing:Get*`, `iot:Get*`, `iotmanagedintegrations:Get*`, `iotsitewise:BatchGet*`,
+    `iotsitewise:Get*`, `iottwinmaker:Get*`, `iotwireless:Get*`, `ivs:BatchGet*`, `ivs:Get*`,
+    `kinesis:Get*`, `kinesisvideo:Get*`, `lex:Get*`, `lightsail:Get*`, `macie2:Get*`,
+    `mediastore:Get*`, `medical-imaging:Get*`, `mobiletargeting:Get*`, `neptune-db:Get*`,
+    `omics:Get*`, `osm:BatchGet*`, `osm:Get*`, `pca-connector-scep:Get*`, `polly:Get*`,
+    `profile:BatchGet*`, `profile:Get*`, `redshift-serverless:Get*`, `redshift:Get*`,
+    `rekognition:Get*`, `route53globalresolver:Get*`, `s3vectors:Get*`, `sdb:Get*`,
+    `security-ir:Get*`, `ses:Get*`, `states:Get*`, `textract:Get*`, `tnb:Get*`, `waf-regional:Get*`,
+    `waf:Get*`, `wafv2:Get*`, `wickr:Get*`, `wisdom:Get*`, `workmailmessageflow:Get*`) and 31
+    AWS-managed policies (were LOW): AIDevOpsAgentReadOnlyAccess, AmazonBedrockReadOnly,
+    AmazonChimeReadOnly, AmazonConnectReadOnlyAccess, AmazonGlacierReadOnlyAccess,
+    AmazonKinesisReadOnlyAccess, AmazonKinesisVideoStreamsReadOnlyAccess, AmazonMacieReadOnlyAccess,
+    AmazonOmicsReadOnlyAccess, AmazonRedshiftReadOnlyAccess, AmazonRekognitionServiceRole,
+    AmazonRoute53GlobalResolverReadOnlyAccess, AmazonSESReadOnlyAccess,
+    AmazonWorkMailMessageFlowReadOnlyAccess, AmazonWorkMailReadOnlyAccess, AWSBillingReadOnlyAccess,
+    AWSCleanRoomsReadOnlyAccess, AWSCodePipeline_ReadOnlyAccess, AWSDataExchangeReadOnly,
+    AWSElementalMediaStoreReadOnly, AWSFMMemberReadOnlyAccess, AWSGreengrassReadOnlyAccess,
+    AWSHealthImagingReadOnlyAccess, AWSImageBuilderReadOnlyAccess, AWSIoTWirelessReadOnlyAccess,
+    AWSProtonReadOnlyAccess, AWSSecurityIncidentResponseReadOnlyAccess, CloudFrontReadOnlyAccess,
+    ElasticLoadBalancingReadOnly, GameLiftContainerFleetPolicy, IVSReadOnlyAccess.
   - iam-008 and iam-018 without GetAccountAuthorizationDetails read the permissions boundary
     (`iam:GetUser` / `iam:GetRole`, already granted by `iam:Get*`): an administrator within a
     narrower boundary is no longer HIGH "Admin access without MFA" nor CRITICAL "full
@@ -2794,9 +2898,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   naming a ~/.aws/config role profile (after botocore's MFA code with `mfa_serial`); with
   kosty.yaml `role_arn`, the AssumeRole STS client refused it: "Failed to assume role", exit 3
   (after the MFA code with `mfa_serial`); `--organization` without `role_arn` stopped at
-  "organization: access validation failed" (exit 1); and an `AWS_RETRY_MODE` or attempts value
-  containing an error code name (`AWS_RETRY_MODE=ExpiredToken`) exited 3 everywhere, as
-  expired credentials ("Failed to assume role" with `role_arn`). Each is a configuration error
+  "organization: access validation failed" (exit 1); and an `AWS_RETRY_MODE`, attempts value or
+  AWS profile `retry_mode` containing an error code name (`AWS_RETRY_MODE=ExpiredToken`,
+  `retry_mode = ExpiredToken`) exited 3 everywhere, as expired credentials ("Failed to assume
+  role" with `role_arn`). Each is a configuration error
   naming the setting and the values allowed, exit 1, before any AWS call and any MFA code, in
   single runs, `--organization` and each `--profiles` profile using it. `AWS_MAX_ATTEMPTS` and
   the profile's `max_attempts` are not read (nor checked) when kosty.yaml sets `max_retries`,
@@ -2808,7 +2913,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   3.13.0's other clients read that value and refused it: with an SSO profile and a
   ~/.aws/config role profile (every check failing, exit 1), with `role_arn` ("Failed to assume
   role", exit 3, for `[default]`'s or the `aws_profile`'s `retry_mode`) and with
-  `--organization` (its access validation, exit 1). These now scan.
+  `--organization` (its access validation, exit 1); and one containing an error code name
+  (`retry_mode = ExpiredToken`) on every path (exit 3, lot 182: measured on 3.13.0). These now
+  scan.
 - **Cents beyond $45 trillion a month (lot 177):** the cents left after rounding each row down
   were handed out one per row per pass: figures of about 1e25 $/month left about 1e16 cents,
   a practically endless loop (CLI and dashboard). The passes are counted instead, and a total
@@ -2914,10 +3021,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **iam-009: Get actions that return secrets or stored data (lot 179):**
   `elasticmapreduce:GetClusterSessionCredentials` (a cluster password),
   `redshift:GetIdentityCenterAuthToken`, `gamelift:GetComputeAuthToken`, `ebs:GetSnapshotBlock`
-  (snapshot data) and others on every resource were LOW "grants read-only actions". Every Get /
-  BatchGet operation of botocore's models whose answer holds credentials, a password, token or
-  key, or a blob / stream, was reviewed against its API reference and the Service Authorization
-  Reference: those returning a secret (session endpoints and tokens, CodePipeline job
+  (snapshot data) and others on every resource were LOW "grants read-only actions". Get /
+  BatchGet operations of botocore's models whose answer holds credentials, a password, token or
+  key, or a blob / stream, were reviewed against their API reference and the Service Authorization
+  Reference (a first pass; lot 182 redid the sweep): those returning a secret (session endpoints and tokens, CodePipeline job
   credentials, DataZone credentials,
   Amplify basic-auth, Glue job source-control tokens, IoT rule tokens ...) or stored data
   (Glacier job output, MediaStore objects, Kinesis Video media, HealthOmics and HealthImaging
@@ -2995,6 +3102,65 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   an expired SSO login, a failing credential_process) are read as before. Permission errors
   are still found in the text: an InvalidParameterValue quoting a name with `AccessDenied`
   in it still exits 4.
+
+- **iam-009: the Get sweep redone (lot 182):** the lot 179 notes and SERVICES.md said every Get /
+  BatchGet of botocore's models whose answer holds a secret or a blob had been reviewed, yet
+  `ivs:GetIngestConfiguration` (the ingest stream key), `iot:GetRetainedMessage` (a message
+  payload), `amplifybackend:GetBackendAuth` (OAuth client secrets, an Apple private key),
+  `wickr:GetOidcInfo` (a client secret), `cloudfront:GetFunction` (function code) and
+  `codeartifact:GetPackageVersionAsset` (a package file) were LOW "read-only". Every Get / BatchGet
+  operation of botocore 1.44.19 and 1.43.1 whose answer has a member named after a password,
+  secret, credential, private key, session / access / refresh / ID token, API key, connection
+  string, presigned or signed URL, passphrase, key material, key, value, user data, environment,
+  body, content, payload, data, blob, certificate, code, download URL or URL, or a blob / stream
+  (1,008 operations, 2026-12-11), then the members botocore marks "sensitive" whose name holds
+  token, key, secret, password, credential, passphrase or private, was classified from its API
+  reference: sensitive (a secret of a resource, a third party or another identity; environment
+  variables returned in clear, as `lambda:GetFunctionConfiguration`; deployed code, as
+  `lambda:GetFunction`; stored data, as `s3:GetObject`), caller-own, or metadata. 129 more
+  actions are HIGH "allows sensitive reads" (upgrade notes). Not sensitive: credentials or data
+  of the caller itself or limited by its own grants (`redshift-data:GetStatementResult`, whose
+  results only the role that ran the statement reads, `qbusiness:GetDocumentContent`, checked
+  against the document ACLs, `lakeformation:GetTemporaryGlueFunctionCredentials`,
+  `cloudwatch:GetSpaceDataAccess` ...), names / ARNs of secrets, public certificates and keys,
+  generated or AWS-provided content, monitoring UI links, aggregates and findings (copies of
+  other resources' configuration in Security Hub findings included). Describe, List and other
+  read prefixes were not swept (`states:DescribeExecution` returns an execution's input, as
+  `states:GetExecutionHistory`).
+- **cloudtrail-001 in an organization's member account (lot 182):** without a logging trail and
+  without an event data store in the region, the risk said only the 90-day Event history
+  remains, unless a multi-region store of another region records the events; an organization
+  event data store of the management account may record them too, and member accounts cannot
+  see it (CloudTrail User Guide, "Understanding organization event data stores"). The text
+  names it (and so does the text for stores that could not be read); the severity is
+  unchanged. An organization trail is listed in member accounts (DescribeTrails) and counts as
+  before.
+- **Exit codes: an AWS answer quoting another (lot 182):** an AWS error whose message quoted
+  "An error occurred (ExpiredToken) when calling the ... operation" exited 3, the exit code
+  reading every answer of the recorded text while is_credential_error judged the error by its
+  own code (AccessDenied: not credentials). Only the first answer of a recorded error counts
+  (an AccessDenied quoting one exits 4).
+- **`aws login` sessions ending mid-scan (lot 182):** botocore raises LoginRefreshRequired,
+  LoginInsufficientPermissions, LoginTokenLoadError or LoginError when an `aws login` session
+  cannot be refreshed, none of them a credentials error for kosty: a failed check exited 1, one
+  that went on past it 0, and the checks went on. LoginError and its subclasses (by the class
+  hierarchy, so a later subclass counts) and NoAuthTokenError are credentials errors: the
+  checks stop, exit 3. Every other botocore exception class about credentials, tokens, SSO,
+  login, MFA or signing (botocore 1.43.1 and 1.44.19) was checked: NoCredentialsError,
+  PartialCredentialsError, CredentialRetrievalError, TokenRetrievalError, SSOError (and its
+  subclasses), ProfileNotFound and RefreshWithMFAUnsupportedError already were; configuration and
+  programming errors (InvalidConfigError, UnknownCredentialError, UnknownSignatureVersionError
+  ...) are not.
+- **Exit codes: botocore errors by their type (lot 182):** an error without an AWS answer was
+  read by its whole text, which carries the request URL and the names in it: a
+  ConnectionClosedError or ReadTimeoutError on a Lambda function `ExpiredTokenRotator` exited 3
+  (5 or 0 were right), one on `AccessDeniedAlerts` 4, and `KeyError: 'ExpiredTokenRotator'` 3. A
+  recorded botocore error (other than ClientError) is judged by its type and its bases, for
+  credentials and permission errors (a WaiterError by the code of the answer it records),
+  another type by its name; the text counts only for an AWS answer's prefix (an organization or
+  account label), for kosty's RuntimeError wrapping an aborted organization scan (what it wraps
+  decides) and for a message recording no type. Permission codes quoted in an AWS answer's
+  message still count (an InvalidParameterValue quoting `AccessDeniedAlerts`: 4).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

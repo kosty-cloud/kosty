@@ -482,29 +482,49 @@ without selectors included) CRITICAL. A store or list that cannot be read is CRI
 be read", unless the stores read take every management event; one deleted between the list and
 its read is skipped. A store counts for the scanned region when it is multi-region
 (`MultiRegionEnabled`) or its ARN names that region. A multi-region store homed in another region
-is not listed in this one: the CRITICAL text says so. AWS closes CloudTrail Lake to
+is not listed in this one, nor, in a member account, an organization event data store of the
+management account (member accounts cannot see it: CloudTrail User Guide, "Understanding
+organization event data stores"): the CRITICAL text names both. An organization trail is listed
+in member accounts and counts as a trail. AWS closes CloudTrail Lake to
 new customers from May 31, 2026 (CloudTrail API Reference, ListEventDataStores).
 
 `aws-iam-009` rates an Allow of reads only (Describe, List, Get, BatchGet, Head, View, Lookup,
 Search) on every resource LOW "read-only", except sensitive reads, rated HIGH ("allows sensitive
 reads"): reads whose answer is a secret or stored data, not metadata. A Get / BatchGet action is
 one when its answer holds a password, token, key or temporary credentials of a cluster, a session,
-a connection or another identity (`redshift:GetClusterCredentials`,
-`elasticmapreduce:GetClusterSessionCredentials`,
-`codepipeline:GetJobDetails` ...), a secret kept in a configuration (the
-basic-auth `user:password` of `amplify:GetApp`, the source-control token of `glue:GetJob`, the
-Salesforce token of `iot:GetTopicRule`), or stored content (`s3:GetObject`, `ebs:GetSnapshotBlock`,
-`glacier:GetJobOutput`, `kinesisvideo:GetMedia`, `omics:GetReadSet`,
-`secretsmanager:GetSecretValue` ...). The list comes from a review, against the API references and
-the Service Authorization Reference, of every Get / BatchGet operation of botocore's service models
-whose name or answer names credentials, passwords, secrets, tokens, keys, or a blob / stream.
+a connection, a third party or another identity (`redshift:GetClusterCredentials`,
+`elasticmapreduce:GetClusterSessionCredentials`, `codepipeline:GetJobDetails`,
+`amplifybackend:GetBackendAuth`'s OAuth client secrets, `wickr:GetOidcInfo`, the stream key of
+`ivs:GetIngestConfiguration`, API key values read with `apigateway:GET` ...), a secret kept in a
+configuration (the basic-auth `user:password` of `amplify:GetApp`, the source-control token of
+`glue:GetJob`, the Salesforce token of `iot:GetTopicRule`), environment variables returned in
+clear (`lambda:GetFunctionConfiguration`, `codebuild:BatchGetProjects`, `codepipeline:GetPipeline`),
+deployed code (`lambda:GetFunction`, `cloudfront:GetFunction`, `appsync:GetResolver`,
+`ssm:GetDocument`), or stored content (`s3:GetObject`, `ebs:GetSnapshotBlock`, `glacier:GetJobOutput`,
+`kinesisvideo:GetMedia`, `iot:GetRetainedMessage`, `codeartifact:GetPackageVersionAsset`,
+`logs:GetQueryResults`, `states:GetExecutionHistory`, `wafv2:GetSampledRequests`,
+`secretsmanager:GetSecretValue` ...). The list comes from a sweep of botocore 1.44.19 and 1.43.1
+on 2026-12-11 (lot 182): every Get / BatchGet operation whose answer has a member named after a
+password, secret, credential, private key, session / access / refresh / ID token, API key,
+connection string, presigned or signed URL, passphrase, key material, key, value, user data,
+environment, body, content, payload, data, blob, certificate, code, download URL or URL, or holds
+a blob / stream (1,008 operations), then the members botocore marks "sensitive" whose name holds
+token, key, secret, password, credential, passphrase or private; each was classified from its API
+reference and mapped to its action with the Service Authorization Reference. Describe, List and
+other read prefixes were not swept, nor members named otherwise (`states:DescribeExecution` returns
+an execution's input and stays read-only).
 Not sensitive: credentials of the caller itself with its own permissions (`sts:GetSessionToken`,
 `sts:GetFederationToken`, `ecr:GetAuthorizationToken`, `codeartifact:GetAuthorizationToken`,
-`connect:GetFederationToken`) or limited by its own Lake Formation / S3 Access Grants grants
-(`lakeformation:GetDataAccess`, allowed on `*` by AWS's suggested Lake Formation data analyst
-policy, `lakeformation:GetTemporaryGlueTableCredentials` / `GetTemporaryGluePartitionCredentials` /
-`GetWorkUnitResults`, `s3:GetDataAccess`), a newly generated value (`secretsmanager:GetRandomPassword`), public
-keys and key metadata, and `secretsmanager:BatchGetSecretValue`, which also needs
+`connect:GetFederationToken`) or data limited by its own grants (`lakeformation:GetDataAccess`,
+allowed on `*` by AWS's suggested Lake Formation data analyst policy,
+`lakeformation:GetTemporaryGlueTableCredentials` / `GetTemporaryGluePartitionCredentials` /
+`GetTemporaryGlueFunctionCredentials` / `GetWorkUnitResults`, `s3:GetDataAccess`,
+`cloudwatch:GetSpaceDataAccess`, `redshift-data:GetStatementResult`, whose results only the role
+that ran the statement reads, `qbusiness:GetDocumentContent`, checked against the document ACLs),
+a newly generated value (`secretsmanager:GetRandomPassword`), names, ARNs and Secrets Manager
+references of secrets, public certificates and keys, AWS-provided content, monitoring UI links,
+aggregates and findings (the resource details of Security Hub findings, which may copy a
+function's environment, are not rated), and `secretsmanager:BatchGetSecretValue`, which also needs
 `secretsmanager:GetSecretValue` on each secret.
 
 `aws-bedrock-005` / `aws-sagemaker-005` count an interface endpoint of the runtime / API service
