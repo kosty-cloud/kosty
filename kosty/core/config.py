@@ -612,6 +612,19 @@ def _config_io(call, path: str):
             f"Config file {path}: not read, the network share does not answer ({exc})") from None
 
 
+def _not_utf8(text: Any) -> bool:
+    """*text* holds a lone surrogate: bytes that are not UTF-8 (PEP 383, `--profile $'\\xff'`)
+    or a "\\udcff" escape in kosty.yaml, no text a console or a file name can take."""
+    return isinstance(text, str) and any('\ud800' <= char <= '\udfff' for char in text)
+
+
+def _not_utf8_profile(name: str) -> str:
+    # `audit --profiles --output json|csv|all` crashed naming the profile's report
+    # (UnicodeEncodeError) after the whole scan, no report written
+    return (f"profile name {name!r} is not UTF-8 text (a byte that is not UTF-8, shown as \\udcXX, "
+            "or a lone surrogate): write it in UTF-8")
+
+
 def _read_config_text(path: str) -> str:
     with open(path, 'r', encoding='utf-8') as handle:
         return handle.read()
@@ -823,13 +836,18 @@ class ConfigManager:
                 return filename
 
         home_config = Path.home() / '.kosty' / 'config.yaml'
-        if _config_io(home_config.exists, str(home_config)):
+        # os.path.exists, as for ./kosty.yaml: ~/.kosty that cannot be searched is no
+        # config file (Path.exists raised PermissionError there, a traceback); a
+        # config.yaml found but unreadable is the read's config error, as ./kosty.yaml's.
+        if _config_io(lambda: os.path.exists(home_config), str(home_config)):
             return str(home_config)
         
         return None
     
     def _load_config(self) -> None:
         """Load and merge config layers: defaults → global → profile."""
+        if _not_utf8(self.profile):
+            raise ConfigValidationError(_not_utf8_profile(self.profile))
         config_path = self.loaded[0] if self.loaded else self._find_config_file()
         
         if not config_path:
@@ -857,6 +875,9 @@ class ConfigManager:
         if isinstance(self.raw_config.get('profiles'), dict):
             # an account id as a profile name loads as an int (123456789012:)
             self.raw_config['profiles'] = {str(k): v for k, v in self.raw_config['profiles'].items()}
+            for name in self.raw_config['profiles']:
+                if _not_utf8(name):
+                    raise ConfigValidationError(f"{config_path}: {_not_utf8_profile(name)}")
         self._merge_profiles_default(config_path)
         self._hoist_default_sections(config_path)
         self._warn_unknown_keys(config_path)
@@ -969,7 +990,7 @@ class ConfigManager:
             role = any_role if where == 'default' else default_role
             if isinstance(block, dict) and block.get('mfa_serial') and not (block.get('role_arn') or role):
                 message = f"⚠️  {config_path}: mfa_serial in {where} is ignored without role_arn"
-                key = (os.path.realpath(config_path), message)
+                key = self._warning_key(config_path, message)
                 if key not in _WARNED:
                     _WARNED.add(key)
                     print(message, file=sys.stderr)
@@ -996,16 +1017,22 @@ class ConfigManager:
         if unknown:
             message = f"⚠️  {config_path}: unknown key(s) ignored: {', '.join(unknown)}"
             # --profiles loads the file once per profile: say it once per file
-            # (absolute path + modification time: two kosty.yaml in two
-            # directories, or an edited file, are warned about separately).
-            try:
-                stamp = os.path.getmtime(config_path)
-            except OSError:
-                stamp = None
-            key = (os.path.realpath(config_path), stamp, message)
+            key = self._warning_key(config_path, message)
             if key not in _WARNED:
                 _WARNED.add(key)
                 print(message, file=sys.stderr)
+
+    def _warning_key(self, config_path: str, message: str) -> tuple:
+        """De-duplication key of a configuration warning: absolute path + text read +
+        message (two kosty.yaml in two directories, or an edited file, are warned about
+        separately). Nothing asked of the file system: os.path.realpath / getmtime here
+        ran untimed each time a ConfigManager was built (per profile under --profiles),
+        a hung share hung kosty after its timed read (_config_io)."""
+        try:
+            where = os.path.abspath(config_path)   # the working directory's name only
+        except OSError:
+            where = config_path   # the working directory was removed
+        return (where, self.loaded[1] if self.loaded else None, message)
 
     @staticmethod
     def _normalize_exclusions(block: Dict[str, Any]) -> Dict[str, Any]:
@@ -1378,6 +1405,13 @@ class ConfigManager:
                 self, _profile_retry_mode(session), aws_max_attempts=_aws_max_attempts_set(session)))
         return session
 
+    def _config_label(self, none: str) -> str:
+        """The config file read, as found (`kosty.yaml`, the --config-file path), or *none*:
+        the "Config:" line of get_aws_session. Not looked up again: on a share that stopped
+        answering after the read, that lookup gave a ConfigValidationError traceback (after
+        the AssumeRole and another 10 s with role_arn)."""
+        return self.loaded[0] if self.loaded else none
+
     def get_aws_session(self, region: Optional[str] = None) -> boto3.Session:
         """Build a boto3 Session from the profile's auth configuration.
 
@@ -1414,12 +1448,12 @@ class ConfigManager:
                 session = self._apply_client_config(assumed_session(
                     base, role_arn, role_session_name(self.profile), region, duration,
                     external_id=self.get('external_id'), serial_number=mfa_serial, token_code=mfa_token))
-                config_file = self._find_config_file() or 'no config file'
+                config_file = self._config_label('no config file')
                 print(f"🔑 Auth: AssumeRole → {role_arn}", file=sys.stderr)
                 print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
                 return session
             except Exception as e:
-                config_file = self._find_config_file() or 'No config file'
+                config_file = self._config_label('No config file')
                 unavailable = _sts_unavailable(e)
                 if not self.quiet_auth_errors:
                     print("\n".join([
@@ -1445,12 +1479,12 @@ class ConfigManager:
                     else boto3.Session(profile_name=aws_profile)
                 session_refuses_html_pages(session)   # its ~/.aws/config role / SSO clients too
                 self._apply_client_config(session)
-                config_file = self._find_config_file() or 'no config file'
+                config_file = self._config_label('no config file')
                 print(f"🔑 Auth: AWS profile '{aws_profile}'", file=sys.stderr)
                 print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
                 return session
             except Exception as e:
-                config_file = self._find_config_file() or 'No config file'
+                config_file = self._config_label('No config file')
                 if not self.quiet_auth_errors:
                     print("\n".join([
                         "\nError: Failed to use AWS profile", f"  Profile: {self.profile}", f"  Config: {config_file}",
@@ -1463,7 +1497,7 @@ class ConfigManager:
                 raise error from e
         
         else:
-            config_file = self._find_config_file() or 'no config file'
+            config_file = self._config_label('no config file')
             print(f"🔑 Auth: default credential chain", file=sys.stderr)
             print(f"   Config: {config_file} | Profile: {self.profile}", file=sys.stderr)
             try:
