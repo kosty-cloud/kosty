@@ -26,11 +26,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - for s3-009, public exposure and bedrock-010, on a bucket whose policy delegates to its
     access points: `s3:ListAccessPoints`, `s3:GetAccessPointPolicyStatus` and
     `s3:GetAccessPoint`.
-- **Findings that change:** lb-001 says "No registered targets" ($16.43) for a
+- **Findings that change:** lb-001 says "No registered targets" ($16.43, $9.13 for a Gateway
+  Load Balancer) for a
   load balancer whose targets are absent, stopped or draining, and a LOW "All targets unhealthy
   (… fails open …)" with no saving when they are only unhealthy (it was always HIGH; a Gateway
-  Load Balancer stays HIGH, with no saving: it drops the traffic); load balancers that only
-  answer with fixed responses or redirects are no longer reported; rds-003 /
+  Load Balancer stays HIGH, with no saving: it drops the traffic); a load balancer whose
+  listeners only answer with fixed responses or redirects is no longer reported when target
+  groups are attached to it or an `authenticate-*` action comes before the answer (3.13.0
+  skipped it only without any target group and without such an action); rds-003 /
   rds-004 now carry a saving; cloudtrail-001 reports trails that record no read and write
   management events; `exclude.tags` values are compared as written (`value: 1.50` no longer
   matches `1.5`); rds-015 is reported only in regions with RDS databases; sqs-001 and
@@ -81,6 +84,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - `regions: "us-east-1,eu-west-1"` is read as `--regions` reads it (it was refused as an
     invalid region); `regions: ""` is the "regions is empty" error of `regions: []`.
   - NaN / infinite thresholds and timeouts are refused (exit 1).
+  - `~/.kosty` that kosty cannot search (no `x` permission) holds no configuration file, as a
+    current directory it cannot search: 3.13.0 stopped with a PermissionError traceback (exit 1).
   - `save_to: "~/reports"` is the `reports` directory of your home (3.13.0 wrote to a
     `./~/reports/` directory and the scan went on): outside the current directory, the save
     location is refused before the scan, exit 1, unless `--allow-outside-cwd` or
@@ -192,7 +197,12 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     on a UTF-8 console).
   - 1: kosty.yaml (`--config-file`, `./kosty.yaml`, `~/.kosty/config.yaml`) on a network share
     that does not answer: a configuration error after 10 s ("not read, the network share does
-    not answer"); it hung forever.
+    not answer"); it hung forever. Once read, the file is not touched again: a share that stops
+    answering after the read no longer stops the run (3.13.0 looked the file up again, untimed,
+    to print the "Config:" line of the credentials, and hung there).
+  - 1: a profile name that is not UTF-8 text (a `"\udcff"` escape in kosty.yaml, `--profile`
+    with bytes that are not UTF-8), before the credentials: `audit --profiles --output
+    json|csv|all` crashed after the whole scan (UnicodeEncodeError traceback, no report).
   - 1: a check calling `sys.exit()` or raising `GeneratorExit`, `asyncio.CancelledError`, its
     own `KeyboardInterrupt` or another `BaseException` fails alone ("the check called
     sys.exit(<code>)", "the check raised <exception>"; the report is written): it ended the scan, with no report. A real Ctrl-C / SIGTERM still stops
@@ -296,12 +306,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     the region's price tiers (fewer findings; the others may move to a higher tier price).
   - rds-001 no longer calls idle, and rds-002 no longer downsizes below its writer's class, the
     reader an Aurora failover would promote while the writer is in use (fewer findings; the
-    other idle readers are reported). rds-001 / rds-003 skip the databases of an RDS Blue/Green
-    deployment not switched over (`rds:DescribeBlueGreenDeployments`, under the documented
+    other idle readers are reported): the lowest promotion tier, then "the replica that is
+    largest in size", so a reader with fewer vCPUs and less memory than another of its tier (a
+    `db.t4g.medium` next to a `db.r6g.4xlarge`) is not one and is still judged. rds-001 /
+    rds-003 skip the databases of an RDS Blue/Green deployment not switched over (`rds:DescribeBlueGreenDeployments`, under the documented
     `rds:Describe*`), rds-002 its green copies; an idle green copy of a deployment in
     `INVALID_CONFIGURATION` is reported, with the action. When the deployments cannot be read,
-    the error is recorded and no MySQL, MariaDB, PostgreSQL or Aurora database is reported idle,
-    unused or oversized (Oracle, SQL Server and Db2 still are).
+    the error is recorded and no RDS for MySQL, MariaDB or PostgreSQL DB instance or Aurora
+    database is reported idle, unused or oversized (Oracle, SQL Server, Db2, RDS Custom and the
+    instances of a Multi-AZ DB cluster, which have no Blue/Green deployment, still are).
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -1811,7 +1824,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   is the saving" when no client used it, and "downsize" below its busy writer. The possible
   failover targets of each Aurora cluster (DescribeDBClusters `DBClusterMembers`, already read:
   the lowest promotion tier, then the largest class of each instance family, sizes comparing
-  within one family only; a reader of unknown size, such as a Serverless v2 reader in tiers
+  within one family only, narrowed by a later fix of this version to the readers no other one
+  outsizes in both vCPUs and memory; a reader of unknown size, such as a Serverless v2 reader in tiers
   2-15, may be one; a Serverless v2 reader in tier 0 or 1 is "at least as large as the writer"
   and sized as it; same family and size: the first identifier) are no longer reported idle while
   the writer is in use (a writer with connections or CPU, or one rds-001 does not judge, such as
@@ -1905,6 +1919,52 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   another `BaseException` failing alone. Bullets
   superseded by later fixes say so. DOCUMENTATION.md no longer says the Snapshots service finds
   public snapshots (ebs-005 does; snapshots-001 reports old ones).
+- **The "Config:" line no longer looks kosty.yaml up again:** the credentials step looked the
+  config file up a second time only to print "Config: <file> | Profile: <name>": on a network
+  share that stopped answering after the timed read, that lookup timed out in its turn and
+  stopped kosty with a ConfigValidationError traceback (default credential chain and
+  `aws_profile`: exit 1; `role_arn`: after the AssumeRole, 10 s, then another 10 s, 21 s in all;
+  `audit --profiles`: "[default] ✗ Failed: Config file ..."). The line now names the file
+  already read (or "no config file"), with no further file system call.
+- **Configuration warnings touch no file:** the "unknown key(s) ignored" and "mfa_serial ... is
+  ignored without role_arn" warnings, printed once per file, keyed their de-duplication on
+  `os.path.realpath` / `os.path.getmtime` of kosty.yaml: two untimed file system calls each time
+  a configuration was built (per profile under `audit --profiles`, in the main thread), so a
+  share that stopped answering after the timed read hung kosty (Ctrl-C included on a hard
+  mount). The key is now the absolute path and the text read, already in memory: two kosty.yaml
+  of two directories, or an edited file, are still warned about separately.
+- **A profile name that is not UTF-8:** a profile named with a `"\udcff"` escape in kosty.yaml
+  (a lone surrogate, as bytes that are not UTF-8 reach Python) crashed `kosty audit --profiles
+  --output json|csv|all` after the whole scan, naming its report file (UnicodeEncodeError
+  traceback, no report written). Such a name, in kosty.yaml or in `--profile`, is now a
+  configuration error (exit 1, "profile name '\udcff' is not UTF-8 text"), before the
+  credentials, as a save_to that is not UTF-8; the report file name is built from any name
+  without raising.
+- **`~/.kosty` that cannot be searched:** `~/.kosty/config.yaml` was looked for with
+  `Path.exists()`, which raises PermissionError when `~/.kosty` has no `x` permission: a
+  traceback, exit 1, on every command (3.13.0 too). It is looked for as `./kosty.yaml` is
+  (`os.path.exists`): such a directory holds no configuration file, as a current directory
+  kosty cannot search; a `config.yaml` found but unreadable is still a configuration error.
+- **The largest Aurora reader of a tier is the failover target:** of the readers of the best
+  promotion tier, rds-001 and rds-002 kept the largest of EACH instance family as a possible
+  failover target: a `db.t4g.medium` reader next to a `db.r6g.4xlarge` one was never reported
+  idle, nor downsized below its writer's class. AWS promotes "the replica that is largest in
+  size" (Aurora User Guide, "High availability for Amazon Aurora"): a reader with fewer vCPUs
+  and less memory than another reader of its tier (a Serverless v2 reader of tier 0 or 1 sized
+  as the writer included) is no longer one, from the vCPU / memory figures of the RDS classes
+  (`db.t2` / `db.t3` / `db.t4g`, `db.m4`+, `db.r3`+, `db.x1` / `db.x1e` / `db.x2g` /
+  `db.x2iedn` / `db.x2iezn`, `db.z1d`, `db.c6gd`). Readers that cannot be ordered so (more
+  vCPUs but no more memory) all stay possible targets, and so does a reader kosty cannot size.
+- **Release notes, against 3.13.0:** the Costs upgrade note said that when the Blue/Green
+  deployments cannot be read no MySQL, MariaDB, PostgreSQL or Aurora database is reported,
+  while the instances of a Multi-AZ DB cluster (MySQL / PostgreSQL engines) and RDS Custom still
+  are; it names them now. The lb-001 note said that load balancers answering only with fixed
+  responses or redirects are no longer reported, while 3.13.0 already skipped those without a
+  target group: the change is the ones with target groups or an `authenticate-*` action; its
+  "No registered targets" figure is $16.43, $9.13 for a Gateway Load Balancer.
+- **CI runs the 3.13.0 comparison:** the release-notes test that reads the v3.13.0 tag's own
+  code skipped in CI ("no v3.13.0 tag"): the checkout fetched one commit and no tag. The test
+  jobs fetch the history and tags now (`fetch-depth: 0`).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
