@@ -29,6 +29,15 @@ class SaveLocationError(Exception):
     """
 
 
+class SidecarNotSaved(SaveLocationError):
+    """The report was written, its .sha256 sidecar refused (a symbolic link, a hard link or a
+    FIFO at its name): "<report> saved without its .sha256: <reason>"."""
+
+    def __init__(self, report: str, reason: Exception):
+        super().__init__(f"{report} saved without its .sha256: {reason}")
+        self.report = report
+
+
 class AuthenticationError(Exception):
     """Raised when the configured credentials cannot produce an AWS session.
 

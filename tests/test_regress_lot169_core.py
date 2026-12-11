@@ -135,6 +135,124 @@ def test_without_o_nofollow_the_lstat_check_refuses(planted, monkeypatch):
     assert (cwd / 'out' / 'report.json').read_text(encoding='utf-8') == '{}'
 
 
+@needs_symlinks
+def test_hard_link_at_a_derived_name_is_refused(planted):
+    """Review: O_NOFOLLOW stops symbolic links only: a hard link to a file outside
+    (out/report.csv) was emptied and rewritten."""
+    cwd, outside = planted
+    os.link(outside / 'a', cwd / 'out' / 'report.csv')
+    with pytest.raises(SaveLocationError) as caught:
+        _save('h\n', 'unused', 'out/report.json', 'csv')
+    assert str(caught.value) == (
+        f"Refusing to write to {cwd.resolve() / 'out' / 'report.csv'}: it has other hard links (the same file "
+        "under another name). Remove it, or save the report elsewhere.")
+    assert _untouched(outside)
+
+
+@needs_symlinks
+def test_fifo_at_a_derived_name_is_refused_without_blocking(planted):
+    """Review: a FIFO planted at out/report.csv blocked the write forever (no reader), or
+    received the report (a reader)."""
+    cwd, _outside = planted
+    fifo = cwd / 'out' / 'report.csv'
+    os.mkfifo(fifo)
+    message = (f"Refusing to write to {cwd.resolve() / 'out' / 'report.csv'}: not a regular file. Remove it, "
+               "or save the report elsewhere.")
+    with pytest.raises(SaveLocationError) as caught:
+        _save('h\n', 'unused', 'out/report.json', 'csv')
+    assert str(caught.value) == message
+    reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        with pytest.raises(SaveLocationError) as caught:
+            _save('h\n', 'unused', 'out/report.json', 'csv')
+        assert str(caught.value) == message
+        assert os.read(reader, 10) == b''   # nothing was written to it (the writer closed)
+    finally:
+        os.close(reader)
+
+
+@needs_symlinks
+def test_refused_sidecar_says_the_report_was_saved(planted):
+    """Review: the report written, its .sha256 refused: "JSON report not saved" was false."""
+    from kosty.cli.utils import not_saved_line
+    from kosty.core.exceptions import SidecarNotSaved
+    cwd, outside = planted
+    (cwd / 'out' / 'report.json.sha256').symlink_to(outside / 'b')
+    with pytest.raises(SidecarNotSaved) as caught:
+        _save('{}', 'unused', 'out/report.json', 'json')
+    report = cwd.resolve() / 'out' / 'report.json'
+    assert report.read_text(encoding='utf-8') == '{}' and caught.value.report == str(report)
+    assert not_saved_line('JSON', caught.value) == (
+        f"\n❌ JSON report {report} saved without its .sha256: Refusing to write through a symbolic link: "
+        f"{report}.sha256. Remove it, or save the report elsewhere.")
+    assert not_saved_line('JSON', SaveLocationError('x')) == "\n❌ JSON report not saved: x"
+    assert _untouched(outside)
+
+
+@needs_symlinks
+def test_directory_swapped_after_the_check_is_refused(planted):
+    """Review (TOCTOU): the file is created relative to the confined directory, opened once
+    (dir_fd); a path that no longer leads to it (a component now a link) is refused."""
+    from pathlib import Path
+    cwd, outside = planted
+    (outside / 'b_dir').mkdir()
+    (cwd / 'swapped').symlink_to(outside, target_is_directory=True)
+    lexical = Path(str(cwd.resolve())) / 'swapped' / 'b_dir'   # as if resolved before the swap
+    with pytest.raises(SaveLocationError, match='it changed while being written'):
+        storage._open_directory(lexical, os.O_NOFOLLOW)
+    fd = storage._open_directory(cwd.resolve() / 'out', os.O_NOFOLLOW)
+    assert fd is not None
+    os.close(fd)
+
+
+def test_directory_replaced_by_another_inode_is_refused(planted, monkeypatch):
+    cwd, _outside = planted
+    real = os.fstat
+    monkeypatch.setattr(storage.os, 'fstat', lambda fd: os.stat_result((0, 1, 2) + tuple(real(fd))[3:]))
+    with pytest.raises(SaveLocationError, match='it changed while being written'):
+        storage._open_directory(cwd.resolve() / 'out', getattr(os, 'O_NOFOLLOW', 0))
+
+
+def test_file_created_relative_to_the_directory(planted, monkeypatch):
+    """dir_fd is used where the platform has it; without it (Windows) or with a directory that
+    cannot be read (search permission only), the full path, as before."""
+    cwd, _outside = planted
+    real, calls = os.open, []
+
+    def recording(path, flags, mode=0o777, *, dir_fd=None):
+        calls.append((str(path), dir_fd is not None))
+        return real(path, flags, mode, dir_fd=dir_fd)
+    monkeypatch.setattr(storage.os, 'open', recording)
+    monkeypatch.setattr(storage.os, 'supports_dir_fd', {recording} | set(os.supports_dir_fd))
+    _save('{}', 'unused', 'out/report.json', 'json')
+    assert ('report.json', True) in calls and ('report.json.sha256', True) in calls
+    del calls[:]
+    monkeypatch.setattr(storage.os, 'supports_dir_fd', set())
+    _save('{"b": 2}', 'unused', 'out/report.json', 'json')
+    assert [c for c in calls if c[0].endswith('report.json')] == [(str(cwd.resolve() / 'out' / 'report.json'), False)]
+    assert (cwd / 'out' / 'report.json').read_text(encoding='utf-8') == '{"b": 2}'
+
+
+@pytest.mark.skipif(os.name != 'posix' or os.geteuid() == 0, reason='permissions: POSIX, not root')
+def test_directory_without_read_permission_still_written(planted):
+    cwd, _outside = planted
+    os.chmod(cwd / 'out', 0o300)   # write + search, no read
+    try:
+        _save('{}', 'unused', 'out/report.json', 'json')
+    finally:
+        os.chmod(cwd / 'out', 0o755)
+    assert (cwd / 'out' / 'report.json').read_text(encoding='utf-8') == '{}'
+
+
+@pytest.mark.skipif(not hasattr(os, 'O_NONBLOCK'), reason='POSIX')
+def test_report_file_left_in_blocking_mode(planted):
+    """O_NONBLOCK only guards the open (a FIFO): the file written is back in blocking mode."""
+    import fcntl
+    with storage.open_report_file('plain.json') as handle:
+        assert not fcntl.fcntl(handle.fileno(), fcntl.F_GETFL) & os.O_NONBLOCK
+        handle.write(b'x')
+
+
 def test_other_open_errors_stay_os_errors(planted):
     """A directory at the report name: the OSError (IsADirectoryError), not "a symbolic link"."""
     cwd, _outside = planted
@@ -279,6 +397,56 @@ def test_cli_profiles_outside_refused_without_the_opt_out(tmp_path, monkeypatch)
     assert not away.exists()
 
 
+def _profiles_default_output(tmp_path, monkeypatch, config, args=()):
+    """`audit --profiles --output json` with ./output -> a directory outside (scan stubbed)."""
+    from click.testing import CliRunner
+    from kosty.cli import cli as kosty_cli
+    from kosty.core.multi_profile_runner import MultiProfileRunner
+    scanned = []
+
+    def run_parallel(self, *a, **k):
+        scanned.append(True)
+        self.results = _runner().results
+        return {}
+    work, away = tmp_path / 'work', tmp_path / 'away'
+    work.mkdir()
+    away.mkdir()
+    (work / 'output').symlink_to(away, target_is_directory=True)
+    monkeypatch.chdir(work)
+    (work / 'kosty.yaml').write_text(config, encoding='utf-8')
+    with patch.object(MultiProfileRunner, 'run_parallel', run_parallel):
+        result = CliRunner().invoke(kosty_cli, ['--config-file', 'kosty.yaml', 'audit', '--profiles', '--output',
+                                                'json'] + list(args))
+    return result, away, scanned
+
+
+@needs_symlinks
+@pytest.mark.parametrize('config, args', [
+    ('default:\n  save_to_allow_outside: true\nprofiles:\n  a: {}\n', []),
+    ('profiles:\n  a: {}\n', ['--allow-outside-cwd'])], ids=['kosty.yaml', 'flag'])
+def test_cli_profiles_default_output_honours_the_opt_out(tmp_path, monkeypatch, config, args):
+    """Review: save_to_allow_outside was read only with a save_to: ./output -> outside exited 1
+    after the whole scan, telling to set the option already set (3.13.0: exit 0, reports there)."""
+    result, away, scanned = _profiles_default_output(tmp_path, monkeypatch, config, args)
+    assert result.exit_code == 0, result.output
+    assert scanned and len([p for p in away.iterdir() if p.suffix == '.json']) == 2
+
+
+@needs_symlinks
+def test_cli_profiles_default_output_refused_before_the_scan(tmp_path, monkeypatch):
+    result, away, scanned = _profiles_default_output(tmp_path, monkeypatch, 'profiles:\n  a: {}\n')
+    assert result.exit_code == 1, result.output
+    assert '🛑 Save location validation failed. Aborting scan.' in result.output
+    assert scanned == [] and list(away.iterdir()) == []
+
+
+def test_cli_profiles_console_output_checks_no_directory(tmp_path, monkeypatch):
+    """Neighbour: --output console writes nothing, ./output is not looked at."""
+    result, away, scanned = _profiles_default_output(tmp_path, monkeypatch, 'profiles:\n  a: {}\n',
+                                                     ['--output', 'console'])
+    assert result.exit_code == 0 and scanned, result.output
+
+
 def test_profiles_reports_still_written(planted):
     cwd, _outside = planted
     saved = _runner().save_reports('all', 'reports')
@@ -314,8 +482,10 @@ def test_cli_profiles_output_link_outside_is_not_saved(kosty, tmp_path):
         (tmp_path / 'output').symlink_to(away, target_is_directory=True)
         result = kosty(['audit', '--profiles', '--output', 'json'], config='profiles:\n  a: {}\n')
         assert result.returncode == 1, result.stdout + result.stderr
-        assert 'Could not write the reports to output: Refusing to write outside the current directory' \
-            in result.stderr
+        # review: refused before the scan (it was after the whole scan)
+        assert ('Path access validation failed:\n   • Refusing to write outside the current directory'
+                in result.stderr and 'Aborting scan' in result.stderr)
+        assert 'Completed' not in result.stderr and 'Auth:' not in result.stderr
         assert list(away.iterdir()) == [] and 'Traceback' not in result.stderr
     finally:
         for path in away.iterdir():
@@ -539,7 +709,7 @@ def _days_options():
 
 
 # metric windows (CloudWatch: hourly data points kept 455 days); the others are ages
-METRIC_COMMANDS = {'ec2 audit', 'ec2 cost-audit', 'ec2 check-oversized-instances', 'ec2 check-idle-instances',
+METRIC_COMMANDS = {'ec2 cost-audit', 'ec2 audit', 'ec2 check-oversized-instances', 'ec2 check-idle-instances',
                    'rds check-idle-instances', 'rds check-oversized-instances', 'ai audit', 'ai cost-audit',
                    'ai sagemaker audit', 'ai sagemaker cost-audit', 'ai sagemaker check-idle-endpoints'}
 AGE_COMMANDS = {'ec2 security-audit', 'ec2 check-stopped-instances', 'ec2 check-old-ami',
@@ -549,45 +719,137 @@ AGE_COMMANDS = {'ec2 security-audit', 'ec2 check-stopped-instances', 'ec2 check-
 
 def test_every_days_option_has_its_maximum():
     """Bug: click.IntRange(min=1) without a maximum: `--days 99999999` reached timedelta's
-    OverflowError, the check "could not run", exit 0."""
+    OverflowError, the check "could not run", exit 0. Review: every --days accepts 1-36500 (a
+    CloudWatch window above 455 days is clamped by the check, not refused: exit 0 in 3.13.0)."""
     options = _days_options()
     assert {path for path, _ in options} == METRIC_COMMANDS | AGE_COMMANDS
     for path, option in options:
-        assert (option.type.min, option.type.max) == (1, 455 if path in METRIC_COMMANDS else 36500), path
-        assert ('1-455: CloudWatch keeps hourly data 455 days' if path in METRIC_COMMANDS else '(1-36500)') \
-            in option.help, path
+        assert (option.type.min, option.type.max) == (1, 36500), path
+        if path in ('ec2 audit', 'ec2 cost-audit'):
+            assert '1-36500, the idle window at most 455: CloudWatch keeps 455 days' in option.help
+        elif path in METRIC_COMMANDS:
+            assert '(1-36500; a CloudWatch window above 455 days uses 455)' in option.help, path
+        else:
+            assert '(1-36500)' in option.help, path
 
 
-@pytest.mark.parametrize('args, top', [
-    (['ec2', 'check-idle-instances'], 455), (['rds', 'check-idle-instances'], 455),
-    (['ai', 'sagemaker', 'check-idle-endpoints'], 455), (['ec2', 'audit'], 455),
-    (['ec2', 'check-stopped-instances'], 36500), (['snapshots', 'check-old-snapshots'], 36500),
-    (['ai', 'bedrock', 'check-model-sizing'], 36500)])
-def test_days_above_the_maximum_exit_2(args, top, credentials_asked, tmp_path, monkeypatch):
+@pytest.mark.parametrize('args', [
+    ['ec2', 'check-idle-instances'], ['rds', 'check-idle-instances'], ['ai', 'sagemaker', 'check-idle-endpoints'],
+    ['ec2', 'cost-audit'], ['ec2', 'check-stopped-instances'], ['snapshots', 'check-old-snapshots'],
+    ['ai', 'bedrock', 'check-model-sizing']], ids=' '.join)
+def test_days_above_the_maximum_exit_2(args, credentials_asked, tmp_path, monkeypatch):
     from click.testing import CliRunner
     from kosty.cli import cli as kosty_cli
     monkeypatch.chdir(tmp_path)
-    for value in (top + 1, 99999999):
+    for value in (36501, 99999999):
         result = CliRunner().invoke(kosty_cli, args + ['--days', str(value)])
         assert result.exit_code == 2, result.output
-        assert f"Invalid value for '--days': {value} is not in the range 1<=x<={top}." in result.output
+        assert f"Invalid value for '--days': {value} is not in the range 1<=x<=36500." in result.output
     assert credentials_asked == []
-    result = CliRunner().invoke(kosty_cli, args + ['--days', str(top)])
-    assert result.exit_code == 3 and credentials_asked == ['default'], result.output   # accepted: on to the scan
+    for value in (456, 730, 36500):   # accepted, as in 3.13.0: on to the scan
+        result = CliRunner().invoke(kosty_cli, args + ['--days', str(value)])
+        assert result.exit_code == 3, result.output
+    assert credentials_asked == ['default'] * 3
 
 
-@pytest.mark.parametrize('key, top', [('idle_days', 455), ('stopped_days', 36500),
-                                      ('old_snapshot_days', 36500), ('ami_days', 36500)])
-def test_kosty_yaml_day_thresholds_have_the_same_maximum(tmp_path, key, top):
+METRIC_CHECKS = [('ec2.check_idle_instances', 'check_idle_instances'),
+                 ('ec2.check_oversized_instances', 'check_oversized_instances'),
+                 ('rds.check_idle_instances', 'check_idle_instances'),
+                 ('rds.check_oversized_instances', 'check_oversized_instances'),
+                 ('sagemaker.check_idle_endpoints', 'check_idle_endpoints')]
+
+
+def _windows(monkeypatch, module, function, **kwargs):
+    """The timedelta(days=) each call of *function* asks for (a session of mocks: no resource)."""
+    import importlib
+    from datetime import timedelta
+    from unittest.mock import MagicMock
+    from kosty.providers.aws.error_utils import collect_contained_errors
+    mod = importlib.import_module('kosty.providers.aws.services.' + module)
+    asked = []
+    monkeypatch.setattr(mod, 'timedelta', lambda **kw: asked.append(kw.get('days')) or timedelta(**kw))
+    with collect_contained_errors('lot169', 'us-east-1') as errors:
+        assert getattr(mod, function)(session=MagicMock(), region='us-east-1', **kwargs) == []
+    assert list(errors.messages) == []
+    return asked
+
+
+@pytest.fixture
+def warned(monkeypatch):
+    from kosty.providers.aws import cloudwatch_utils
+    monkeypatch.setattr(cloudwatch_utils, '_CLAMP_WARNED', set())
+
+
+@pytest.mark.parametrize('module, function', METRIC_CHECKS, ids=[m for m, _ in METRIC_CHECKS])
+def test_metric_window_clamped_to_the_cloudwatch_retention(module, function, monkeypatch, capsys, warned):
+    """Review: 456-36500 accepted; a CloudWatch window above 455 days reads 455 days, said once."""
+    assert _windows(monkeypatch, module, function, days=730) == [455]
+    assert _windows(monkeypatch, module, function, days=730) == [455]
+    assert _windows(monkeypatch, module, function, days=455) == [455]
+    assert _windows(monkeypatch, module, function, days=30) == [30]
+    assert capsys.readouterr().err == (
+        "⚠️  730 days: CloudWatch keeps hourly metric data 455 days, the metric windows (idle / oversized "
+        "EC2 and RDS, idle SageMaker endpoints) use 455 days\n")
+
+
+def test_rds_idle_days_from_kosty_yaml_clamped_too(monkeypatch, capsys, warned):
+    from unittest.mock import MagicMock
+    config = MagicMock()
+    config.get_threshold.return_value = 600
+    assert _windows(monkeypatch, 'rds.check_idle_instances', 'check_idle_instances', config_manager=config) == [455]
+    assert '600 days: CloudWatch keeps hourly metric data 455 days' in capsys.readouterr().err
+
+
+def test_ages_keep_the_full_value(monkeypatch, capsys, warned):
+    """ec2 audit's --days also sets the stopped-instance age (aws-ec2-001): not clamped."""
+    assert 730 in _windows(monkeypatch, 'ec2.check_stopped_instances', 'check_stopped_instances', days=730)
+    assert capsys.readouterr().err == ''
+
+
+def test_metric_window_days_values(warned, capsys):
+    from kosty.providers.aws.cloudwatch_utils import metric_window_days
+    assert [metric_window_days(v) for v in (1, 455, 456, 36500, 455.5)] == [1, 455, 455, 455, 455]
+    assert metric_window_days(True) is True and metric_window_days(None) is None
+    assert capsys.readouterr().err.count('⚠️') == 3   # once per value
+
+
+def test_ec2_audit_days_reaches_both_checks_unclamped():
+    """The CLI routes the full value: ec2-001 keeps it, ec2-002 clamps it itself."""
+    from kosty.cli.ec2_commands import _ec2_cost_overrides
+    assert _ec2_cost_overrides(730, None) == {'aws-ec2-001': {'days': 730}, 'aws-ec2-002': {'days': 730}}
+
+
+@pytest.mark.parametrize('key', ['idle_days', 'stopped_days', 'old_snapshot_days', 'ami_days'])
+def test_kosty_yaml_day_thresholds_have_the_same_maximum(tmp_path, key):
     from kosty.core.config import ConfigManager
     from kosty.core.exceptions import ConfigValidationError
     path = tmp_path / 'k.yaml'
-    path.write_text(f'thresholds:\n  {key}: {top}\n', encoding='utf-8')
-    assert ConfigManager(config_file=str(path)).get_threshold(key) == top
-    path.write_text(f'thresholds:\n  {key}: {top + 1}\n', encoding='utf-8')
+    for value in (456, 36500):
+        path.write_text(f'thresholds:\n  {key}: {value}\n', encoding='utf-8')
+        assert ConfigManager(config_file=str(path)).get_threshold(key) == value
+    path.write_text(f'thresholds:\n  {key}: 36501\n', encoding='utf-8')
     with pytest.raises(ConfigValidationError) as caught:
         ConfigManager(config_file=str(path))
-    assert str(caught.value) == f"Invalid threshold '{key}': {top + 1} (at most {top} days)"
+    assert str(caught.value) == f"Invalid threshold '{key}': 36501 (at most 36500 days)"
+
+
+def test_threshold_error_names_the_key_written(tmp_path):
+    """Review: the legacy snapshot_days was reported as 'old_snapshot_days'."""
+    from kosty.core.config import ConfigManager
+    from kosty.core.exceptions import ConfigValidationError
+    path = tmp_path / 'k.yaml'
+    cases = [('thresholds:\n  snapshot_days: 36501\n', 'default', 'snapshot_days'),
+             ('thresholds:\n  old_snapshot_days: 36501\n  snapshot_days: 5\n', 'default', 'old_snapshot_days'),
+             ('thresholds:\n  old_snapshot_days: 5\nprofiles:\n  p:\n    thresholds:\n      snapshot_days: 36501\n',
+              'p', 'snapshot_days'),
+             ('thresholds:\n  snapshot_days: 5\nprofiles:\n  p:\n    thresholds:\n      old_snapshot_days: 36501\n',
+              'p', 'old_snapshot_days'),
+             ('thresholds:\n  snapshot_days: 36501\nprofiles:\n  p: {}\n', 'p', 'snapshot_days')]
+    for text, profile, name in cases:
+        path.write_text(text, encoding='utf-8')
+        with pytest.raises(ConfigValidationError) as caught:
+            ConfigManager(config_file=str(path), profile=profile)
+        assert str(caught.value) == f"Invalid threshold '{name}': 36501 (at most 36500 days)", text
 
 
 def test_other_thresholds_have_no_day_maximum(tmp_path):

@@ -95,7 +95,13 @@ def _write_with_hash(content: str, filename: str, allow_outside_cwd: bool = Fals
         f.write(data)
     digest = hashlib.sha256(data).hexdigest()
     # UTF-8 too: a profile name such as 审计 cannot be written in cp1252.
-    with open_report_file(f'{filename}.sha256', allow_outside_cwd) as f:
+    from .exceptions import SaveLocationError, SidecarNotSaved
+    try:
+        sidecar = open_report_file(f'{filename}.sha256', allow_outside_cwd)
+    except SaveLocationError as exc:
+        # the report is on disk: "not saved" would be false
+        raise SidecarNotSaved(filename, exc) from None
+    with sidecar as f:
         f.write(f'{digest}  {os.path.basename(filename)}\n'.encode('utf-8'))
 
 

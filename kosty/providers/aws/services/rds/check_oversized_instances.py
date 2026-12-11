@@ -13,7 +13,7 @@ from kosty.providers.aws.services.rds._engines import (aurora_dr_clusters, auror
                                                         cluster_arn, cluster_members, excluded_cluster_member,
                                                         instance_family, multi_az_cluster_member, rds_only,
                                                         size_units)
-from kosty.providers.aws.cloudwatch_utils import metric_values
+from kosty.providers.aws.cloudwatch_utils import metric_values, metric_window_days
 from kosty.providers.aws.services._age import created_after
 from typing import List, TYPE_CHECKING
 
@@ -34,6 +34,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
     min_cache = {}
     try:
         end = datetime.now(timezone.utc)
+        days = metric_window_days(days)   # at most the 455 days CloudWatch keeps
         start = end - timedelta(days=days)
         candidates = []
         listed = list(rds_only(iter_items(rds, 'describe_db_instances', 'DBInstances')))

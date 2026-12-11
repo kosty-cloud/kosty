@@ -429,16 +429,17 @@ DEFAULT_THRESHOLDS = {
     'max_metrics': 50,
 }
 
-# Largest day counts. A window read from CloudWatch metrics: "Data points with a period of
-# 3600 seconds (1 hour) are available for 455 days (15 months)" (CloudWatch User Guide, Metrics
-# concepts, Metrics retention): a longer one judged an instance idle on data it could not see.
-# An age threshold (stopped, AMI, snapshot, backup, logs analyzed): 100 years. Without a maximum,
-# `--days 99999999` reached timedelta()'s OverflowError: every check "could not run", exit 0.
+# Day counts. Without a maximum, `--days 99999999` reached timedelta()'s OverflowError: every
+# check "could not run", exit 0. --days and the day thresholds accept 1 to 100 years
+# (AGE_DAYS_MAX). A window read from CloudWatch metrics is clamped to METRIC_DAYS_MAX by the
+# checks (cloudwatch_utils.metric_window_days): "Data points with a period of 3600 seconds (1 hour)
+# are available for 455 days (15 months)" (CloudWatch User Guide, Metrics concepts, Metrics
+# retention); a larger value only read no more data in 3.13.0, it is not refused.
 METRIC_DAYS_MAX = 455
 AGE_DAYS_MAX = 36500
 THRESHOLD_MAXIMA = {
     'stopped_days': AGE_DAYS_MAX,       # aws-ec2-001: an age
-    'idle_days': METRIC_DAYS_MAX,       # aws-rds-001: CPU and connections from CloudWatch
+    'idle_days': AGE_DAYS_MAX,          # aws-rds-001: its CloudWatch window clamped to 455 days
     'old_snapshot_days': AGE_DAYS_MAX,  # aws-snapshots-001: an age
     'ami_days': AGE_DAYS_MAX,           # aws-ec2-009: an age
 }
@@ -1288,7 +1289,8 @@ class ConfigManager:
             if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 < value < float('inf'):
                 errors.append(f"Invalid threshold '{key}': {value}")   # (NaN and infinity too)
             elif key in THRESHOLD_MAXIMA and value > THRESHOLD_MAXIMA[key]:
-                errors.append(f"Invalid threshold '{key}': {value} (at most {THRESHOLD_MAXIMA[key]} days)")
+                errors.append(f"Invalid threshold '{self._threshold_name(key)}': {value} "
+                              f"(at most {THRESHOLD_MAXIMA[key]} days)")
         
         if errors:
             # Printed once, by the CLI (load_config_or_exit), not here as well.
@@ -1312,6 +1314,22 @@ class ConfigManager:
                 thresholds.update(self._canonicalize_thresholds(profile_thresholds))
         
         return thresholds
+
+    def _threshold_name(self, key: str) -> str:
+        """The name the user wrote for threshold *key*: its legacy alias (snapshot_days) when
+        the block that sets it (the profile's, else the top level) has only that one."""
+        legacy = THRESHOLD_ALIASES.get(key)
+        if not legacy:
+            return key
+        blocks = [self.raw_config.get('thresholds') or {}]
+        if self.profile != 'default':
+            blocks.append(((self.raw_config.get('profiles') or {}).get(self.profile) or {}).get('thresholds') or {})
+        for block in reversed(blocks):
+            if isinstance(block, dict) and key in block:
+                return key
+            if isinstance(block, dict) and legacy in block:
+                return legacy
+        return key
 
     @staticmethod
     def _canonicalize_thresholds(raw: Dict[str, Any]) -> Dict[str, Any]:

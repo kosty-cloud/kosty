@@ -1,5 +1,5 @@
 import click
-from .utils import AGE_DAYS, METRIC_DAYS, check_overrides, common_options, execute_engine_command
+from .utils import AGE_DAYS, check_overrides, common_options, execute_engine_command
 
 @click.group()
 @click.pass_context
@@ -23,8 +23,8 @@ def _ec2_cost_overrides(days, cpu_threshold):
 
 
 @ec2.command('audit')
-@click.option('--days', type=METRIC_DAYS, default=None,
-              help='Days threshold for stopped and idle instances (default: stopped_days in kosty.yaml for stopped, 7 for idle; 1-455: CloudWatch keeps hourly data 455 days)')
+@click.option('--days', type=AGE_DAYS, default=None,
+              help='Days threshold for stopped and idle instances (default: stopped_days in kosty.yaml for stopped, 7 for idle; 1-36500, the idle window at most 455: CloudWatch keeps 455 days)')
 @click.option('--cpu-threshold', type=click.IntRange(min=1), default=None,
               help='CPU % below which an instance is oversized (default: ec2_cpu in kosty.yaml, else 20)')
 @common_options
@@ -35,8 +35,8 @@ def ec2_audit(ctx, days, cpu_threshold, profile, organization, region, max_worke
                            check_overrides=_ec2_cost_overrides(days, cpu_threshold))
 
 @ec2.command('cost-audit')
-@click.option('--days', type=METRIC_DAYS, default=None,
-              help='Days threshold for stopped and idle instances (default: stopped_days in kosty.yaml for stopped, 7 for idle; 1-455: CloudWatch keeps hourly data 455 days)')
+@click.option('--days', type=AGE_DAYS, default=None,
+              help='Days threshold for stopped and idle instances (default: stopped_days in kosty.yaml for stopped, 7 for idle; 1-36500, the idle window at most 455: CloudWatch keeps 455 days)')
 @click.option('--cpu-threshold', type=click.IntRange(min=1), default=None,
               help='CPU % below which an instance is oversized (default: ec2_cpu in kosty.yaml, else 20)')
 @common_options
@@ -59,7 +59,7 @@ def ec2_security_audit(ctx, days, profile, organization, region, max_workers, re
 
 @ec2.command('check-oversized-instances')
 @click.option('--cpu-threshold', type=click.IntRange(min=1), default=None, help='CPU utilization threshold (default: ec2_cpu in kosty.yaml, else 20)')
-@click.option('--days', type=METRIC_DAYS, default=None, help='Days to analyze (default: 14) (1-455: CloudWatch keeps hourly data 455 days)')
+@click.option('--days', type=AGE_DAYS, default=None, help='Days to analyze (default: 14) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def ec2_check_oversized(ctx, cpu_threshold, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -76,7 +76,7 @@ def ec2_check_stopped(ctx, days, profile, organization, region, max_workers, reg
 
 @ec2.command('check-idle-instances')
 @click.option('--cpu-threshold', type=click.IntRange(min=1), default=None, help='CPU utilization threshold (default: 5)')
-@click.option('--days', type=METRIC_DAYS, default=None, help='Days to analyze (default: 7) (1-455: CloudWatch keeps hourly data 455 days)')
+@click.option('--days', type=AGE_DAYS, default=None, help='Days to analyze (default: 7) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def ec2_check_idle(ctx, cpu_threshold, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
