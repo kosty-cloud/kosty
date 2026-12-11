@@ -323,8 +323,12 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - 5 before the scan: AWS STS throttled, failing or unreachable at startup with default-chain,
     access-key, SSO or `aws_profile` credentials, after the startup call's own retries (a few
     seconds), as with `role_arn`: 3.13.0 left it to the scan, where every check asked STS
-    again (exit 5 after about 10 minutes for `kosty audit`, about 45 s for `kosty ec2 audit`); with
+    again (exit 5 after about 10 minutes for `kosty audit`, 53 s for `kosty ec2 audit`); with
     no network at all no check runs.
+  - 5: a short STS throttling burst at startup that outlasts the configured retries (kosty.yaml
+    `max_retries: 1`, `AWS_MAX_ATTEMPTS=2`, and two throttled GetCallerIdentity calls) ends the
+    run before the scan; 3.13.0 scanned on (kosty's default 4 attempts still absorb such a
+    burst).
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -3032,9 +3036,12 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `--profiles` after over 7 minutes), where a `role_arn` profile stopped at once. The startup
   call now stops the run after its own retries: "AWS STS could not be reached or is throttling
   (...); retry later.", exit 5 in a few seconds; with `--profiles` that profile fails (exit 5).
-  Every check needs the account id, so none could have run. Rejected or expired credentials
+  Every check needs the account id, so none could have run. A throttling burst that outlasts
+  the configured retries (`max_retries: 1` and two throttled calls) also stops the run now,
+  where the checks' later calls might have been answered. Rejected or expired credentials
   still exit 3. The CI's Docker smoke test, whose offline run now stops before the plugins are
-  loaded, loads them on its own (strict mode, at least 100 checks).
+  loaded, loads them on its own (strict mode, at least 100 checks), and runs `kosty ec2 audit`
+  with a fake STS on 127.0.0.1 (scripts/smoke_image_checks.py) so the checks run offline.
 - **Docker image (lot 183):** the README said `~/.aws` is mounted writable so "SSO / aws login
   tokens" can be refreshed, but an `aws login` profile (`login_session`) cannot be used in the
   image: botocore's login provider needs `botocore[crt]` (awscrt), which the image does not

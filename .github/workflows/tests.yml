@@ -155,3 +155,17 @@ jobs:
           docker run --rm --network none --entrypoint python3 "$image" -c "import sys; from kosty.cli.utils import _ensure_plugins_loaded; from kosty.core.registry import registry; errors = _ensure_plugins_loaded(strict=True); print(registry.count, 'checks'); sys.exit(1 if errors or registry.count < 100 else 0)" > plugins.log 2>&1 || { cat plugins.log; exit 1; }
           cat plugins.log
           if grep -qE "plugin loader|Refused" plugins.log; then exit 1; fi
+          # the checks run offline: a fake STS on 127.0.0.1 answers GetCallerIdentity
+          # (scripts/smoke_image_checks.py), every other endpoint is unreachable (exit 5,
+          # "could not complete"); a refused or broken plugin shows in the loader output
+          set +e
+          docker run --rm --network none -e AWS_ACCESS_KEY_ID=AKIAFAKEFAKEFAKE -e AWS_SECRET_ACCESS_KEY=fake \
+            -e AWS_MAX_ATTEMPTS=1 -e AWS_EC2_METADATA_DISABLED=true \
+            -v "$PWD/scripts/smoke_image_checks.py:/tmp/smoke.py:ro" --entrypoint python3 "$image" /tmp/smoke.py \
+            > checks.log 2>&1
+          code=$?
+          set -e
+          cat checks.log
+          test "$code" -eq 5
+          grep -q "could not complete" checks.log
+          if grep -qE "plugin loader|Refused" checks.log; then exit 1; fi
