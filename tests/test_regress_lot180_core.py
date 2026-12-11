@@ -527,8 +527,9 @@ TWO_ANSWERS = ('222222222222: account not scanned: ClientError: An error occurre
 
 
 @pytest.mark.parametrize('first, message, second, code', [
-    # the second answer's code counts too
-    ('AccessDenied', 'denied', 'ExpiredToken', 3),
+    # lot 182: only the first answer counts, the second is quoted in its message (as
+    # is_credential_error judges an AWS answer by its own code)
+    ('AccessDenied', 'denied', 'ExpiredToken', 4),
     ('ExpiredToken', 'expired', 'AccessDenied', 3),
     # the first answer's message is an AWS message: the names it quotes do not count
     ('AccessDenied', 'explicit deny (policy ExpiredTokenGuard)', 'AccessDenied', 4),

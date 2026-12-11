@@ -414,7 +414,8 @@ def test_iam_009_secret_and_data_returning_reads(action):
     'secretsmanager:GetRandomPassword', 'secretsmanager:BatchGetSecretValue', 'kms:GetPublicKey',
     'lightsail:GetBucketAccessKeys', 'amplify:ListApps', 'glue:GetTables', 'ebs:ListSnapshotBlocks',
     'kinesisvideo:GetDataEndpoint', 'omics:GetReadSetMetadata', 'appconfig:GetApplication', 'iot:GetPolicy',
-    'athena:GetQueryExecution', 'codepipeline:GetPipeline', 'datazone:GetDomain', 'lakeformation:GetDataLakeSettings',
+    # (lot 182: codepipeline:GetPipeline returns PLAINTEXT environment variables: sensitive now)
+    'athena:GetQueryExecution', 'codepipeline:GetPipelineState', 'datazone:GetDomain', 'lakeformation:GetDataLakeSettings',
     # reviews of lot 179: credentials / data limited by the caller's own Lake Formation / S3 Access Grants grants
     'lakeformation:GetDataAccess', 's3:GetDataAccess', 'lakeformation:GetTemporaryGlueTableCredentials',
     'lakeformation:GetTemporaryGluePartitionCredentials', 'lakeformation:GetWorkUnitResults', 'lakeformation:Get*',
@@ -494,12 +495,15 @@ def _cloudtrail(stores, stopped=False, error=None, pages=None, unreadable=(), de
 
 LAKE_FULL = ('No trail delivers API activity to S3 or CloudWatch Logs (CloudTrail.1 wants a multi-region trail);'
              ' CloudTrail Lake event data store(s) {} record the read and write management events')
+# lot 182: both name an organization event data store, which member accounts do not see
 NONE = ('No trail or CloudTrail Lake event data store of this region records management events: unless a'
-        ' multi-region event data store of another region does, only the 90-day Event history of management events'
-        ' remains (no data events, nothing kept beyond 90 days or delivered to S3 / CloudWatch Logs)')
+        ' multi-region event data store of another region or an organization event data store (member accounts'
+        ' do not see it) does, only the 90-day Event history of management events remains (no data events,'
+        ' nothing kept beyond 90 days or delivered to S3 / CloudWatch Logs)')
 UNKNOWN = ('No trail records API activity and the CloudTrail Lake event data stores could not be read:'
-           ' unless one records management events, only the 90-day Event history of them remains (no data'
-           ' events, nothing kept beyond 90 days or delivered to S3 / CloudWatch Logs)')
+           ' unless one of them or an organization event data store (member accounts do not see it) records'
+           ' management events, only the 90-day Event history of them remains (no data events, nothing kept'
+           ' beyond 90 days or delivered to S3 / CloudWatch Logs)')
 
 
 def _part(*stores):
