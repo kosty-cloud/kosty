@@ -200,7 +200,13 @@ Retries use botocore's `standard` mode: throttling and transient errors are
 retried with exponential backoff and a retry quota (botocore's own default is the
 older `legacy` mode). A mode you chose yourself wins, in botocore's order: the
 `AWS_RETRY_MODE` environment variable, then `retry_mode` in the AWS profile
-(`~/.aws/config`); `adaptive` adds client-side rate limiting.
+(`~/.aws/config`); `adaptive` adds client-side rate limiting. The attempts are
+`max_retries` + 1 unless `AWS_MAX_ATTEMPTS` or the AWS profile's `max_attempts` is set and
+kosty.yaml does not set `max_retries`. A value botocore refuses (an `AWS_RETRY_MODE` other
+than `legacy`, `standard` or `adaptive`, written in lower case; attempts that are not a whole
+number of 1 or more) is a configuration error, exit 1, before the scan (with `--profiles`, the
+profiles using it fail). An AWS profile `retry_mode` that is no such mode is replaced by
+`standard`, with a warning on stderr; the run goes on.
 
 ## Organization Scan Concurrency
 

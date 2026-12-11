@@ -637,6 +637,16 @@ CHANGES = [
     ('iam-009: credential-issuing reads HIGH (were LOW)',
      'iam-009: credential-issuing reads (lot 176)', 'Security',
      'iam-009 rates credential-issuing reads on every resource HIGH'),
+    # lot 177 (audit 46)
+    ('--profiles: profiles pricing no resource in common total the sum of their lines',
+     '`audit --profiles` total and lines (lot 177)', 'Reports',
+     'Profiles that price no resource in common are added\n    as in 3.13.0'),
+    ('invalid AWS_RETRY_MODE / AWS_MAX_ATTEMPTS / profile retry settings: exit 1 before the scan',
+     'Invalid retry settings (lot 177)', 'Config',
+     'is a configuration error (exit 1) before\n    the scan'),
+    ('the dashboard writes every amount as the CLI does ($0.125: $0.12, it showed $0.13)',
+     'Dashboard amounts as the CLI writes them (lot 177)', 'Reports',
+     'a finding of $0.125\n    reads $0.12 in both'),
 ]
 
 

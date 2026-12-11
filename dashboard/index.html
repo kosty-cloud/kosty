@@ -64,7 +64,7 @@
             </div>
         );
 
-        const IssueCard = ({ service, items, count, type, totalMonthlySavings, onIssueClick, onViewAll, severityColors }) => {
+        const IssueCard = ({ service, items, count, type, totalMonthlySavings, onIssueClick, onViewAll, severityColors, money }) => {
             const typeColors = {
                 cost: 'border-orange-500',
                 security: 'border-red-500',
@@ -92,7 +92,7 @@
                             {groupSavings > 0 && (
                                 <span className="text-xs font-semibold text-green-600 mt-1">
                                     <i className="fas fa-dollar-sign mr-0.5" aria-hidden="true"></i>
-                                    ${groupSavings.toFixed(2)}/mo
+                                    ${money(groupSavings)}/mo
                                 </span>
                             )}
                         </div>
@@ -125,7 +125,7 @@
                                     {item.monthly_savings > 0 && (
                                         <p className="text-xs text-green-600 font-semibold mt-1">
                                             <i className="fas fa-dollar-sign mr-1" aria-hidden="true"></i>
-                                            ${item.monthly_savings.toFixed(2)}/month
+                                            ${money(item.monthly_savings)}/month
                                         </p>
                                     )}
                                     <p className="text-xs text-blue-600 mt-1">
@@ -261,20 +261,40 @@
                 const resource = item.ResourceId || item.resource_id || Math.random().toString(36);
                 return [[`${account}|${region}|${service}|${resource}`, Number(item.monthly_savings) || 0]];
             };
-            // Python's round(x, 2), as the CLI's totals (models.deduplicated_savings): the
-            // nearest cent to the exact value of x, a tie to the even cent. Math.round(x * 100)
+            // Python's f"{x:.2f}" of a finite x: the exact value of x to the nearest cent, a tie
+            // to the even cent. toFixed(2) rounds the exact value too, but a tie up ($0.125 read
+            // "0.13", "0.12" in the CLI): the cents of a tie are taken from x's exact digits
+            // (BigInt). From 1e21 on, a float is a whole number toFixed writes in exponent form:
+            // its exact digits, as Python writes them.
+            const fixed2 = (x) => {
+                const sign = x < 0 || Object.is(x, -0) ? '-' : '';
+                const size = Math.abs(x);
+                if (size >= 1e21) return `${sign}${BigInt(size)}.00`;
+                const exact = size.toFixed(100);   // the exact decimal value of x
+                const point = exact.indexOf('.');
+                if (!/^50*$/.test(exact.slice(point + 3))) return sign + size.toFixed(2);   // no tie
+                let cents = BigInt(exact.slice(0, point) + exact.slice(point + 1, point + 3));
+                if (cents % 2n === 1n) cents += 1n;   // the tie goes to the even cent
+                const digits = cents.toString().padStart(3, '0');
+                return `${sign}${digits.slice(0, -2)}.${digits.slice(-2)}`;
+            };
+            // Python's round(x, 2), as the CLI's totals (models.deduplicated_savings): the float
+            // nearest fixed2(x) (Python parses its correctly rounded digits back). Math.round(x * 100)
             // rounded x * 100, itself rounded (10.045 is 10.04499..., x * 100 is 1004.5): the
-            // dashboard total could be a cent above the CLI's.
-            const roundCents = (x) => {
-                if (x >= 1e21) return x;   // a whole number, written in exponent form
-                if (!Number.isFinite(x) || x < 0) return Math.round(x * 100) / 100;   // not a saving
-                const exact = x.toFixed(100);   // the exact decimal value of x
-                const cut = exact.indexOf('.') + 3;
-                const down = Number(exact.slice(0, cut));
-                const rest = exact.slice(cut);
-                const up = Number(((Math.round(down * 100) + 1) / 100).toFixed(2));
-                if (/^50*$/.test(rest)) return Math.round(down * 100) % 2 === 0 ? down : up;
-                return rest[0] >= '5' ? up : down;
+            // dashboard total could be a cent above the CLI's; down / up built from x * 100 were off
+            // from ~$4.5e13 on ($74,567,129,437,223.83 read .81).
+            const roundCents = (x) => (Number.isFinite(x) ? Number(fixed2(x)) : x);
+            // Python's round() of a float to a whole number: a tie to the even one (Math.round: up).
+            const roundHalfEven = (v) => {
+                const r = Math.round(v);
+                return r - v === 0.5 && r % 2 !== 0 ? r - 1 : r;
+            };
+            // A money amount as the dashboard writes it: as the CLI writes it (f"{x:.2f}"), an
+            // infinite figure "inf" ("Infinity" in JavaScript).
+            const money = (x) => {
+                const value = Number(x) || 0;
+                if (!Number.isFinite(value)) return value > 0 ? 'inf' : '-inf';
+                return fixed2(value);
             };
             const dedupSavings = (items) => {
                 const best = {};
@@ -287,14 +307,25 @@
             // rounded to cents): largest remainder, as the CLI (kosty/core/models.py
             // attributed_cents, operation for operation). Each group rounded on its
             // own made the cards add up to a cent more or less than the total.
+            // null beyond exact cents (a total of 2 ** 52 cents or more, infinite): each rounded
+            // alone. The cents left are handed out by counting the passes (a total of ~1e25
+            // left ~1e16 cents, one per amount per pass: an endless loop).
             const attributedCents = (amounts, total) => {
+                if (!(total * 100 < 2 ** 52)) return null;
                 const floors = amounts.map(amount => Math.floor(amount * 100));
                 const order = floors.map((_, i) => i).sort((i, j) =>
                     (amounts[j] * 100 - floors[j]) - (amounts[i] * 100 - floors[i]) || i - j);
-                let left = Math.round(total * 100) - floors.reduce((a, b) => a + b, 0);
-                while (left > 0 && order.length) {
-                    order.slice(0, left).forEach(i => { floors[i] += 1; });
-                    left -= Math.min(left, order.length);
+                let floored = 0;
+                for (const floor of floors) {   // exact while under the bound, as the CLI decides
+                    floored += floor;
+                    if (!(-(2 ** 52) < floored && floored < 2 ** 52)) return null;
+                }
+                let left = roundHalfEven(total * 100) - floored;   // round(), as Python
+                if (left > 0 && order.length) {
+                    // one cent per full pass to every amount, the first `rest` in order one more
+                    const passes = Math.floor(left / order.length), rest = left % order.length;
+                    order.forEach((i, k) => { floors[i] += passes + (k < rest ? 1 : 0); });
+                    left = 0;
                 }
                 for (const i of order.slice().reverse()) {
                     if (left >= 0) break;
@@ -319,11 +350,11 @@
                 // dedupSavings of the same values, in the same order
                 const total = roundCents(Object.values(best).reduce((a, [value]) => a + value, 0));
                 const out = {};
-                if (!Number.isFinite(total * 100)) {   // an infinite figure: each rounded alone, as the CLI
-                    owned.forEach((value, group) => { out[group] = Math.round(value * 100) / 100; });
+                const cents = attributedCents([...owned.values()], total);
+                if (cents === null) {   // infinite or beyond exact cents: each rounded alone, as the CLI
+                    owned.forEach((value, group) => { out[group] = roundCents(value); });
                     return out;
                 }
-                const cents = attributedCents([...owned.values()], total);
                 [...owned.keys()].forEach((group, i) => { out[group] = cents[i] / 100; });
                 return out;
             };
@@ -409,7 +440,7 @@
             const getSavingsByService = (currentData) => {
                 const services = attributedSavings(getItems(currentData, 'cost'), serviceOf);
                 const sorted = Object.entries(services).filter(([,v]) => v > 0).sort(([,a], [,b]) => b - a);
-                return { labels: sorted.map(([s]) => s), values: sorted.map(([,v]) => Number(v.toFixed(2))) };
+                return { labels: sorted.map(([s]) => s), values: sorted.map(([,v]) => roundCents(v)) };
             };
 
             // Colours follow the label, not the position: with no critical
@@ -596,7 +627,7 @@
                             },
                             options: {
                                 indexAxis: 'y', responsive: true, maintainAspectRatio: false,
-                                plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `$${c.parsed.x.toFixed(2)}/mo` } } },
+                                plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `$${money(c.parsed.x)}/mo` } } },
                                 scales: { x: { beginAtZero: true } }
                             }
                         });
@@ -772,7 +803,7 @@
                             <div role="note" className="mt-4 bg-blue-50 text-blue-900 rounded-lg px-4 py-3 text-sm">
                                 <i className="fas fa-circle-info mr-2" aria-hidden="true"></i>
                                 This is a --profiles summary ({Number(data.total_profiles) || 0} profile(s),
-                                ${(Number(data.total_savings) || 0).toFixed(2)}/month in total): it holds no findings.
+                                ${money(data.total_savings)}/month in total): it holds no findings.
                                 Open a profile's report (kosty_audit_&lt;profile&gt;_*.json) to see them.
                                 {basis && Number(data.total_savings) > 0 && (
                                     <span className="block mt-1">Pricing basis: {basis}</span>
@@ -867,7 +898,7 @@
                                         {/* Cost card */}
                                         <button type="button"
                                                 onClick={() => enterView('cost')}
-                                                aria-label={`Open the cost dashboard, ${costStats.costIssues} optimizations, $${costStats.totalMonthlySavings.toFixed(2)} monthly savings`}
+                                                aria-label={`Open the cost dashboard, ${costStats.costIssues} optimizations, $${money(costStats.totalMonthlySavings)} monthly savings`}
                                                 className="text-left bg-gradient-to-br from-green-500 to-emerald-600 rounded-2xl p-8 card-shadow text-white hover:scale-[1.02] transition-transform focus:outline-none focus:ring-4 focus:ring-green-300">
                                             <div className="flex items-center justify-between mb-6">
                                                 <div className="flex items-center space-x-3">
@@ -884,11 +915,11 @@
                                             <div className="grid grid-cols-2 gap-6 mb-6">
                                                 <div>
                                                     <p className="text-green-100 text-sm font-medium">Monthly savings</p>
-                                                    <p className="text-4xl font-bold">${costStats.totalMonthlySavings.toFixed(2)}</p>
+                                                    <p className="text-4xl font-bold">${money(costStats.totalMonthlySavings)}</p>
                                                 </div>
                                                 <div>
                                                     <p className="text-green-100 text-sm font-medium">Annual savings</p>
-                                                    <p className="text-4xl font-bold">${annualSavings.toFixed(2)}</p>
+                                                    <p className="text-4xl font-bold">${money(annualSavings)}</p>
                                                 </div>
                                             </div>
                                             {basis && costStats.totalMonthlySavings > 0 && (
@@ -985,7 +1016,7 @@
                                                 {item.monthly_savings > 0 && (
                                                     <p className="text-xs text-green-600 font-semibold mb-1">
                                                         <i className="fas fa-dollar-sign mr-1" aria-hidden="true"></i>
-                                                        ${item.monthly_savings.toFixed(2)}/month
+                                                        ${money(item.monthly_savings)}/month
                                                     </p>
                                                 )}
                                                 <p className="text-xs text-blue-600">
@@ -1079,8 +1110,8 @@
                                                 <div className="flex items-center justify-between">
                                                     <div>
                                                         <p className="text-sm font-semibold text-green-900">Potential Monthly Savings</p>
-                                                        <p className="text-2xl font-bold text-green-700 mt-1">${selectedIssue.monthly_savings.toFixed(2)}</p>
-                                                        <p className="text-xs text-green-600 mt-1">Annual: ${(selectedIssue.monthly_savings * 12).toFixed(2)}</p>
+                                                        <p className="text-2xl font-bold text-green-700 mt-1">${money(selectedIssue.monthly_savings)}</p>
+                                                        <p className="text-xs text-green-600 mt-1">Annual: ${money(selectedIssue.monthly_savings * 12)}</p>
                                                     </div>
                                                     <i className="fas fa-piggy-bank text-4xl text-green-600" aria-hidden="true"></i>
                                                 </div>
@@ -1145,11 +1176,11 @@
                                             <div className="flex items-center space-x-8">
                                                 <div>
                                                     <p className="text-green-100 text-sm font-medium">Monthly Savings</p>
-                                                    <p className="text-4xl font-bold">${stats.totalMonthlySavings.toFixed(2)}</p>
+                                                    <p className="text-4xl font-bold">${money(stats.totalMonthlySavings)}</p>
                                                 </div>
                                                 <div>
                                                     <p className="text-green-100 text-sm font-medium">Annual Savings</p>
-                                                    <p className="text-4xl font-bold">${(stats.totalMonthlySavings * 12).toFixed(2)}</p>
+                                                    <p className="text-4xl font-bold">${money(stats.totalMonthlySavings * 12)}</p>
                                                 </div>
                                             </div>
                                             <p className="text-green-100 text-sm mt-2">
@@ -1267,7 +1298,7 @@
                                                 <IssueCard key={idx} {...issue}
                                                            onIssueClick={setSelectedIssue}
                                                            onViewAll={(service, type, items) => setViewAllModal({ service, type, items })}
-                                                           severityColors={severityColors} />
+                                                           severityColors={severityColors} money={money} />
                                             ))}
                                         </div>
                                     </>

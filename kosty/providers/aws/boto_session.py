@@ -68,6 +68,75 @@ def _aws_max_attempts_set(session: Any) -> bool:
     return isinstance(value, (str, int)) and str(value).strip() != ''
 
 
+def _retry_scope(session: Any):
+    """(scoped AWS config of *session*, "in AWS profile '<name>' (AWS config file)")."""
+    try:
+        scoped = session._session.get_scoped_config()
+    except Exception:   # noqa: BLE001 - a missing profile fails as a credentials error
+        scoped = {}
+    return scoped, f"in AWS profile '{getattr(session, 'profile_name', None) or 'default'}' (AWS config file)"
+
+
+def _modes() -> str:
+    from kosty.core.config import _RETRY_MODES
+    return ', '.join(_RETRY_MODES[:-1]) + ' or ' + _RETRY_MODES[-1]
+
+
+def retry_settings_problems(session: Any, config_manager: Any = None) -> list:
+    """The AWS retry settings botocore refuses in kosty's clients of *session*, one line each
+    (empty when none): an invalid AWS_RETRY_MODE raised InvalidRetryModeError when kosty set
+    its client config, reported as a credentials failure (exit 3); an invalid
+    AWS_MAX_ATTEMPTS failed every client, so every check of a "completed" scan.
+
+    As build_boto_config passes them: the mode is AWS_RETRY_MODE when set (passed as is);
+    the attempts are botocore's own (AWS_MAX_ATTEMPTS, else the profile's max_attempts, an
+    int of at least 1) unless kosty.yaml sets max_retries explicitly, which replaces them
+    (botocore Config: total_max_attempts). An invalid profile retry_mode is not refused:
+    kosty passes a mode of its own in its place, which botocore accepts
+    (ignored_profile_retry_mode warns). The values allowed are the AWS SDKs and Tools
+    Reference Guide's ("Retry behavior": retry_mode legacy, standard or adaptive;
+    max_attempts, the attempts in all).
+    """
+    import os
+    from kosty.core.config import _RETRY_MODES
+    scoped, where = _retry_scope(session)
+    problems = []
+    mode = os.environ.get('AWS_RETRY_MODE')
+    if mode and mode not in _RETRY_MODES:   # empty: unset, as build_boto_config reads it
+        problems.append(f"AWS_RETRY_MODE is {mode!r}: the retry modes are {_modes()} (as written, lower case)")
+    explicit = config_manager is not None and 'max_retries' in (getattr(config_manager, 'file_config', None) or {})
+    if not explicit and _aws_max_attempts_set(session):
+        # botocore reads the value then: the environment's when set, even empty
+        if 'AWS_MAX_ATTEMPTS' in os.environ:
+            value, name = os.environ['AWS_MAX_ATTEMPTS'], 'AWS_MAX_ATTEMPTS'
+        else:
+            value, name = scoped.get('max_attempts'), f"max_attempts {where}"
+        try:
+            valid = int(value) >= 1   # botocore: int(), then total_max_attempts >= 1
+        except (TypeError, ValueError):
+            valid = False
+        if not valid:
+            problems.append(f"{name} is {value!r}: it must be a whole number of attempts, 1 or more"
+                            " (or set max_retries in kosty.yaml)")
+    return problems
+
+
+def ignored_profile_retry_mode(session: Any):
+    """The warning for an AWS profile retry_mode kosty cannot use (not legacy, standard or
+    adaptive), or None. build_boto_config puts `standard` in its place (AWS_RETRY_MODE, when
+    set, wins over the profile anyway): the run goes on as in 3.13.0, which said nothing."""
+    import os
+    from kosty.core.config import _RETRY_MODES
+    if os.environ.get('AWS_RETRY_MODE'):
+        return None   # the profile's mode is not read
+    scoped, where = _retry_scope(session)
+    mode = scoped.get('retry_mode')
+    if isinstance(mode, str) and mode and mode not in _RETRY_MODES:
+        return (f"retry_mode {where} is {mode!r}, not a retry mode ({_modes()}, in lower case):"
+                " kosty uses 'standard'")
+    return None
+
+
 def wrap_session(session: Any, config_manager: Any = None) -> Any:
     """Return a TimeoutClientSession wrapping session, idempotently.
 
