@@ -85,8 +85,9 @@ def _refuse_outside_cwd(resolved: Path) -> None:
         )
 
 
-def open_report_file(file_path: str, allow_outside_cwd: bool = False):
-    """The report file *file_path* opened for writing ('wb': created or emptied).
+def open_report_file(file_path: str, allow_outside_cwd: bool = False, exclusive: bool = False):
+    """The report file *file_path* opened for writing ('wb': created or emptied; with
+    *exclusive*, created only: FileExistsError when something is at the name).
 
     Every file kosty writes goes through here: the report, the CSV next to an
     explicit report name (out/report.csv for --save-to out/report.json), each
@@ -119,7 +120,7 @@ def open_report_file(file_path: str, allow_outside_cwd: bool = False):
     dir_fd = None
 
     def opener(path, flags):
-        flags = (flags & ~os.O_TRUNC) | nofollow | _NONBLOCK
+        flags = (flags & ~os.O_TRUNC) | nofollow | _NONBLOCK | (os.O_EXCL if exclusive else 0)
         fd = (os.open(name, flags, 0o666, dir_fd=dir_fd) if dir_fd is not None
               else os.open(path, flags, 0o666))
         try:
@@ -151,6 +152,43 @@ def open_report_file(file_path: str, allow_outside_cwd: bool = False):
 
 
 _NONBLOCK = getattr(os, 'O_NONBLOCK', 0)
+
+# Names tried for a default report name (the name, then _2 ... _N) before giving up.
+_NEW_NAME_TRIES = 1000
+
+
+def open_new_report_file(file_path: str, allow_outside_cwd: bool = False):
+    """(name, file) of a new report file for the default name *file_path*, opened as
+    open_report_file opens it but created exclusively (O_EXCL).
+
+    Default names only have a one-second timestamp: two runs saving in the same second
+    (two profiles, a cron job and a manual run) wrote the same name, and the second
+    silently replaced the first report and its .sha256. A name already taken by a regular
+    file (another run's report) is left alone and the next free one is used: name_2.json,
+    name_3.json ... Anything else at the name (a symbolic link, a FIFO, a directory) is no
+    report of another run: the error open_report_file always gave is raised. An explicit
+    --save-to file name does not come here: it is rewritten, as documented.
+    """
+    stem, ext = os.path.splitext(file_path)
+    for number in range(1, _NEW_NAME_TRIES + 1):
+        name = file_path if number == 1 else f'{stem}_{number}{ext}'
+        try:
+            return name, open_report_file(name, allow_outside_cwd, exclusive=True)
+        except FileExistsError:
+            if not _regular_file_at(name):
+                return name, open_report_file(name, allow_outside_cwd)
+    raise SaveLocationError(
+        f"Refusing to overwrite a report: {file_path}, {stem}_2{ext} ... {stem}_{_NEW_NAME_TRIES}{ext}"
+        f" are all taken. Move some away, or save the report elsewhere.")
+
+
+def _regular_file_at(file_path: str) -> bool:
+    """True when a regular file is at *file_path* (lstat by its path from the current directory)."""
+    try:
+        _directory, name, local_dir = _as_opened(file_path)
+        return stat.S_ISREG(os.lstat(os.path.join(local_dir, name)).st_mode)
+    except OSError:
+        return False
 
 
 def _as_opened(file_path: str):
@@ -640,8 +678,8 @@ class StorageManager:
         """
         if not save_to:
             from .reporter import _write_with_hash
-            _write_with_hash(content, filename)
-            return filename
+            # a default name (the callers' kosty_<...>_<timestamp>): never another run's report
+            return _write_with_hash(content, filename, new_name=True)
 
         if save_to.startswith('s3://'):
             return await self._save_to_s3(content, filename, save_to, file_format)
@@ -694,15 +732,16 @@ class StorageManager:
         from .reporter import _write_with_hash
         # Each file written (the CSV sibling and the .sha256 sidecars too) is confined
         # again and opened without following a symbolic link (open_report_file).
+        # The default name in a --save-to directory is never another run's report (a new
+        # name_2 ... then); an explicit file name is rewritten, as documented.
         if is_network:
             await self._create_directory_with_timeout(final_path.parent)
-            await self._run_with_timeout(
-                lambda: _write_with_hash(content, str(final_path), allow_outside_cwd=allow_outside_cwd), 30)
-        else:
-            final_path.parent.mkdir(parents=True, exist_ok=True)
-            _write_with_hash(content, str(final_path), allow_outside_cwd=allow_outside_cwd)
-
-        return str(final_path)
+            return await self._run_with_timeout(
+                lambda: _write_with_hash(content, str(final_path), allow_outside_cwd=allow_outside_cwd,
+                                         new_name=is_directory), 30)
+        final_path.parent.mkdir(parents=True, exist_ok=True)
+        return _write_with_hash(content, str(final_path), allow_outside_cwd=allow_outside_cwd,
+                                new_name=is_directory)
 
     @staticmethod
     def _parse_s3_path(s3_path: str) -> tuple:

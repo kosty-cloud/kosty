@@ -530,7 +530,8 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
     saved = _output_findings(findings, service_name, output, save_to, verbose=verbose,
                              organization=bool(org.get('organization')),
                              allow_outside_cwd=allow_outside_cwd, errors=result.errors,
-                             session=session, accounts=getattr(result, 'accounts_scanned', None))
+                             session=session, accounts=getattr(result, 'accounts_scanned', None),
+                             regions=reg_list)
     exit_with_status(ctx, result.errors, plugin_errors=plugin_errors, saved=saved)
 
 
@@ -698,7 +699,7 @@ def shows_an_estimate(item, lines) -> bool:
     return (item.get('monthly_savings') or 0) > 0 and any(_DOLLAR_FIGURE.search(line) for line in lines)
 
 
-def _serialize_findings_json(items, service_name, total, errors=None, accounts=None):
+def _serialize_findings_json(items, service_name, total, errors=None, accounts=None, regions=None):
     """Return the service-shaped JSON report as a string.
 
     Shape is preserved from earlier releases
@@ -721,6 +722,10 @@ def _serialize_findings_json(items, service_name, total, errors=None, accounts=N
         # what the monthly_savings figures are (models.PRICING_BASIS)
         'pricing_basis': PRICING_BASIS,
     }
+    if regions is not None:
+        # the regions scanned (kosty.yaml exclusions applied): two reports of one account
+        # and service could not be told apart (audit 50)
+        report['regions'] = list(regions)
     return json.dumps(report, indent=2, default=str)
 
 
@@ -820,7 +825,8 @@ def _report_account(items, organization=False, session=None) -> str:
 
 
 def _output_findings(findings, service_name, output, save_to=None, verbose=False,
-                     allow_outside_cwd=False, errors=None, session=None, organization=False, accounts=None):
+                     allow_outside_cwd=False, errors=None, session=None, organization=False, accounts=None,
+                     regions=None):
     """Display findings in the requested format.
 
     File writes go through StorageManager so --save-to accepts both s3://
@@ -871,7 +877,8 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.json"
         content = _serialize_findings_json(items, service_name, total, errors=errors,
                                            accounts=accounts if organization
-                                           else (0 if account_id in (None, 'unknown') else 1))   # always present, as in ai
+                                           else (0 if account_id in (None, 'unknown') else 1),   # always present, as in ai
+                                           regions=regions)
         try:
             dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
             print(f"\n📄 JSON report saved: {dest}")
