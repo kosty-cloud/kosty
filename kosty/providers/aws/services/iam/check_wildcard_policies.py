@@ -249,7 +249,56 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     # connection's activation key, a Z-Wave device key, an activity task's input (its
                     # poll also takes the task from the workers)
                     'chime:getbot', 'interconnect:getconnection', 'iotmanagedintegrations:getmanagedthing',
-                    'states:getactivitytask')
+                    'states:getactivitytask',
+                    # lot 184: every member botocore 1.44.19 / 1.43.1 marks `sensitive` in a Get / BatchGet
+                    # answer, whatever its name (lot 182 read only those named after a token, key, secret
+                    # ...), classified member by member with the same rules (docs/SERVICES.md, "aws-iam-009"):
+                    # HIGH only for a secret, a credential or stored content the answer is documented to
+                    # hold. A secret of a resource, a third party or another identity: an embed URL opening
+                    # a QuickSight session, an attendee's join token, licence keys, an activation code, VPN
+                    # pre-shared keys in a sample configuration, a device session's bearer endpoint,
+                    # CloudFront origin custom header values ("Treat header names and values as secure
+                    # credentials": CloudFront Developer Guide, "Restrict access to Application Load
+                    # Balancers"), task parameters / Lambda payloads (as ssm:GetMaintenanceWindowTask):
+                    'quicksight:getsessionembedurl', 'quicksight:getdashboardembedurl', 'chime:getattendee',
+                    'evs:getenvironment', 'thinclient:getenvironment', 'ec2:getvpnconnectiondevicesampleconfiguration',
+                    'devicefarm:getremoteaccesssession', 'cloudfront:getdistribution', 'cloudfront:getdistributionconfig',
+                    'ssm:getmaintenancewindowexecutiontask', 'ssm:getmaintenancewindowexecutiontaskinvocation',
+                    'arc-region-switch:getplan', 'arc-region-switch:getplanexecution', 'arc-region-switch:getplaninregion',
+                    # ... environment variables returned in clear (Amplify Gen 3's PLAINTEXT values, as
+                    # CodeBuild's; MWAA configuration options are set as environment variables; EMR
+                    # Serverless driverEnv / executorEnv properties):
+                    'lambda:getwebfunctionrevision', 'amplifygen3:getdeployment', 'amplifygen3:getintegrationconfiguration',
+                    'bedrock-agentcore:getharness', 'airflow:getenvironment', 'airflow-serverless:getworkflowrun',
+                    'emr-serverless:getapplication', 'emr-serverless:getjobrun', 'emr-serverless:getsession',
+                    # ... code the account deploys or runs (sandbox commands, worker scripts and job
+                    # templates, device job recipes, skill packages):
+                    'codebuild:batchgetcommandexecutions', 'deadline:batchgetjobentity', 'deadline:getfleet',
+                    'deadline:getqueueenvironment', 'iot:getpackageversion', 'agent-registry:getregistryrecord',
+                    'agent-registry:getdiscoverableregistryrecord',
+                    'agent-registry:batchgetdiscoverableregistryrecord',   # no action in the SAR yet: by its name
+                    # ... stored data: execution / task inputs and results, records read from a source,
+                    # end-customer records (profiles, CRM contacts, patients, payment wallets, phone
+                    # numbers of a proxy session, fraud events), device positions (as
+                    # iotwireless:GetResourcePosition) and states, message records, links to a document's
+                    # source or an export file (as ses:GetArchiveMessage), agent session traces:
+                    'lambda:getdurableexecution', 'glue:getentityrecords', 'datazone:getnotebook',
+                    'datazone:getnotebookrun', 'sagemaker:getsamplingoperationresult', 'bedrock:getevaluationjob',
+                    'profile:batchgetprofile', 'profile:getsegmentmembership', 'health-agent:getmedicalcodingjob',
+                    'bedrock-agentcore:getpaymentinstrument', 'bedrock-agentcore:getrecommendation',
+                    'chime:getproxysession', 'frauddetector:getevent',
+                    'partnercentral:getawsopportunitysummary', 'partnercentral:getchannelcontract',
+                    'partnercentral:getcustomeraccountbulkjobreporturl', 'partnercentral:getengagement',
+                    'partnercentral:getopportunity', 'partnercentral:getresourcesnapshot',
+                    'personalize:getpersonalizedranking', 'personalize:getrecommendations', 'wisdom:getrecommendations',
+                    'geo:batchgetdeviceposition', 'geo:getdeviceposition', 'geo:getdevicepositionhistory',
+                    'iotmanagedintegrations:getmanagedthingstate', 'ses:getarchivesearchresults',
+                    'ses:getmessageinsights', 'ses:getexportjob', 'workdocs:getdocumentversion')
+                    # Not rated (known limits, docs/SERVICES.md): cloudwatch omni GetLookupData (a lookup
+                    # table's rows) has no IAM action in the SAR yet and would rate cloudwatch:Get* HIGH;
+                    # Lex V1's retired GetBotChannelAssociation(s), launchwizard:GetDeployment and
+                    # workspaces-web:GetIdentityProvider document secrets in their configuration but
+                    # whether the answer returns them unmasked is unconfirmed (lot 184 review).
 
 
 _LEVELS = {
@@ -286,6 +335,27 @@ def _every_of_a_type(name: str, service: str = '') -> bool:
     return bool(match) and match.group(1).lower() in _RESOURCE_TYPES
 
 
+# API Gateway paths whose GET returns API key values (Service Authorization Reference, Amazon API
+# Gateway Management, resource types ApiKeys, ApiKey, UsagePlanKeys, UsagePlanKey: GetApiKeys /
+# GetApiKey with includeValue(s), GetUsagePlanKeys / GetUsagePlanKey), the ids written two unrelated
+# ways with their real lengths (API key ids 10 characters, usage plan ids 6): a pattern matching both
+# forms of one type reads every key of the account (`/apikeys*`, `/apikeys/?*`, `/apikeys/??????????`,
+# `/usageplans/*/keys`, `/usageplans/??????/keys`, `/usageplans/*/keys/*`, `/usageplans/*`), not one key
+# or the keys of one usage plan (`/apikeys/k1`, `/usageplans/p1/keys`) (lot 184).
+_API_KEY_PATHS = (
+    ('/apikeys',),
+    ('/apikeys/abcdefghij', '/apikeys/0123456789'),
+    ('/usageplans/abcdef/keys', '/usageplans/012345/keys'),
+    ('/usageplans/abcdef/keys/klmnopqrst', '/usageplans/012345/keys/9876543210'),
+)
+
+
+def _covers_every_api_key(name: str) -> bool:
+    """True when the API Gateway resource path pattern *name* covers every API key (IAM glob)."""
+    from kosty.providers.aws.services.iam._permissions import _glob
+    return any(all(_glob(path, name) for path in paths) for paths in _API_KEY_PATHS)
+
+
 def _on_every_resource(stmt) -> bool:
     """Resource "*", NotResource, or an ARN naming every resource of its service.
 
@@ -312,10 +382,9 @@ def _on_every_resource(stmt) -> bool:
             return True
         if service.lower() != 's3' and _every_of_a_type(name, service):
             return True
-        # every API key of API Gateway (`/apikeys`, `/apikeys/*`) or every usage plan with its keys
-        # (`/usageplans/*`: GetUsagePlanKey(s) return the key values): apigateway:GET there reads
-        # the key values, as on "*" (API Gateway resources are paths: lot 182 reviews)
-        if service.lower() == 'apigateway' and re.fullmatch(r'/apikeys(?:/\*)?|/usageplans/\*', name):
+        # API Gateway resources are paths: apigateway:GET on a pattern covering every API key reads
+        # the key values, as on "*" (lot 182 reviews; lot 184)
+        if service.lower() == 'apigateway' and _covers_every_api_key(name):
             return True
     return False
 

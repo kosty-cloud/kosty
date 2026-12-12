@@ -637,7 +637,7 @@ CHANGES = [
     ('iam-009: credential-issuing reads HIGH (were LOW)',
      'iam-009: credential-issuing reads (lot 176)', 'Security',
      # lot 182: one generated note lists every LOW -> HIGH change of iam-009 since 3.13.0
-     'iam-009 rates these 190 Get / BatchGet actions on every resource HIGH "sensitive reads"'),
+     'iam-009 rates these 251 Get / BatchGet actions on every resource HIGH "sensitive reads"'),
     # lot 177 (audit 46)
     ('--profiles: profiles pricing no resource in common total the sum of their lines',
      '`audit --profiles` total and lines (lot 177)', 'Reports',
@@ -745,7 +745,8 @@ CHANGES = [
     ('iam-009: earlier lots made kinesis / athena / codecommit / ec2 / dynamodb / lambda reads HIGH',
      'more data reads (DynamoDB GetRecords, Lambda configuration, log records) as sensitive', 'Security',
      '`kinesis:` GetRecords'),
-    ('iam-009: AWS-managed read-only policies newly HIGH', 'iam-009: the Get sweep redone (lot 182)',
+    ('iam-009: customer-managed copies of AWS-managed read-only policies newly HIGH',
+     'iam-009: the Get sweep redone (lot 182)',
      'Security', 'AmazonKinesisVideoStreamsReadOnlyAccess, AmazonOmicsReadOnlyAccess'),
     ('cloudtrail-001: the risk text names an organization event data store',
      "cloudtrail-001 in an organization's member account (lot 182)", 'Severity and scope',
@@ -784,6 +785,22 @@ CHANGES = [
     ('Docker image botocore 1.44.19: Multi-AZ EBS volumes priced as such in the image',
      'The image\'s boto3 / botocore go from 1.44.15 to 1.44.19', 'Dependencies',
      'The Docker image ships boto3 / botocore 1.44.19 (3.13.0\'s: 1.44.15)'),
+    # lot 184 (audit 49)
+    ('iam-009: apigateway:GET on /usageplans/*/keys, /apikeys* ...: HIGH (3.13.0: no finding)',
+     'iam-009: API Gateway keys under every resource pattern (lot 184)', 'Security',
+     '`apigateway:GET` on a resource pattern covering every API key'),
+    ('iam-009: 61 more Get / BatchGet actions with a "sensitive" member are HIGH (embed URLs, join tokens ...)',
+     'iam-009: every "sensitive" member of a Get answer reviewed (lot 184)', 'Security',
+     'an attendee\'s join token read with\n    `chime:GetAttendee`'),
+    ('iam-009: a customer-managed copy of AmazonWorkSpacesThinClientReadOnlyAccess is newly HIGH',
+     'A customer-managed copy of AmazonWorkSpacesThinClientReadOnlyAccess', 'Security',
+     'AmazonWorkSpacesThinClientReadOnlyAccess'),
+    ('credentials refreshed but still expired mid-scan: exit 3, checks stopped (3.13.0: 1)',
+     'Credentials refreshed but still expired mid-scan (lot 184)', 'Exit codes',
+     '3: credentials that a refresh hands back already expired during the scan'),
+    ('startup: expired credential_process / aws login credentials exit 3, Sign-In 5xx exits 5 (3.13.0: 1)',
+     'The startup exit codes the audit 49 harness measured against 3.13.0', 'Exit codes',
+     '3 at startup: a credential_process that returns credentials already expired'),
 ]
 
 
