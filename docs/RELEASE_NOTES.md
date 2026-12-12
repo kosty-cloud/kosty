@@ -712,7 +712,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     ports, "Port 22 open to 0.0.0.0/0"); ports with different sources are listed one by one
     ("Port 22 open to 0.0.0.0/0, port 3389 open to ::/0"). sg-002 calls all-traffic rules
     that together cover the internet "All traffic open to 0.0.0.0/0 (several rules
-    together)".
+    together)", and names each address family fully open with its own wording ("All traffic
+    open to 0.0.0.0/0, all tcp ports open to ::/0 (several rules together)").
   - iam-012 no longer reports a role trusting `{"AWS": "*"}` or another account when a
     "Deny unless" pins the organization or requires a literal ExternalId (`Deny` ...
     `StringNotEquals aws:PrincipalOrgID o-...` / `sts:ExternalId ...`); for a role trusting
@@ -3617,7 +3618,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   rules together)"). sg-002 called two all-traffic rules (`-1`) on `0.0.0.0/1` and
   `128.0.0.0/1` "All tcp ports open to 0.0.0.0/0 (several rules together)": they open every
   protocol, "All traffic open to 0.0.0.0/0 (several rules together)" now; all traffic on one
-  half and every tcp port on the other stays "All tcp ports". Severity and the findings
+  half and every tcp port on the other stays "All tcp ports". Each address family fully open
+  through several rules is named, with its own wording: `-1` halves on IPv4 and tcp halves on
+  IPv6 are "All traffic open to 0.0.0.0/0, all tcp ports open to ::/0 (several rules
+  together)", tcp halves on IPv4 and udp halves on IPv6 "All tcp ports open to 0.0.0.0/0, all
+  udp ports open to ::/0" (before: the first protocol's families only, "All tcp ports open
+  to 0.0.0.0/0"); a family with every tcp and every udp port open is named "all tcp ports",
+  as before. Severity and the findings
   reported are unchanged. sg-004 (database ports) still names only the first open rule's
   ports (not changed here).
 
