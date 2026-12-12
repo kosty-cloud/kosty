@@ -305,7 +305,7 @@
         "Issue": "Security group not attached to any ENI",
         "type": "cost",
         "severity": "low",
-        "Risk": "Orphaned SG \u2014 adds confusion during audits",
+        "Risk": "Not attached to any network interface nor referenced by another group's rules: likely unused, adds confusion during audits (launch templates and launch configurations are not read: check them before deleting it)",
         "check": "aws-sg-003",
         "monthly_savings": 0.0,
         "note": "no direct charge; housekeeping finding"

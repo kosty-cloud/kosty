@@ -111,6 +111,16 @@ def check_unused_security_groups(session: 'boto3.Session', region: str, **kwargs
         for eni in iter_items(ec2, 'describe_network_interfaces', 'NetworkInterfaces'):
             for sg in eni.get('Groups', []):
                 used_sgs.add(sg['GroupId'])
+        # A group another group's rules in the account reference cannot be deleted while they
+        # do ("The security group can't be referenced by a rule in another security group",
+        # Amazon VPC User Guide, "Delete a security group"; DependencyViolation): in use. A rule
+        # of the group on itself does not count ("another"); a peered VPC's stale rule in
+        # another account is not listed here (nor does it block deletion).
+        for sg_id, sg in all_sgs.items():
+            for rule in (sg.get('IpPermissions') or []) + (sg.get('IpPermissionsEgress') or []):
+                for pair in rule.get('UserIdGroupPairs') or []:
+                    if pair.get('GroupId') and pair.get('GroupId') != sg_id:
+                        used_sgs.add(pair['GroupId'])
         for sg_id in sorted(set(all_sgs) - used_sgs):
             sg_detail = all_sgs[sg_id]
             if excluded_by_tags(sg_detail, kwargs):
@@ -122,7 +132,12 @@ def check_unused_security_groups(session: 'boto3.Session', region: str, **kwargs
                 resource_id=sg_id, region=region, account_id=account_id,
                 issue="Security group not attached to any ENI",
                 severity=Severity.LOW, finding_type=FindingType.COST,
-                risk="Orphaned SG — adds confusion during audits",
+                # Launch templates (an Auto Scaling group at zero capacity) and launch
+                # configurations are not read: their versions carry user data, which the
+                # documented policy does not grant (ec2:DescribeLaunchTemplateVersions)
+                risk=("Not attached to any network interface nor referenced by another group's rules: likely"
+                      " unused, adds confusion during audits (launch templates and launch configurations"
+                      " are not read: check them before deleting it)"),
                 resource_name=sg_detail.get('GroupName', ''),
             ))
     except Exception as _exc:

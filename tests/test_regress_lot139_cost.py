@@ -168,8 +168,11 @@ def _rds(instance_class, cpu, multi_az=False):
     rds = aws.stub('rds')
     rds.add_response('describe_db_instances', {'DBInstances': [db]}, {})
     smallest = 'large' if family == 'db.r6g' else 'micro'
+    # (lot 185: the answer lists every class offered, the next smaller one included)
+    from kosty.providers.aws.services._pricing import next_smaller_size
+    offered = dict.fromkeys([f'{family}.{smallest}', next_smaller_size(instance_class), instance_class])
     rds.add_response('describe_orderable_db_instance_options', {'OrderableDBInstanceOptions': [
-        {'DBInstanceClass': f'{family}.{smallest}'}, {'DBInstanceClass': instance_class}]},
+        {'DBInstanceClass': klass} for klass in offered]},
         {'Engine': 'mysql', 'EngineVersion': '8.0.35'})
     stub_metric_data(aws.stub('cloudwatch'), [('AWS/RDS', 'CPUUtilization',
                                                [{'Name': 'DBInstanceIdentifier', 'Value': 'app-db'}])],
