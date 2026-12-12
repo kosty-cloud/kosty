@@ -3578,8 +3578,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **Organization scans: memory per account scanned at once (lot 189):** each account of an
   organization scan got a botocore session of its own, which parsed again the service models
   of its clients, and the check threads that start together on an empty model cache each
-  parsed the same models side by side (a 12-account scan: 2,805 parses of 122 files, the EC2
-  model 148 times; a single account: 274 parses of 118). Peak memory grew by about 150 MB per
+  parsed the same models side by side (the same model was parsed many times: in a 12-account
+  scan, thousands of parses of 122 files). Peak memory grew by about 150 MB per
   account scanned at once (measured on a fake organization, `--max-workers 20`, one region:
   1.2-1.4 GB with 4 accounts at once, 2.0 GB with 10, 2.9 GB with 20 of 50 accounts; a single
   account 450-570 MB), and docs/CLI_REFERENCE.md said "~500MB-1GB". The accounts' sessions
@@ -3588,10 +3588,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   (122 parses of 122 files); credentials, configuration and clients stay per account (each
   account's calls are signed with its own role credentials, from concurrent threads too: a
   stress test of 10,000 requests from 50 accounts saw no other account's key). Measured
-  again: about 10 MB per account scanned at once (310-370 MB with 4, 460-480 MB with 20, about
-  800 MB with 50 of 50 accounts, the same with every CPU core busy), 240 MB for a single
-  account, 130 MB for `kosty ec2 audit`; scans are faster (12 accounts: 12-14 s instead of
-  48-61 s). CLI_REFERENCE.md's "Memory Usage" gives the measured figures.
+  again (50 accounts, with idle and with busy CPU cores): up to about 10 MB per account
+  scanned at once, up to about 330 MB with 4 at once, 480 MB with 20, 800 MB with 50; about
+  240 MB for a single account and 130 MB for `kosty ec2 audit`; scans are faster (12
+  accounts: 12-14 s instead of 48-61 s). CLI_REFERENCE.md's "Memory Usage" gives the
+  measured figures.
 - **Reports of the same second (lot 189):** two runs saving in the same second (two
   per-service scans, a cron job and a manual run) wrote the same default report name
   (`kosty_<...>_<timestamp>`, the time to the second): both said "saved", the second silently

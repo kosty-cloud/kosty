@@ -234,10 +234,11 @@ def test_org_scanner_assumed_sessions_share_the_loader():
 
 def test_cli_reference_memory_figures_are_measured():
     text = open(os.path.join(ROOT, 'docs', 'CLI_REFERENCE.md'), encoding='utf-8').read()
-    section = text.split('### Memory Usage', 1)[1].split('---', 1)[0]
+    section = ' '.join(text.split('### Memory Usage', 1)[1].split('---', 1)[0].split())
     assert '~100MB' not in section and '2GB+' not in section and '500MB-1GB' not in section
     assert '--max-accounts' in section and 'peak resident memory' in section.lower()
     assert 'whatever' not in section and 'per account scanned at once' in section
+    assert 'up to about 800 MB with 50' in section
 
 
 # --------------------------------------------------------------------------
@@ -931,3 +932,49 @@ def test_single_account_checks_parse_each_model_once(monkeypatch):
     for thread in threads:
         thread.join(120)
     assert counts and max(counts.values()) == 1, {p: n for p, n in counts.items() if n > 1}
+
+
+def test_directory_swapped_for_a_report_is_not_emptied(tmp_path, monkeypatch):
+    """Review round 2 (t/edge3.py): a directory at the default name, replaced by another run's
+    report between the check and the open: the truncating open emptied that report. The
+    error is raised without opening anything ("never the truncating open on a default name")."""
+    from kosty.core import storage
+    from kosty.core.reporter import _write_with_hash
+    monkeypatch.chdir(tmp_path)
+    real = storage._kind_at
+
+    def swap(path):
+        kind = real(path)
+        if os.path.isdir(path):
+            os.rmdir(path)
+            (tmp_path / path).write_text('ANOTHER RUN REPORT')
+        return kind
+    monkeypatch.setattr(storage, '_kind_at', swap)
+    (tmp_path / 'r.json').mkdir()
+    with pytest.raises(IsADirectoryError, match=r"\[Errno 21\] Is a directory: 'r.json'"):
+        _write_with_hash('new', 'r.json', new_name=True)
+    assert (tmp_path / 'r.json').read_text() == 'ANOTHER RUN REPORT'
+
+
+@pytest.mark.skipif(not hasattr(__import__('socket'), 'AF_UNIX'), reason='needs a Unix socket')
+def test_socket_at_the_name_is_opened_exclusively_only(tmp_path, monkeypatch):
+    """Anything else that is no regular file (a socket): an error, and every open of the
+    default name is exclusive."""
+    import socket
+    from kosty.core import storage
+    from kosty.core.reporter import _write_with_hash
+    monkeypatch.chdir(tmp_path)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind('r.json')
+    real, calls = storage.open_report_file, []
+
+    def open_report_file(name, allow_outside_cwd=False, exclusive=False):
+        calls.append(exclusive)
+        return real(name, allow_outside_cwd, exclusive=exclusive)
+    monkeypatch.setattr(storage, 'open_report_file', open_report_file)
+    try:
+        with pytest.raises(OSError):
+            _write_with_hash('x', 'r.json', new_name=True)
+    finally:
+        server.close()
+    assert calls and all(calls)
