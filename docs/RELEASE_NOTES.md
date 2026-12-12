@@ -670,6 +670,20 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     exists; fewer findings). A group referenced only by unused groups (two unattached groups
     whose rules reference each other) is still reported, as in 3.13.0, its risk naming them;
     the risk says launch templates and launch configurations are not read.
+  - ec2-002 / ec2-003 price every instance type of the us-east-1 price list (shared tenancy,
+    Linux): 827 of its 1,290 non-accelerated types were "price unknown" with no saving in
+    3.13.0 (`m8i`, `c8i`, `r8i` and their `-flex`, `m8a`, `m7gd`, `c7gn`, `c6in`, `r5b`,
+    `r7iz`, `m5zn`, `x2gd`, `x2iedn`, `i4g`, `i7i`, `d3`, `h1`, `t8i`, `u7i`, 101 metal sizes
+    ...): they now carry a saving (more money reported). The `c4`, `i4i`, `c7i-flex`,
+    `c7g.medium` and `r7g.medium` types, scaled from another size, move to their list price
+    (0.6% at most).
+  - sg-003 no longer reports a security group named in the configuration of a Lambda function
+    (any version), an ECS service, an RDS, Aurora, DocumentDB, Neptune or Redshift database, an
+    EKS cluster or node group, a SageMaker notebook instance or Studio domain, nor the groups
+    it references (fewer findings: an Inactive Lambda function's group has no network
+    interface). They are read only in a region where a group looks unused, with actions of the
+    documented policy (no new IAM action); when one cannot be read, the error is recorded and
+    no group of the region is reported. The risk names them and what is not read.
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -3872,6 +3886,49 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   for the C / POSIX locale (PEP 540), so `LC_ALL=C`, `LC_ALL=POSIX` and `LANG=C` work. They now
   say what the known limit above says: Python configured for ASCII (`LC_ALL=C` with
   `PYTHONUTF8=0`).
+- **EC2 prices: every instance type of the price list (lot 190):** ec2-002 and ec2-003 said
+  "price unknown" ($0) for 827 of the 1,290 non-accelerated instance types of us-east-1
+  (`m8i` / `c8i` / `r8i` and their `-flex`, `-id`, `-in`, `-ib`, `m8a` / `c8a` / `r8a`,
+  `m7gd` / `c7gd` / `r7gd`, `m8gd`, `c7gn`, `m8gn`, `c6in` / `m6in` / `r6in`, `m6idn` /
+  `r6idn`, `r5b`, `r7iz`, `m5zn`, `x2gd` / `x2idn` / `x2iedn`, `x8g`, `i4g` / `i7i` / `i8g`,
+  `d3`, `h1`, `t8i`, `u7i`, 101 metal sizes): the price table listed about 200 types and a
+  family with no listed size was not priced. The table is now every instance type of the
+  public AWS price list of the EC2 On-Demand pricing page (us-east-1, Linux, shared tenancy,
+  no pre-installed software, published 2026-12-11: 1,392 types, accelerated ones included),
+  generated into `kosty/providers/aws/services/_ec2_prices.py` by
+  `scripts/generate_ec2_prices.py` (from the price list URL, or `--input` a saved copy;
+  `--check` compares), each price exactly the price list's. A type missing from it is scaled
+  from another size of its family, as before, only when the family's listed prices are linear
+  in size (within 1%); otherwise it stays "price unknown": accelerated families (ec2-002 shows
+  no saving for accelerated instances and ec2-003 skips them, as before), `hpc7g` (every size
+  at one price), `u-6tb1` (a `u-6tb1.metal` would have been $67,750 a month scaled from the
+  56xlarge, its 112xlarge size is $39,858), `x8i`, and a family with one size (`u7i-*`). The
+  `c4`, `i4i`, `c7i-flex`, `c7g.medium` and `r7g.medium` types, scaled from another size, are
+  at their list price (they were up to 0.6% off). The size ladders already knew these
+  families: for each of the 1,290 non-accelerated types, the next smaller size ec2-003 /
+  ec2-013 suggest is a type of the table that costs less (none for the 145 smallest sizes).
+- **sg-003: groups held by a resource configuration (lot 190):** sg-003 reported as "likely
+  unused" the security group of an Inactive VPC Lambda function: after 14 idle days Lambda
+  reclaims the function's Hyperplane ENIs (Lambda Developer Guide, "Giving Lambda functions
+  access to resources in an Amazon VPC", "Lambda function states"), so no network interface
+  carries the group, and deleting it breaks the function when it is next invoked. A group is
+  now in use, with the groups it references, when the configuration of one of these names it:
+  a Lambda function, every version (`ListFunctions` with `FunctionVersion=ALL`: a published
+  version keeps the VPC configuration it was published with), an ECS service (the `awsvpc`
+  network configuration of the service, its deployments and task sets: a service at zero
+  tasks), an RDS, Aurora, DocumentDB or Neptune DB instance or cluster and a Redshift cluster
+  (stopped, paused, a cluster without instances), an EKS cluster or node group (its remote
+  access groups: a node group at zero nodes), a SageMaker notebook instance (stopped) or Studio
+  domain (default user and space settings, domain boundary group). They are read only in a
+  region where a group looks unused, with actions of the documented policy (`lambda:List*`,
+  `ecs:List*` / `Describe*`, `rds:Describe*`, `redshift:Describe*`, `eks:List*` / `Describe*`,
+  `sagemaker:List*` / `Describe*`; no new IAM action); a service with no endpoint in the
+  region is skipped. When one cannot be read (AccessDenied, a failed call), the error is
+  recorded and no group of the region is reported: unknown, not unused (as when the network
+  interfaces cannot be read). The risk says what is read and what is not: launch templates,
+  launch configurations, AWS Batch compute environments, EMR, Glue connections, CodeBuild
+  projects and other services' configurations (their actions are not in the documented
+  policy): "check them before deleting it".
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

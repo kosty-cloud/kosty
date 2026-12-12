@@ -333,6 +333,14 @@ $0.034/h in sa-east-1), and China regions bill in CNY. The figures are not conve
 the console prints this basis with the savings, and every JSON report carries it as
 `pricing_basis`.
 
+EC2 instances are priced from a table of every instance type of the public AWS price list
+(us-east-1, Linux, On-Demand, shared tenancy, no pre-installed software; its publication date
+is in `kosty/providers/aws/services/_ec2_prices.py`), which `scripts/generate_ec2_prices.py`
+rebuilds. A type missing from it (launched since) is scaled from another size of its family
+when the family's listed prices are linear in size (within 1%), and is "price unknown"
+otherwise: an unknown family, an accelerated one (GPU, Inferentia, Trainium), `hpc7g`, `u-*`,
+`x8i`.
+
 `aws-cloudwatch-003` lists the custom metrics published in the past three hours
 (ListMetrics `RecentlyActive=PT3H`, an approximation: metrics last published up to about
 50 minutes earlier may be listed too). A metric sent less often than every three hours is
@@ -432,9 +440,20 @@ references is in use, and so is a group that one references, across VPCs too). A
 unused group does not count: two unattached groups whose rules reference each other are both
 reported, the risk naming the unused groups that reference each one (deleting a group fails
 while another group's rule references it: remove those rules first; a stale rule of a peered
-VPC in another account does not block it). Default groups are never reported. It does not
-read launch templates or launch configurations (an Auto Scaling group at zero capacity keeps
-its groups there): their versions carry user data, which the documented policy does not grant.
+VPC in another account does not block it). Default groups are never reported. A group named in
+the configuration of a resource that may hold no network interface while it keeps the group is
+in use too, and so are the groups it references: a Lambda function, every version (an Inactive
+function, idle for 14 days, has no Hyperplane ENI left), an ECS service (its `awsvpc` network
+configuration, its deployments' and task sets': a service at zero tasks), an RDS, Aurora,
+DocumentDB, Neptune or Redshift database (a stopped or paused one), an EKS cluster or node
+group (its remote access groups), a SageMaker notebook instance (a stopped one) or Studio
+domain (its default user and space settings, its domain boundary group). These are read, with
+the actions of the documented policy, only in a region where a group looks unused; when one of
+them cannot be read (AccessDenied ...), the error is recorded and no group of the region is
+reported (unknown, not unused). It does not read launch templates or launch configurations (an
+Auto Scaling group at zero capacity keeps its groups there): their versions carry user data,
+which the documented policy does not grant; nor AWS Batch compute environments, EMR, Glue
+connections, CodeBuild projects or other services, whose actions the policy does not grant.
 Check them before deleting a reported group.
 
 `aws-secretsmanager-002` skips, as `aws-secretsmanager-001` does, the secrets another AWS service
