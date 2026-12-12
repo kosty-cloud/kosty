@@ -201,7 +201,7 @@ def test_loader_not_taken_from_a_look_alike():
     core = botocore.session.Session()
     look_alike = MagicMock()
     look_alike._session.get_config_variable.side_effect = core.get_config_variable
-    look_alike._session.get_component.return_value = 'not a loader'
+    look_alike._session.get_component.return_value = MagicMock(name='not a loader')
     assert _shared_data_loader(look_alike, core.get_config_variable('data_path')) is None
 
 
@@ -237,7 +237,7 @@ def test_cli_reference_memory_figures_are_measured():
     section = text.split('### Memory Usage', 1)[1].split('---', 1)[0]
     assert '~100MB' not in section and '2GB+' not in section and '500MB-1GB' not in section
     assert '--max-accounts' in section and 'peak resident memory' in section.lower()
-    assert 'whatever `--max-accounts`' in section
+    assert 'whatever' not in section and 'per account scanned at once' in section
 
 
 # --------------------------------------------------------------------------
@@ -628,3 +628,306 @@ def test_locale_limit_docs_match_the_release_notes():
     for text in (' '.join(readme.split()), documentation):
         assert 'in an ASCII locale (LC_ALL=C)' not in text and 'an ASCII locale such as `LC_ALL=C`' not in text
         assert 'LC_ALL=POSIX' in text and 'UTF-8 mode on' in text
+
+
+# --------------------------------------------------------------------------
+# Review of lot 189
+# --------------------------------------------------------------------------
+
+def _counting_parses(monkeypatch, delay=0.02):
+    """Count botocore's JSON file parses per path; each parse made slow, as a cold
+    model load under a busy CPU is, so that concurrent misses overlap."""
+    import time
+    from botocore.loaders import JSONFileLoader
+    counts, lock = {}, threading.Lock()
+    real = JSONFileLoader.load_file
+
+    def load_file(self, file_path):
+        result = real(self, file_path)
+        if result is not None:
+            time.sleep(delay)
+            with lock:
+                counts[file_path] = counts.get(file_path, 0) + 1
+        return result
+    monkeypatch.setattr(JSONFileLoader, 'load_file', load_file)
+    return counts
+
+
+def test_concurrent_assumed_sessions_parse_each_model_once(monkeypatch):
+    """Review: the shared loader had no lock: 50 accounts x 50 threads parsed 122 files 549
+    times (sagemaker's model 66 times), peaks up to 1.9 GB. Cold loads are serialized."""
+    counts = _counting_parses(monkeypatch)
+    base = _base()
+    sessions = [_assumed(base, f'1111111111{i:02d}') for i in range(8)]
+    barrier = threading.Barrier(24)
+    errors = []
+
+    def work(session):
+        try:
+            barrier.wait(30)
+            for service in ('ec2', 'sagemaker', 's3', 'rds'):
+                session.client(service, region_name='us-east-1')
+        except Exception as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+    threads = [threading.Thread(target=work, args=(s,), daemon=True) for s in sessions * 3]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(120)
+    assert not errors and not any(thread.is_alive() for thread in threads)
+    assert counts and max(counts.values()) == 1, {p: n for p, n in counts.items() if n > 1}
+
+
+def test_shared_loader_is_wrapped_once():
+    """Many accounts: one lock layer on the shared loader, not one per account."""
+    base = _base()
+    for i in range(5):
+        _assumed(base, f'2222222222{i:02d}')
+    loader = _loader(base)
+    for name in ('load_service_model', 'load_data_with_path'):
+        method = getattr(loader, name)
+        assert method.__wrapped__.__func__ is getattr(type(loader), name)   # one layer
+    # re-entrant: load_service_model calls load_data_with_path under the same lock
+    done = []
+    thread = threading.Thread(target=lambda: done.append(loader.load_service_model('sts', 'service-2')), daemon=True)
+    thread.start()
+    thread.join(30)
+    assert done and done[0]['metadata']['endpointPrefix'] == 'sts'
+
+
+def test_shared_loader_search_paths_do_not_grow():
+    """boto3 appends its data directory to the loader of each Session it builds: with one
+    shared loader that list grew by one entry per account."""
+    base = _base()
+    before = list(_loader(base).search_paths)
+    for i in range(10):
+        _assumed(base, f'3333333333{i:02d}')
+    assert _loader(base).search_paths == before
+
+
+def test_one_run_json_and_csv_share_their_suffix(tmp_path, monkeypatch):
+    """Review: concurrent runs could cross suffixes (a run's `_4.json` with `_3.csv`): the
+    CSV tries the JSON's suffix first."""
+    monkeypatch.chdir(tmp_path)
+    stem = 'kosty_ec2_123456789012_20261212_023054'
+    (tmp_path / f'{stem}.json').write_text('other run')     # another run's JSON, its CSV not yet
+    _service_reports(['us-east-1'])
+    assert (tmp_path / f'{stem}_2.json').exists() and (tmp_path / f'{stem}_2.csv').exists()
+    assert not (tmp_path / f'{stem}.csv').exists()
+
+
+def test_full_report_csv_takes_the_json_suffix(tmp_path, monkeypatch):
+    from kosty.core.reporter import CostOptimizationReporter
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'kosty_full_1_20261212_023032.json').write_text('other run')
+    reporter = CostOptimizationReporter()
+    reporter.scan_timestamp = datetime(2026, 12, 12, 2, 30, 32, tzinfo=timezone.utc)
+    reporter._report_scope = lambda: '1'
+    assert (reporter.save_json_report(), reporter.save_csv_report()) == (
+        'kosty_full_1_20261212_023032_2.json', 'kosty_full_1_20261212_023032_2.csv')
+
+
+def test_profiles_run_files_share_one_suffix(tmp_path, monkeypatch):
+    from tests.test_regress_exclusions_multiprofile import MULTI, _fake_scanner, _session_or_exit
+    from tests.test_regress_lot172_core import _save_reports
+    from kosty.core.multi_profile_runner import MultiProfileRunner
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'kosty.yaml').write_text(MULTI)
+    (tmp_path / 'out').mkdir()
+    with patch("kosty.core.config.ConfigManager.get_aws_session", _session_or_exit), \
+            patch("kosty.core.multi_profile_runner.EngineScanner", side_effect=_fake_scanner):
+        runner = MultiProfileRunner(config_file=str(tmp_path / 'kosty.yaml'))
+        runner.run_parallel({}, max_parallel=1)
+        first = _save_reports(runner, output_format='all', output_dir=str(tmp_path / 'out'))
+        # the first run's summary moved away: its name is free for the second run
+        summary = [n for n in first if 'kosty_summary_' in n][0]
+        (tmp_path / 'out' / os.path.basename(summary)).rename(tmp_path / 'out' / 'kept.json')
+        second = _save_reports(runner, output_format='all', output_dir=str(tmp_path / 'out'))
+    # the second run's first file got _2: every file of the run takes _2, the summary too
+    suffixes = {re.search(r'_\d{8}_\d{6}(_\d+)?\.(json|csv)$', os.path.basename(n)).group(1) for n in second}
+    assert suffixes == {'_2'}
+
+
+def test_new_name_vanished_name_is_retried_exclusively(tmp_path, monkeypatch):
+    """Review: EEXIST then nothing at the name (removed between): the exclusive open is tried
+    again, never the open that empties an existing file."""
+    from kosty.core import storage
+    from kosty.core.reporter import _write_with_hash
+    monkeypatch.chdir(tmp_path)
+    real, calls = storage.open_report_file, []
+
+    def open_report_file(name, allow_outside_cwd=False, exclusive=False):
+        calls.append((name, exclusive))
+        if len(calls) == 1:
+            raise FileExistsError(17, 'File exists', name)   # a file there, removed at once
+        return real(name, allow_outside_cwd, exclusive=exclusive)
+    monkeypatch.setattr(storage, 'open_report_file', open_report_file)
+    assert _write_with_hash('x', 'r.json', new_name=True) == 'r.json'
+    assert [c for c in calls if c[0] == 'r.json'] == [('r.json', True), ('r.json', True)]
+
+
+def test_ai_run_json_and_csv_share_their_suffix(tmp_path, monkeypatch):
+    """`kosty ai audit --output all`: the CSV tries the JSON's suffix first too."""
+    from kosty.core.engine import ScanResult
+    from kosty.providers.aws import session_utils
+    from tests.test_regress_lot101_core import _cli
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'kosty_ai_123456789012_20261212_023054.json').write_text('other run')
+    session = MagicMock()
+    session.get_credentials.return_value = object()
+    with patch('kosty.cli.ai_commands._report_account', return_value='123456789012'), \
+            patch('kosty.cli.ai_commands.datetime', _Frozen), \
+            patch('kosty.core.config.ConfigManager.get_aws_session', return_value=session), \
+            patch.object(session_utils, 'rejected_credentials', return_value=''), \
+            patch('kosty.cli.ai_commands._run_scan', side_effect=lambda *a, **k: ScanResult()):
+        _cli(tmp_path, monkeypatch, ['ai', 'audit', '--output', 'all'])
+    assert sorted(p.name for p in tmp_path.glob('kosty_ai_*')) == [
+        'kosty_ai_123456789012_20261212_023054.json',
+        'kosty_ai_123456789012_20261212_023054_2.csv', 'kosty_ai_123456789012_20261212_023054_2.csv.sha256',
+        'kosty_ai_123456789012_20261212_023054_2.json', 'kosty_ai_123456789012_20261212_023054_2.json.sha256']
+
+
+def test_report_suffix():
+    from kosty.core.storage import report_suffix
+    assert report_suffix('r.json', 'r.json') == 1
+    assert report_suffix('r.json', 'out/r_2.json') == 2
+    assert report_suffix('out/r.json', 's3://b/k/r_13.csv') == 13
+    assert report_suffix('r.json', 'r_x.json') == 1 and report_suffix('r.json', 'other_2.json') == 1
+
+
+@pytest.mark.parametrize('first', [0, -1, 5000])
+def test_new_name_first_out_of_range_starts_at_the_name(tmp_path, monkeypatch, first):
+    from kosty.core.storage import open_new_report_file
+    monkeypatch.chdir(tmp_path)
+    name, handle = open_new_report_file('r.json', first=first)
+    handle.close()
+    assert name == 'r.json'
+
+
+def test_new_name_unreadable_entry_is_never_emptied(tmp_path, monkeypatch):
+    """EEXIST and lstat cannot say what is there: the next name, never the open that empties."""
+    from kosty.core.reporter import _write_with_hash
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'r.json').write_text('other run')
+    real = os.lstat
+
+    def lstat(path, *args, **kwargs):
+        if os.fspath(path).endswith('r.json') and not os.fspath(path).endswith('_2.json'):
+            raise PermissionError(13, 'Permission denied', path)
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr(os, 'lstat', lstat)
+    assert _write_with_hash('x', 'r.json', new_name=True) == 'r_2.json'
+    monkeypatch.setattr(os, 'lstat', real)
+    assert (tmp_path / 'r.json').read_text() == 'other run'
+
+
+def test_full_report_csv_in_a_directory_takes_the_json_suffix(tmp_path, monkeypatch):
+    from kosty.core.reporter import CostOptimizationReporter
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'out').mkdir()
+    (tmp_path / 'out' / 'kosty_full_1_20261212_023032.json').write_text('other run')
+    reporter = CostOptimizationReporter()
+    reporter.scan_timestamp = datetime(2026, 12, 12, 2, 30, 32, tzinfo=timezone.utc)
+    reporter._report_scope = lambda: '1'
+    written = [os.path.basename(reporter.save_json_report(save_to='out')),
+               os.path.basename(reporter.save_csv_report(save_to='out'))]
+    assert written == ['kosty_full_1_20261212_023032_2.json', 'kosty_full_1_20261212_023032_2.csv']
+
+
+def test_service_csv_in_a_directory_takes_the_json_suffix(tmp_path, monkeypatch):
+    from kosty.cli.utils import _output_findings
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'reports').mkdir()
+    (tmp_path / 'reports' / 'kosty_ec2_123456789012_20261212_023054.json').write_text('other run')
+    with patch('kosty.cli.utils.datetime', _Frozen), \
+            patch('kosty.cli.utils._report_account', return_value='123456789012'):
+        _output_findings([], 'ec2', 'all', save_to='reports/')
+    assert sorted(p.name for p in (tmp_path / 'reports').glob('*_2.*')) == [
+        'kosty_ec2_123456789012_20261212_023054_2.csv', 'kosty_ec2_123456789012_20261212_023054_2.csv.sha256',
+        'kosty_ec2_123456789012_20261212_023054_2.json', 'kosty_ec2_123456789012_20261212_023054_2.json.sha256']
+
+
+def test_network_share_save_tries_the_given_suffix_first(tmp_path, monkeypatch):
+    from kosty.core.storage import StorageManager
+    from kosty.core.interrupts import run_async
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(StorageManager, '_on_network_share', lambda self, path: True)
+    saved = run_async(StorageManager().save_file('{}', 'r.csv', 'share/', 'csv', first=3))
+    assert os.path.basename(saved) == 'r_3.csv'
+
+
+def test_profiles_run_suffix_is_the_first_file_s(tmp_path, monkeypatch):
+    """The run's suffix is its first file's: a later file that had to take another name does
+    not change what the files after it try first."""
+    from tests.test_regress_exclusions_multiprofile import MULTI, _fake_scanner, _session_or_exit
+    from tests.test_regress_lot172_core import _save_reports
+    from kosty.core.multi_profile_runner import MultiProfileRunner
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'kosty.yaml').write_text(MULTI)
+    with patch("kosty.core.config.ConfigManager.get_aws_session", _session_or_exit), \
+            patch("kosty.core.multi_profile_runner.EngineScanner", side_effect=_fake_scanner):
+        runner = MultiProfileRunner(config_file=str(tmp_path / 'kosty.yaml'))
+        runner.run_parallel({}, max_parallel=1)
+        order = [os.path.basename(n) for n in
+                 _save_reports(runner, output_format='all', output_dir=str(tmp_path / 'learn'))]
+        (tmp_path / 'out').mkdir()
+        first_json, first_csv = order[0], order[1]
+        (tmp_path / 'out' / first_json).write_text('other run')                       # first file: _2
+        (tmp_path / 'out' / first_csv.replace('.csv', '_2.csv')).write_text('other')  # its CSV: _2 taken
+        written = [os.path.basename(n) for n in
+                   _save_reports(runner, output_format='all', output_dir=str(tmp_path / 'out'))]
+    assert written[1] == first_csv   # the next free name for it
+    assert all(n.endswith(('_2.json', '_2.csv')) for i, n in enumerate(written) if i != 1), written
+
+
+def test_serialize_model_loads_of_a_session():
+    """The first account's checks (management account, single account) start together on the
+    empty cache: its loader is serialized before they start, not only once an account is assumed."""
+    from kosty.providers.aws.assume import serialize_model_loads
+    from kosty.providers.aws.boto_session import wrap_session
+    base = _base()
+    serialize_model_loads(wrap_session(base))
+    assert getattr(_loader(base), '_kosty_load_lock', None) is not None
+    for double in (MagicMock(), None, object()):
+        serialize_model_loads(double)   # nothing to serialize, no error
+    double = MagicMock()
+    serialize_model_loads(double)
+    assert not double._session.get_component.called   # a test double's "loader" is left alone
+    other = _base()
+    with patch.object(botocore.session.Session, 'get_component', side_effect=RuntimeError('x')):
+        serialize_model_loads(other)    # no error: the loads are only not serialized
+    assert getattr(_loader(other), '_kosty_load_lock', None) is None
+
+
+def test_engine_serializes_model_loads_before_the_checks(monkeypatch):
+    from kosty.core.engine import ScanEngine
+    base = _base()
+    seen = []
+
+    def run_tasks(self, tasks, session, **kwargs):
+        seen.append(getattr(_loader(base), '_kosty_load_lock', None) is not None)
+        return [], []
+    monkeypatch.setattr(ScanEngine, '_run_tasks', run_tasks)
+    check = {'metadata': MagicMock(region_scope='regional')}
+    ScanEngine()._run_over_regions([check], base, ['us-east-1'])
+    assert seen == [True]
+
+
+def test_single_account_checks_parse_each_model_once(monkeypatch):
+    """Concurrent clients of one session (the engine's thread pool) once serialized."""
+    from kosty.providers.aws.assume import serialize_model_loads
+    counts = _counting_parses(monkeypatch)
+    base = _base()
+    serialize_model_loads(base)
+    barrier = threading.Barrier(12)
+
+    def work():
+        barrier.wait(30)
+        for service in ('iam', 'ec2', 'lambda'):
+            base.client(service, region_name='us-east-1')
+    threads = [threading.Thread(target=work, daemon=True) for _ in range(12)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(120)
+    assert counts and max(counts.values()) == 1, {p: n for p, n in counts.items() if n > 1}

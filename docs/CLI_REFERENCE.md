@@ -843,7 +843,10 @@ A default report name (`kosty_<...>_<timestamp>`, the time to the second, in the
 directory or a `--save-to` directory; the `audit --profiles` reports and summary too) never
 replaces another run's report: when a run of the same second already wrote that name, the
 report is written under the next free one, `kosty_ec2_123456789012_20261212_023054_2.json`
-(then `_3` ...), with its own `.sha256`, and the name printed is the one written. An explicit
+(then `_3` ...), with its own `.sha256`, and the name printed is the one written. The other
+files of the run (the CSV after the JSON; the `--profiles` reports and summary after the first
+one) try that suffix first, so the files of one run share one name; only when another run
+already holds that name for one of them does it get the next free one. An explicit
 report name (`--save-to out/report.json`) is rewritten by the next run, and an S3 upload under
 a default name replaces an object of that name.
 
@@ -880,13 +883,15 @@ results are partial.
 ### Memory Usage
 Peak resident memory (RSS) measured with kosty 3.13.1 on macOS arm64, Python 3.13,
 `--max-workers 20`, one region, against a fake AWS endpoint that answers every call with
-nothing to report:
-- **Per-service scan** (`kosty ec2 audit`): about 420 MB.
-- **Full audit of one account** (`kosty audit`): 450-570 MB.
-- **Organization scan** (`kosty audit --organization`): 0.4-1.6 GB whatever `--max-accounts`
-  (1 to 50, organizations of 12 and 50 accounts): the accounts scanned at once share one
-  botocore model cache. In 3.13.0 each account scanned at once added about 150 MB (1.2 GB
-  with 4 at once, 2 GB with 10, 2.9 GB with 20 of 50 accounts).
+nothing to report (the same figures with every CPU core busy):
+- **Per-service scan** (`kosty ec2 audit`): about 130 MB.
+- **Full audit of one account** (`kosty audit`): about 240 MB.
+- **Organization scan** (`kosty audit --organization`): about 280 MB with one account at a
+  time, then about 10 MB more per account scanned at once: 310-370 MB with `--max-accounts 4`,
+  about 360 MB with 10, 460-480 MB with 20, about 800 MB with 50 (an organization of 50
+  accounts). Every account shares one botocore model cache, and each model is parsed once.
+  In 3.13.0 each account scanned at once added about 150 MB (1.2 GB with 4 at once, 2 GB with
+  10, 2.9 GB with 20 of 50 accounts), and a single account's scan peaked at 450-570 MB.
 
 Real accounts hold their findings in memory until the reports are written, and botocore's
 own buffers grow with the answers: allow a margin above these figures for large accounts.

@@ -745,20 +745,21 @@ def _serialize_findings_csv(items):
     return buf.getvalue()
 
 
-def _persist_report(content, filename, save_to, file_format, allow_outside_cwd, session=None):
+def _persist_report(content, filename, save_to, file_format, allow_outside_cwd, session=None, first=1):
     """Write a serialized report through StorageManager and return the path/URL.
 
     StorageManager handles s3:// uploads, network-share timeouts, and local-cwd
     confinement (unless allow_outside_cwd is set). When save_to is empty the
     report is written to filename in the current directory, matching the prior
-    per-service behavior.
+    per-service behavior. A default name taken by another run's report gets a suffix
+    (name_2 ...), *first* tried first: the JSON's, for the CSV of the same run.
     """
     import asyncio
     from ..core.storage import StorageManager
     return run_async(
         StorageManager(session=session).save_file(
             content, filename, save_to or '', file_format,
-            allow_outside_cwd=allow_outside_cwd,
+            allow_outside_cwd=allow_outside_cwd, first=first,
         )
     )
 
@@ -824,6 +825,12 @@ def _report_account(items, organization=False, session=None) -> str:
     return 'unknown'
 
 
+def report_suffix(filename, dest):
+    """The suffix a default report name got (storage.report_suffix); 1 for anything else."""
+    from ..core.storage import report_suffix as suffix
+    return suffix(filename, dest) if isinstance(dest, str) else 1
+
+
 def _output_findings(findings, service_name, output, save_to=None, verbose=False,
                      allow_outside_cwd=False, errors=None, session=None, organization=False, accounts=None,
                      regions=None):
@@ -873,6 +880,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
     # One name (timestamp, account) for the JSON and the CSV of one run.
     timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
     account_id = _report_account(items, organization, session) if output in ('json', 'csv', 'all') else None
+    first = 1   # the suffix the JSON got (another run's report at its name): the CSV tries it first
     if output in ['json', 'all']:
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.json"
         content = _serialize_findings_json(items, service_name, total, errors=errors,
@@ -881,6 +889,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
                                            regions=regions)
         try:
             dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
+            first = report_suffix(filename, dest)
             print(f"\n📄 JSON report saved: {dest}")
         except _save_errors() as e:
             # Keep going: the CSV may still be wanted, and the exit code says it failed.
@@ -893,7 +902,8 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
         # expect one do not break.
         content = _serialize_findings_csv(items) if items else _empty_findings_csv()
         try:
-            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd, session=session)
+            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd, session=session,
+                                   **({'first': first} if first != 1 else {}))
             print(f"📊 CSV report saved: {dest}" + ("" if items else " (0 findings)"))
         except _save_errors() as e:
             print(not_saved_line('CSV', e), file=sys.stderr)
