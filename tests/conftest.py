@@ -14,7 +14,11 @@ import botocore.loaders  # noqa: E402,F401
 import botocore.tokens  # noqa: E402,F401
 import botocore.utils  # noqa: E402,F401
 
+import errno
+import ipaddress
 import os
+import re
+import subprocess
 import sys
 
 import pytest
@@ -154,16 +158,66 @@ def _source_tree_entries(root):
     return entries
 
 
+def _source_tree_message(root, added, started):
+    """Why *added* (entries new under *root* since the session started at *started*, a time.time())
+    fail the session, with each entry's age: the suite runs from a scratch directory, so an entry in
+    the tree comes from a test writing there by absolute path, or from another process (lot 193)."""
+    def age(name):
+        try:
+            info = os.stat(os.path.join(root, name))
+        except OSError:
+            return 'gone since'
+        created = getattr(info, 'st_birthtime', info.st_mtime)
+        return f'{created - started:.0f} s after the session started'
+    listed = [f'{name} ({age(name)})' for name in added[:20]]
+    return (f"new in the source tree {root} during the run: {listed}. The suite runs from a scratch "
+            f"current directory (a test writing to its current directory fails on its own), so this was "
+            f"written by a test by absolute path (it belongs in its tmp_path) or by another process "
+            f"working in this tree at the same time (an editor, a build, another run: the gate runs in "
+            f"the live repository). Rerun the suite with nothing else writing in the tree to tell.")
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _source_tree_left_unchanged():
     """The suite must write nothing in the source tree: a test writing reports from the
     current directory (the source root under pytest) left an empty output/ there (audit 50).
     Every report a test writes belongs in its tmp_path (monkeypatch.chdir). Fails the
-    session (an error at teardown) naming what appeared."""
+    session (an error at teardown) naming what appeared. An entry cannot be traced to the process
+    that made it: the check stays strict, and its message says who else may have written it."""
+    import time
+    started = time.time()
     before = _source_tree_entries(_SOURCE_ROOT)
     yield
     added = sorted(_source_tree_entries(_SOURCE_ROOT) - before)
-    assert not added, f"the suite left these in the source tree {_SOURCE_ROOT}: {added[:20]}"
+    assert not added, _source_tree_message(_SOURCE_ROOT, added, started)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _suite_current_directory(tmp_path_factory, _source_tree_left_unchanged):
+    """The suite runs from an empty scratch directory, not the source root (lot 193): a test writing
+    to its current directory left its file in the source tree (audit 50), where it could not be told
+    from what another process wrote there. Only the suite knows this directory: what appears in it
+    was written by the test that was running (_nothing_left_in_the_current_directory)."""
+    cwd = str(tmp_path_factory.mktemp('cwd', numbered=False))
+    previous = os.getcwd()
+    os.chdir(cwd)
+    try:
+        yield cwd
+    finally:
+        os.chdir(previous)
+
+
+@pytest.fixture(autouse=True)
+def _nothing_left_in_the_current_directory(_suite_current_directory):
+    """A test leaves nothing in the current directory: a report written there would land in the
+    user's current directory or the source tree outside the suite. Fails the test by name."""
+    before = set(os.listdir(_suite_current_directory))
+    yield
+    added = sorted(set(os.listdir(_suite_current_directory)) - before)
+    if added:
+        pytest.fail(f'the test wrote {added[:20]} in the current directory ({_suite_current_directory}, '
+                    f'the scratch directory the suite runs from): a test writes in its tmp_path '
+                    f'(monkeypatch.chdir(tmp_path))', pytrace=False)
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -336,11 +390,20 @@ def _isolate_aws_environment(monkeypatch, tmp_path_factory):
     _isolate(monkeypatch, _empty_aws_dir(tmp_path_factory))
 
 
-_LOOPBACK_HOSTS = ('127.0.0.1', 'localhost', '::1', None, '')
-
-
 def _loopback(host) -> bool:
-    return host in _LOOPBACK_HOSTS or str(host).startswith('127.')
+    """*host* is the loopback: an address of 127.0.0.0/8 or ::1 (also IPv4-mapped, ::ffff:127.0.0.1),
+    'localhost', or none (a passive lookup). Any other name is refused: '127.evil.example' passed a
+    '127.' prefix test, then a real DNS lookup (lot 193)."""
+    if isinstance(host, bytes):
+        host = host.decode('ascii', 'replace')
+    if host in (None, '', 'localhost'):
+        return True
+    try:
+        address = ipaddress.ip_address(str(host))   # also scoped: '::1%lo0'
+    except ValueError:
+        return False
+    mapped = getattr(address, 'ipv4_mapped', None)
+    return address.is_loopback or (mapped is not None and mapped.is_loopback)
 
 
 # Name lookups the guard refuses for a host other than the loopback (getnameinfo takes a socket
@@ -349,14 +412,15 @@ _GUARDED_LOOKUPS = ('getaddrinfo', 'gethostbyname', 'gethostbyname_ex', 'gethost
 
 
 def install_network_guard(mp, attempts) -> None:
-    """Refuse, with *mp* (a MonkeyPatch), every connection (socket.connect / connect_ex) and name
-    lookup (getaddrinfo, gethostbyname(_ex), gethostbyaddr, getnameinfo) of a host other than the
-    loopback, before the real call: OSError, recorded in *attempts*."""
+    """Refuse, with *mp* (a MonkeyPatch), every connection (socket.connect / connect_ex), datagram
+    (sendto / sendmsg: UDP needs no connect) and name lookup (getaddrinfo, gethostbyname(_ex),
+    gethostbyaddr, getnameinfo) of a host other than the loopback, before the real call: OSError,
+    recorded in *attempts*."""
     import socket
 
     def refuse(what, host):
         attempts.append(f'{what} {host}')
-        error = OSError if what in ('connect', 'connect_ex') else socket.gaierror
+        error = socket.gaierror if what in _GUARDED_LOOKUPS else OSError
         raise error(f'test network guard: {host} is not the loopback')
     for method in ('connect', 'connect_ex'):
         def guarded_connect(sock, address, _original=getattr(socket.socket, method), _method=method):
@@ -364,6 +428,15 @@ def install_network_guard(mp, attempts) -> None:
                 refuse(_method, address[0])
             return _original(sock, address)
         mp.setattr(socket.socket, method, guarded_connect)
+    for method in [m for m in ('sendto', 'sendmsg') if hasattr(socket.socket, m)]:
+        # sendto(data, [flags,] address); sendmsg(buffers[, ancdata[, flags[, address]]]): the
+        # address, when there is one, is the last argument (a connected socket's was guarded)
+        def guarded_send(sock, *args, _original=getattr(socket.socket, method), _method=method):
+            address = args[-1] if (_method == 'sendto' or len(args) == 4) and args else None
+            if isinstance(address, tuple) and not _loopback(address[0]):
+                refuse(_method, address[0])
+            return _original(sock, *args)
+        mp.setattr(socket.socket, method, guarded_send)
     for name in _GUARDED_LOOKUPS:
         def guarded_lookup(target, *args, _original=getattr(socket, name), _name=name, **kwargs):
             host = target[0] if _name == 'getnameinfo' and isinstance(target, tuple) else target
@@ -373,19 +446,130 @@ def install_network_guard(mp, attempts) -> None:
         mp.setattr(socket, name, guarded_lookup)
 
 
-@pytest.fixture(autouse=True)
-def _fail_on_network_access():
-    """The suite is offline: a connection or name lookup of a host other than the loopback is refused
-    (OSError, as a network down) and fails the test, whatever the code under test did with the
-    error (kosty contains it and goes on: a test reaching the real STS could pass). An external
-    network guard (netguard) only logged such attempts; review of lot 188."""
+# What the session-wide guard refused and no test phase has reported yet.
+_NETWORK_ATTEMPTS = []
+_NETWORK_GUARD = pytest.StashKey()
+
+
+def pytest_configure(config):
+    """The guard covers the whole session: module- and session-scoped fixtures (the perf budget's
+    full audit) run before any function-scoped fixture, and CI runs without netguard (lot 193)."""
     mp = pytest.MonkeyPatch()
-    attempts = []
-    install_network_guard(mp, attempts)
-    yield attempts
-    mp.undo()
-    if attempts:
-        pytest.fail(f'the test tried to reach the network: {sorted(set(attempts))[:5]}')
+    install_network_guard(mp, _NETWORK_ATTEMPTS)
+    config.stash[_NETWORK_GUARD] = mp
+
+
+def pytest_unconfigure(config):
+    mp = config.stash.get(_NETWORK_GUARD, None)
+    if mp is not None:
+        mp.undo()
+
+
+
+def _report_network_attempts(phase):
+    """Fail the current test phase (setup: fixtures of any scope; call; teardown) with the
+    attempts made since the last report: the test whose phase ran them, whatever the code under
+    test did with the error (kosty contains it and goes on: a test reaching the real STS could
+    pass). An external network guard (netguard) only logged such attempts; review of lot 188."""
+    if _NETWORK_ATTEMPTS:
+        attempts = sorted(set(_NETWORK_ATTEMPTS))
+        _NETWORK_ATTEMPTS.clear()
+        pytest.fail(f'the test tried to reach the network ({phase}): {attempts[:5]}', pytrace=False)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_setup(item):
+    _report_network_attempts('setup')
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_call(item):
+    _report_network_attempts('call')
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item, nextitem):
+    _report_network_attempts('teardown')
+
+
+# Attempts made while collecting (a test module's import): no test to blame.
+_COLLECTION_ATTEMPTS = []
+
+
+def pytest_collection_finish(session):
+    _COLLECTION_ATTEMPTS.extend(_NETWORK_ATTEMPTS)
+    _NETWORK_ATTEMPTS.clear()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """An attempt no test phase reported (collection, a phase that raised first): the session fails."""
+    if _NETWORK_ATTEMPTS or _COLLECTION_ATTEMPTS:
+        attempts = sorted(set(_NETWORK_ATTEMPTS + _COLLECTION_ATTEMPTS))
+        _NETWORK_ATTEMPTS.clear()
+        _COLLECTION_ATTEMPTS.clear()
+        reporter = session.config.pluginmanager.get_plugin('terminalreporter')
+        if reporter is not None:
+            reporter.write_line(f'the suite tried to reach the network outside a test: {attempts[:5]}', red=True)
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+@pytest.fixture
+def _fail_on_network_access():
+    """What the session-wide guard refused during this test, not yet reported: a test checking the
+    guard reads it and empties it (otherwise the phase fails)."""
+    return _NETWORK_ATTEMPTS
+
+
+# A fake AWS on the loopback that cannot be reached: botocore's message, or the connect error
+# itself. Only the loopback: a real endpoint is never reached in the suite.
+_LOOPBACK_UNREACHABLE = re.compile(
+    r'Could not connect to the endpoint URL: "?https?://(127\.|localhost|\[?::1\]?|\[?::ffff:127\.)')
+_ERRNO = re.compile(r'\[Errno (\d+)\]')
+
+
+def _time_wait_count(tables=('/proc/net/tcp', '/proc/net/tcp6')):
+    """TCP sockets in TIME_WAIT on this machine (each holds a local port for 30 s on macOS, 60 s on
+    Linux), or 'unknown (why)'. Reads the socket table: /proc/net/tcp(6) on Linux, netstat elsewhere."""
+    try:
+        if os.path.exists(tables[0]):
+            count = 0
+            for table in tables:
+                if os.path.exists(table):
+                    with open(table, encoding='ascii') as handle:
+                        next(handle, None)
+                        count += sum(1 for line in handle if line.split()[3:4] == ['06'])   # 06: TIME_WAIT
+            return count
+        listing = subprocess.run(['netstat', '-an', '-p', 'tcp'], capture_output=True, text=True,
+                                 timeout=30).stdout
+        return sum('TIME_WAIT' in line for line in listing.splitlines())
+    except (OSError, subprocess.SubprocessError, UnicodeError) as error:
+        return f'unknown ({error})'
+
+
+def _port_exhaustion_note(text):
+    """A label for a failure that may come from ephemeral port exhaustion (audit 51: several suites
+    at once ran out of loopback ports and kosty exited 5 at its first STS call), or None."""
+    errors = {int(number) for number in _ERRNO.findall(text)}
+    exhausted = errno.EADDRNOTAVAIL in errors or os.strerror(errno.EADDRNOTAVAIL) in text
+    if not (exhausted or _LOOPBACK_UNREACHABLE.search(text)):
+        return None
+    named = ', '.join(f'{number} ({errno.errorcode.get(number, "?")})' for number in sorted(errors)) or 'none'
+    return (f'TCP sockets in TIME_WAIT on this machine now: {_time_wait_count()}; errno in the failure: {named}.\n'
+            f'A fake AWS on the loopback could not be reached: when that count nears the ephemeral port range '
+            f'(16,384 ports on macOS), the machine ran out of ports (several suites or heavy runs at once), '
+            f'not kosty. Rerun alone before concluding (lot 193).')
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Label (never skip nor retry) a failure that may come from loopback port exhaustion."""
+    outcome = yield
+    report = outcome.get_result()
+    if report.failed:
+        text = '\n'.join([report.longreprtext] + [content for _name, content in report.sections])
+        note = _port_exhaustion_note(text)
+        if note:
+            report.sections.append(('loopback ports (lot 193)', note))
 
 
 @pytest.fixture(autouse=True)

@@ -25,6 +25,8 @@ from types import SimpleNamespace
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError, SSLError
 
+from tests.loopback_connections import SHARE_BOTOCORE_CONNECTIONS
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REFUSED = 'http://127.0.0.1:9'   # discard port: the connection is refused
 
@@ -692,10 +694,18 @@ def test_public_exposure_one_region_down(make):
 # --------------------------------------------------------------------------
 
 GUARD = '''
-import os, socket
+import ipaddress, os, socket
 _LOG = os.environ['KOSTY_TEST_GUARD_LOG']
 def _local(host):
-    return host in ('127.0.0.1', 'localhost', '::1', None, '') or str(host).startswith('127.')
+    # an address of the loopback only: '127.evil.example' is a name (a real DNS lookup, lot 193)
+    if host in ('localhost', None, ''):
+        return True
+    try:
+        address = ipaddress.ip_address(host.decode() if isinstance(host, bytes) else str(host).split('%')[0])
+    except ValueError:
+        return False
+    mapped = getattr(address, 'ipv4_mapped', None)   # ::ffff:127.0.0.1
+    return address.is_loopback or (mapped is not None and mapped.is_loopback)
 def _blocked(host):
     with open(_LOG, 'a') as f:
         f.write(str(host) + chr(10))
@@ -708,7 +718,7 @@ def connect(self, address):
         _blocked(address[0])
     return _connect(self, address)
 socket.getaddrinfo, socket.socket.connect = getaddrinfo, connect
-'''
+''' + SHARE_BOTOCORE_CONNECTIONS
 
 XML_SERVICES = {'s3', 'cloudfront', 'route53'}
 
