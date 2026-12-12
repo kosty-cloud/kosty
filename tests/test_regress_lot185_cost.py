@@ -683,6 +683,8 @@ def _sg003(groups, attached=()):
 
 
 def test_sg_003_group_referenced_by_another_group_is_not_reported():
+    # app attached: the groups its rules reference are in use (lot 187: an unattached group's
+    # references do not count, tests/test_regress_lot187_cost.py)
     groups = [
         {"GroupId": "sg-app", "GroupName": "app", "IpPermissions": [_pair("sg-db")], "IpPermissionsEgress": [_pair("sg-out")]},
         {"GroupId": "sg-db", "GroupName": "db"},              # referenced by app's ingress
@@ -690,8 +692,8 @@ def test_sg_003_group_referenced_by_another_group_is_not_reported():
         {"GroupId": "sg-self", "GroupName": "self", "IpPermissions": [_pair("sg-self")]},   # only itself
         {"GroupId": "sg-lone", "GroupName": "lone"},
     ]
-    findings = _sg003(groups)
-    assert [f.resource_id for f in findings] == ["sg-app", "sg-lone", "sg-self"]
+    findings = _sg003(groups, attached=["sg-app"])
+    assert [f.resource_id for f in findings] == ["sg-lone", "sg-self"]
 
 
 def test_sg_003_reference_from_an_attached_group_counts_too():
@@ -706,7 +708,7 @@ def test_sg_003_risk_names_what_is_not_read():
     assert finding.risk == SG_003_RISK
 
 
-SG_003_RISK = ("Not attached to any network interface nor referenced by another group's rules: likely unused,"
+SG_003_RISK = ("Not attached to any network interface nor referenced by a group in use: likely unused,"
                " adds confusion during audits (launch templates and launch configurations are not read:"
                " check them before deleting it)")
 

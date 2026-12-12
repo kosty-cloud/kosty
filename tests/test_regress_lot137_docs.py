@@ -813,7 +813,7 @@ CHANGES = [
      '$259.88 + $134.32 = $394.20'),
     ('sg-003: a group another group\'s rules reference is not reported (fewer findings)',
      'sg-003: groups other groups reference (lot 185)', 'Costs',
-     'sg-003 no longer reports a security group that another group\'s rules in the account'),
+     'sg-003 no longer reports a security group that a group in use references'),
     # lot 186 (audit 49)
     ('kosty.yaml aliases expanding beyond 1,000,000 values / 100,000,000 characters, or recursive: exit 1',
      'YAML aliases in kosty.yaml (lot 186)', 'Config',
@@ -828,6 +828,13 @@ CHANGES = [
      'Unreadable plugin directory (lot 186)', 'Exit codes',
      '1: a plugin directory kosty cannot list is "Unreadable plugin directory: <dir>": 3.13.0\n'
      '    silently did not run its checks'),
+    # lot 187 (audit 50)
+    ('sg-003: a group referenced only by unused groups is reported (as in 3.13.0; lot 185 hid it)',
+     'sg-003: groups referenced only by unused groups (lot 187)', 'Costs',
+     'A group referenced only by unused groups (two unattached groups'),
+    ('rds-002: a Multi-AZ DB cluster\'s instances move to a class offered for Multi-AZ DB clusters',
+     'rds-002: the instances of a Multi-AZ DB cluster (lot 187)', 'Costs',
+     'for Multi-AZ DB clusters, for a cluster\'s instances'),
 ]
 
 

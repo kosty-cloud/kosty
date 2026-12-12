@@ -107,26 +107,39 @@ def check_unused_security_groups(session: 'boto3.Session', region: str, **kwargs
     findings = []
     try:
         all_sgs = {sg['GroupId']: sg for sg in iter_items(ec2, 'describe_security_groups', 'SecurityGroups')}
-        used_sgs = set()
+        attached = set()
         for eni in iter_items(ec2, 'describe_network_interfaces', 'NetworkInterfaces'):
             for sg in eni.get('Groups', []):
-                used_sgs.add(sg['GroupId'])
-        # A group another group's rules in the account reference cannot be deleted while they
-        # do ("The security group can't be referenced by a rule in another security group",
-        # Amazon VPC User Guide, "Delete a security group"; DependencyViolation): in use. A rule
-        # of the group on itself does not count ("another"); a peered VPC's stale rule in
-        # another account is not listed here (nor does it block deletion).
-        for sg_id, sg in all_sgs.items():
-            for rule in (sg.get('IpPermissions') or []) + (sg.get('IpPermissionsEgress') or []):
-                for pair in rule.get('UserIdGroupPairs') or []:
-                    if pair.get('GroupId') and pair.get('GroupId') != sg_id:
-                        used_sgs.add(pair['GroupId'])
+                attached.add(sg['GroupId'])
+        # The other groups of the account each group's rules reference (a rule of the group
+        # on itself does not count; a peered VPC's stale rule in another account is not
+        # listed here, nor does it block deletion).
+        references = {sg_id: {pair['GroupId']
+                              for rule in (sg.get('IpPermissions') or []) + (sg.get('IpPermissionsEgress') or [])
+                              for pair in rule.get('UserIdGroupPairs') or []
+                              if pair.get('GroupId') and pair['GroupId'] != sg_id}
+                      for sg_id, sg in all_sgs.items()}
+        # In use: attached to a network interface, or referenced by a group in use (in turn).
+        # A referenced group cannot be deleted while the rule exists ("The security group
+        # can't be referenced by a rule in another security group", Amazon VPC User Guide,
+        # "Delete a security group"; DependencyViolation), but a rule of an unused group
+        # carries no traffic: the pair of unattached groups whose rules reference each other
+        # (web's egress to db, db's ingress from web) is unused, the risk names the rules
+        # to remove first.
+        used_sgs = set(attached)
+        pending = list(attached)
+        while pending:
+            for ref in references.get(pending.pop(), ()):
+                if ref not in used_sgs:
+                    used_sgs.add(ref)
+                    pending.append(ref)
         for sg_id in sorted(set(all_sgs) - used_sgs):
             sg_detail = all_sgs[sg_id]
             if excluded_by_tags(sg_detail, kwargs):
                 continue
             if sg_detail['GroupName'] == 'default':
                 continue
+            referrers = sorted(other for other, refs in references.items() if sg_id in refs)
             findings.append(Finding(
                 check_id="aws-sg-003", service="SG",
                 resource_id=sg_id, region=region, account_id=account_id,
@@ -135,11 +148,18 @@ def check_unused_security_groups(session: 'boto3.Session', region: str, **kwargs
                 # Launch templates (an Auto Scaling group at zero capacity) and launch
                 # configurations are not read: their versions carry user data, which the
                 # documented policy does not grant (ec2:DescribeLaunchTemplateVersions)
-                risk=("Not attached to any network interface nor referenced by another group's rules: likely"
+                risk=("Not attached to any network interface nor referenced by a group in use: likely"
                       " unused, adds confusion during audits (launch templates and launch configurations"
-                      " are not read: check them before deleting it)"),
+                      " are not read: check them before deleting it)"
+                      + (f" (referenced by rules of unused groups: {_first_ids(referrers)}; remove those"
+                         " rules before deleting it)" if referrers else "")),
                 resource_name=sg_detail.get('GroupName', ''),
             ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _first_ids(ids, shown=3) -> str:
+    """The first *shown* of *ids*, and how many more."""
+    return ', '.join(ids[:shown]) + (f" and {len(ids) - shown} more" if len(ids) > shown else "")
