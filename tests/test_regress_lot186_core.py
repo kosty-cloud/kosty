@@ -826,11 +826,12 @@ LEAKY = f'http://alice:{SECRET}/pw@127.0.0.1:3128'   # a '/' in the password: ur
 
 
 @pytest.mark.parametrize('value, shown', [
-    (LEAKY, 'http://***:***@127.0.0.1:3128'),
-    (f'http://alice:{SECRET}@[bad', 'http://***:***@[bad'),
-    (f'http://{SECRET}@[bad', 'http://***:***@[bad'),
-    (f'alice:{SECRET}@[bad', '***:***@[bad'),
-    (f'http://alice:{SECRET}@host:99999', 'http://***:***@host:99999'),
+    (LEAKY, 'http://***'),
+    (f'http://alice:{SECRET}@[bad', 'http://***'),
+    (f'http://{SECRET}@[bad', 'http://***'),
+    (f'alice:{SECRET}@[bad', '***'),
+    (f'http://alice:{SECRET}@host:99999', 'http://***'),
+    (f'http://alice:pa@{SECRET}H[bad', 'http://***'),   # '@' in the password: nothing after the scheme shown
 ])
 def test_proxy_credentials_never_echoed(tmp_path, monkeypatch, proxies, value, shown):
     """Review: the value and urllib3's reason ("Failed to parse: 'alice:S3cr3t' is not a valid
@@ -868,7 +869,7 @@ def test_proxy_secret_in_no_output(tmp_path, monkeypatch, proxies, args):
     proxies(HTTPS_PROXY=LEAKY)
     outcome, scans = _cli(tmp_path, monkeypatch, args, config='profiles:\n  a:\n    aws_profile: p\n  b: {}\n')
     assert outcome.exit_code == 1, outcome.output
-    assert 'http://***:***@127.0.0.1:3128' in outcome.output
+    assert "'http://***'" in outcome.output
     assert SECRET not in outcome.output and scans == []
     written = [p for p in tmp_path.rglob('*') if p.is_file() and 'output' in p.parts]
     if '--profiles' in args:
@@ -881,7 +882,7 @@ def test_proxy_secret_in_no_output(tmp_path, monkeypatch, proxies, args):
 def test_proxy_secret_not_printed_by_kosty(kosty, fake_aws):
     result = kosty(['ec2', 'audit'], endpoint=fake_aws['ok'], HTTP_PROXY=f'http://alice:{SECRET}/pw@127.0.0.1:3128')
     assert result.returncode == 1, result.stderr[-2000:]
-    assert "HTTP_PROXY is 'http://***:***@127.0.0.1:3128'" in result.stderr
+    assert "HTTP_PROXY is 'http://***'" in result.stderr
     assert SECRET not in result.stderr + result.stdout
 
 
@@ -949,7 +950,7 @@ def test_notes_say_what_3130_did_with_an_unlistable_directory():
 def test_notes_state_the_bounds_and_the_masking():
     notes = _section_3131()
     assert 'more than 1,000,000 values or 100,000,000' in notes and '100,000 values or 10,000,000' not in notes
-    assert "HTTPS_PROXY is 'http://***:***@host:port'" in notes
+    assert "HTTPS_PROXY is 'http://***'" in notes
     config = _doc('docs', 'CONFIGURATION.md')
     assert 'more than 1,000,000 values or 100,000,000 characters' in config
     assert 'the top-level `exclude:` is added to each profile\'s' in config and '`%2F`, `%23`, `%40`' in config
