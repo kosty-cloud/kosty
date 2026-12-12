@@ -270,7 +270,9 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         resource_name="demo-unused-sg", finding_type="cost", severity="low",
         monthly_savings=0.0,
         issue="Security group not attached to any ENI",
-        risk="Orphaned SG — adds confusion during audits",
+        risk=("Not attached to any network interface nor referenced by another group's rules: likely"
+              " unused, adds confusion during audits (launch templates and launch configurations"
+              " are not read: check them before deleting it)"),
         details={"note": "no direct charge; housekeeping finding"},
     ))
 
