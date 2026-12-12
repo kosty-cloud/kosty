@@ -183,6 +183,14 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     4 attempts, 60 s timeouts (botocore alone: 3 attempts in 1.44, `legacy` mode and 5 in
     1.43, and a 1.1 s connect timeout with `defaults_mode = in-region`); `AWS_RETRY_MODE`,
     `AWS_MAX_ATTEMPTS` and the AWS profile's `retry_mode` / `max_attempts` still win.
+  - kosty.yaml YAML aliases (`*name`) that add more than 1,000,000 values or 100,000,000
+    characters once expanded (seven nested levels of nine aliases and more), or that sit inside
+    the block they name (a recursive alias), are a configuration error (exit 1) when the file
+    is read: 3.13.0 printed every expanded value (gigabytes of memory and errors for nine
+    nested levels), and ran with a recursive alias under an unknown key. Validation errors name
+    a list or a mapping where one text is expected by its type and size, cut values longer than
+    200 characters (save_to, duplicate keys and profile names included), and list each kind of
+    error 20 times at most ("… and N more invalid ARNs").
 - **Exit codes:**
   - 3: an AWS profile whose role cannot be assumed, a profile whose AWS config is unusable
     (also with `--profiles`), an empty or wrong MFA code, an expired SSO login.
@@ -351,14 +359,22 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     "Unreadable plugin: <file>", its checks are not loaded and the others run; 3.13.0 stopped
     every command with a PermissionError traceback (exit 1).
   - 5 before the scan: AWS STS throttled, failing or unreachable at startup with default-chain,
-    access-key, SSO or `aws_profile` credentials, after the startup call's own retries (a few
-    seconds), as with `role_arn`: 3.13.0 left it to the scan, where every check asked STS
-    again (exit 5 after about 10 minutes for `kosty audit`, 53 s for `kosty ec2 audit`); with
-    no network at all no check runs.
+    access-key, SSO or `aws_profile` credentials, after the startup call's own retries and
+    timeouts (seconds when STS refuses the connection, fails or throttles; up to `read_timeout`
+    × attempts when it accepts the connection and never answers: 4 minutes with kosty's
+    defaults, 60 s × 4 attempts), as with `role_arn`: 3.13.0 left it to the scan, where every
+    check asked STS again (exit 5 after about 10 minutes for `kosty audit`, 53 s for `kosty ec2
+    audit`); with no network at all no check runs.
   - 5: a short STS throttling burst at startup that outlasts the configured retries (kosty.yaml
     `max_retries: 1`, `AWS_MAX_ATTEMPTS=2`, and two throttled GetCallerIdentity calls) ends the
     run before the scan; 3.13.0 scanned on (kosty's default 4 attempts still absorb such a
     burst).
+  - 1 before the scan: an `HTTPS_PROXY` / `HTTP_PROXY` botocore cannot parse (`http://[bad`),
+    named, before any AWS call: 3.13.0 failed every check with "HTTPClientError: ... Invalid
+    IPv6 URL" (exit 1), and `role_arn` with "Failed to assume role" (exit 3).
+  - 1: a plugin directory kosty cannot list is "Unreadable plugin directory: <dir>": 3.13.0
+    silently did not run its checks (`chmod 000 services/sns; kosty sns audit`: "SNS: No issues
+    found", exit 0).
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -3346,7 +3362,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   retries: `kosty audit` exited 5 after about 10 minutes (`kosty ec2 audit` after 53 s,
   `--profiles` after over 7 minutes), where a `role_arn` profile stopped at once. The startup
   call now stops the run after its own retries: "AWS STS could not be reached or is throttling
-  (...); retry later.", exit 5 in a few seconds; with `--profiles` that profile fails (exit 5).
+  (...); retry later.", exit 5 (after the startup call's own retries and timeouts, see lot
+  186); with `--profiles` that profile fails (exit 5).
   Every check needs the account id, so none could have run. A throttling burst that outlasts
   the configured retries (`max_retries: 1` and two throttled calls) also stops the run now,
   where the checks' later calls might have been answered. Rejected or expired credentials
@@ -3488,6 +3505,72 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   price, where the other notes divide by the right one (Oracle bring-your-own-license "7.3%
   high", Db2 "6.2% low"). On the right price the range is 0.6% to 6.9% (`db.m6g.16xlarge`:
   $3,796.00 against $3,550.72, 6.9% too high); the note says so.
+- **YAML aliases in kosty.yaml (lot 186):** an alias reuses a block without copying it, but the
+  validation printed every value it expanded to: nine nested lists of nine aliases under
+  `exclude.arns` (a "billion laughs") used 8.3 GB of memory and printed 3.16 GB of "Invalid ARN"
+  lines, and six levels (304 bytes) 4.3 MB (as in 3.13.0). Validation errors now name a list
+  or a mapping where one text is expected by its type and size ("Invalid ARN: expected a
+  string, got a list of 9 items"; an `exclude.accounts` entry, a threshold or `output`
+  likewise), cut any value longer than 200 characters ("… (5000 characters)"; unknown keys,
+  duplicate keys, profile names and save_to values too), and each kind of error is listed 20
+  times at most ("… and 12 more invalid ARNs"; the other kinds are still listed): six levels
+  are 6 lines. Aliases are also counted while the file is read, before anything expands them:
+  more than 1,000,000 values or 100,000,000 characters added by aliases (seven levels and more)
+  is a configuration error naming the file read (kosty.yaml, ~/.kosty/config.yaml or the
+  `--config-file` path): "kosty.yaml uses YAML aliases (*f ...) that expand to more than 1000000
+  values (line 11): write the values out, or reuse fewer aliases; exclusions shared by every
+  profile can go in the top-level `exclude:` (added to each profile's)", exit 1. A real
+  configuration stays far below: 1,996 profiles sharing a list of 500 ARNs through an alias add
+  999,996 values. An alias inside the block it names (`regions: &r [us-east-1, *r]`, a
+  recursive alias) is refused too (3.13.0 printed "Invalid region: ['us-east-1', [...]]", or
+  ran with one under an unknown key). kosty.yaml is the only YAML / JSON file kosty reads from
+  the user (JSON has no aliases; AWS answers are parsed by botocore).
+- **Docs: STS at startup (lot 186):** the lot 183 notes said a startup STS that is unavailable
+  ends the run "in a few seconds": true when STS refuses the connection, fails or throttles,
+  not when it accepts the connection and never answers, where the call waits `read_timeout` ×
+  attempts (4 minutes with kosty's defaults, 60 s × 4; about 4 s with `read_timeout: 2,
+  max_retries: 1`). The upgrade note, the lot 183 bullet and CONFIGURATION.md say so.
+- **Unreadable plugin directory (lot 186):** a plugin directory kosty cannot list (chmod 000)
+  was skipped without a word: 3.13.0 did not run its checks and said "No issues found", exit 0
+  (`chmod 000 services/sns; kosty sns audit`); the 3.13.1 check of the manifest (lot 116) then
+  named each of its files a "Missing plugin: ... listed in plugins.sha256 but was not found
+  (deleted, or in a symlinked directory)", the wrong cause, and without a manifest its checks
+  still silently vanished. It is "Unreadable plugin directory: ec2 (Permission denied): its
+  checks are not loaded; fix its permissions or reinstall kosty", once, the other checks run,
+  exit 1.
+- **Proxy variable botocore cannot parse (lot 186):** a malformed `HTTPS_PROXY`
+  (`http://[bad`, a port that is no number) passed the startup STS check (an HTTPClientError is
+  no credentials problem): every check then failed with "HTTPClientError: ... Invalid IPv6 URL"
+  and kosty exited 1 with nothing naming the variable; with `role_arn` it was "Failed to assume
+  role", exit 3. Before any AWS call (and before an MFA code is asked), the proxy botocore would
+  use for the startup STS endpoint is parsed as botocore does: "HTTPS_PROXY is 'http://[bad':
+  not a proxy URL botocore can use (Invalid IPv6 URL); write http://host:port, or unset it", a
+  configuration error, exit 1 (with `--profiles`, each profile fails). The variable named is
+  the one botocore reads (`HTTP_PROXY` for `http://` endpoints, the lower-case one first); a
+  proxy `NO_PROXY` bypasses, or the other scheme's, is not used and not checked. A value with
+  user info (`http://alice:pass@host:port`) is never echoed with it, nor is urllib3's reason
+  (which quotes it): "HTTPS_PROXY is 'http://***': not a proxy URL botocore can
+  use; write http://host:port (percent-encode special characters of the user name / password:
+  %2F, %23, %40), or unset it" (a review found the password of a '/' in it on stdout and in
+  `audit --profiles`' kosty_summary_*.json). kosty.yaml has no proxy setting. The test suite
+  clears the shell's proxy variables, as its AWS ones.
+- **Tests: order dependence (lot 186):** two tests of the `kosty ai audit` total
+  (test_regress_lot95) patched the plugin loader, so run alone the lot 183 guard said "No
+  Bedrock, SageMaker check is available" (exit 1); they passed in the suite only because an
+  earlier test had loaded the checks. They request the loaded registry, and every test now
+  starts with the real checks registered (a session fixture of tests/conftest.py), run alone
+  or in the suite: run with an empty registry before every test, then each failure alone in a
+  fresh process, these two were the only ones failing alone.
+- **Known limit: click 8.0 in an ASCII locale (lot 186):** with click 8.0.x (the oldest
+  supported, `click>=8.0.0`) and Python configured for ASCII (`LC_ALL=C` with `PYTHONUTF8=0`
+  on Python 3.10), click stops every command at start ("Click will abort further execution
+  because Python was configured to use ASCII", a traceback, exit 1); click 8.1 removed that
+  check. The dependency floor is unchanged; README.md and docs/DOCUMENTATION.md say to use a
+  UTF-8 locale (`LC_ALL=C.UTF-8`), `PYTHONUTF8=1`, or click 8.1 or later.
+- **Docs: exit code 1 and plugin integrity (lot 186):** CLI_REFERENCE.md's exit code 1 and
+  CONFIGURATION.md's "Plugin integrity" did not name the lot 183 cases: kosty run from a zip
+  archive, a scan or a per-service command with no check loaded, an unreadable plugin file
+  (now also a directory); they do, with the proxy variable above.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
