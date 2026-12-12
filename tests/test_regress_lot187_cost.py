@@ -29,7 +29,7 @@ from kosty.providers.aws.error_utils import collect_contained_errors
 from kosty.providers.aws.services._pricing import HOURS_PER_MONTH, RDS_CLUSTER_HOURLY
 from tests.aws_stubs import ACCOUNT_ID
 from tests.test_regress_lot178_cost import _db
-from tests.test_regress_lot185_cost import _pair, _sg003
+from tests.test_regress_lot185_cost import SG_003_RISK, _pair, _sg003
 
 
 # --------------------------------------------------------------------------
@@ -45,9 +45,7 @@ def _reported(groups, attached=()):
     return {f.resource_id: f.risk for f in _sg003(groups, attached=attached)}
 
 
-BASE_RISK = ("Not attached to any network interface nor referenced by a group in use: likely unused, adds"
-             " confusion during audits (launch templates and launch configurations are not read: check them"
-             " before deleting it)")
+BASE_RISK = SG_003_RISK   # lot 190: the configurations read and not read
 
 
 def _referenced_risk(ids):

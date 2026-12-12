@@ -220,8 +220,9 @@ def test_family_price_fallback_scales_with_size():
     as c5.large)."""
     from kosty.providers.aws.services._pricing import EC2_HOURLY, HOURS_PER_MONTH, ec2_monthly
     large = EC2_HOURLY['c5.large']
-    assert 'c5.24xlarge' not in EC2_HOURLY
-    assert ec2_monthly('c5.24xlarge') == pytest.approx(large * 48 * HOURS_PER_MONTH, rel=1e-3)
+    # c5.24xlarge is in the price list table since lot 190: a size it does not list
+    assert 'c5.48xlarge' not in EC2_HOURLY
+    assert ec2_monthly('c5.48xlarge') == pytest.approx(large * 96 * HOURS_PER_MONTH, rel=1e-3)
     assert ec2_monthly('c5.metal') >= max(p for t, p in EC2_HOURLY.items() if t.startswith('c5.')) * HOURS_PER_MONTH - 0.01
 
 

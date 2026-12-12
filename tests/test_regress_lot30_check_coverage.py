@@ -351,6 +351,9 @@ def test_sg_003_unattached_security_group(attached, expected):
         {"GroupId": "sg-web", "GroupName": "web"}, {"GroupId": "sg-default", "GroupName": "default"}]}, {})
     ec2.add_response("describe_network_interfaces", {"NetworkInterfaces": [
         {"NetworkInterfaceId": "eni-1", "Groups": [{"GroupId": g, "GroupName": g} for g in sorted(attached)]}]}, {})
+    if expected:   # a group looks unused: the resource configurations are read (lot 190), none here
+        from tests.test_regress_lot190_cost import _stub_sources
+        _stub_sources(aws)
     with aws, _clean():
         findings = check_unused_security_groups(session=aws.session, region=aws.region)
     assert [f.resource_id for f in findings] == expected
