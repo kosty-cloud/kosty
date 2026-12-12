@@ -283,7 +283,7 @@ def mistyped_s3_url(value: Any) -> str:
         lead += 1
     stripped = _strip_invisible(value[lead:])
     if stripped[:3].lower() == 's3:' and (stripped != value or not value.startswith('s3://')):
-        return f"{value!r} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes, no spaces around)"
+        return f"{_shown(value, quote=True)} is not an S3 URL: write s3://bucket/path (lowercase s3, two slashes, no spaces around)"
     return ''
 
 
@@ -305,7 +305,7 @@ def save_to_problem(value: Any) -> str:
         # (PEP 383), as a "\udcff" escape in kosty.yaml does: no text a console or the report can
         # show, and `kosty audit` crashed printing the location (UnicodeEncodeError, a traceback,
         # after the credentials).
-        return (f"{value!r} is not UTF-8 text (a byte that is not UTF-8, shown as \\udcXX, or a lone "
+        return (f"{_shown(value, quote=True)} is not UTF-8 text (a byte that is not UTF-8, shown as \\udcXX, or a lone "
                 "surrogate): write the path or S3 URL in UTF-8")
     problem = mistyped_s3_url(value)
     if problem or not isinstance(value, str):
@@ -315,9 +315,9 @@ def save_to_problem(value: Any) -> str:
         # s3:// or s3:///x/ (or a bucket of format characters only, s3://<U+0600>/x): refused by
         # the S3 call after the credentials ("Parameter validation failed", exit 1 or 3);
         # `s3://bkt//a/` (an empty key segment) is a valid key
-        return f"{value!r} has no bucket name: write s3://bucket/path"
+        return f"{_shown(value, quote=True)} has no bucket name: write s3://bucket/path"
     if bucket is not None and _strip_format(bucket) != bucket:
-        return (f"{value!r} has invisible characters around its bucket name ({bucket!r}): "
+        return (f"{_shown(value, quote=True)} has invisible characters around its bucket name ({_shown(bucket, quote=True)}): "
                 "write s3://bucket/path")
     if bucket is not None and not (_VALID_BUCKET.search(bucket) or _VALID_S3_ARN.search(bucket)):
         # What botocore refuses as a Bucket ("Parameter validation failed": exit 1 after the
@@ -325,11 +325,11 @@ def save_to_problem(value: Any) -> str:
         # '_' or upper case for legacy us-east-1 buckets; "Bucket naming rules", Amazon S3 User
         # Guide), 255 characters at most, or an access point ARN (s3://arn:aws:s3:<region>:
         # <account>:accesspoint:<name>/path, Outposts / Object Lambda too).
-        return (f"{value!r} has a bucket name S3 cannot have ({bucket!r}): ASCII letters, digits, '.', '-' "
+        return (f"{_shown(value, quote=True)} has a bucket name S3 cannot have ({_shown(bucket, quote=True)}): ASCII letters, digits, '.', '-' "
                 "or '_', or an access point ARN; write s3://bucket/path")
     for segment in re.split(r'[/\\]', value):
         if _strip_invisible(segment) != segment:   # ('' between two slashes: unchanged)
-            return (f"{value!r} has invisible characters around a path segment ({segment!r}): "
+            return (f"{_shown(value, quote=True)} has invisible characters around a path segment ({_shown(segment, quote=True)}): "
                     "a folder or S3 key that looks like another; remove them")
     return ''
 
@@ -535,9 +535,74 @@ _TYPED_SCALAR_TAGS = frozenset({'tag:yaml.org,2002:int', 'tag:yaml.org,2002:floa
                                 'tag:yaml.org,2002:value'})   # `=` as a name: no constructor
 _DUPLICATES_WARNED = set()
 
+# What YAML aliases (*name) may add to kosty.yaml: values, and characters of text. An alias
+# reuses its block without copying it, but every reader of the values (the validation's
+# messages, str()) expands it: nine nested lists of nine aliases (a "billion laughs") made
+# 3.13.0 use 8 GB of memory and print 3 GB of errors. Validation messages no longer print
+# what aliases expand to (_shown), so the bounds only stop the files nothing could use: seven
+# levels and more. A list of 500 ARNs reused by 1,996 profiles (999,996 values) is read.
+_ALIAS_MAX_VALUES = 1_000_000
+_ALIAS_MAX_CHARS = 100_000_000
+
 
 class _DuplicateKeyLoader(yaml.SafeLoader):
-    """SafeLoader recording duplicate mapping keys (YAML keeps the last one silently)."""
+    """SafeLoader recording duplicate mapping keys (YAML keeps the last one silently), and
+    refusing aliases that expand the document beyond the bounds above, or contain themselves."""
+
+    def __init__(self, stream):
+        super().__init__(stream)
+        self._expanded = {}         # id(node) -> (values, characters) of the node, aliases expanded
+        self._open_anchors = set()  # anchors whose block is being composed
+        self._alias_values = self._alias_chars = 0
+
+    def compose_node(self, parent, index):
+        """The node of a YAML value, counting what aliases add before anything expands them
+        (composing shares the aliased node: linear in the file)."""
+        if self.check_event(yaml.AliasEvent):
+            event = self.peek_event()
+            node = self.anchors.get(event.anchor)   # undefined: PyYAML's own error
+            if node is not None:
+                self._count_alias(event, node)
+            return super().compose_node(parent, index)
+        anchor = self.peek_event().anchor
+        if anchor is not None:
+            self._open_anchors.add(anchor)
+        try:
+            node = super().compose_node(parent, index)
+        finally:
+            self._open_anchors.discard(anchor)
+        if isinstance(node, yaml.ScalarNode):
+            self._expanded[id(node)] = (1, len(node.value))
+        else:
+            children = ([child for pair in node.value for child in pair] if isinstance(node, yaml.MappingNode)
+                        else node.value)
+            sizes = [self._expanded[id(child)] for child in children]
+            self._expanded[id(node)] = (1 + sum(v for v, _c in sizes), sum(c for _v, c in sizes))
+        return node
+
+    def compose_document(self):
+        node = super().compose_document()
+        self._expanded.clear()   # needed while composing only
+        return node
+
+    def _count_alias(self, event, node) -> None:
+        line = event.start_mark.line + 1
+        if event.anchor in self._open_anchors:
+            # `regions: &r [us-east-1, *r]`: endless once expanded (3.13.0 named it
+            # "Invalid region: ['us-east-1', [...]]", or ran with it under an unknown key)
+            raise ConfigValidationError(
+                f"{self.name}: line {line}: the YAML alias *{_shown(event.anchor)} is inside the block it "
+                f"names (a recursive alias): a configuration value cannot contain itself")
+        values, chars = self._expanded[id(node)]
+        self._alias_values += values
+        self._alias_chars += chars
+        if self._alias_values > _ALIAS_MAX_VALUES or self._alias_chars > _ALIAS_MAX_CHARS:
+            amount = (f"{_ALIAS_MAX_VALUES} values" if self._alias_values > _ALIAS_MAX_VALUES
+                      else f"{_ALIAS_MAX_CHARS} characters of text")
+            raise ConfigValidationError(
+                f"{self.name} uses YAML aliases (*{_shown(event.anchor)} ...) that expand to more than "
+                f"{amount} (line {line}): write the values out, or reuse fewer aliases; exclusions shared "
+                f"by every profile can go in the top-level `exclude:` (added to each profile's)")
 
     def construct_mapping(self, node, deep=False):
         self._record_duplicates(node, deep)   # the mapping's own keys, before merges
@@ -603,7 +668,7 @@ def _load_yaml_warning_duplicates(stream, config_path):
         if (str(config_path), key, line) in _DUPLICATES_WARNED:
             continue   # once per run, not once per profile (--profiles)
         _DUPLICATES_WARNED.add((str(config_path), key, line))
-        print(f"⚠️  {config_path}: duplicate key '{key}' (line {line}): the last one wins, "
+        print(f"⚠️  {config_path}: duplicate key '{_shown(key)}' (line {line}): the last one wins, "
               f"the earlier one is ignored", file=sys.stderr)
     return data
 
@@ -714,9 +779,9 @@ def _not_utf8_profile(name: str) -> str:
         # "\ud83d\ude00" (JSON's way to write U+1F600): PyYAML keeps two lone surrogates
         high, low = (ord(char) for char in pair.group())
         code = 0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00)
-        return (f"profile name {name!r} is not UTF-8 text (YAML does not join the escape pair "
+        return (f"profile name {_shown(name, quote=True)} is not UTF-8 text (YAML does not join the escape pair "
                 f"\\u{high:x}\\u{low:x}): write the character itself, or \\U{code:08X}")
-    return (f"profile name {name!r} is not UTF-8 text (a byte that is not UTF-8, shown as \\udcXX, "
+    return (f"profile name {_shown(name, quote=True)} is not UTF-8 text (a byte that is not UTF-8, shown as \\udcXX, "
             "or a lone surrogate): write it in UTF-8")
 
 
@@ -853,6 +918,39 @@ _EXCLUDE_KEYS = {'accounts', 'regions', 'services', 'arns', 'tags'}
 _THRESHOLD_KEYS = set(DEFAULT_THRESHOLDS) | set(THRESHOLD_ALIASES.values())
 
 
+# A kosty.yaml value in an error message: at most this many characters.
+_SHOWN_MAX = 200
+# Errors of one kind (invalid ARNs ...) listed before "… and N more".
+_LISTED_MAX = 20
+
+
+def _shown(value: Any, quote: bool = False) -> str:
+    """*value* from kosty.yaml as an error message shows it: a list or a mapping by its size
+    (its text, aliases repeated, was gigabytes of errors), a long text cut (quoted with
+    *quote*, as repr)."""
+    if isinstance(value, (list, set, dict)):
+        kind = 'mapping' if isinstance(value, dict) else 'list'
+        return f"a {kind} of {len(value)} item{'' if len(value) == 1 else 's'}"
+    text = value if isinstance(value, str) else str(value)
+    cut = text[:_SHOWN_MAX]
+    shown = repr(cut) if quote and isinstance(value, str) else cut
+    return shown if cut == text else f"{shown}… ({len(text)} characters)"
+
+
+def _text_expected(value: Any) -> str:
+    """A value that should be one text, as an error message shows it."""
+    if isinstance(value, (list, set, dict)):
+        return f"expected a string, got {_shown(value)}"
+    return _shown(value)
+
+
+def _listed(problems: List[str], what: str) -> List[str]:
+    """The first _LISTED_MAX *problems* of one kind, then how many more (*what*: 'invalid ARNs')."""
+    if len(problems) <= _LISTED_MAX:
+        return problems
+    return problems[:_LISTED_MAX] + [f"… and {len(problems) - _LISTED_MAX} more {what}"]
+
+
 def _account_id(value: Any, where: str) -> str:
     """An AWS account id as a 12-digit string, or ConfigValidationError.
 
@@ -860,13 +958,16 @@ def _account_id(value: Any, where: str) -> str:
     only octal digits (012345670123) as an *octal* number (1402433619): the
     account no longer matches. Such values are refused with a hint.
     """
+    if isinstance(value, (list, set, dict)):
+        raise ConfigValidationError(f"{where}: expected a 12-digit account id, got {_shown(value)}")
     text = str(value)
     if isinstance(value, int) and not isinstance(value, bool) and len(text) < 12:
         raise ConfigValidationError(
             f"{where}: {value} is not a 12-digit account id; YAML reads unquoted ids with a leading 0 "
             f"as numbers: quote it ('0...')")
     if not (len(text) == 12 and text.isdigit()):
-        raise ConfigValidationError(f"{where}: {value!r} is not a 12-digit AWS account id (quote it in kosty.yaml)")
+        raise ConfigValidationError(f"{where}: {_shown(value, quote=True)} is not a 12-digit AWS account id"
+                                    " (quote it in kosty.yaml)")
     return text
 
 
@@ -987,14 +1088,14 @@ class ConfigManager:
             if body is None:
                 self.raw_config['profiles'][name] = {}
             elif not isinstance(body, dict):
-                raise ConfigValidationError(f"{config_path}: profile '{name}' must be a mapping")
+                raise ConfigValidationError(f"{config_path}: profile '{_shown(name)}' must be a mapping")
             else:
                 for key in ('exclude', 'thresholds'):
                     if key in body and body[key] is None:
                         body[key] = {}
                     if key in body and not isinstance(body[key], dict):
                         raise ConfigValidationError(
-                            f"{config_path}: '{key}' of profile '{name}' must be a mapping")
+                            f"{config_path}: '{key}' of profile '{_shown(name)}' must be a mapping")
                 if 'exclude' in body:
                     body['exclude'] = self._normalize_exclusions(body['exclude'])
         if 'exclude' in self.raw_config:
@@ -1075,7 +1176,7 @@ class ConfigManager:
         blocks = [('default', self.raw_config.get('default'))]
         profiles = self.raw_config.get('profiles')
         if isinstance(profiles, dict):
-            blocks += [(f"profile '{name}'", body) for name, body in profiles.items()]
+            blocks += [(f"profile '{_shown(name)}'", body) for name, body in profiles.items()]
         default_role = (self.raw_config.get('default') or {}).get('role_arn') \
             if isinstance(self.raw_config.get('default'), dict) else None
         # Profiles inherit default: an mfa_serial there serves the profiles with a role_arn.
@@ -1091,13 +1192,13 @@ class ConfigManager:
 
     def _warn_unknown_keys(self, config_path: str) -> None:
         """Warn about keys kosty does not know (a typo such as max_worker is ignored)."""
-        unknown = [f"'{k}'" for k in self.raw_config if k not in _TOP_LEVEL_KEYS]
+        unknown = [f"'{_shown(k)}'" for k in self.raw_config if k not in _TOP_LEVEL_KEYS]
         blocks = [('default', self.raw_config.get('default'))]
         profiles = self.raw_config.get('profiles')
-        blocks += [(f"profile '{name}'", body) for name, body in (profiles.items() if isinstance(profiles, dict) else [])]
+        blocks += [(f"profile '{_shown(name)}'", body) for name, body in (profiles.items() if isinstance(profiles, dict) else [])]
         for where, block in blocks:
             if isinstance(block, dict):
-                unknown += [f"'{k}' in {where}" for k in block if k not in _BLOCK_KEYS]
+                unknown += [f"'{_shown(k)}' in {where}" for k in block if k not in _BLOCK_KEYS]
         # `exclude:` / `thresholds:` at the top level, under default: or a profile
         sections = [('', self.raw_config)] + [(f" of {where}", block) for where, block in blocks]
         for suffix, block in sections:
@@ -1105,9 +1206,9 @@ class ConfigManager:
                 continue
             exclude, thresholds = block.get('exclude'), block.get('thresholds')
             if isinstance(exclude, dict):
-                unknown += [f"'exclude.{k}'{suffix}" for k in exclude if k not in _EXCLUDE_KEYS]
+                unknown += [f"'exclude.{_shown(k)}'{suffix}" for k in exclude if k not in _EXCLUDE_KEYS]
             if isinstance(thresholds, dict):
-                unknown += [f"'thresholds.{k}'{suffix}" for k in thresholds if k not in _THRESHOLD_KEYS]
+                unknown += [f"'thresholds.{_shown(k)}'{suffix}" for k in thresholds if k not in _THRESHOLD_KEYS]
         if unknown:
             message = f"⚠️  {config_path}: unknown key(s) ignored: {', '.join(unknown)}"
             # --profiles loads the file once per profile: say it once per file
@@ -1153,10 +1254,10 @@ class ConfigManager:
         Silently falling back to 'default' scanned the wrong account/regions
         when the profile name had a typo.
         """
-        known = ', '.join(self.get_all_profiles())
+        known = ', '.join(map(_shown, self.get_all_profiles()))
         where = config_path or 'no config file found'
         raise ConfigValidationError(
-            f"Profile '{self.profile}' not found ({where}). Known profiles: {known}")
+            f"Profile '{_shown(self.profile)}' not found ({where}). Known profiles: {known}")
 
     def _validate_config(self) -> None:
         """Validate all config values and collect errors before raising.
@@ -1175,41 +1276,43 @@ class ConfigManager:
         if not isinstance(regions, list):
             errors.append("'regions' must be a list of region names")
             regions = []
-        for region in regions:
-            if not is_valid_region_name(region):
-                errors.append(f"Invalid region: {region}")
+        # Every value shown typed and cut (_text_expected), each kind listed up to _LISTED_MAX
+        # times: `arns: [*f]` (aliased lists) printed each list's whole text, once per item.
+        errors.extend(_listed([f"Invalid region: {_text_expected(region)}"
+                               for region in regions if not is_valid_region_name(region)], 'invalid regions'))
         if 'region' in self.config and not is_valid_region_name(self.config['region']):
-            errors.append(f"Invalid region: {self.config['region']}")
+            errors.append(f"Invalid region: {_text_expected(self.config['region'])}")
 
-        for region in self.get_exclusions().get('regions', []):
-            if not is_valid_region_name(region):
-                errors.append(f"Invalid excluded region: {region}")
+        errors.extend(_listed([f"Invalid excluded region: {_text_expected(region)}"
+                               for region in self.get_exclusions().get('regions', [])
+                               if not is_valid_region_name(region)], 'invalid excluded regions'))
 
-        excluded_services = self.get_exclusions().get('services', [])
-        for service in excluded_services:
-            if normalize_service_name(service) not in _VALID_SERVICES_NORMALIZED:
-                errors.append(f"Unknown service: {service}")
-        
-        excluded_arns = self.get_exclusions().get('arns', [])
-        for arn in excluded_arns:
-            # Any partition: arn:aws:, arn:aws-us-gov:, arn:aws-cn:, arn:aws-iso-b: ... or arn:*:
-            if not isinstance(arn, str) or not re.match(r'^arn:(aws(-[a-z]+)*|\*):', arn):
-                errors.append(f"Invalid ARN: {arn}")
-        
-        excluded_tags = self.get_exclusions().get('tags', [])
-        for tag in excluded_tags:
+        errors.extend(_listed([f"Unknown service: {_text_expected(service)}"
+                               for service in self.get_exclusions().get('services', [])
+                               if isinstance(service, (list, set, dict))
+                               or normalize_service_name(service) not in _VALID_SERVICES_NORMALIZED],
+                              'unknown services'))
+
+        # Any partition: arn:aws:, arn:aws-us-gov:, arn:aws-cn:, arn:aws-iso-b: ... or arn:*:
+        errors.extend(_listed([f"Invalid ARN: {_text_expected(arn)}" for arn in self.get_exclusions().get('arns', [])
+                               if not isinstance(arn, str) or not re.match(r'^arn:(aws(-[a-z]+)*|\*):', arn)],
+                              'invalid ARNs'))
+
+        tag_errors = []
+        for tag in self.get_exclusions().get('tags', []):
             if not isinstance(tag, dict):
-                errors.append("Tag exclusion must be a dict with 'key' field")
+                tag_errors.append("Tag exclusion must be a dict with 'key' field")
             elif 'key' not in tag:
-                errors.append("Tag exclusion must have 'key' field")
+                tag_errors.append("Tag exclusion must have 'key' field")
             elif set(tag) - {'key', 'value'}:
                 # `Value:` (a typo) left the rule matching every value of the key
-                errors.append(f"Tag exclusion has unknown field(s) {', '.join(sorted(map(str, set(tag) - {'key', 'value'})))}"
-                              f": only 'key' and 'value'")
+                fields = ', '.join(sorted(map(_shown, set(tag) - {'key', 'value'})))
+                tag_errors.append(f"Tag exclusion has unknown field(s) {fields}: only 'key' and 'value'")
             elif not isinstance(tag['key'], str) or not tag['key'].strip():
-                errors.append("Tag exclusion 'key' must be a non-empty text (a list or an empty key never matches)")
+                tag_errors.append("Tag exclusion 'key' must be a non-empty text (a list or an empty key never matches)")
             elif tag.get('value') is not None and not isinstance(tag['value'], str):
-                errors.append(f"Tag exclusion value of '{tag['key']}' must be one text: one rule per value")
+                tag_errors.append(f"Tag exclusion value of '{_shown(tag['key'])}' must be one text: one rule per value")
+        errors.extend(_listed(tag_errors, 'tag exclusion errors'))
         
         if 'organization' in self.config and not isinstance(self.config['organization'], bool):
             errors.append("'organization' must be boolean")
@@ -1270,7 +1373,7 @@ class ConfigManager:
         if getattr(self, 'multi_profile', False) and 'output' in (getattr(self, 'profile_block', {}) or {}):
             pass   # ignored by --profiles (the default block's output, used, is validated)
         elif output is not None and output not in _OUTPUT_FORMATS:
-            errors.append(f"'output' must be one of {', '.join(_OUTPUT_FORMATS)} (got {output!r})")
+            errors.append(f"'output' must be one of {', '.join(_OUTPUT_FORMATS)} (got {_shown(output, quote=True)})")
         for key in ('external_id', 'cross_account_role', 'role_arn', 'aws_profile', 'mfa_serial'):
             value = self.config.get(key)
             if value is not None and not isinstance(value, str):
@@ -1287,12 +1390,14 @@ class ConfigManager:
                 errors.append(str(exc))
 
         thresholds = self.get_thresholds()
+        threshold_errors = []
         for key, value in thresholds.items():
             if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 < value < float('inf'):
-                errors.append(f"Invalid threshold '{key}': {value}")   # (NaN and infinity too)
+                threshold_errors.append(f"Invalid threshold '{_shown(key)}': {_shown(value)}")   # (NaN and infinity too)
             elif key in THRESHOLD_MAXIMA and value > THRESHOLD_MAXIMA[key]:
-                errors.append(f"Invalid threshold '{self._threshold_name(key)}': {value} "
-                              f"(at most {THRESHOLD_MAXIMA[key]} days)")
+                threshold_errors.append(f"Invalid threshold '{self._threshold_name(key)}': {value} "
+                                        f"(at most {THRESHOLD_MAXIMA[key]} days)")
+        errors.extend(_listed(threshold_errors, 'invalid thresholds'))
         
         if errors:
             # Printed once, by the CLI (load_config_or_exit), not here as well.
@@ -1519,8 +1624,10 @@ class ConfigManager:
         from boto3.session import Session   # the class itself: boto3.Session may be a test double
         if isinstance(session, Session):
             from kosty.providers.aws.boto_session import (_aws_max_attempts_set, _profile_retry_mode,
-                                                          ignored_profile_retry_mode, retry_settings_problems)
-            problems = retry_settings_problems(session, self)
+                                                          ignored_profile_retry_mode, proxy_settings_problems,
+                                                          retry_settings_problems)
+            # (a proxy variable botocore cannot parse: every check failed on it, lot 186)
+            problems = retry_settings_problems(session, self) or proxy_settings_problems(session)
             if problems:
                 raise ConfigValidationError('\n'.join(problems))
             warning = ignored_profile_retry_mode(session)
@@ -1538,14 +1645,14 @@ class ConfigManager:
 
     def _refuse_retry_settings(self, aws_profile) -> None:
         """ConfigValidationError for the retry settings botocore refuses, read from the session
-        *aws_profile* (or the default chain) gives; a session that cannot be built is said by
+        *aws_profile* (or the default chain) gives, or a proxy variable it cannot parse; a session that cannot be built is said by
         get_aws_session, which builds it next (a credentials error)."""
-        from kosty.providers.aws.boto_session import retry_settings_problems
+        from kosty.providers.aws.boto_session import proxy_settings_problems, retry_settings_problems
         try:
             probe = boto3.Session(profile_name=aws_profile) if aws_profile else boto3.Session()
         except Exception:  # noqa: BLE001 - reported when the session is built
             return
-        problems = retry_settings_problems(probe, self)
+        problems = retry_settings_problems(probe, self) or proxy_settings_problems(probe)
         if problems:
             raise ConfigValidationError('\n'.join(problems))
 
