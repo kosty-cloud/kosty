@@ -91,7 +91,7 @@ AUDIT_49 = ['quicksight:GetSessionEmbedUrl', 'quicksight:GetDashboardEmbedUrl', 
             'codebuild:BatchGetCommandExecutions', 'geo:BatchGetDevicePosition', 'geo:GetDevicePosition',
             'frauddetector:GetEvent']
 NEW_HIGH = [
-    'agent-registry:BatchGetDiscoverableRegistryRecord', 'agent-registry:GetDiscoverableRegistryRecord',
+    'agent-registry:GetDiscoverableRegistryRecord',
     'agent-registry:GetRegistryRecord', 'airflow-serverless:GetWorkflowRun', 'airflow:GetEnvironment',
     'amplifygen3:GetDeployment', 'amplifygen3:GetIntegrationConfiguration', 'arc-region-switch:GetPlan',
     'arc-region-switch:GetPlanExecution', 'arc-region-switch:GetPlanInRegion', 'bedrock-agentcore:GetHarness',
@@ -103,7 +103,7 @@ NEW_HIGH = [
     'emr-serverless:GetApplication', 'emr-serverless:GetJobRun', 'emr-serverless:GetSession',
     'evs:GetEnvironment', 'frauddetector:GetEvent', 'geo:BatchGetDevicePosition', 'geo:GetDevicePosition',
     'geo:GetDevicePositionHistory', 'glue:GetEntityRecords', 'health-agent:GetMedicalCodingJob',
-    'iot:GetPackageVersion', 'iotmanagedintegrations:GetManagedThingState', 'lambda:GetDurableExecution',
+    'iotmanagedintegrations:GetManagedThingState', 'lambda:GetDurableExecution',
     'lambda:GetWebFunctionRevision', 'partnercentral:GetAwsOpportunitySummary',
     'partnercentral:GetChannelContract', 'partnercentral:GetCustomerAccountBulkJobReportUrl',
     'partnercentral:GetEngagement', 'partnercentral:GetOpportunity', 'partnercentral:GetResourceSnapshot',
@@ -115,7 +115,7 @@ NEW_HIGH = [
     'workdocs:GetDocumentVersion']
 # ... and the wildcards that now cover one on every resource
 NEW_WILDCARDS = [
-    'agent-registry:Get*', 'agent-registry:BatchGet*', 'airflow:Get*', 'arc-region-switch:Get*', 'deadline:Get*',
+    'agent-registry:Get*', 'airflow:Get*', 'arc-region-switch:Get*', 'deadline:Get*',
     'deadline:BatchGet*', 'evs:Get*', 'geo:Get*', 'geo:BatchGet*', 'partnercentral:Get*', 'personalize:Get*',
     'quicksight:Get*', 'sagemaker:Get*', 'thinclient:Get*', 'workdocs:Get*']
 
@@ -147,7 +147,12 @@ REVIEWED_LOW = ['account:GetContactInformation', 'account:GetAlternateContact', 
                 'healthlake:Get*', 'lambda:GetDurableExecutionState', 'workdocs:GetDocument', 'workdocs:GetResources',
                 'frauddetector:GetListElements', 'partnercentral:GetEngagementInvitation',
                 'partnercentral:GetCustomerAccount', 'partnercentral:GetOpportunityBulkJobReportUrl',
-                'gamelift:GetPlayerConnectionDetails']
+                'gamelift:GetPlayerConnectionDetails',
+                # lot 188: no AWS source for a secret or code in iot:GetPackageVersion's answer; no
+                # BatchGet action in agent-registry (its BatchGet operation is authorized by
+                # agent-registry:GetDiscoverableRegistryRecord)
+                'iot:GetPackageVersion', 'agent-registry:BatchGetDiscoverableRegistryRecord',
+                'agent-registry:BatchGet*']
 
 
 @pytest.mark.parametrize('action', REVIEWED_LOW)

@@ -193,7 +193,7 @@ def test_waf001_cloudfront_amplify_error(code, reported, recorded):
     acl = {"Name": "edge", "Id": "1111", "ARN": _EDGE_ARN}
 
     def answer(arn, resource_type):
-        assert resource_type == "AMPLIFY"
+        assert resource_type in ("AMPLIFY", "AMPLIFY_GEN_3")   # Amplify Gen 3 too (lot 188)
         raise _error(code)
 
     findings, contained, _ = _run_waf001([("CLOUDFRONT", acl)], answer, session=session)

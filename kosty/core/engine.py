@@ -409,7 +409,7 @@ class ScanEngine:
                     if debug:
                         print(
                             f"[DEBUG] {metadata.check_id} [{region}]"
-                            f" ERROR {type(e).__name__}: {e} t={elapsed:.2f}s",
+                            f" ERROR {describe_error(e)} t={elapsed:.2f}s",   # user info masked (lot 188)
                             file=sys.stderr,
                         )
                 finally:

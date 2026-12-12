@@ -114,12 +114,11 @@ def test_s3_005_account_ignore_public_acls(ignore_public_acls, flagged):
 @pytest.mark.parametrize("days_left,severity", [(3, "critical"), (10, "high"), (20, "medium"), (60, None)])
 def test_acm_001_expiry_severity(days_left, severity):
     from kosty.providers.aws.services.acm.check_expiring_certificates import check_expiring_certificates
+    from tests.test_regress_lot188_security import stub_acm_listings   # two listings (lot 188)
     aws = StubbedAWS()
-    aws.stub("acm").add_response("list_certificates", {"CertificateSummaryList": [{
+    stub_acm_listings(aws.stub("acm"), [{
         "CertificateArn": "arn:aws:acm:us-east-1:1:certificate/c", "DomainName": "example.com",
-        "NotAfter": NOW + timedelta(days=days_left, hours=12)}]},
-        {"CertificateStatuses": ["ISSUED", "EXPIRED"], "Includes": {"keyTypes": pytest.importorskip(
-            "kosty.providers.aws.services.acm.check_expiring_certificates").ALL_KEY_TYPES}})
+        "NotAfter": NOW + timedelta(days=days_left, hours=12)}])
     with aws:
         findings = check_expiring_certificates(session=aws.session, region=aws.region)
     assert [f.severity.value for f in findings] == ([severity] if severity else [])

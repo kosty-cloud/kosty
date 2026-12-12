@@ -31,8 +31,11 @@ REGIONAL_RESOURCE_TYPES = (
     'ELB_PROXY',
     'AGENTCORE_GATEWAY',
 )
-# AMPLIFY web ACLs use the CLOUDFRONT scope and are matched like CloudFront
-# distributions would be (ListResourcesForWebACL with ResourceType=AMPLIFY).
+# CLOUDFRONT-scope resource types (ListResourcesForWebACL): Amplify Hosting apps, and the apps of
+# Amplify Gen 3 (AWS WAF API Reference, AssociateWebACL: "For an Amplify or ... Amplify Gen 3
+# application, use CLOUDFRONT"; AMPLIFY_GEN_3 is sent whatever the botocore model lists: the
+# client does not check enum values). Distributions and their tenants are read from CloudFront.
+CLOUDFRONT_RESOURCE_TYPES = ('AMPLIFY', 'AMPLIFY_GEN_3')
 
 
 def _scopes_for(session: Any, region: str, primary_region: Optional[str]):
@@ -71,6 +74,18 @@ def cloudfront_web_acl_ids(session: Any) -> Optional[set]:
     except Exception as exc:
         handle_check_error(exc)
         return None
+
+
+def distribution_tenant_uses(session: Any, web_acl_arn: str) -> bool:
+    """True when a CloudFront distribution tenant uses *web_acl_arn* (its Customizations.WebAcl
+    overrides the multi-tenant distribution's ACL: CloudFront Developer Guide, "Distribution
+    tenant customizations"), read with ListDistributionTenantsByCustomization. Errors are raised
+    to the caller (the association is then unknown)."""
+    cloudfront = session.client('cloudfront')
+    for page in iter_pages(cloudfront, 'list_distribution_tenants_by_customization', WebACLArn=web_acl_arn):
+        if page.get('DistributionTenantList'):
+            return True
+    return False
 
 
 def iter_rules(web_acl: Dict[str, Any]) -> Iterator[Dict[str, Any]]:

@@ -132,8 +132,8 @@ the others run in every scanned region. `--deep` marks checks that only run with
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
-| `aws-elasticache-001` | `kosty elasticache check-no-encryption-at-rest` | security | regional | Find Redis clusters without encryption at rest |
-| `aws-elasticache-002` | `kosty elasticache check-no-encryption-in-transit` | security | regional | Find Redis clusters without encryption in transit |
+| `aws-elasticache-001` | `kosty elasticache check-no-encryption-at-rest` | security | regional | Find Redis and Valkey clusters without encryption at rest (Memcached has none) |
+| `aws-elasticache-002` | `kosty elasticache check-no-encryption-in-transit` | security | regional | Find Redis, Valkey and Memcached clusters without encryption in transit |
 
 ### GuardDuty (1 check)
 
@@ -319,7 +319,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-waf-002` | `kosty waf check-managed-rules` | security | regional | Verify presence of AWS Managed Rules (CRS, IP Rep, SQLi, Known Bad Inputs) |
 | `aws-waf-003` | `kosty waf check-rate-limiting` | security | regional | Check for rate-based rules (DDoS/brute-force protection) |
 | `aws-waf-004` | `kosty waf check-logging` | security | regional | Verify WAF logging is enabled |
-| `aws-waf-005` | `kosty waf check-count-mode` | security | regional | Ensure critical managed rules are not set to Count mode |
+| `aws-waf-005` | `kosty waf check-count-mode` | security | regional | Ensure critical managed rules are not set to Count (or Allow) mode |
 | `aws-waf-006` | `kosty waf check-bot-control` | security | regional | Check for Bot Control managed rule group |
 
 <!-- END GENERATED: check catalogue -->
@@ -567,7 +567,10 @@ a newly generated value (`secretsmanager:GetRandomPassword`), names, ARNs and Se
 references of secrets (a masked secret too: `cloudextensions:GetProfile`), public certificates and
 keys, AWS-provided content, monitoring UI links, figures AWS computes about the account (costs,
 usage, its metrics and counts) and findings (the resource details of Security Hub findings, which
-may copy a function's environment, are not rated), and `secretsmanager:BatchGetSecretValue`, which
+may copy a function's environment, are not rated; the code snippets of Amazon Inspector code
+vulnerability findings are: `inspector2:BatchGetCodeSnippet` is HIGH, its snippets "can show
+hardcoded credentials and other sensitive materials", Amazon Inspector User Guide, "Amazon Inspector
+Lambda code scanning"), and `secretsmanager:BatchGetSecretValue`, which
 also needs `secretsmanager:GetSecretValue` on each secret, contacts of the account itself
 (`account:GetContactInformation`), job settings (the parameter values of a Deadline Cloud job or task,
 substituted into the job template, whose scripts make `deadline:GetQueueEnvironment` and
@@ -591,7 +594,15 @@ of the last 7 days, whose properties (write-only ones are not returned) are unco
 (`cloudformation:Get*` is in most read-only roles); `lex:GetBotChannelAssociation` /
 `GetBotChannelAssociations` (Lex V1, retired) return a channel configuration whose secrets may be
 masked (unconfirmed), and so may `launchwizard:GetDeployment`'s specifications (database and SAP
-passwords) and `workspaces-web:GetIdentityProvider`'s provider details (client secret, private key).
+passwords) and `workspaces-web:GetIdentityProvider`'s provider details (client secret, private key);
+`iot:GetPackageVersion` returns a package version's recipe and attributes, which botocore marks
+sensitive, but no AWS page documents a secret or code in them; `codeguru-security:GetFindings` /
+`BatchGetFindings` return the code snippets of CodeGuru Security findings (a service discontinued on
+2025-11-20) and `continuum:GetCodeFinding` a finding's vulnerable code fragment, with no AWS page
+documenting secrets in them. `agent-registry:GetDiscoverableRegistryRecord` has no botocore
+operation: it is the IAM action of `BatchGetDiscoverableRegistryRecord`, which has none of its own
+(Amazon Bedrock AgentCore Developer Guide, registry IAM permissions), rated HIGH as
+`agent-registry:GetRegistryRecord`.
 
 `aws-bedrock-005` / `aws-sagemaker-005` count an interface endpoint of the runtime / API service
 or of its FIPS service (`bedrock-runtime-fips`, `sagemaker.api-fips`), in either partition's

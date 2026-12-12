@@ -40,7 +40,9 @@ def _summarize_auth_error(exc: Exception) -> str:
     truncated, so a verbose boto3/botocore stack string (which can echo
     request parameters) is not dumped wholesale into the output.
     """
-    first_line = str(exc).strip().splitlines()[0] if str(exc).strip() else ''
+    from kosty.providers.aws.error_utils import mask_secrets
+    text = mask_secrets(exc).strip()   # URL / proxy user info never shown (lot 188)
+    first_line = text.splitlines()[0] if text else ''
     if len(first_line) > 200:
         first_line = first_line[:200] + '…'
     name = type(exc).__name__

@@ -112,13 +112,38 @@ BOTOCORE_CREDENTIAL_MESSAGES = frozenset({
 
 def _botocore_credentials_failure(exc: BaseException) -> bool:
     """*exc*, of one of BOTOCORE_CREDENTIAL_MESSAGES, was raised from botocore's credentials module
-    (its innermost frame; the same text raised elsewhere is a programming error)."""
-    tb = exc.__traceback__
-    if tb is None:
+    (_raised_by_botocore_credentials; the same text raised elsewhere is a programming error)."""
+    if exc.__traceback__ is None:
         return True   # not raised (built by a caller): its type and text decide, as for its record
-    while tb.tb_next is not None:
+    return _raised_by_botocore_credentials(exc)
+
+
+# Modules botocore's credentials code calls to read a provider's answer: dateutil parses the
+# Expiration (dateutil.parser), six.raise_from re-raises its errors.
+_CREDENTIAL_HELPERS = frozenset({'dateutil', 'six'})
+
+
+def _raised_by_botocore_credentials(exc: BaseException) -> bool:
+    """*exc* was raised by botocore's credentials code (RefreshableCredentials, the fetchers and
+    providers of botocore.credentials), or by dateutil / six called from there: the innermost frame
+    of its traceback outside those helpers is in botocore.credentials. A credential_process /
+    container / IMDS refresh whose answer has an unparsable or impossible Expiration ("garbage",
+    month 13) makes RefreshableCredentials._protected_refresh raise dateutil's ParserError (or a
+    TypeError) from _set_from_data, outside its try, on every later call (botocore 1.43.1 to
+    1.44.19): every check failed with it, exit 1, where the same failure at startup exits 3
+    (lot 188; lot 184 matched two exact texts only). The same types raised by kosty, a plugin or
+    another botocore module (a response's timestamp) are not; an error raised further down (an
+    AWS answer to the AssumeRole of a refresh, a connection error) is judged by its own type / code."""
+    names = []
+    tb = exc.__traceback__
+    while tb is not None:
+        names.append(str(tb.tb_frame.f_globals.get('__name__') or ''))
         tb = tb.tb_next
-    return tb.tb_frame.f_globals.get('__name__') == 'botocore.credentials'
+    for name in reversed(names):
+        if name.split('.', 1)[0] in _CREDENTIAL_HELPERS:
+            continue
+        return name == 'botocore.credentials'
+    return False
 
 
 def is_credential_type(cls) -> bool:
@@ -137,6 +162,11 @@ UNAVAILABLE_ERROR_CODES = frozenset({
     "InternalFailure",
     "InternalError",
     "SSLError",                      # TLS handshake failed (an inspecting proxy, a certificate mismatch)
+    # botocore's wrapper of any other exception of the HTTP client while sending (httpsession:
+    # "An HTTP Client raised an unhandled exception"): no request reached AWS, as for the
+    # transport errors above. A run every check of which failed with it exited 0 (lot 188);
+    # the proxy URLs urllib3 cannot parse that raised it are refused before the scan (exit 1).
+    "HTTPClientError",
 })
 
 
@@ -217,7 +247,7 @@ def handle_check_error(exc: Exception) -> None:
     _record_contained_error(exc)
 
 
-def is_credential_error(exc: BaseException) -> bool:
+def is_credential_error(exc: BaseException, by_origin: bool = True) -> bool:
     """True for missing / expired credentials (exit code 3).
 
     The error code or the exception type decide; the text only for an error that has
@@ -236,6 +266,10 @@ def is_credential_error(exc: BaseException) -> bool:
         return False
     if (type(exc).__name__, str(exc)) in BOTOCORE_CREDENTIAL_MESSAGES:
         return _botocore_credentials_failure(exc)   # botocore's own text: by its origin (lot 184)
+    if by_origin and _raised_by_botocore_credentials(exc):
+        # whatever its type and text (lot 188); not *by_origin*: the startup message keeps saying
+        # "could not be loaded" for a configuration botocore cannot read (InvalidConfigError ...)
+        return True
     if is_credential_type(type(exc)) or _error_code(exc) in CREDENTIAL_ERROR_CODES:
         return True
     if isinstance(exc, WaiterError):
@@ -386,9 +420,65 @@ def unanswered_note(exc: BaseException) -> str:
     return ""
 
 
+# "scheme://<user info>@": up to the last '@' before a space or a quote (a password may hold an
+# unencoded '@' or '/': what follows the last one is the host, as far as anything is known).
+_URL_USER_INFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^\s'\"<>]*@")
+# A meaningful piece of a proxy's user info: longer than "a:b".
+_MIN_SECRET_PIECE = 4
+
+
+def _proxy_user_info_pieces() -> list:
+    """The user info of the proxy variables botocore reads (HTTP(S)_PROXY, as urllib picks them),
+    as written and percent-decoded, whole and cut at '/', '?' or '#' (urllib3 quotes the part it
+    read as the authority: 'alice:S3' of http://alice:S3/cr3t@host), longest first."""
+    import os
+    from urllib.parse import unquote
+    from urllib.request import getproxies_environment
+    if not any(name.lower() in ('http_proxy', 'https_proxy') for name in os.environ):
+        return []
+    pieces = set()
+    for scheme, value in getproxies_environment().items():
+        if scheme not in ('http', 'https') or '@' not in str(value):
+            continue
+        info = str(value).split('://', 1)[-1].rsplit('@', 1)[0]
+        for form in (info, unquote(info)):
+            pieces.update(p for p in [form, *re.split(r'[/?#]', form)] if len(p) >= _MIN_SECRET_PIECE)
+    return sorted(pieces, key=len, reverse=True)
+
+
+def mask_secrets(text: str) -> str:
+    """*text* with the user info of every URL (scheme://user:password@host -> scheme://***@host)
+    and of the proxy variables in use masked: a proxy URL urllib3 cannot parse made every check
+    fail with an error quoting its user name and password, recorded in the JSON report's errors
+    and printed by --debug (lot 188). Applied to every recorded error (describe_error)."""
+    text = _URL_USER_INFO.sub(r'\1***@', str(text))
+    for piece in _proxy_user_info_pieces():
+        text = text.replace(piece, '***')
+    return text
+
+
 def describe_error(exc: BaseException) -> str:
-    """'<Type>: <message>' of a recorded error, with its unanswered_note."""
-    return f"{type(exc).__name__}: {exc}{unanswered_note(exc)}"
+    """'<Type>: <message>' of a recorded error, with its unanswered_note, URL / proxy user info
+    masked (mask_secrets). A botocore credentials text (BOTOCORE_CREDENTIAL_MESSAGES) raised by
+    other code says so: is_credential_error judges it by its origin, and the exit code reads its
+    record as the same decision (lot 188: exit 3 for an error the check had contained). Any other
+    error botocore's credentials code raised (_raised_by_botocore_credentials) whose record would
+    not read as credentials says so too (BOTOCORE_CREDENTIALS_FAILURE): exit 3, as
+    is_credential_error decides (lot 188)."""
+    from kosty.core.exit_codes import _credentials
+    text = f"{type(exc).__name__}: {mask_secrets(exc)}{unanswered_note(exc)}"
+    if (type(exc).__name__, str(exc)) in BOTOCORE_CREDENTIAL_MESSAGES:
+        if not _botocore_credentials_failure(exc):
+            text += f" {NOT_BOTOCORE_CREDENTIALS}"
+    elif _raised_by_botocore_credentials(exc) and not _credentials(text):
+        text += f" {BOTOCORE_CREDENTIALS_FAILURE}"
+    return text
+
+
+# Ends the record of a botocore credentials text another module raised (describe_error).
+NOT_BOTOCORE_CREDENTIALS = "(not raised by botocore's credentials)"
+# Ends the record of another error botocore's credentials code raised (describe_error): exit 3.
+BOTOCORE_CREDENTIALS_FAILURE = "(a failure of botocore's credentials)"
 
 
 def is_unavailable_error(exc: BaseException) -> bool:

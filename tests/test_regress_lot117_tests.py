@@ -282,7 +282,8 @@ def _ebs_006(snapshot_times):
         ec2.add_response("describe_volumes", {"Volumes": [{"VolumeId": "vol-1", "State": "in-use"}]},
                          {"Filters": [{"Name": "status", "Values": ["in-use"]}]})
         ec2.add_response("describe_snapshots", {"Snapshots": [
-            {"SnapshotId": f"snap-{i}", "VolumeId": "vol-1", "StartTime": t} for i, t in enumerate(snapshot_times)]},
+            {"SnapshotId": f"snap-{i}", "VolumeId": "vol-1", "State": "completed", "StartTime": t}
+            for i, t in enumerate(snapshot_times)]},
             {"OwnerIds": [ACCOUNT_ID], "Filters": [{"Name": "volume-id", "Values": ["vol-1"]}]})
     return [(f.resource_id, f.issue) for f in _stubbed(check_no_recent_snapshot, setup)]
 
@@ -599,6 +600,8 @@ def _cloudfront_session(*pages):
     cloudfront = MagicMock()
     cloudfront.get_paginator.return_value.paginate.return_value = [
         {"DistributionList": {"Items": items}} for items in pages]
+    # no distribution tenant uses the ACL (lot 188: waf-001 reads them too)
+    cloudfront.list_distribution_tenants_by_customization.return_value = {"DistributionTenantList": []}
     session = MagicMock()
     session.client.side_effect = strict_clients({"cloudfront": cloudfront})
     return session, cloudfront
