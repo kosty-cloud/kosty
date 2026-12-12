@@ -1244,7 +1244,9 @@ def test_invalid_credential_header_is_a_credentials_error(creds):
     assert is_credential_error(exc) and not is_unavailable_error(exc)
     record = describe_error(exc)
     assert TOKEN not in record and TOKEN not in mask_secrets(exc)
-    assert record.endswith('in the access key or session token: check its value, or the .env file it comes from)')
+    # (lot 191: the secret key named too)
+    assert record.endswith('in the access key, secret key or session token: check its value, or the .env file it'
+                           ' comes from)')
     assert exit_code_for_errors([f'aws-ec2-001 [us-east-1]: {record}']) == 3
     with collect_contained_errors('aws-ec2-001', 'us-east-1') as collector:
         with pytest.raises(type(exc)):
@@ -1343,7 +1345,7 @@ def test_invalid_credential_header_mid_scan_exits_3():
 def test_auth_summary_hides_the_header_value():
     from kosty.core.config import _summarize_auth_error
     text = _summarize_auth_error(_header_failure(creds={'aws_session_token': TOKEN + '\n'}))
-    assert TOKEN not in text and 'access key or session token' in text
+    assert TOKEN not in text and 'access key, secret key or session token' in text   # (lot 191: secret key)
 
 
 @pytest.mark.parametrize('case', ['create_from_metadata', 'arity', 'provider'])

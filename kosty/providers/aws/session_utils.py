@@ -43,7 +43,9 @@ def _session_key(session: Any) -> Optional[str]:
         access_key = getattr(creds, 'access_key', None)
     if not access_key:
         return None
-    return hashlib.sha256(str(access_key).encode('utf-8')).hexdigest()[:16]
+    # (surrogatepass: a lone surrogate, a Latin-1 .env byte, raised UnicodeEncodeError here, before the
+    # request kosty refuses with the credentials hint; lot 191)
+    return hashlib.sha256(str(access_key).encode('utf-8', 'surrogatepass')).hexdigest()[:16]
 
 
 def get_account_id(session: Any) -> str:
@@ -128,7 +130,10 @@ def rejected_credentials(session: Any) -> str:
     """
     from kosty.core.config import _sts_unavailable
     from kosty.core.exceptions import AWSUnavailableError
-    from kosty.providers.aws.error_utils import error_code, is_credential_error, is_unavailable_error
+    from kosty.providers.aws.error_utils import (error_code, invalid_credential_parts, is_credential_error,
+                                                 is_unavailable_error)
+    if _resolved_credentials_invalid(session, invalid_credential_parts):
+        return INVALID_CREDENTIAL_CHARACTER   # no request: refused before signing anyway (lot 191)
     try:
         get_account_id(session)
     except Exception as exc:
@@ -157,13 +162,25 @@ def rejected_credentials(session: Any) -> str:
     return ''
 
 
-# rejected_credentials' answer for an access key / session token http.client refused in a header.
+# rejected_credentials' answer for credentials holding a character outside printable ASCII (lot 191), or
+# an access key / session token http.client refused in a header.
 INVALID_CREDENTIAL_CHARACTER = 'invalid character'
 
 
+def _resolved_credentials_invalid(session: Any, invalid_parts) -> bool:
+    """True when the credentials *session* resolves (any provider) have a part *invalid_parts* names;
+    False when it resolves none (or cannot: said by the STS call that follows)."""
+    try:
+        creds = session.get_credentials()
+        frozen = creds.get_frozen_credentials()
+    except Exception:  # noqa: BLE001 - none (AttributeError), or a failure the STS call that follows reports
+        return False
+    return bool(invalid_parts(frozen))
+
+
 def _invalid_credential_character(exc) -> bool:
-    from kosty.providers.aws.error_utils import invalid_header_value
-    return invalid_header_value(exc) == 'credentials'
+    from kosty.providers.aws.error_utils import invalid_credential_character
+    return invalid_credential_character(exc)
 
 
 def _refuse_invalid_user_agent(exc) -> None:
@@ -181,10 +198,11 @@ def _refuse_invalid_user_agent(exc) -> None:
 def credentials_problem_message(problem: str) -> str:
     """The user-facing sentence for a rejected_credentials() answer."""
     if problem == INVALID_CREDENTIAL_CHARACTER:
-        # never the value itself: it is the session token or the access key (review of lot 188)
-        return ("The AWS credentials hold a line break or an invalid character (in the access key or"
-                " session token): check their value, or the .env file they come from (Windows line"
-                " ends add a carriage return).")
+        # never the value itself: it is the session token, the access key (review of lot 188) or the secret
+        # key (lot 191)
+        return ("The AWS credentials hold a line break or an invalid character (in the access key, secret key"
+                " or session token; they are printable ASCII): check their value, or the .env file they come"
+                " from (Windows line ends add a carriage return, a file not saved as UTF-8 an invalid byte).")
     if ' on AssumeRole' in problem:
         return (f"The role of the AWS profile in use could not be assumed ({problem}). Check the role's"
                 " trust policy and the profile's source credentials.")

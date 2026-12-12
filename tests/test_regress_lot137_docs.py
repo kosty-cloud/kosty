@@ -895,6 +895,25 @@ CHANGES = [
     ('per-service JSON reports have `regions`, the regions scanned',
      'Per-service JSON reports now record the regions\n  scanned (`regions`', 'Reports',
      'Per-service JSON\n    reports have `regions`, the regions scanned'),
+    # lot 191 (audit 51)
+    ('a character outside printable ASCII in the access key / secret key / session token: exit 3 (3.13.0: 1 / 0)',
+     'Invalid characters in the credentials themselves (lot 191)', 'Exit codes',
+     'a character outside printable ASCII in the access key, secret\n    key or session token'),
+    ('the global STS is a proxy target in the aws partition only, unless an endpoint URL replaces it',
+     'Proxy check: the global STS only where botocore calls it', 'Exit codes',
+     'in the aws partition, the global STS\n    (`sts.amazonaws.com`, unless an endpoint URL replaces it)'),
+    ('a region matching a botocore partition pattern (eusc-de-east-1) is accepted (3.13.0: exit 2 / 1)',
+     'Regions of every botocore partition, and their ARNs (lot 191)', 'Config',
+     'A region whose name matches the region pattern of one of botocore\'s partitions is accepted'),
+    ('ARNs in the partition of their region as botocore resolves it (aws-iso*, aws-eusc)',
+     'The partition is now botocore\'s', 'Reports',
+     'in the partition of their region as botocore resolves it'),
+    ('sg-004: database ports open only through several rules named next to single-rule ports (finding text)',
+     'sg-004: a database port open through several rules next to single-rule ports (lot 191)', 'Security',
+     'database ports open only through several rules together next to them'),
+    ('iam-009: NotAction on named resources MEDIUM; * / iam:* / NotAction on IAM principals HIGH (severity)',
+     'iam-009: `NotAction` rated as the wildcard on the same resources (lot 191)', 'Severity and scope',
+     'iam-009 rates an Allow `NotAction` as `Action: "*"` on the same resources'),
 ]
 
 

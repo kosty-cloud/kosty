@@ -30,8 +30,10 @@ def _policies_granting(session, region, action, check_id, issue, risk):
         _extract(doc, perms)
         if perms.allows(action):
             text = risk
-            if action == 'iam:PassRole' and perms.passed_to and not perms.passrole_unlimited:
-                # limited by iam:PassedToService: say to which services
+            if action == 'iam:PassRole' and perms.passed_to and not perms.passrole_unlimited \
+                    and not any(set(pattern) == {'*'} for pattern in perms.passed_to):
+                # limited by iam:PassedToService: say to which services (the pattern "*" matches every
+                # one: the default text, "to any service", not "to *": lot 191)
                 text = f"Can pass any role to {', '.join(sorted(perms.passed_to))} — privilege escalation"
             findings.append(Finding(
                 check_id=check_id, service="IAM",
