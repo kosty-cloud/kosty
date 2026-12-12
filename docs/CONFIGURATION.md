@@ -280,7 +280,9 @@ following a symbolic link at its name: a symbolic link planted there (`out/repor
 outside) is refused, even with `--allow-outside-cwd` ("Refusing to write through a symbolic
 link"; at the report's name the report is not saved, exit 1), and so is a hard link of another
 file ("it has other hard links") or anything that is not a regular file, a FIFO ("not a regular
-file"): an existing file is emptied only once checked. A report written whose `.sha256` cannot
+file"): an existing file is emptied only once checked. A default report name (no explicit
+`--save-to` file name) already taken by a regular file, another run's report of the same
+second, is left alone: the report gets the next free name (`_2`, `_3` ...). A report written whose `.sha256` cannot
 be written (refused as above, read-only, a directory at its name, a full disk) says "<report>
 saved without its .sha256: …", exit 1, and kosty deletes nothing. When the `.sha256` failed
 otherwise than refused and something is at its name, the message says what is left there:

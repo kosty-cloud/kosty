@@ -539,7 +539,8 @@ def execute_engine_command(ctx, service_name, method, output, organization, regi
     saved = _output_findings(findings, service_name, output, save_to, verbose=verbose,
                              organization=bool(org.get('organization')),
                              allow_outside_cwd=allow_outside_cwd, errors=result.errors,
-                             session=session, accounts=getattr(result, 'accounts_scanned', None))
+                             session=session, accounts=getattr(result, 'accounts_scanned', None),
+                             regions=reg_list)
     exit_with_status(ctx, result.errors, plugin_errors=plugin_errors, saved=saved)
 
 
@@ -707,7 +708,7 @@ def shows_an_estimate(item, lines) -> bool:
     return (item.get('monthly_savings') or 0) > 0 and any(_DOLLAR_FIGURE.search(line) for line in lines)
 
 
-def _serialize_findings_json(items, service_name, total, errors=None, accounts=None):
+def _serialize_findings_json(items, service_name, total, errors=None, accounts=None, regions=None):
     """Return the service-shaped JSON report as a string.
 
     Shape is preserved from earlier releases
@@ -730,6 +731,10 @@ def _serialize_findings_json(items, service_name, total, errors=None, accounts=N
         # what the monthly_savings figures are (models.PRICING_BASIS)
         'pricing_basis': PRICING_BASIS,
     }
+    if regions is not None:
+        # the regions scanned (kosty.yaml exclusions applied): two reports of one account
+        # and service could not be told apart (audit 50)
+        report['regions'] = list(regions)
     return json.dumps(report, indent=2, default=str)
 
 
@@ -749,20 +754,21 @@ def _serialize_findings_csv(items):
     return buf.getvalue()
 
 
-def _persist_report(content, filename, save_to, file_format, allow_outside_cwd, session=None):
+def _persist_report(content, filename, save_to, file_format, allow_outside_cwd, session=None, first=1):
     """Write a serialized report through StorageManager and return the path/URL.
 
     StorageManager handles s3:// uploads, network-share timeouts, and local-cwd
     confinement (unless allow_outside_cwd is set). When save_to is empty the
     report is written to filename in the current directory, matching the prior
-    per-service behavior.
+    per-service behavior. A default name taken by another run's report gets a suffix
+    (name_2 ...), *first* tried first: the JSON's, for the CSV of the same run.
     """
     import asyncio
     from ..core.storage import StorageManager
     return run_async(
         StorageManager(session=session).save_file(
             content, filename, save_to or '', file_format,
-            allow_outside_cwd=allow_outside_cwd,
+            allow_outside_cwd=allow_outside_cwd, first=first,
         )
     )
 
@@ -828,8 +834,15 @@ def _report_account(items, organization=False, session=None) -> str:
     return 'unknown'
 
 
+def report_suffix(filename, dest):
+    """The suffix a default report name got (storage.report_suffix); 1 for anything else."""
+    from ..core.storage import report_suffix as suffix
+    return suffix(filename, dest) if isinstance(dest, str) else 1
+
+
 def _output_findings(findings, service_name, output, save_to=None, verbose=False,
-                     allow_outside_cwd=False, errors=None, session=None, organization=False, accounts=None):
+                     allow_outside_cwd=False, errors=None, session=None, organization=False, accounts=None,
+                     regions=None):
     """Display findings in the requested format.
 
     File writes go through StorageManager so --save-to accepts both s3://
@@ -876,13 +889,16 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
     # One name (timestamp, account) for the JSON and the CSV of one run.
     timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
     account_id = _report_account(items, organization, session) if output in ('json', 'csv', 'all') else None
+    first = 1   # the suffix the JSON got (another run's report at its name): the CSV tries it first
     if output in ['json', 'all']:
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.json"
         content = _serialize_findings_json(items, service_name, total, errors=errors,
                                            accounts=accounts if organization
-                                           else (0 if account_id in (None, 'unknown') else 1))   # always present, as in ai
+                                           else (0 if account_id in (None, 'unknown') else 1),   # always present, as in ai
+                                           regions=regions)
         try:
             dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
+            first = report_suffix(filename, dest)
             print(f"\n📄 JSON report saved: {dest}")
         except _save_errors() as e:
             # Keep going: the CSV may still be wanted, and the exit code says it failed.
@@ -895,7 +911,8 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
         # expect one do not break.
         content = _serialize_findings_csv(items) if items else _empty_findings_csv()
         try:
-            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd, session=session)
+            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd, session=session,
+                                   **({'first': first} if first != 1 else {}))
             print(f"📊 CSV report saved: {dest}" + ("" if items else " (0 findings)"))
         except _save_errors() as e:
             print(not_saved_line('CSV', e), file=sys.stderr)

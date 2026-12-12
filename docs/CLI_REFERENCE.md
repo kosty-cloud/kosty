@@ -819,7 +819,8 @@ finding included); `errors` lists the checks and accounts that could not complet
 Each finding also carries lower-case aliases (`region`, `service`, `resource_id`,
 `resource_name`) for older consumers. Per-service commands (`kosty ec2 audit --output json`)
 write `kosty_<service>_<account>_<timestamp>.json` with `{scan_timestamp, service,
-total_issues, results, summary, errors, pricing_basis}`, where `results` is the list of findings,
+total_issues, results, summary, errors, pricing_basis, regions}`, where `results` is the list of findings,
+`regions` the regions scanned (after kosty.yaml `exclude.regions`),
 `summary` holds `total_issues`, `accounts_with_findings` and `total_accounts` (the accounts
 scanned: 1, 0 when the account cannot be known, or the organization's accounts that were
 scanned),
@@ -837,6 +838,17 @@ Every report written to a file (current directory, local `--save-to` path or net
 gets a `.sha256` sidecar holding the file name only (S3 uploads get none: S3 keeps its own
 checksums): run `sha256sum -c` from the
 report's directory (`cd reports && sha256sum -c kosty_full_*.json.sha256`).
+
+A default report name (`kosty_<...>_<timestamp>`, the time to the second, in the current
+directory or a `--save-to` directory; the `audit --profiles` reports and summary too) never
+replaces another run's report: when a run of the same second already wrote that name, the
+report is written under the next free one, `kosty_ec2_123456789012_20261212_023054_2.json`
+(then `_3` ...), with its own `.sha256`, and the name printed is the one written. The other
+files of the run (the CSV after the JSON; the `--profiles` reports and summary after the first
+one) try that suffix first, so the files of one run share one name; only when another run
+already holds that name for one of them does it get the next free one. An explicit
+report name (`--save-to out/report.json`) is rewritten by the next run, and an S3 upload under
+a default name replaces an object of that name.
 
 ---
 
@@ -869,9 +881,22 @@ results are partial.
 - **Rate limited environments**: 5-10 workers
 
 ### Memory Usage
-- **Basic scan**: ~100MB RAM
-- **Organization scan**: ~500MB-1GB RAM
-- **Large organization (100+ accounts)**: 2GB+ RAM
+Peak resident memory (RSS) measured with kosty 3.13.1 on macOS arm64, Python 3.13,
+`--max-workers 20`, one region, against a fake AWS endpoint that answers every call with
+nothing to report (the same figures with every CPU core busy):
+- **Per-service scan** (`kosty ec2 audit`): about 130 MB.
+- **Full audit of one account** (`kosty audit`): about 240 MB.
+- **Organization scan** (`kosty audit --organization`, an organization of 50 accounts): up to
+  about 330 MB with `--max-accounts 4`, up to about 360 MB with 10, up to about 480 MB with
+  20 and up to about 800 MB with 50, that is up to about 10 MB more per account scanned at
+  once (two machines measured: 290-330, 315-360, 345-480 and 430-810 MB). Every account
+  shares one botocore model cache, and each model is parsed once.
+  In 3.13.0 each account scanned at once added about 150 MB (1.2 GB with 4 at once, 2 GB with
+  10, 2.9 GB with 20 of 50 accounts), and a single account's scan peaked at 450-570 MB.
+
+Real accounts hold their findings in memory until the reports are written, and botocore's
+own buffers grow with the answers: allow a margin above these figures for large accounts.
+`audit --profiles` runs `--max-parallel-profiles` scans at once, each with its own figures.
 
 ---
 

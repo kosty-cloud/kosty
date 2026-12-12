@@ -82,7 +82,10 @@ def test_profile_with_every_region_excluded_fails(tmp_path):
     assert result["status"] == "error" and "region" in result["error"]
 
 
-def test_profiles_report_write_error_exits_1(tmp_path):
+def test_profiles_report_write_error_exits_1(tmp_path, monkeypatch):
+    # in tmp_path: `audit --profiles` validates (creates) ./output before the scan, and
+    # this test left an empty output/ in the source root (audit 50)
+    monkeypatch.chdir(tmp_path)
     cfg = _yaml(tmp_path, "profiles:\n  a: {}\n")
     with patch("kosty.core.multi_profile_runner.MultiProfileRunner.run_parallel", _fake_runs({})), \
             patch("kosty.core.multi_profile_runner.MultiProfileRunner.save_reports", side_effect=OSError("disk full")):

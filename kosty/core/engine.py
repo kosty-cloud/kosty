@@ -344,6 +344,9 @@ class ScanEngine:
         # are queued first so they do not end up last on the critical path.
         tasks = [(check, first_region) for check in global_checks]
         tasks += [(check, region) for region in regions for check in regional_checks]
+        # the checks start together on botocore's empty model cache: one parse per model
+        from kosty.providers.aws.assume import serialize_model_loads
+        serialize_model_loads(session)
         findings, errors = self._run_tasks(
             tasks, session,
             deep=deep,

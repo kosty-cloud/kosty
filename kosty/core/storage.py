@@ -85,8 +85,9 @@ def _refuse_outside_cwd(resolved: Path) -> None:
         )
 
 
-def open_report_file(file_path: str, allow_outside_cwd: bool = False):
-    """The report file *file_path* opened for writing ('wb': created or emptied).
+def open_report_file(file_path: str, allow_outside_cwd: bool = False, exclusive: bool = False):
+    """The report file *file_path* opened for writing ('wb': created or emptied; with
+    *exclusive*, created only: FileExistsError when something is at the name).
 
     Every file kosty writes goes through here: the report, the CSV next to an
     explicit report name (out/report.csv for --save-to out/report.json), each
@@ -119,7 +120,7 @@ def open_report_file(file_path: str, allow_outside_cwd: bool = False):
     dir_fd = None
 
     def opener(path, flags):
-        flags = (flags & ~os.O_TRUNC) | nofollow | _NONBLOCK
+        flags = (flags & ~os.O_TRUNC) | nofollow | _NONBLOCK | (os.O_EXCL if exclusive else 0)
         fd = (os.open(name, flags, 0o666, dir_fd=dir_fd) if dir_fd is not None
               else os.open(path, flags, 0o666))
         try:
@@ -151,6 +152,78 @@ def open_report_file(file_path: str, allow_outside_cwd: bool = False):
 
 
 _NONBLOCK = getattr(os, 'O_NONBLOCK', 0)
+
+# Names tried for a default report name (the name, then _2 ... _N) before giving up.
+_NEW_NAME_TRIES = 1000
+
+
+def open_new_report_file(file_path: str, allow_outside_cwd: bool = False, first: int = 1):
+    """(name, file) of a new report file for the default name *file_path*, opened as
+    open_report_file opens it but created exclusively (O_EXCL).
+
+    Default names only have a one-second timestamp: two runs saving in the same second
+    (two profiles, a cron job and a manual run) wrote the same name, and the second
+    silently replaced the first report and its .sha256. A name already taken by a regular
+    file (another run's report) is left alone and the next free one is used: name_2.json,
+    name_3.json ... Anything else at the name (a symbolic link, a FIFO, a directory) is no
+    report of another run: the error open_report_file always gave is raised (for a directory,
+    without any open: never the truncating open on a default name). An explicit --save-to
+    file name does not come here: it is rewritten, as documented.
+
+    *first* is the suffix tried first (report_suffix of the run's first file): the CSV and
+    the other files of a run take the JSON's suffix when it is free for them, so the files
+    of one run share one name; when it is not, the next free one is used.
+    """
+    stem, ext = os.path.splitext(file_path)
+    first = first if 1 <= first <= _NEW_NAME_TRIES else 1
+    numbers = [first] + [n for n in range(1, _NEW_NAME_TRIES + 1) if n != first]
+    for number in numbers:
+        name = file_path if number == 1 else f'{stem}_{number}{ext}'
+        for _attempt in range(3):
+            try:
+                return name, open_report_file(name, allow_outside_cwd, exclusive=True)
+            except FileExistsError:
+                kind = _kind_at(name)
+                if kind == 'missing':
+                    continue   # removed since: try the exclusive open again, never one that empties
+                if kind == 'directory':
+                    # the error open() always gave for it, raised without opening anything: a
+                    # report swapped in since would be emptied by the truncating open
+                    raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), name) from None
+                if kind == 'other':
+                    # (a link or a FIFO is refused by open_report_file itself; this is anything
+                    # else that is not a regular file, a socket: still an exclusive open)
+                    return name, open_report_file(name, allow_outside_cwd, exclusive=True)
+                break          # another run's report (or unknown): the next name
+    raise SaveLocationError(
+        f"Refusing to overwrite a report: {file_path}, {stem}_2{ext} ... {stem}_{_NEW_NAME_TRIES}{ext}"
+        f" are all taken. Move some away, or save the report elsewhere.")
+
+
+def report_suffix(requested: str, written: str) -> int:
+    """The suffix number open_new_report_file gave *written* for the default name *requested*
+    (1: the name itself; 2 for name_2.json ...)."""
+    stem = os.path.splitext(os.path.basename(requested))[0]
+    got = os.path.splitext(os.path.basename(written))[0]
+    if got.startswith(stem + '_') and got[len(stem) + 1:].isdigit():
+        return int(got[len(stem) + 1:])
+    return 1
+
+
+def _kind_at(file_path: str) -> str:
+    """What is at *file_path* (lstat by its path from the current directory, the name itself
+    not followed): 'missing', 'directory', 'other' (a link, a FIFO, a socket: no report), or
+    'taken' (a regular file, or what lstat cannot tell: never opened in a way that empties it)."""
+    try:
+        _directory, name, local_dir = _as_opened(file_path)
+        info = os.lstat(os.path.join(local_dir, name))
+    except FileNotFoundError:
+        return 'missing'
+    except OSError:
+        return 'taken'
+    if stat.S_ISDIR(info.st_mode):
+        return 'directory'
+    return 'taken' if stat.S_ISREG(info.st_mode) else 'other'
 
 
 def _as_opened(file_path: str):
@@ -630,7 +703,7 @@ class StorageManager:
         await self._run_with_timeout(lambda: test_file.unlink(), timeout)
 
     async def save_file(self, content: str, filename: str, save_to: str,
-                        file_format: str, allow_outside_cwd: bool = False) -> str:
+                        file_format: str, allow_outside_cwd: bool = False, first: int = 1) -> str:
         """Persist content to the target location and return the final path/URL.
 
         Every write to a filesystem path (the current directory when save_to
@@ -640,13 +713,13 @@ class StorageManager:
         """
         if not save_to:
             from .reporter import _write_with_hash
-            _write_with_hash(content, filename)
-            return filename
+            # a default name (the callers' kosty_<...>_<timestamp>): never another run's report
+            return _write_with_hash(content, filename, new_name=True, first=first)
 
         if save_to.startswith('s3://'):
             return await self._save_to_s3(content, filename, save_to, file_format)
         return await self._save_to_local_path(content, filename, save_to, file_format,
-                                               allow_outside_cwd=allow_outside_cwd)
+                                               allow_outside_cwd=allow_outside_cwd, first=first)
 
     async def _save_to_s3(self, content: str, filename: str, s3_path: str, file_format: str) -> str:
         """Upload content to S3 with AES256 SSE and return the s3:// URL."""
@@ -672,7 +745,7 @@ class StorageManager:
 
     async def _save_to_local_path(self, content: str, filename: str,
                                    file_path: str, file_format: str,
-                                   allow_outside_cwd: bool = False) -> str:
+                                   allow_outside_cwd: bool = False, first: int = 1) -> str:
         """Write content to a local or network path.
 
         resolve() normalizes the path; confinement to the working directory
@@ -694,15 +767,16 @@ class StorageManager:
         from .reporter import _write_with_hash
         # Each file written (the CSV sibling and the .sha256 sidecars too) is confined
         # again and opened without following a symbolic link (open_report_file).
+        # The default name in a --save-to directory is never another run's report (a new
+        # name_2 ... then); an explicit file name is rewritten, as documented.
         if is_network:
             await self._create_directory_with_timeout(final_path.parent)
-            await self._run_with_timeout(
-                lambda: _write_with_hash(content, str(final_path), allow_outside_cwd=allow_outside_cwd), 30)
-        else:
-            final_path.parent.mkdir(parents=True, exist_ok=True)
-            _write_with_hash(content, str(final_path), allow_outside_cwd=allow_outside_cwd)
-
-        return str(final_path)
+            return await self._run_with_timeout(
+                lambda: _write_with_hash(content, str(final_path), allow_outside_cwd=allow_outside_cwd,
+                                         new_name=is_directory, first=first), 30)
+        final_path.parent.mkdir(parents=True, exist_ok=True)
+        return _write_with_hash(content, str(final_path), allow_outside_cwd=allow_outside_cwd,
+                                new_name=is_directory, first=first)
 
     @staticmethod
     def _parse_s3_path(s3_path: str) -> tuple:
