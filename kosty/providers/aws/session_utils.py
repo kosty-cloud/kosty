@@ -211,6 +211,8 @@ def describe_credentials_error(exc) -> tuple:
     text = ' '.join(mask_secrets(exc).split())   # one line (a credential_process may print several)
     reason = f"{type(exc).__name__}: {text}" if text else type(exc).__name__
     if _sts_unavailable(exc):
+        if local_tls_file_problem(exc):   # exit 5 still (a TLS failure), but retrying fixes nothing
+            return 'unavailable', f"AWS STS could not be reached ({reason}); {CA_BUNDLE_ADVICE}."
         return 'unavailable', f"AWS STS could not be reached or is throttling ({reason}); retry later."
     if isinstance(exc, EOFError) or (isinstance(exc, RuntimeError) and 'lost sys.stdin' in str(exc)) or (
             isinstance(exc, AttributeError) and 'readline' in str(exc)):
@@ -224,3 +226,44 @@ def describe_credentials_error(exc) -> tuple:
         problem = f"{code} on {operation}" if operation.startswith('AssumeRole') else (code or type(exc).__name__)
         return 'credentials', f"{credentials_problem_message(problem)} (Reason: {reason})"
     return 'credentials', f"The AWS credentials could not be loaded: {reason}"
+
+
+# What to do when local_tls_file_problem: AWS_CA_BUNDLE or the AWS profile's ca_bundle names it.
+CA_BUNDLE_ADVICE = ("check AWS_CA_BUNDLE / ca_bundle (the CA certificate bundle file: missing, unreadable"
+                    " or not PEM)")
+
+
+# Items (exceptions, their texts) local_tls_file_problem reads at most: botocore's SSLError for a
+# missing CA bundle needs 3 (its error, urllib3's SSLError, the FileNotFoundError).
+_CHAIN_MAX = 64
+
+
+def local_tls_file_problem(exc) -> bool:
+    """True for a TLS failure (botocore / urllib3 SSLError) caused by a local file, not the network:
+    the CA bundle (AWS_CA_BUNDLE / ca_bundle) missing, unreadable, a directory or holding no PEM
+    certificate. urllib3 loads it (SSLContext.load_verify_locations) once the TCP connection is up
+    and reports its OSError as an SSLError: "retry later" never fixes it (audit 51)."""
+    import ssl
+    from botocore.exceptions import SSLError
+    from urllib3.exceptions import SSLError as URLLib3SSLError
+    todo, seen = [(exc, False)], set()
+    for _ in range(_CHAIN_MAX):   # bounded, whatever an exception chain holds
+        if not todo:
+            break
+        error, under_ssl = todo.pop()
+        if not isinstance(error, BaseException) or id(error) in seen:
+            continue
+        seen.add(id(error))
+        under_ssl = under_ssl or isinstance(error, (SSLError, URLLib3SSLError))
+        if under_ssl and (
+                isinstance(error, (FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError))
+                # a file that holds no PEM certificate (the handshake's own errors are library 'SSL')
+                or (isinstance(error, ssl.SSLError) and getattr(error, 'library', None) in ('X509', 'PEM'))
+                # the requests / older botocore wording of a missing bundle
+                or 'Could not find a suitable TLS CA certificate bundle' in str(error)):
+            return True
+        kwargs = getattr(error, 'kwargs', None)
+        nested = [error.__cause__, error.__context__, *error.args,
+                  *(kwargs.values() if isinstance(kwargs, dict) else ())]
+        todo += [(e, under_ssl) for e in nested]
+    return False
