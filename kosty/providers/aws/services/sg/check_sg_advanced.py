@@ -4,8 +4,9 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
-from kosty.providers.aws.sg_utils import (covered_ports, describe_sources, format_ranges, is_world_open, port_sources_text,
-                                          rule_port_range, wide_cidrs, world_open_port_sources)
+from kosty.providers.aws.sg_utils import (WORLD_IPV4, WORLD_IPV6, covered_ports, format_ranges,
+                                          is_world_open, merge_ranges, port_sources_text, rule_port_range, wide_cidrs,
+                                          world_open_port_sources, world_sources)
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -23,18 +24,21 @@ def check_database_ports_open(session: 'boto3.Session', region: str, **kwargs) -
         for sg in iter_items(ec2, 'describe_security_groups', 'SecurityGroups'):
             if excluded_by_tags(sg, kwargs):
                 continue
-            for rule in sg.get('IpPermissions', []):
-                if covered_ports(rule, db_ports) and is_world_open(rule):
-                    findings.append(Finding(
-                        check_id="aws-sg-004", service="SG",
-                        resource_id=sg['GroupId'], region=region, account_id=account_id,
-                        issue=(f"Database ports open to {describe_sources(rule)}"
-                               f" (ports {format_ranges([rule_port_range(rule)])})"),
-                        severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                        risk="Direct database access from the internet",
-                        resource_name=sg.get('GroupName', ''),
-                    ))
-                    break
+            # every rule opening a database port to the internet, not the first one only (lot 188:
+            # MySQL to 0.0.0.0/0 hid PostgreSQL to ::/0 in a second rule)
+            open_rules = [rule for rule in sg.get('IpPermissions', [])
+                          if covered_ports(rule, db_ports) and is_world_open(rule)]
+            if open_rules:
+                sources = {source for rule in open_rules for source in world_sources(rule)}
+                findings.append(Finding(
+                    check_id="aws-sg-004", service="SG",
+                    resource_id=sg['GroupId'], region=region, account_id=account_id,
+                    issue=(f"Database ports open to {' and '.join(s for s in (WORLD_IPV4, WORLD_IPV6) if s in sources)}"
+                           f" (ports {format_ranges(merge_ranges(rule_port_range(rule) for rule in open_rules))})"),
+                    severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
+                    risk="Direct database access from the internet",
+                    resource_name=sg.get('GroupName', ''),
+                ))
             else:
                 # No rule alone, several together: 0.0.0.0/1 + 128.0.0.0/1 on the port
                 open_ports = world_open_port_sources(sg.get('IpPermissions', []), db_ports)

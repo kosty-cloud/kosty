@@ -109,6 +109,8 @@ def check_no_recent_backup(session: 'boto3.Session', region: str, days=30, **kwa
             created = _parse_ami_date(img.get('CreationDate', ''))
             if created is None or created <= cutoff:
                 continue
+            if img.get('State') != 'available':
+                continue   # a failed (or still pending) AMI is no recovery point (lot 188)
             if img.get('SourceInstanceId'):
                 recent_instance_ids.add(img['SourceInstanceId'])
             for tag in img.get('Tags', []):

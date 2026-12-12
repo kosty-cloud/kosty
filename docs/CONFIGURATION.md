@@ -225,11 +225,15 @@ number of 1 or more) is a configuration error, exit 1, before the scan (with `--
 profiles using it fail). An AWS profile `retry_mode` that is no such mode is replaced by
 `standard`, with a warning on stderr; the run goes on.
 
-A proxy variable botocore cannot parse (`HTTPS_PROXY=http://[bad`, a port that is no number;
-`HTTP_PROXY` for `http://` endpoints, the lower-case variable first) is a configuration error
-too, exit 1 before the scan, naming the variable (a value holding a user name and password is
-shown as `http://***`, nothing after the scheme; percent-encode their special characters: `%2F`, `%23`, `%40`); a proxy `NO_PROXY`
-bypasses, or that of the other scheme, is not used and not checked.
+A proxy variable botocore cannot parse or use (`HTTPS_PROXY=http://[bad`, a port that is no
+number or 0, an unencoded `/` in the password, no host: `http://:3128`, a scheme other than
+`http://` / `https://` in lower case: `socks5://`) is a configuration error too, exit 1 before the scan, naming the
+variable (a value holding a user name and password is shown as `http://***`, nothing after the
+scheme; percent-encode their special characters: `%2F`, `%23`, `%40`). Both variables botocore
+reads are checked, `HTTPS_PROXY` and `HTTP_PROXY` (the lower-case variable first; an upper-case
+one it shadows is never read), whatever `NO_PROXY` says: a proxy bypassed for STS still serves
+the other services. Errors kosty records or prints never show the user info of a URL nor that of
+these variables (`***`).
 
 The startup STS call (account id, rejected credentials) uses these timeouts and retries: when
 STS throttles, fails or refuses the connection the run stops (exit 5) within seconds, but an STS

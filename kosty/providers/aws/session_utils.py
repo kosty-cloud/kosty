@@ -175,8 +175,8 @@ def describe_credentials_error(exc) -> tuple:
     main-thread preparation) so they say the same thing.
     """
     from kosty.core.config import _sts_unavailable
-    from kosty.providers.aws.error_utils import error_code, is_credential_error
-    text = ' '.join(str(exc).split())   # one line (a credential_process may print several)
+    from kosty.providers.aws.error_utils import error_code, is_credential_error, mask_secrets
+    text = ' '.join(mask_secrets(exc).split())   # one line (a credential_process may print several)
     reason = f"{type(exc).__name__}: {text}" if text else type(exc).__name__
     if _sts_unavailable(exc):
         return 'unavailable', f"AWS STS could not be reached or is throttling ({reason}); retry later."
@@ -186,7 +186,9 @@ def describe_credentials_error(exc) -> tuple:
         return 'credentials', f"An MFA code is required but no terminal is available ({reason})."
     code = error_code(exc)
     operation = str(getattr(exc, 'operation_name', '') or '')
-    if is_credential_error(exc) or (code and operation.startswith('AssumeRole')):
+    # (by_origin=False: an error of botocore's credentials code that names no credentials problem, a
+    # profile it cannot read, is said "could not be loaded", as in 3.13.0; exit 3 either way)
+    if is_credential_error(exc, by_origin=False) or (code and operation.startswith('AssumeRole')):
         problem = f"{code} on {operation}" if operation.startswith('AssumeRole') else (code or type(exc).__name__)
         return 'credentials', f"{credentials_problem_message(problem)} (Reason: {reason})"
     return 'credentials', f"The AWS credentials could not be loaded: {reason}"

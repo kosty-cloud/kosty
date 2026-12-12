@@ -15,7 +15,7 @@ import re
 from typing import Iterable
 
 from kosty.providers.aws.error_utils import (
-    BOTOCORE_CREDENTIAL_MESSAGES, CONTAINED_SUFFIX, CREDENTIAL_ERROR_CODES, NOT_AN_AWS_ANSWER, PERMISSION_ERROR_CODES,
+    BOTOCORE_CREDENTIAL_MESSAGES, BOTOCORE_CREDENTIALS_FAILURE, CONTAINED_SUFFIX, CREDENTIAL_ERROR_CODES, NOT_AN_AWS_ANSWER, PERMISSION_ERROR_CODES,
     TRANSIENT_ERROR_CODES, UNAVAILABLE_ERROR_CODES,
 )
 
@@ -98,9 +98,14 @@ def _credentials(message: str) -> bool:
     - another recorded type (KeyError, ValueError ...: a programming error quoting a name)
       by its name only;
     - a message recording no type (a bare "organization: access validation failed: ExpiredToken")
-      by its text.
+      by its text;
+    - any record error_utils.describe_error marked as raised by botocore's credentials code (an
+      unparsable Expiration of a refresh: ParserError, lot 188), as is_credential_error decided.
     """
     from kosty.providers.aws.error_utils import is_credential_type
+    text = message[:-len(CONTAINED_SUFFIX)].rstrip() if message.endswith(CONTAINED_SUFFIX) else message
+    if text.endswith(BOTOCORE_CREDENTIALS_FAILURE):
+        return True
     name, cls, rest = _recorded_error(message)
     if name is not None and _botocore_credentials_text(name, rest):
         return True

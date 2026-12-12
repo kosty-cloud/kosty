@@ -323,13 +323,14 @@ class MultiProfileRunner:
             # SystemExit too: a credentials failure must fail this profile only,
             # never the whole multi-profile run.
             from .exceptions import AuthenticationError, AWSUnavailableError
-            from kosty.providers.aws.error_utils import is_credential_error
-            reason = '; '.join(line.strip() for line in str(e).splitlines() if line.strip())
+            from kosty.providers.aws.error_utils import is_credential_error, mask_secrets
+            text = mask_secrets(e)   # URL / proxy user info never shown nor saved (lot 188)
+            reason = '; '.join(line.strip() for line in text.splitlines() if line.strip())
             print(f"[{profile}] ✗ Failed: {reason or type(e).__name__}", file=sys.stderr)
             return {
                 'profile': profile,
                 'status': 'error',
-                'error': str(e),
+                'error': text,
                 # exit code 3 (credentials) rather than 1 (failed profile); a configuration
                 # error or STS unavailable never is, whatever its text (is_credential_error)
                 'credentials': isinstance(e, AuthenticationError) or is_credential_error(e),

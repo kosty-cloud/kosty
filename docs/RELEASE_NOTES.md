@@ -13,7 +13,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   boto3 / botocore 1.44.19 (3.13.0's: 1.44.15): botocore reads Multi-AZ EBS volumes from
   1.44.16 on; with an older one (the 1.43.1 minimum included) a Multi-AZ volume is priced as a
   single-AZ one, a lower bound.
-- **New IAM permissions:** 16 actions the 3.13.0 policy did not grant (added to the
+- **New IAM permissions:** 17 actions the 3.13.0 policy did not grant (added to the
   documented policy). A role built from the 3.13.0 policy needs them: without them, the
   checks record an AccessDenied and the run exits 4.
   - `ec2:GetSnapshotBlockPublicAccessState`, called only in regions with a public EBS
@@ -25,7 +25,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `apprunner:ListAssociatedServicesForWebAcl`,
     `ec2:DescribeVerifiedAccessInstanceWebAclAssociations`,
     `elasticloadbalancing:ListProxyWafAssociations` and
-    `bedrock-agentcore:GatewayListResourcesForWebACL`;
+    `bedrock-agentcore:GatewayListResourcesForWebACL`; and, for a CloudFront-scope Web ACL, the
+    distribution tenants that use it: `cloudfront:ListDistributionTenantsByCustomization`;
   - for s3-009, public exposure and bedrock-010, on a bucket whose policy delegates to its
     access points: `s3:ListAccessPoints`, `s3:GetAccessPointPolicyStatus` and
     `s3:GetAccessPoint`.
@@ -334,7 +335,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     "Credentials were refreshed, but the refreshed credentials are still expired.") or a
     container authorization token with a line break (its ValueError "Auth token value is not a
     legal header value"): the checks stop as for expired credentials; 3.13.0 exited 1, every
-    check failing on it (the same failure at startup already exited 3).
+    check failing on it (at startup, see the next line: a credential_process that returns
+    credentials already expired exited 1 in 3.13.0 too).
+  - 3: any other error botocore's credentials code raises while it refreshes credentials during
+    the scan, such as a credential_process, container or instance-profile answer whose
+    Expiration it cannot parse ("garbage", month 13: dateutil's ParserError, raised outside
+    botocore's own error handling): the checks stop as for expired credentials; 3.13.0 exited 1
+    (organization: "account not scanned: ParserError"), or 0 / 4 depending on the command and
+    timing (measured with audit 50's harness on 3.13.0). The same error types raised by kosty, a
+    plugin or another botocore module are not credentials errors.
   - 3 at startup: a credential_process that returns credentials already expired, and an
     `aws login` session whose cached token is expired and cannot be refreshed (botocore's
     LoginRefreshRequired, LoginInsufficientPermissions); with `--profiles`, also a
@@ -375,6 +384,17 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - 1: a plugin directory kosty cannot list is "Unreadable plugin directory: <dir>": 3.13.0
     silently did not run its checks (`chmod 000 services/sns; kosty sns audit`: "SNS: No issues
     found", exit 0).
+  - 1 before the scan: every proxy variable botocore reads (`HTTPS_PROXY` and `HTTP_PROXY`, the
+    lower-case one first) is checked, whatever `NO_PROXY` says and whatever the scheme of the
+    endpoints, and so is a value urllib3 parses but cannot use: no host (`http://:3128`,
+    `HTTPS_PROXY=http://$PROXY_HOST:3128` with the variable unset: "No host specified" at each
+    request in 3.13.0, every check failing, exit 1, and "Failed to assume role", exit 3, with
+    `role_arn`), port 0, a scheme botocore does not read (`socks5://`, `HTTP://`); 3.13.0 scanned
+    on with any such variable (lot 186 checked only the one STS used) and every check failed on it, exit 1, or 0 when the checks contained the error, the report's
+    errors and `--debug` quoting part of the proxy's user name and password (now masked).
+  - 5: a check that failed with HTTPClientError (botocore's "An HTTP Client raised an unhandled
+    exception": the request never reached AWS), and a scan every check of which hit it (3.13.0:
+    1 for a failed check, 0 when the checks contained it).
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -813,7 +833,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     narrower boundary is HIGH (3.13.0: CRITICAL). It reads the IAM snapshot
     (GetAccountAuthorizationDetails) the other IAM checks share, else each role's policies and
     the permissions boundary GetRole returns.
-  - iam-009 rates these 251 Get / BatchGet actions on every resource HIGH "sensitive reads" (3.13.0:
+  - iam-009 rates these 250 Get / BatchGet actions on every resource HIGH "sensitive reads" (3.13.0:
     LOW "read-only"; listed by a script comparing 3.13.0 and 3.13.1 over every action of the
     sensitive list, the Get* / BatchGet* wildcards of their services and the AWS-managed policy
     documents moto ships): credentials, passwords and tokens issued for a cluster, a session, a
@@ -826,33 +846,32 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     ...) and stored data (`kinesis:GetRecords`, `athena:GetQueryResults`, `codecommit:GetFile`,
     `ebs:GetSnapshotBlock`, `iot:GetRetainedMessage`, the customer profiles of
     `profile:BatchGetProfile`, the device positions of `geo:GetDevicePosition` ...): `acm:`
-    GetAcmeExternalAccountBindingCredentials; `agent-registry:` BatchGetDiscoverableRegistryRecord,
-    GetDiscoverableRegistryRecord, GetRegistryRecord; `aidevops:` GetAssetContent, GetAssetFile;
-    `airflow-serverless:` GetWorkflow, GetWorkflowRun; `airflow:` GetEnvironment; `amplify:` GetApp,
-    GetBranch; `amplifybackend:` GetBackendAuth; `amplifygen3:` GetApiKey, GetDeployment, GetFile,
-    GetIntegrationConfiguration; `apigateway:` GET; `appconfig:` GetConfiguration,
-    GetHostedConfigurationVersion, GetLatestConfiguration; `appsync:` GetFunction,
-    GetGraphqlApiEnvironmentVariables, GetResolver; `arc-region-switch:` GetPlan, GetPlanExecution,
-    GetPlanInRegion; `athena:` GetQueryResults, GetQueryResultsStream, GetQueryResultStream,
-    GetSessionEndpoint; `backup-external:` GetActivationCredentials; `bedrock-agentcore:`
-    GetAgentRuntime, GetDataset, GetEvent, GetHarness, GetMemoryRecord, GetPaymentInstrument,
-    GetRecommendation, GetResourceApiKey, GetResourceOauth2Token, GetResourcePaymentToken,
-    GetWorkloadAccessToken, GetWorkloadAccessTokenForJWT, GetWorkloadAccessTokenForUserId;
-    `bedrock:` GetDocumentContent, GetEvaluationJob, GetFlow, GetFlowVersion, GetInvocationStep;
-    `cases:` GetCase; `cassandra:` GetRecords; `chime:` GetAttendee, GetBot, GetChannelMessage,
-    GetMediaPipeline, GetProxySession; `cleanrooms-ml:` GetTrainedModelInferenceJob;
-    `clouddirectory:` GetLinkAttributes, GetObjectAttributes; `cloudextensions:` GetProfileEntry;
-    `cloudfront-keyvaluestore:` GetKey; `cloudfront:` GetConnectionFunction, GetDistribution,
-    GetDistributionConfig, GetFunction; `codeartifact:` GetPackageVersionAsset; `codebuild:`
-    BatchGetBuildBatches, BatchGetBuilds, BatchGetCommandExecutions, BatchGetProjects,
-    BatchGetSandboxes; `codecommit:` GetBlob, GetBlobDifferences, GetFile; `codepipeline:`
-    GetJobDetails, GetPipeline, GetThirdPartyJobDetails; `cognito-identity:`
-    GetOpenIdTokenForDeveloperIdentity; `connect:` GetAttachedFile; `credentialbroker:` GetApiKey,
-    GetOAuthToken; `dataexchange:` GetAsset, GetJob; `datazone:` GetConnection,
-    GetEnvironmentCredentials, GetNotebook, GetNotebookRun; `deadline:` BatchGetJobEntity, GetFleet,
-    GetQueueEnvironment; `devicefarm:` GetProject, GetRemoteAccessSession, GetRun; `dynamodb:`
-    GetRecords; `ebs:` GetSnapshotBlock; `ec2:` GetLaunchTemplateData,
-    GetVpnConnectionDeviceSampleConfiguration; `elasticloadbalancing:`
+    GetAcmeExternalAccountBindingCredentials; `agent-registry:` GetDiscoverableRegistryRecord,
+    GetRegistryRecord; `aidevops:` GetAssetContent, GetAssetFile; `airflow-serverless:` GetWorkflow,
+    GetWorkflowRun; `airflow:` GetEnvironment; `amplify:` GetApp, GetBranch; `amplifybackend:`
+    GetBackendAuth; `amplifygen3:` GetApiKey, GetDeployment, GetFile, GetIntegrationConfiguration;
+    `apigateway:` GET; `appconfig:` GetConfiguration, GetHostedConfigurationVersion,
+    GetLatestConfiguration; `appsync:` GetFunction, GetGraphqlApiEnvironmentVariables, GetResolver;
+    `arc-region-switch:` GetPlan, GetPlanExecution, GetPlanInRegion; `athena:` GetQueryResults,
+    GetQueryResultsStream, GetQueryResultStream, GetSessionEndpoint; `backup-external:`
+    GetActivationCredentials; `bedrock-agentcore:` GetAgentRuntime, GetDataset, GetEvent,
+    GetHarness, GetMemoryRecord, GetPaymentInstrument, GetRecommendation, GetResourceApiKey,
+    GetResourceOauth2Token, GetResourcePaymentToken, GetWorkloadAccessToken,
+    GetWorkloadAccessTokenForJWT, GetWorkloadAccessTokenForUserId; `bedrock:` GetDocumentContent,
+    GetEvaluationJob, GetFlow, GetFlowVersion, GetInvocationStep; `cases:` GetCase; `cassandra:`
+    GetRecords; `chime:` GetAttendee, GetBot, GetChannelMessage, GetMediaPipeline, GetProxySession;
+    `cleanrooms-ml:` GetTrainedModelInferenceJob; `clouddirectory:` GetLinkAttributes,
+    GetObjectAttributes; `cloudextensions:` GetProfileEntry; `cloudfront-keyvaluestore:` GetKey;
+    `cloudfront:` GetConnectionFunction, GetDistribution, GetDistributionConfig, GetFunction;
+    `codeartifact:` GetPackageVersionAsset; `codebuild:` BatchGetBuildBatches, BatchGetBuilds,
+    BatchGetCommandExecutions, BatchGetProjects, BatchGetSandboxes; `codecommit:` GetBlob,
+    GetBlobDifferences, GetFile; `codepipeline:` GetJobDetails, GetPipeline,
+    GetThirdPartyJobDetails; `cognito-identity:` GetOpenIdTokenForDeveloperIdentity; `connect:`
+    GetAttachedFile; `credentialbroker:` GetApiKey, GetOAuthToken; `dataexchange:` GetAsset, GetJob;
+    `datazone:` GetConnection, GetEnvironmentCredentials, GetNotebook, GetNotebookRun; `deadline:`
+    BatchGetJobEntity, GetFleet, GetQueueEnvironment; `devicefarm:` GetProject,
+    GetRemoteAccessSession, GetRun; `dynamodb:` GetRecords; `ebs:` GetSnapshotBlock; `ec2:`
+    GetLaunchTemplateData, GetVpnConnectionDeviceSampleConfiguration; `elasticloadbalancing:`
     GetProxyConfigurationContents; `elasticmapreduce:` GetClusterSessionCredentials,
     GetSessionEndpoint; `emr-containers:` GetManagedEndpointSessionCredentials; `emr-serverless:`
     GetApplication, GetJobRun, GetSession, GetSessionEndpoint; `evs:` GetEnvironment; `finspace:`
@@ -863,23 +882,24 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     GetConnection, GetConnections, GetEntityRecords, GetJob, GetJobs, GetSessionEndpoint;
     `greengrass:` GetComponent, GetComponentVersionArtifact, GetFunctionDefinitionVersion;
     `health-agent:` GetMedicalCodingJob, GetPatientInsightsJob; `imagebuilder:` GetComponent,
-    GetImage, GetImageRecipe; `interconnect:` GetConnection; `iot:` GetCommandExecution,
-    GetPackageVersion, GetRetainedMessage, GetThingShadow, GetTopicRule, GetTopicRuleDestination;
-    `iotmanagedintegrations:` GetManagedThing, GetManagedThingState; `iotsitewise:`
-    BatchGetAssetPropertyAggregates, BatchGetAssetPropertyValue, BatchGetAssetPropertyValueHistory,
-    GetAssetPropertyAggregates, GetAssetPropertyValue, GetAssetPropertyValueHistory, GetCaptureData,
-    GetInterpolatedAssetPropertyValues; `iottwinmaker:` GetPropertyValueHistory; `iotwireless:`
-    GetResourcePosition, GetWirelessDevice; `ivs:` BatchGetChannel, BatchGetStreamKey, GetChannel,
-    GetIngestConfiguration, GetStreamKey, GetStreamSession; `kinesis:` GetRecords; `kinesisvideo:`
-    GetClip, GetDASHStreamingSessionURL, GetHLSStreamingSessionURL, GetIceServerConfig, GetMedia,
-    GetMediaForFragmentList; `lambda:` GetDurableExecution, GetDurableExecutionHistory,
-    GetFunctionConfiguration, GetLayerVersion, GetMicrovmImageVersion, GetWebFunctionRevision;
-    `lex:` GetSession; `lightsail:` GetContainerServiceDeployments, GetInstanceAccessDetails,
-    GetRelationalDatabase, GetRelationalDatabaseMasterUserPassword, GetRelationalDatabases; `logs:`
-    GetLogObject, GetLogRecord, GetQueryResults; `mediastore:` GetObject; `medical-imaging:`
-    GetImageFrame, GetImageSetMetadata; `mobiletargeting:` GetBaiduChannel, GetGcmChannel;
-    `neptune-db:` GetStreamRecords; `omics:` GetReadSet, GetReference; `osm:` BatchGetEvent,
-    GetEvent, GetMemory; `partnercentral:` GetAwsOpportunitySummary, GetChannelContract,
+    GetImage, GetImageRecipe; `inspector2:` BatchGetCodeSnippet; `interconnect:` GetConnection;
+    `iot:` GetCommandExecution, GetRetainedMessage, GetThingShadow, GetTopicRule,
+    GetTopicRuleDestination; `iotmanagedintegrations:` GetManagedThing, GetManagedThingState;
+    `iotsitewise:` BatchGetAssetPropertyAggregates, BatchGetAssetPropertyValue,
+    BatchGetAssetPropertyValueHistory, GetAssetPropertyAggregates, GetAssetPropertyValue,
+    GetAssetPropertyValueHistory, GetCaptureData, GetInterpolatedAssetPropertyValues;
+    `iottwinmaker:` GetPropertyValueHistory; `iotwireless:` GetResourcePosition, GetWirelessDevice;
+    `ivs:` BatchGetChannel, BatchGetStreamKey, GetChannel, GetIngestConfiguration, GetStreamKey,
+    GetStreamSession; `kinesis:` GetRecords; `kinesisvideo:` GetClip, GetDASHStreamingSessionURL,
+    GetHLSStreamingSessionURL, GetIceServerConfig, GetMedia, GetMediaForFragmentList; `lambda:`
+    GetDurableExecution, GetDurableExecutionHistory, GetFunctionConfiguration, GetLayerVersion,
+    GetMicrovmImageVersion, GetWebFunctionRevision; `lex:` GetSession; `lightsail:`
+    GetContainerServiceDeployments, GetInstanceAccessDetails, GetRelationalDatabase,
+    GetRelationalDatabaseMasterUserPassword, GetRelationalDatabases; `logs:` GetLogObject,
+    GetLogRecord, GetQueryResults; `mediastore:` GetObject; `medical-imaging:` GetImageFrame,
+    GetImageSetMetadata; `mobiletargeting:` GetBaiduChannel, GetGcmChannel; `neptune-db:`
+    GetStreamRecords; `omics:` GetReadSet, GetReference; `osm:` BatchGetEvent, GetEvent, GetMemory;
+    `partnercentral:` GetAwsOpportunitySummary, GetChannelContract,
     GetCustomerAccountBulkJobReportUrl, GetEngagement, GetOpportunity, GetResourceSnapshot;
     `pca-connector-scep:` GetChallengePassword; `personalize:` GetPersonalizedRanking,
     GetRecommendations; `profile:` BatchGetCalculatedAttributeForProfile, BatchGetIntentForProfile,
@@ -898,9 +918,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     GetSampledRequests; `waf:` GetSampledRequests; `wafv2:` GetSampledRequests; `wickr:`
     GetOidcInfo, GetOpentdfConfig; `wisdom:` GetContent, GetImportJob, GetNextMessage,
     GetRecommendations; `workdocs:` GetDocumentVersion; `workmailmessageflow:` GetRawMessageContent.
-    So do the 102 wildcards covering them on every resource (`acm:Get*`, `agent-registry:BatchGet*`,
-    `agent-registry:Get*`, `aidevops:Get*`, `airflow-serverless:Get*`, `airflow:Get*`,
-    `amplify:Get*`, `amplifybackend:Get*`, `amplifygen3:Get*`, `apigateway:GET`, `apigateway:Get*`,
+    So do the 102 wildcards covering them on every resource (`acm:Get*`, `agent-registry:Get*`,
+    `aidevops:Get*`, `airflow-serverless:Get*`, `airflow:Get*`, `amplify:Get*`,
+    `amplifybackend:Get*`, `amplifygen3:Get*`, `apigateway:GET`, `apigateway:Get*`,
     `appconfig:Get*`, `appsync:Get*`, `arc-region-switch:Get*`, `athena:Get*`,
     `backup-external:Get*`, `bedrock-agentcore:Get*`, `bedrock:Get*`, `cases:Get*`,
     `cassandra:Get*`, `chime:Get*`, `cleanrooms-ml:Get*`, `clouddirectory:Get*`,
@@ -911,21 +931,22 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     `elasticloadbalancing:Get*`, `elasticmapreduce:Get*`, `emr-containers:Get*`,
     `emr-serverless:Get*`, `evs:Get*`, `finspace:Get*`, `frauddetector:Get*`, `gamelift:Get*`,
     `gameliftstreams:Get*`, `geo:BatchGet*`, `geo:Get*`, `glacier:Get*`, `glue:BatchGet*`,
-    `glue:Get*`, `greengrass:Get*`, `health-agent:Get*`, `imagebuilder:Get*`, `interconnect:Get*`,
-    `iot:Get*`, `iotmanagedintegrations:Get*`, `iotsitewise:BatchGet*`, `iotsitewise:Get*`,
-    `iottwinmaker:Get*`, `iotwireless:Get*`, `ivs:BatchGet*`, `ivs:Get*`, `kinesis:Get*`,
-    `kinesisvideo:Get*`, `lex:Get*`, `lightsail:Get*`, `mediastore:Get*`, `medical-imaging:Get*`,
-    `mobiletargeting:Get*`, `neptune-db:Get*`, `omics:Get*`, `osm:BatchGet*`, `osm:Get*`,
-    `partnercentral:Get*`, `pca-connector-scep:Get*`, `personalize:Get*`, `profile:BatchGet*`,
-    `profile:Get*`, `quicksight:Get*`, `redshift-serverless:Get*`, `redshift:Get*`,
-    `rekognition:Get*`, `route53globalresolver:Get*`, `s3vectors:Get*`, `sagemaker:Get*`,
-    `sdb:Get*`, `security-ir:Get*`, `ses:Get*`, `states:Get*`, `textract:Get*`, `thinclient:Get*`,
-    `tnb:Get*`, `waf-regional:Get*`, `waf:Get*`, `wafv2:Get*`, `wickr:Get*`, `wisdom:Get*`,
-    `workdocs:Get*`, `workmailmessageflow:Get*`), and so does a customer-managed copy of any of
-    these 29 AWS-managed policy documents (were LOW; iam-009 rates inline and customer-managed
-    policies, never AWS-managed ones): AIDevOpsAgentReadOnlyAccess, AmazonBedrockReadOnly,
-    AmazonChimeReadOnly, AmazonConnectReadOnlyAccess, AmazonGlacierReadOnlyAccess,
-    AmazonKinesisReadOnlyAccess, AmazonKinesisVideoStreamsReadOnlyAccess, AmazonOmicsReadOnlyAccess,
+    `glue:Get*`, `greengrass:Get*`, `health-agent:Get*`, `imagebuilder:Get*`,
+    `inspector2:BatchGet*`, `interconnect:Get*`, `iot:Get*`, `iotmanagedintegrations:Get*`,
+    `iotsitewise:BatchGet*`, `iotsitewise:Get*`, `iottwinmaker:Get*`, `iotwireless:Get*`,
+    `ivs:BatchGet*`, `ivs:Get*`, `kinesis:Get*`, `kinesisvideo:Get*`, `lex:Get*`, `lightsail:Get*`,
+    `mediastore:Get*`, `medical-imaging:Get*`, `mobiletargeting:Get*`, `neptune-db:Get*`,
+    `omics:Get*`, `osm:BatchGet*`, `osm:Get*`, `partnercentral:Get*`, `pca-connector-scep:Get*`,
+    `personalize:Get*`, `profile:BatchGet*`, `profile:Get*`, `quicksight:Get*`,
+    `redshift-serverless:Get*`, `redshift:Get*`, `rekognition:Get*`, `route53globalresolver:Get*`,
+    `s3vectors:Get*`, `sagemaker:Get*`, `sdb:Get*`, `security-ir:Get*`, `ses:Get*`, `states:Get*`,
+    `textract:Get*`, `thinclient:Get*`, `tnb:Get*`, `waf-regional:Get*`, `waf:Get*`, `wafv2:Get*`,
+    `wickr:Get*`, `wisdom:Get*`, `workdocs:Get*`, `workmailmessageflow:Get*`), and so does a
+    customer-managed copy of any of these 30 AWS-managed policy documents (were LOW; iam-009 rates
+    inline and customer-managed policies, never AWS-managed ones): AIDevOpsAgentReadOnlyAccess,
+    AmazonBedrockReadOnly, AmazonChimeReadOnly, AmazonConnectReadOnlyAccess,
+    AmazonGlacierReadOnlyAccess, AmazonInspector2ReadOnlyAccess, AmazonKinesisReadOnlyAccess,
+    AmazonKinesisVideoStreamsReadOnlyAccess, AmazonOmicsReadOnlyAccess,
     AmazonRekognitionServiceRole, AmazonRoute53GlobalResolverReadOnlyAccess,
     AmazonSESReadOnlyAccess, AmazonWorkMailMessageFlowReadOnlyAccess, AmazonWorkMailReadOnlyAccess,
     AmazonWorkSpacesThinClientReadOnlyAccess, AWSCleanRoomsReadOnlyAccess,
@@ -941,6 +962,26 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     (`iam:GetUser` / `iam:GetRole`, already granted by `iam:Get*`): an administrator within a
     narrower boundary is no longer HIGH "Admin access without MFA" nor CRITICAL "full
     administrator access", and the paths are judged as with the snapshot.
+  - waf-001 no longer reports a CloudFront-scope Web ACL an Amplify Gen 3 app or a CloudFront
+    distribution tenant uses (it was HIGH "Web ACL not associated with any resource"); one whose
+    tenants cannot be listed is not reported (the error is recorded). waf-004 no longer reports
+    a Web ACL whose logging Amazon Security Lake or a CloudWatch telemetry rule manages (HIGH "WAF
+    logging not enabled"). waf-005 also reports a critical managed rule group with rules
+    overridden to Allow ("has 2 rule(s) overridden to Allow", HIGH; 3.13.0: no finding).
+  - apigateway-009 reports a REST API whose methods use no request validator that checks
+    anything, naming them ("No request validation on 2 method(s): POST /orders, PUT /orders/{id}"),
+    including an API with a validator no method uses (3.13.0: no finding); an API without
+    methods is not reported (3.13.0: "No request validators defined" for any API without a
+    validator).
+  - ebs-006 counts only a completed snapshot, ec2-012 only an available AMI, as a recent backup
+    (more findings: a failed or still pending one counted). ebs-004 reports a volume attached to
+    an AWS-managed resource (an ECS Fargate task: "Unencrypted volume attached to an AWS-managed
+    resource (<task ARN>)"): 3.13.0 stopped the region's scan there (KeyError) and reported no
+    later volume. acm-001 lists ACME-origin and Amazon N2 certificates too (with a botocore
+    whose ACM model has the filters; not 1.43.1's). rds-016 reports, LOW, a static
+    `rds.force_ssl=1` (SQL Server) waiting for a reboot ("SSL/TLS may not be enforced yet").
+    sg-004 names every database port open to the internet, of every rule ("(ports 3306, 5432)";
+    3.13.0 named the first rule's).
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
@@ -3571,6 +3612,107 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   CONFIGURATION.md's "Plugin integrity" did not name the lot 183 cases: kosty run from a zip
   archive, a scan or a per-service command with no check loaded, an unreadable plugin file
   (now also a directory); they do, with the proxy variable above.
+- **iam-009: Inspector code snippets; uncertain reads LOW (lot 188):** `inspector2:BatchGetCodeSnippet`
+  returns the code snippets of Amazon Inspector code-vulnerability findings, which "can show
+  hardcoded credentials and other sensitive materials" (Amazon Inspector User Guide, "Amazon
+  Inspector Lambda code scanning"); it was LOW "read-only" and is HIGH "sensitive reads" (so is
+  `inspector2:BatchGet*`, and a customer-managed copy of AmazonInspector2ReadOnlyAccess).
+  `iot:GetPackageVersion`, HIGH since lot 184 on botocore's "sensitive" trait alone, is LOW again:
+  no AWS page documents a secret or code in its recipe or attributes. `codeguru-security:GetFindings`
+  / `BatchGetFindings` (CodeGuru Security was discontinued on 2025-11-20) and
+  `continuum:GetCodeFinding` stay LOW for the same lack of a source; the three are listed in
+  SERVICES.md's known limits. `agent-registry:GetDiscoverableRegistryRecord`, which has no botocore
+  operation, is the IAM action of `BatchGetDiscoverableRegistryRecord` (which has none of its own:
+  Amazon Bedrock AgentCore Developer Guide), so `agent-registry:BatchGet*`, which grants nothing, is
+  LOW. The generated upgrade note lists 250 actions and 30 AWS-managed policy documents.
+- **Every proxy variable checked, its user info never shown (lot 188):** lot 186 parsed only the
+  proxy botocore used for the startup STS endpoint: with STS in `NO_PROXY` (or an `HTTP_PROXY` and
+  https endpoints) a proxy URL urllib3 cannot parse passed, every other check failed with
+  "HTTPClientError: ... Failed to parse: 'alice:S3' is not a valid host or port" (part of the user
+  name and password), written to the JSON report's errors and printed by `--debug`, and the run
+  exited 0 (the checks contained the error). Both proxies botocore reads (`HTTPS_PROXY`,
+  `HTTP_PROXY`, the lower-case variable first; one it shadows is never read) are parsed before the
+  scan whatever `NO_PROXY` says: "HTTP_PROXY is 'http://***': not a proxy URL botocore can use
+  ...", exit 1. Every recorded error (report errors, `--debug` lines, the account and profile
+  failure lines) masks the user info of a URL (`scheme://user:pass@host` is `scheme://***@host`)
+  and, wherever it appears, that of the proxy variables in use, whole or cut at a '/', '?' or '#'
+  (urllib3 quotes the part it read as the host). HTTPClientError, botocore's wrapper of an
+  exception of the HTTP client before AWS answered, counts as AWS not reached, as
+  EndpointConnectionError: a check that failed with it, or a scan every check of which hit it,
+  exits 5 (exit code 5: "an AWS endpoint could not be reached"; a configuration error, exit 1, is
+  what the startup check above refuses).
+- **acm-001: ACME and Amazon N2 certificates (lot 188):** ListCertificates leaves out
+  ACME-origin certificates unless `CertificateKeyPairOrigins` names them, and lists Amazon N2
+  certificates only when `RootHierarchyTypes` asks for them (ACM API Reference): acm-001 never
+  saw either expire. It lists every origin, then the N2 certificates (each reported once), when
+  the client's model has the filters (botocore 1.43.1's has not: one listing, as before); a
+  listing AWS refuses is recorded and the other still reported.
+- **ebs-004: volumes of AWS-managed resources (lot 188):** a volume attached to an AWS-managed
+  resource (an ECS Fargate task) has no `InstanceId` in its attachment: ebs-004 raised KeyError
+  and no later volume of the region was reported. It names the resource ("Unencrypted volume
+  attached to an AWS-managed resource (arn:aws:ecs:...)"), every instance of a Multi-Attach volume,
+  and goes on. No other check reads `Attachments[0]['InstanceId']` (ec2-001 already skips
+  attachments without instance).
+- **waf-001: Amplify Gen 3 apps and distribution tenants (lot 188):** a CloudFront-scope Web ACL
+  used only by an Amplify Gen 3 app (ListResourcesForWebACL `AMPLIFY_GEN_3`) or by a CloudFront
+  distribution tenant (its `Customizations.WebAcl` override, read with
+  ListDistributionTenantsByCustomization) was HIGH "Web ACL not associated with any resource".
+  Both are read; an error on either leaves the association unknown (recorded, no finding), as for
+  the regional types. New permission: `cloudfront:ListDistributionTenantsByCustomization`.
+- **waf-004: managed logging (lot 188):** GetLoggingConfiguration returns the customer's own
+  configuration unless `LogScope` names another: a Web ACL logged through Amazon Security Lake or
+  a CloudWatch telemetry rule was HIGH "WAF logging not enabled". The `SECURITY_LAKE` and
+  `CLOUDWATCH_TELEMETRY_RULE_MANAGED` configurations are asked for before reporting; an error on
+  one leaves the answer unknown (recorded, no finding).
+- **apigateway-009: methods, not validator objects (lot 188):** "Find methods without request
+  validation" only asked whether a REST API had a request validator: one no method used left the
+  API clean. It reads the methods (GetResources with `embed=methods`, one call per page, as
+  apigateway-003) and reports the methods, OPTIONS aside, whose `requestValidatorId` names no
+  validator of the API that checks the body or the parameters ("No request validation on 2
+  method(s): POST /orders, PUT /orders/{id}", five named at most).
+- **Backups, WAF overrides, TLS waiting for a reboot (lot 188):** ebs-006 counted a recent snapshot
+  in State `error` (or still `pending`) as a backup, ec2-012 a `failed` or `pending` AMI: only a
+  completed snapshot and an available AMI count. waf-005 looked for rules overridden to Count
+  only: a critical managed group's rules overridden to Allow (their matches let through) are
+  reported too ("has 1 rule(s) overridden to Count and 1 to Allow"). rds-016 trusted
+  `rds.force_ssl=1` on a SQL Server instance whose parameter group is `pending-reboot` (a static
+  parameter, applied at the next reboot): LOW "SSL/TLS may not be enforced yet" (which change waits
+  is not said, hence "may"). sg-004 named the ports of the first rule open to the internet only
+  ("ports 3306" hid PostgreSQL open to `::/0` in a second rule): it names every such rule's ports
+  and sources. The ElastiCache catalogue said "Redis clusters": elasticache-001 covers Redis and
+  Valkey (Memcached has no encryption at rest), elasticache-002 Memcached too.
+- **Exit code of a botocore credentials text raised elsewhere (lot 188):** a RuntimeError /
+  ValueError with the exact text of a botocore credentials failure (lot 184) raised by other code
+  was contained by the check (is_credential_error reads its origin) but its record read as
+  credentials: exit 3. The record now says "(not raised by botocore's credentials)", and the exit
+  code follows the check's decision.
+- **Proxy values urllib3 parses but cannot use (lot 188):** a proxy variable without host
+  (`http://:3128`, `HTTPS_PROXY=http://$PROXY_HOST:3128` with `PROXY_HOST` unset, `http://u:p@`)
+  passed the startup check: urllib3 builds a proxy manager for it and fails only at each request
+  ("No host specified"), so every check failed (exit 1) with nothing naming the variable, and
+  `role_arn` failed with "Failed to assume role" (exit 3). It is refused before the scan like an
+  unparsable value ("HTTP_PROXY is 'http://:3128': not a proxy URL botocore can use (no host)",
+  exit 1, with `--profiles` each profile), and so are port 0 and a scheme botocore does not read
+  (`socks5://host:1080`, `HTTP://host:3128`: botocore puts "http://" before anything not
+  starting with "http:" / "https:", so the scheme's name became the host).
+- **Credential refresh failures in botocore's credentials code (lot 188):** a credential_process,
+  container or instance-profile refresh during the scan whose answer has an Expiration botocore
+  cannot parse ("garbage", "2020-13-45T99:99:99Z") raises dateutil's ParserError from
+  RefreshableCredentials, outside botocore's own error handling, on every later call: each
+  check recorded it and the run exited 1 (organization: "account not scanned: ParserError"),
+  while the same failure at startup exits 3; lot 184 matched two exact texts only. An exception
+  whose innermost frame outside dateutil / six is in `botocore.credentials` (botocore 1.43.1 to
+  1.44.19) is a credentials error: the checks stop and the run exits 3 (its record says "(a
+  failure of botocore's credentials)", so the exit code reads the check's decision). The same
+  types raised by kosty, a plugin or another botocore module (a response's timestamp), and an
+  error raised further down a refresh (an AWS answer to its AssumeRole, a connection error), are
+  judged as before. The credential and exit-code matrices of audits 47 to 49 (214 cases) give
+  the same exit codes as before; of audit 50's 60 refresh cases only those with an unparsable
+  Expiration change, to 3. At startup the wording stays "The AWS credentials could not be
+  loaded: ParserError: ...".
+- **Docs: stale refresh at startup (lot 188):** the upgrade note of the stale-refresh exit code
+  said the same failure at startup "already exited 3" in 3.13.0; an expired credential_process at
+  startup exited 1 in 3.13.0 (the next note), now corrected.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

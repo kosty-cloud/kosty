@@ -14,7 +14,7 @@ if TYPE_CHECKING:  # annotations only
     service="ElastiCache",
     provider="aws",
     finding_type=FindingType.SECURITY,
-    description="Find Redis clusters without encryption in transit",
+    description="Find Redis, Valkey and Memcached clusters without encryption in transit",
 )
 def check_no_encryption_in_transit(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag replication groups transmitting data in plaintext."""

@@ -637,7 +637,9 @@ CHANGES = [
     ('iam-009: credential-issuing reads HIGH (were LOW)',
      'iam-009: credential-issuing reads (lot 176)', 'Security',
      # lot 182: one generated note lists every LOW -> HIGH change of iam-009 since 3.13.0
-     'iam-009 rates these 251 Get / BatchGet actions on every resource HIGH "sensitive reads"'),
+     # (lot 188: regenerated, 250 actions: + inspector2:BatchGetCodeSnippet, - iot:GetPackageVersion, -
+     # agent-registry:BatchGetDiscoverableRegistryRecord)
+     'iam-009 rates these 250 Get / BatchGet actions on every resource HIGH "sensitive reads"'),
     # lot 177 (audit 46)
     ('--profiles: profiles pricing no resource in common total the sum of their lines',
      '`audit --profiles` total and lines (lot 177)', 'Reports',
@@ -828,6 +830,47 @@ CHANGES = [
      'Unreadable plugin directory (lot 186)', 'Exit codes',
      '1: a plugin directory kosty cannot list is "Unreadable plugin directory: <dir>": 3.13.0\n'
      '    silently did not run its checks'),
+    # lot 188 (audit 50)
+    ('every HTTP(S)_PROXY parsed whatever NO_PROXY: exit 1 before the scan (3.13.0: the checks failed, 0 / 1)',
+     'Every proxy variable checked, its user info never shown (lot 188)', 'Exit codes',
+     '1 before the scan: every proxy variable botocore reads'),
+    ('HTTPClientError counts as AWS not reached: exit 5 (3.13.0: 1 for a failed check, 0 contained)',
+     "HTTPClientError, botocore's wrapper of an exception of the HTTP client", 'Exit codes',
+     '5: a check that failed with HTTPClientError'),
+    ('new permission cloudfront:ListDistributionTenantsByCustomization (waf-001)',
+     'New permission: `cloudfront:ListDistributionTenantsByCustomization`', 'New IAM permissions',
+     '`cloudfront:ListDistributionTenantsByCustomization`'),
+    ('waf-001: a CloudFront ACL an Amplify Gen 3 app or a distribution tenant uses is not reported',
+     'waf-001: Amplify Gen 3 apps and distribution tenants (lot 188)', 'Security',
+     'waf-001 no longer reports a CloudFront-scope Web ACL an Amplify Gen 3 app'),
+    ('waf-004: logging managed by Security Lake / a CloudWatch telemetry rule is logging',
+     'waf-004: managed logging (lot 188)', 'Security', 'waf-004 no longer reports a Web ACL whose logging'),
+    ('waf-005: rules overridden to Allow reported (more findings)',
+     'waf-005 looked for rules overridden to Count only', 'Security',
+     'waf-005 also reports a critical managed rule group with rules overridden to Allow'),
+    ('apigateway-009: methods without a validating validator reported, named (3.13.0: validator objects)',
+     'apigateway-009: methods, not validator objects (lot 188)', 'Security',
+     'apigateway-009 reports a REST API whose methods use no request validator'),
+    ('ebs-006 / ec2-012: a failed snapshot / AMI is no backup (more findings)',
+     'only a completed snapshot and an available AMI count', 'Security',
+     'ebs-006 counts only a completed snapshot, ec2-012 only an available AMI'),
+    ('ebs-004: a volume of an AWS-managed resource reported, the region goes on (3.13.0: KeyError)',
+     'ebs-004: volumes of AWS-managed resources (lot 188)', 'Security',
+     'ebs-004 reports a volume attached to an AWS-managed resource'),
+    ('acm-001: ACME-origin and Amazon N2 certificates listed (more findings)',
+     'acm-001: ACME and Amazon N2 certificates (lot 188)', 'Security',
+     'acm-001 lists ACME-origin and Amazon N2 certificates too'),
+    ('rds-016: a static rds.force_ssl=1 waiting for a reboot is LOW (3.13.0: no finding)',
+     'LOW "SSL/TLS may not be enforced yet"', 'Security', 'rds-016 reports, LOW, a static'),
+    ('a proxy variable without host (http://:3128), port 0 or socks5://: exit 1 before the scan',
+     'Proxy values urllib3 parses but cannot use (lot 188)', 'Exit codes',
+     'and so is a value urllib3 parses but cannot use: no host (`http://:3128`'),
+    ('a refresh failing in botocore.credentials (unparsable Expiration) mid-scan: exit 3 (3.13.0: 1 / 0 / 4)',
+     'Credential refresh failures in botocore\'s credentials code (lot 188)', 'Exit codes',
+     '3: any other error botocore\'s credentials code raises while it refreshes credentials'),
+    ('sg-004: every world-open database port named (finding text)',
+     'it names every such rule\'s ports', 'Security',
+     'sg-004 names every database port open to the internet, of every rule'),
 ]
 
 
