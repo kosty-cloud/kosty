@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.services._pricing import (_METAL_UNITS, _size_units, downsize, downsize_to,
+from kosty.providers.aws.services._pricing import (_METAL_UNITS, _size_units, downsize_to,
                                                     downsized_processor_features, engine_price_note, fits_burst_baseline,
                                                     next_smaller_size, rds_cluster_monthly, rds_monthly)
 from kosty.core.tag_utils import excluded_by_tags
@@ -61,7 +61,8 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                 # it every licence model's classes came back, and an Oracle SE2
                 # licence-included db.x2iedn.4xlarge, the only size of that family it offers,
                 # was moved to the bring-your-own-license db.x2iedn.2xlarge). A class is
-                # Multi-AZ when one of its options (one per storage type ...) is.
+                # (Multi-AZ capable, offered for Multi-AZ DB clusters) when one of its options
+                # (one per storage type ...) is.
                 try:
                     families = {}
                     params = {'Engine': engine, 'EngineVersion': version}
@@ -71,16 +72,25 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                         for opt in page['OrderableDBInstanceOptions']:
                             klass = opt['DBInstanceClass']
                             offered = families.setdefault(instance_family(klass), {})
-                            offered[klass] = offered.get(klass) or opt.get('MultiAZCapable') is not False
+                            multi_az, clusters = offered.get(klass, (False, False))
+                            offered[klass] = (multi_az or opt.get('MultiAZCapable') is not False,
+                                              clusters or opt.get('SupportsClusters') is not False)
                     offered_cache[cache_key] = families
                 except Exception as _exc:
                     handle_check_error(_exc)  # recorded; the price list's classes below
                     offered_cache[cache_key] = None
             family = (offered_cache[cache_key] or {}).get(instance_family(instance_class))
             if family is not None:
-                # a Multi-AZ instance moves to a class offered Multi-AZ
-                target = _largest_smaller(instance_class, [klass for klass, multi_az in family.items()
-                                                           if multi_az or not db.get('MultiAZ')])
+                if multi_az_cluster_member(db):
+                    # a Multi-AZ DB cluster's instance moves to a class offered for Multi-AZ DB
+                    # clusters (SupportsClusters), whatever its MultiAZ says: MultiAZCapable is
+                    # the Multi-AZ DB instance deployment's (db.c6gd is offered for clusters only)
+                    usable = [klass for klass, (_multi_az, clusters) in family.items() if clusters]
+                else:
+                    # a Multi-AZ instance moves to a class offered Multi-AZ
+                    usable = [klass for klass, (multi_az, _clusters) in family.items()
+                              if multi_az or not db.get('MultiAZ')]
+                target = _largest_smaller(instance_class, usable)
             elif _smallest_rds_size(instance_class, engine):
                 continue
             else:
@@ -189,12 +199,10 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                 continue   # a member is busy, or could not be judged
             db, _avg, _saving, target = low[0]
             # the cluster's own prices (readable standbys) when listed, else the
-            # sum of its instances' savings
-            cluster_saving, cluster_target = downsize(db['DBInstanceClass'], rds_cluster_monthly)
-            if cluster_saving:
-                savings, target = cluster_saving, cluster_target
-            else:
-                savings = round(sum(s for _db, _a, s, _t in low), 2)
+            # sum of its instances' savings; to the smaller class checked for its
+            # instances (offered for clusters, CPU), not the family's next size
+            cluster_saving = downsize_to(db['DBInstanceClass'], target, rds_cluster_monthly)
+            savings = cluster_saving or round(sum(s for _db, _a, s, _t in low), 2)
             share = round(savings / len(low), 2)
             last = round(savings - share * (len(low) - 1), 2)   # the shares add up to the total
             findings.append(Finding(
@@ -205,6 +213,7 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
                 severity=Severity.HIGH, finding_type=FindingType.COST,
                 risk=(f"Low CPU — modify the DB cluster's instance class to {target or 'a smaller class'}"
                       " (its instances cannot be modified alone)"
+                      + _skipped_sizes_note(db, target)
                       + engine_price_note(db.get('Engine'), db.get('LicenseModel'))
                       + ("" if savings else f" (price unknown for {db['DBInstanceClass']})")),
                 arn=cluster_arn(db),
@@ -220,10 +229,12 @@ def check_oversized_instances(session: 'boto3.Session', region: str, days=14, **
 
 def _skipped_sizes_note(db, target) -> str:
     """Say why the smaller class is not the family's next size: the next ones are not offered
-    for the instance's engine and licence model (Multi-AZ)."""
+    for the instance's engine and licence model (Multi-AZ, Multi-AZ DB clusters)."""
     if not target or target == next_smaller_size(db['DBInstanceClass']):
         return ''
     licence = db.get('LicenseModel')
+    if multi_az_cluster_member(db):
+        return f" (the next smaller class {db.get('Engine')} offers for Multi-AZ DB clusters)"
     return (f" (the next smaller {'Multi-AZ ' if db.get('MultiAZ') else ''}class {db.get('Engine')} offers"
             + (f" with {licence})" if licence else ")"))
 

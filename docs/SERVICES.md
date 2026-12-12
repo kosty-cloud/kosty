@@ -418,16 +418,21 @@ engines is reported idle, unused or oversized; the others are judged as usual.
 
 `aws-rds-002` suggests the largest smaller class of the instance's family that its engine
 version offers with its licence model (`DescribeOrderableDBInstanceOptions` with `Engine`,
-`EngineVersion` and `LicenseModel`; for a Multi-AZ instance, a class offered Multi-AZ). If
+`EngineVersion` and `LicenseModel`; for a Multi-AZ instance, a class offered Multi-AZ; for the
+instances of a Multi-AZ DB cluster, a class offered for Multi-AZ DB clusters). If
 that call fails or does not list the family, the classes of the AmazonRDS price list are used
 (Oracle Standard Edition 2 skips sizes: bring-your-own-license offers up to 4xlarge then
 32xlarge or metal, licence-included only `db.x2iedn.4xlarge` in that family). The smallest
 class offered is not reported, and a class several sizes down (not the family's next size) only
 while the instance's average CPU, scaled to it, stays below twice the threshold.
 
-`aws-sg-003` reports a security group attached to no network interface and referenced by no
-other group's inbound or outbound rule in the account (deleting a group so referenced fails while
-the rule exists; a stale rule of a peered VPC in another account does not block it). It does not
+`aws-sg-003` reports a security group that is not in use: attached to no network interface and
+referenced by no inbound or outbound rule of a group in use, in turn (a group an attached group
+references is in use, and so is a group that one references, across VPCs too). A rule of an
+unused group does not count: two unattached groups whose rules reference each other are both
+reported, the risk naming the unused groups that reference each one (deleting a group fails
+while another group's rule references it: remove those rules first; a stale rule of a peered
+VPC in another account does not block it). Default groups are never reported. It does not
 read launch templates or launch configurations (an Auto Scaling group at zero capacity keeps
 its groups there): their versions carry user data, which the documented policy does not grant.
 Check them before deleting a reported group.
