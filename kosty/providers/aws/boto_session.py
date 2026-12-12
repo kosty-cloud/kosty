@@ -189,7 +189,9 @@ def _proxy_targets(session: Any, regions: Any = None) -> list:
     the instance metadata endpoint unless AWS_EC2_METADATA_DISABLED (instance role credentials:
     botocore fetches them through HTTP_PROXY)."""
     import os
-    region = getattr(session, 'region_name', None) or 'us-east-1'
+    # a session without region (the AssumeRole base session of role_arn): the scan's first region,
+    # not us-east-1, whose partition may not be the scan's (review 3 of lot 188)
+    region = getattr(session, 'region_name', None) or next(iter(regions or []), None) or 'us-east-1'
     clients = [(service, region) for service in ('sts', 'ec2', 's3', 'iam')]
     clients += [('ec2', other) for other in dict.fromkeys(regions or []) if isinstance(other, str) and other != region]
     urls = []
