@@ -166,6 +166,15 @@ class LoadResult:
     errors: List[str] = field(default_factory=list)
 
 
+def _listable(path: str) -> bool:
+    """True when the directory *path* can be listed (os.walk can read it)."""
+    try:
+        with os.scandir(path):
+            return True
+    except OSError:
+        return False
+
+
 class PluginLoader:
     """Scans directories for Python modules and imports them.
 
@@ -245,10 +254,12 @@ class PluginLoader:
             )
             self._loaded_paths.append(path)
             return 0
-        else:
+        elif _listable(path):
             self._warnings.append(
                 f"no plugins.sha256 in {path} — plugin integrity not verified"
             )
+        # (an unlistable directory, chmod 000: its plugins.sha256 cannot be seen, not missing;
+        # "Unreadable plugin directory" below names it, the warning before it was false)
         if debug:
             if self._manifest is not None:
                 print(f"[DEBUG] loader: manifest loaded ({len(self._manifest)} entries) from {path}", file=sys.stderr)

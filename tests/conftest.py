@@ -140,6 +140,32 @@ def loaded_registry():
     yield loader
 
 
+_SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _source_tree_entries(root):
+    """The files and directories under *root* (relative paths), hidden ones (.git, .pytest_cache,
+    .coverage, .claude) and bytecode caches left out."""
+    entries = set()
+    for directory, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith('.') and d != '__pycache__']
+        for name in dirs + [f for f in files if not f.startswith('.')]:
+            entries.add(os.path.relpath(os.path.join(directory, name), root))
+    return entries
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _source_tree_left_unchanged():
+    """The suite must write nothing in the source tree: a test writing reports from the
+    current directory (the source root under pytest) left an empty output/ there (audit 50).
+    Every report a test writes belongs in its tmp_path (monkeypatch.chdir). Fails the
+    session (an error at teardown) naming what appeared."""
+    before = _source_tree_entries(_SOURCE_ROOT)
+    yield
+    added = sorted(_source_tree_entries(_SOURCE_ROOT) - before)
+    assert not added, f"the suite left these in the source tree {_SOURCE_ROOT}: {added[:20]}"
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _registry_loaded_from_the_start(_isolate_aws_environment_for_the_session, loaded_registry):
     """Every test starts with the real checks registered, run alone or in the suite: a test

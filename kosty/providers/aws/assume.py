@@ -30,6 +30,35 @@ def _fetcher(sts, params):
     return fetch
 
 
+def _shared_data_loader(base_session: Any, data_path: Any) -> Any:
+    """The base session's botocore data loader (the service-model cache), for an assumed
+    session resolving *data_path*; None when it cannot be shared.
+
+    Each new botocore Session has its own loader, so every assumed account
+    parsed the service models of all its clients again: about 150 MB per
+    account scanned at once in an organization scan (--max-accounts 10 took
+    2 GB). The loader only reads botocore's JSON data files (models,
+    endpoints) and caches them; credentials, config and clients stay on each
+    session. Sessions already share one loader across the check threads of
+    an account, so sharing it across accounts adds no new kind of concurrent
+    use. Not shared when the base session resolves another data_path
+    (AWS_DATA_PATH / the profile's data_path), nor when the base is not a
+    botocore-backed session.
+    """
+    from boto3.session import Session   # the class itself: boto3.Session may be a test double
+    base_core = getattr(base_session, '_session', None)
+    if isinstance(base_core, Session):   # a kosty wrapper around the boto3 session
+        base_core = getattr(base_core, '_session', None)
+    if not isinstance(base_core, botocore.session.Session):
+        return None
+    try:
+        if base_core.get_config_variable('data_path') != data_path:
+            return None
+        return base_core.get_component('data_loader')
+    except Exception:  # noqa: BLE001 - the assumed session then keeps its own loader
+        return None
+
+
 def assumed_session(base_session: Any, role_arn: str, session_name: str, region: Optional[str],
                     duration_seconds: int = 3600, external_id: Optional[str] = None,
                     serial_number: Optional[str] = None, token_code: Optional[str] = None) -> boto3.Session:
@@ -52,6 +81,9 @@ def assumed_session(base_session: Any, role_arn: str, session_name: str, region:
         core.set_config_variable('profile', profile)
     if region:
         core.set_config_variable('region', region)
+    loader = _shared_data_loader(base_session, core.get_config_variable('data_path'))
+    if loader is not None:
+        core.register_component('data_loader', loader)
     if serial_number and token_code:
         params['SerialNumber'] = serial_number
         params['TokenCode'] = token_code

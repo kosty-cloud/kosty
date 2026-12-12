@@ -828,6 +828,13 @@ CHANGES = [
      'Unreadable plugin directory (lot 186)', 'Exit codes',
      '1: a plugin directory kosty cannot list is "Unreadable plugin directory: <dir>": 3.13.0\n'
      '    silently did not run its checks'),
+    # lot 189 (audit 50)
+    ('a default report name written by a run of the same second: name_2 ... (3.13.0: overwritten)',
+     'Reports of the same second (lot 189)', 'Reports',
+     'A default report name already written by a run of the same second is not replaced'),
+    ('per-service JSON reports have `regions`, the regions scanned',
+     'Per-service JSON reports now record the regions\n  scanned (`regions`', 'Reports',
+     'Per-service JSON\n    reports have `regions`, the regions scanned'),
 ]
 
 
