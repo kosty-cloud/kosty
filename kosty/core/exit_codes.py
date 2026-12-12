@@ -70,6 +70,10 @@ def _recorded_error(message: str):
         message = rest
 
 
+# Ends of the records error_utils.describe_error marks as credentials errors.
+_CREDENTIAL_MARKERS = (BOTOCORE_CREDENTIALS_FAILURE, INVALID_CREDENTIAL_CHARACTER)
+
+
 def _record_end(message: str) -> str:
     """*message* without the suffix a contained error ends with."""
     return message[:-len(CONTAINED_SUFFIX)].rstrip() if message.endswith(CONTAINED_SUFFIX) else message
@@ -116,7 +120,7 @@ def _credentials(message: str) -> bool:
       break in the access key or session token, which http.client refused in a header: lot 188).
     """
     from kosty.providers.aws.error_utils import is_credential_type
-    if _record_end(message).endswith((BOTOCORE_CREDENTIALS_FAILURE, INVALID_CREDENTIAL_CHARACTER)):
+    if _record_end(message).endswith(_CREDENTIAL_MARKERS):
         return True
     name, cls, rest = _recorded_error(message)
     if name is not None and _botocore_credentials_text(name, rest):
@@ -173,7 +177,9 @@ def is_unreachable_error(message) -> bool:
     """A recorded error meaning AWS could not answer: unreachable, failing (5xx)
     or throttling after the retries (exit 5 for a check that failed)."""
     text = str(message)
-    if _local_failure(text):
+    if _local_failure(text) or _record_end(text).endswith(_CREDENTIAL_MARKERS):
+        # a request never sent: a user agent, or credentials, http.client refused in a header
+        # (an HTTPClientError record: review of lot 188), or a refresh answer botocore could not store
         return False
     return _mentions(text, _TRANSIENT_CODES) or bool(_HTTP_UNANSWERED.search(text))
 
@@ -193,12 +199,17 @@ def failed_check_count(errors) -> int:
 
 
 def errors_hint(errors) -> str:
-    """' (e.g. missing permissions)' / ' (AWS could not be reached)' for a warning."""
+    """' (e.g. missing permissions)' / ' (the AWS credentials failed)' / ' (AWS could not be
+    reached)' for a warning."""
     # the errors failed_check_count counts: not an account's refused AssumeRole
     texts = [str(e) for e in errors or [] if NOT_SCANNED_MARKER not in str(e)
              and not str(e).startswith((ORGANIZATION_MARKER, 'plugin loader:'))]
     if any(_permission(t) for t in texts):
         return " (e.g. missing permissions)"
+    if any(_credentials(t) for t in texts):
+        # never "AWS could not be reached" for a credentials failure (a line break in the session
+        # token is an HTTPClientError record: review of lot 188)
+        return " (the AWS credentials failed)"
     if any(is_unreachable_error(t) for t in texts):
         return " (AWS could not be reached or did not answer in time)"
     return ""

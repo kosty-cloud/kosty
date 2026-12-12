@@ -172,9 +172,10 @@ def _refuse_invalid_user_agent(exc) -> None:
     from kosty.core.exceptions import ConfigValidationError
     from kosty.providers.aws.error_utils import invalid_header_value
     if invalid_header_value(exc) == 'config':
+        # (botocore cleans the app id it reads from the environment / AWS profile: a user_agent_extra
+        # set by code is the cause; review of lot 188)
         raise ConfigValidationError("The user agent of kosty's AWS requests holds a line break or an invalid"
-                                    " character (AWS_SDK_UA_APP_ID / sdk_ua_app_id, a botocore user_agent_extra):"
-                                    " fix that value") from exc
+                                    " character (a botocore user_agent_extra): fix that value") from exc
 
 
 def credentials_problem_message(problem: str) -> str:

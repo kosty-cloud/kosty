@@ -167,7 +167,7 @@ def slipped_proxy(fake_aws, tmp_path, monkeypatch, proxies):
     """A scan whose proxy is not refused at startup (the startup check patched away): every
     service but STS goes through a proxy URL urllib3 cannot parse."""
     import kosty.providers.aws.boto_session as boto_session
-    monkeypatch.setattr(boto_session, 'proxy_settings_problems', lambda session: [])
+    monkeypatch.setattr(boto_session, 'proxy_settings_problems', lambda session, regions=None: [])
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv('AWS_ACCESS_KEY_ID', 'AKIAFAKEFAKEFAKEFAKE')
     monkeypatch.setenv('AWS_SECRET_ACCESS_KEY', 'fake')
@@ -1443,3 +1443,148 @@ def test_session_building_error_with_an_invalid_header():
     assert kind == 'credentials' and message.startswith('The AWS credentials hold a line break') and TOKEN not in message
     with pytest.raises(ConfigValidationError, match='user agent'):
         describe_credentials_error(_header_failure(user_agent_extra='a\nb'))
+
+
+# --------------------------------------------------------------------------------------------------
+# Review 2 of lot 188
+# --------------------------------------------------------------------------------------------------
+GLOBALS = 'iam.amazonaws.com,sts.amazonaws.com,s3.amazonaws.com'
+
+
+@pytest.mark.parametrize('no_proxy, regions', [
+    ('.us-east-1.amazonaws.com', None),                                             # IAM, the global STS
+    ('sts.us-east-1.amazonaws.com,ec2.us-east-1.amazonaws.com', None),              # S3, IAM ...
+    (f'.us-east-1.amazonaws.com,{GLOBALS}', ['us-east-1', 'eu-west-1']),            # another scanned region
+], ids=str)
+def test_partial_no_proxy_still_checked(tmp_path, monkeypatch, proxies, no_proxy, regions):
+    """Review 2 of lot 188: the first region's STS and EC2 bypassed was taken for "never used"."""
+    from kosty.providers.aws.boto_session import proxy_settings_problems
+    proxies(HTTPS_PROXY=LEAK, NO_PROXY=no_proxy)
+    assert proxy_settings_problems(_aws_profile(tmp_path, monkeypatch), regions) == [
+        MASKED_PROBLEM.format(name='HTTPS_PROXY')]
+
+
+@pytest.mark.parametrize('no_proxy, regions, region', [
+    (f'.us-east-1.amazonaws.com,{GLOBALS}', ['us-east-1'], 'us-east-1'),   # one region: every endpoint bypassed
+    ('*', ['us-east-1', 'eu-west-1'], 'us-east-1'), ('amazonaws.com', ['us-east-1', 'ap-south-1'], 'us-east-1'),
+    ('.amazonaws.com', ['eu-west-3', 'us-west-2'], 'eu-west-3'),
+    ('.amazonaws.com.cn', ['cn-north-1', 'cn-northwest-1'], 'cn-north-1'),   # no global STS in aws-cn
+    ('.amazonaws.com', ['us-gov-west-1'], 'us-gov-west-1'),
+], ids=str)
+def test_full_no_proxy_never_refused(tmp_path, monkeypatch, proxies, no_proxy, regions, region):
+    import boto3
+    from kosty.providers.aws.boto_session import proxy_settings_problems
+    _aws_profile(tmp_path, monkeypatch)
+    proxies(HTTPS_PROXY=LEAK, NO_PROXY=no_proxy)
+    session = boto3.Session(profile_name='p', region_name=region)
+    assert proxy_settings_problems(session, regions) == []
+
+
+def test_china_hosts_not_covered_by_amazonaws_com(tmp_path, monkeypatch, proxies):
+    import boto3
+    from kosty.providers.aws.boto_session import proxy_settings_problems
+    _aws_profile(tmp_path, monkeypatch)
+    proxies(HTTPS_PROXY=LEAK, NO_PROXY='.amazonaws.com')
+    session = boto3.Session(profile_name='p', region_name='cn-north-1')
+    assert proxy_settings_problems(session, ['cn-north-1']) == [MASKED_PROBLEM.format(name='HTTPS_PROXY')]
+
+
+@pytest.mark.parametrize('args, config', [
+    (['ec2', 'audit', '--regions', 'us-east-1,eu-west-1'], 'default: {}\n'),
+    (['audit', '--regions', 'us-east-1,eu-west-1'], 'default: {}\n'),
+    (['audit', '--profiles', '--output', 'console'], 'profiles:\n  a:\n    regions: [us-east-1, eu-west-1]\n'),
+], ids=['service', 'audit', 'profiles'])
+def test_scanned_regions_reach_the_proxy_check(tmp_path, monkeypatch, proxies, args, config):
+    """The CLI passes every scanned region (eu-west-1 is not bypassed): refused before the scan."""
+    from tests.test_regress_lot177_core import _cli
+    proxies(HTTPS_PROXY=BAD, NO_PROXY=f'.us-east-1.amazonaws.com,{GLOBALS}')
+    outcome, scans = _cli(tmp_path, monkeypatch, args, config=config)
+    assert outcome.exit_code == 1, outcome.output
+    assert f"HTTPS_PROXY is '{BAD}'" in outcome.output and scans == []
+
+
+def test_user_agent_message_names_no_app_id(tmp_path, monkeypatch):
+    from kosty.core.exceptions import ConfigValidationError
+    from kosty.providers.aws.session_utils import describe_credentials_error
+    with pytest.raises(ConfigValidationError) as caught:
+        describe_credentials_error(_header_failure(user_agent_extra='a\nb'))
+    assert 'AWS_SDK_UA_APP_ID' not in str(caught.value) and 'user_agent_extra' in str(caught.value)
+
+
+def test_credentials_header_record_gets_the_credentials_hint():
+    """Review 2 of lot 188: a token with a line break mid-scan (exit 3) was hinted "AWS could not be
+    reached or did not answer in time" (its record names HTTPClientError)."""
+    from kosty.core.engine import _as_unreachable_scan
+    from kosty.core.exit_codes import errors_hint, exit_code_for_errors, is_unreachable_error
+    from kosty.providers.aws.error_utils import CONTAINED_SUFFIX, describe_error
+    record = f'aws-ec2-001 [us-east-1]: {describe_error(_header_failure(creds={"aws_session_token": TOKEN + chr(13)}))}'
+    assert not is_unreachable_error(record) and errors_hint([record]) == ' (the AWS credentials failed)'
+    contained = f'{record} {CONTAINED_SUFFIX}'
+    assert _as_unreachable_scan([contained]) == [contained]   # stays a credentials record
+    assert exit_code_for_errors(_as_unreachable_scan([contained])) == 3
+    refresh = f'aws-ec2-001 [us-east-1]: {describe_error(_refresh_failure("garbage"))}'
+    assert errors_hint([refresh]) == ' (the AWS credentials failed)'
+
+
+def test_network_guard_blocks_before_the_real_call():
+    """Review 2 of lot 188: every lookup and connect function is guarded, and refused before the
+    underlying call (recorders stand for the real functions: nothing reaches the network)."""
+    import socket
+    from tests.conftest import install_network_guard
+    mp = pytest.MonkeyPatch()
+    calls, attempts = [], []
+    try:
+        for name in ('getaddrinfo', 'gethostbyname', 'gethostbyname_ex', 'gethostbyaddr', 'getnameinfo'):
+            mp.setattr(socket, name, lambda *a, _name=name, **k: calls.append((_name, a[0])))
+        for name in ('connect', 'connect_ex'):
+            mp.setattr(socket.socket, name, lambda sock, address, _name=name: calls.append((_name, address[0])))
+        install_network_guard(mp, attempts)
+        sock = socket.socket()
+        try:
+            for call, target in ((socket.getaddrinfo, 'example.com'), (socket.gethostbyname, 'example.com'),
+                                 (socket.gethostbyname_ex, 'example.com'), (socket.gethostbyaddr, '192.0.2.1'),
+                                 (socket.getnameinfo, ('192.0.2.1', 443)), (sock.connect, ('192.0.2.1', 443)),
+                                 (sock.connect_ex, ('192.0.2.1', 443))):
+                with pytest.raises(OSError):
+                    call(target) if not isinstance(target, tuple) or call in (sock.connect, sock.connect_ex) \
+                        else call(target, 0)
+            assert calls == []   # refused before the real function
+            socket.getaddrinfo('127.0.0.1', 9)
+            socket.gethostbyname('localhost')
+            socket.getnameinfo(('127.0.0.1', 9), 0)
+            sock.connect_ex(('127.0.0.1', 9))
+            assert [c[0] for c in calls] == ['getaddrinfo', 'gethostbyname', 'getnameinfo', 'connect_ex']
+        finally:
+            sock.close()
+        assert len(attempts) == 7
+    finally:
+        mp.undo()
+
+
+@pytest.mark.parametrize('uncovered, no_proxy', [
+    ('IAM', '.us-east-1.amazonaws.com,sts.amazonaws.com,s3.amazonaws.com'),
+    ('S3 (us-east-1: the global name)', '.us-east-1.amazonaws.com,sts.amazonaws.com,iam.amazonaws.com'),
+    ('the global STS', '.us-east-1.amazonaws.com,iam.amazonaws.com,s3.amazonaws.com'),
+])
+def test_each_global_endpoint_is_a_target(tmp_path, monkeypatch, proxies, uncovered, no_proxy):
+    from kosty.providers.aws.boto_session import proxy_settings_problems
+    proxies(HTTPS_PROXY=LEAK, NO_PROXY=no_proxy)
+    assert proxy_settings_problems(_aws_profile(tmp_path, monkeypatch), ['us-east-1']) == [
+        MASKED_PROBLEM.format(name='HTTPS_PROXY')], uncovered
+
+
+def test_mfa_not_asked_when_another_region_uses_the_proxy(tmp_path, monkeypatch, proxies):
+    """role_arn with mfa_serial: the proxy is checked with every scanned region before the code is
+    asked (ConfigManager._refuse_retry_settings)."""
+    from kosty.core.exceptions import ConfigValidationError
+    from tests.test_regress_lot177_core import _manager
+    _aws_profile(tmp_path, monkeypatch)
+    manager = _manager(tmp_path, monkeypatch, 'default:\n  aws_profile: p\n  role_arn: arn:aws:iam::111111111111:role/r\n'
+                                              '  mfa_serial: arn:aws:iam::111111111111:mfa/u\n')
+    manager.scan_regions = ['us-east-1', 'eu-west-1']
+    proxies(HTTPS_PROXY=BAD, NO_PROXY=f'.us-east-1.amazonaws.com,{GLOBALS}')
+    with patch.object(type(manager), 'read_mfa_token', return_value='123456') as read, \
+            patch('kosty.providers.aws.assume.assumed_session'), \
+            pytest.raises(ConfigValidationError, match=r'^HTTPS_PROXY is'):
+        manager.get_aws_session(region='us-east-1')
+    assert not read.called

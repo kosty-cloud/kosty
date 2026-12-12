@@ -231,9 +231,10 @@ number or 0, an unencoded `/` in the password, no host: `http://:3128`, a scheme
 variable (a value holding a user name and password is shown as `http://***`, nothing after the
 scheme; percent-encode their special characters: `%2F`, `%23`, `%40`). Both variables botocore
 reads are checked, `HTTPS_PROXY` and `HTTP_PROXY` (the lower-case variable first; an upper-case
-one it shadows is never read), when botocore would use them: for the STS endpoint, another AWS
-endpoint of the partition or an endpoint URL you set (a proxy bypassed for STS alone still serves
-the other services), and, for `HTTP_PROXY`, the instance metadata endpoint, through which botocore
+one it shadows is never read), when botocore would use them: for STS, EC2 and S3 of the first
+region, IAM and the global STS, EC2 of every other scanned region or an endpoint URL you set (a
+proxy bypassed for STS alone, or for the first region's hosts only, still serves the other
+endpoints), and, for `HTTP_PROXY`, the instance metadata endpoint, through which botocore
 fetches instance role credentials (its container credentials fetcher uses no proxy; set
 `AWS_EC2_METADATA_DISABLED=true` or add `169.254.169.254` to `NO_PROXY` when no instance role is
 used). A proxy `NO_PROXY` bypasses for all of them (`*`, `.amazonaws.com`) is never used and not

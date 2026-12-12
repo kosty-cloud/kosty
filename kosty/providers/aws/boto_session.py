@@ -132,7 +132,7 @@ def retry_settings_problems(session: Any, config_manager: Any = None) -> list:
     return problems
 
 
-def proxy_settings_problems(session: Any) -> list:
+def proxy_settings_problems(session: Any, regions: Any = None) -> list:
     """The proxy environment variables botocore cannot use for kosty's AWS calls, one line each
     (empty when none): HTTPS_PROXY=http://[bad (an unclosed IPv6 bracket), a port that is no
     number, an unencoded '/' in the password ... botocore reads them at each request and raises
@@ -159,7 +159,7 @@ def proxy_settings_problems(session: Any) -> list:
     except Exception:  # noqa: BLE001 - no client (said when the session is used), or another botocore
         return []
     proxies = getproxies_environment()
-    targets = _proxy_targets(session)
+    targets = _proxy_targets(session, regions)
     problems = []
     for scheme in ('https', 'http'):
         raw = proxies.get(scheme)
@@ -180,20 +180,26 @@ def proxy_settings_problems(session: Any) -> list:
 _IMDS_URL = 'http://169.254.169.254/'
 
 
-def _proxy_targets(session: Any) -> list:
-    """The URLs botocore may send kosty's requests to, as far as proxies go: the STS endpoint of the
-    session, a non-STS endpoint of its partition (EC2 in its region), the endpoint URLs set in the
-    environment or the AWS profile (botocore's clients read them), and the instance metadata endpoint unless
-    AWS_EC2_METADATA_DISABLED (instance role credentials: botocore fetches them through
-    HTTP_PROXY)."""
+def _proxy_targets(session: Any, regions: Any = None) -> list:
+    """The URLs botocore may send kosty's requests to, as far as proxies go: in the session's region,
+    the STS, EC2 and S3 endpoints; the global endpoints of its partition (IAM; the global STS of the
+    aws partition); the EC2 endpoint of every other scanned region (*regions*: review of lot 188, a
+    NO_PROXY of the first region's hosts, `.us-east-1.amazonaws.com`, let a malformed proxy through);
+    the endpoint URLs set in the environment or the AWS profile (botocore's clients read them); and
+    the instance metadata endpoint unless AWS_EC2_METADATA_DISABLED (instance role credentials:
+    botocore fetches them through HTTP_PROXY)."""
     import os
     region = getattr(session, 'region_name', None) or 'us-east-1'
+    clients = [(service, region) for service in ('sts', 'ec2', 's3', 'iam')]
+    clients += [('ec2', other) for other in dict.fromkeys(regions or []) if isinstance(other, str) and other != region]
     urls = []
-    for service in ('sts', 'ec2'):
+    for service, where in clients:
         try:
-            urls.append(session.client(service, region_name=region)._endpoint.host)
+            urls.append(session.client(service, region_name=where)._endpoint.host)
         except Exception:  # noqa: BLE001 - a client botocore cannot make: said when the session is used
             continue
+    if not region.startswith(('cn-', 'us-gov-', 'us-iso')):
+        urls.append('https://sts.amazonaws.com')   # the aws partition's global STS (no region)
     # (the clients above already use AWS_ENDPOINT_URL and the AWS profile's endpoint_url; another
     # service's own endpoint URL is only in its variable)
     urls += [value for name, value in os.environ.items() if name.startswith('AWS_ENDPOINT_URL') and value]
