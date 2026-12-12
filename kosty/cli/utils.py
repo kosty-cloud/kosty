@@ -169,7 +169,8 @@ def session_or_exit(ctx, config_manager, region=None):
     """Return the configured AWS session, or exit with code 3 (credentials error), 1 for
     retry settings botocore refuses (a configuration error).
 
-    *region* is the scan's first region: STS and the session use it.
+    *region* is the scan's first region: STS and the session use it (the callers set
+    config_manager.scan_regions, every scanned region, for the proxy check).
     """
     import sys
     from ..core.exceptions import AuthenticationError, AWSUnavailableError, ConfigValidationError
@@ -276,6 +277,7 @@ def _resolve_scan_params(ctx, profile, organization, region, max_workers, region
     # output) exit 1 before the credentials too, as in `kosty audit`: they exited 3 (or
     # asked an MFA code first) in per-service and `kosty ai` commands.
     output, save_to = resolve_output(ctx, config_manager, output, save_to)
+    config_manager.scan_regions = scanned   # the proxies of every scanned region are checked (lot 188)
     session = session_or_exit(ctx, config_manager, region=scanned[0])
     org = {
         'organization': settings['organization'],

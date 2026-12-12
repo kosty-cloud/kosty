@@ -988,7 +988,11 @@ class ConfigManager:
     Failing here is intentional — better than a cryptic boto3 error
     halfway through a 20-region org scan.
     """
-    
+
+    # The regions the command scans, set by the CLI before get_aws_session: the proxy variables
+    # botocore would use for any of them are checked (boto_session.proxy_settings_problems).
+    scan_regions: Optional[list] = None
+
     def __init__(self, config_file: Optional[str] = None, profile: str = "default",
                  multi_profile: bool = False, loaded: Optional[tuple] = None):
         self.config_file = config_file
@@ -1631,7 +1635,7 @@ class ConfigManager:
                                                           ignored_profile_retry_mode, proxy_settings_problems,
                                                           retry_settings_problems)
             # (a proxy variable botocore cannot parse: every check failed on it, lot 186)
-            problems = retry_settings_problems(session, self) or proxy_settings_problems(session)
+            problems = retry_settings_problems(session, self) or proxy_settings_problems(session, self.scan_regions)
             if problems:
                 raise ConfigValidationError('\n'.join(problems))
             warning = ignored_profile_retry_mode(session)
@@ -1656,7 +1660,7 @@ class ConfigManager:
             probe = boto3.Session(profile_name=aws_profile) if aws_profile else boto3.Session()
         except Exception:  # noqa: BLE001 - reported when the session is built
             return
-        problems = retry_settings_problems(probe, self) or proxy_settings_problems(probe)
+        problems = retry_settings_problems(probe, self) or proxy_settings_problems(probe, self.scan_regions)
         if problems:
             raise ConfigValidationError('\n'.join(problems))
 

@@ -385,8 +385,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     silently did not run its checks (`chmod 000 services/sns; kosty sns audit`: "SNS: No issues
     found", exit 0).
   - 1 before the scan: every proxy variable botocore reads (`HTTPS_PROXY` and `HTTP_PROXY`, the
-    lower-case one first) is checked when botocore would use it for an endpoint kosty calls (the
-    STS one, another of the partition, an endpoint URL set) or, `HTTP_PROXY`, for the instance
+    lower-case one first) is checked when botocore would use it for an endpoint kosty calls (STS,
+    EC2 and S3 of the first region, IAM and the global STS, EC2 of every other scanned region, an
+    endpoint URL set) or, `HTTP_PROXY`, for the instance
     metadata endpoint (instance role credentials); a proxy `NO_PROXY` bypasses for all of them
     (`*`, `.amazonaws.com`) is never used and not checked, as 3.13.0 ran. So is a value urllib3
     parses but cannot use: no host (`http://:3128`,
@@ -400,8 +401,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     1 for a failed check, 0 when the checks contained it). Except a header value http.client
     refuses: a line break or invalid character in the access key or session token (a `.env` file
     with Windows line ends) is a credentials error, 3, at startup ("The AWS credentials hold a line
-    break or an invalid character ...") and during the scan (3.13.0: 1, the token printed in the
-    errors; now never shown); one in the user agent is a configuration error, 1.
+    break or an invalid character ...") and during the scan (3.13.0: 1 for a token that held it from
+    the start, 0 for a refresh that brought it during the scan; the token printed in the errors, now
+    never shown); one in the user agent is a configuration error, 1.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -3640,8 +3642,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   name and password), written to the JSON report's errors and printed by `--debug`, and the run
   exited 0 (the checks contained the error). Both proxies botocore reads (`HTTPS_PROXY`,
   `HTTP_PROXY`, the lower-case variable first; one it shadows is never read) are parsed before the
-  scan when botocore would use them: for the STS endpoint, an endpoint of the partition other than
-  STS, an endpoint URL set in the environment or the AWS profile, or (`HTTP_PROXY`) the instance
+  scan when botocore would use them: for STS, EC2 and S3 of the first region, the global endpoints
+  of the partition (IAM, the global STS), EC2 of every other scanned region (a `NO_PROXY` of the
+  first region's hosts, `.us-east-1.amazonaws.com`, does not cover them), an endpoint URL set in
+  the environment or the AWS profile, or (`HTTP_PROXY`) the instance
   metadata endpoint botocore fetches instance role credentials from through it (its container
   credentials fetcher uses no proxy); `NO_PROXY` bypassing every one of them (`*`,
   `.amazonaws.com`) leaves the proxy unused and unchecked (review of lot 188: refused, exit 1,
@@ -3740,13 +3744,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **A line break in the access key or session token (review of lot 188):** http.client refuses a
   header value with a CR / LF (a `.env` file with Windows line ends: `AWS_SESSION_TOKEN=...\r`) and
   botocore wraps it as HTTPClientError, which lot 188 counted as AWS out of reach: "AWS STS could
-  not be reached or is throttling ... retry later", exit 5 (3.13.0: 1, every check failing), the
-  token printed in full in the message, the report's errors and `--debug`. A refused header value
+  not be reached or is throttling ... retry later", exit 5, the token printed in full in the
+  message, the report's errors and `--debug` (3.13.0: 1 for a token that held it from the start,
+  every check failing; 0 for a refresh that brought it during the scan, the checks containing the
+  error). A refused header value
   of the access key (Authorization) or the session token is a credentials error: "The AWS
   credentials hold a line break or an invalid character (in the access key or session token):
   check their value, or the .env file they come from", exit 3 at startup (`--profiles` too) and
-  during the scan (the checks stop); one of the user agent (`AWS_SDK_UA_APP_ID`, a botocore
-  `user_agent_extra`) is a configuration error, exit 1. The header value is never shown (every
+  during the scan (the checks stop); one of the user agent (a botocore `user_agent_extra` set by
+  code: botocore cleans the app id it reads) is a configuration error, exit 1. The header value is never shown (every
   recorded error, console line and `--debug` line says `Invalid header value ***`); the other
   HTTPClientError causes still exit 5.
 - **Tests: no network, loudly (review of lot 188):** a test that looks up or connects to a host

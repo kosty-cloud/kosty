@@ -234,6 +234,7 @@ class MultiProfileRunner:
             if not regions:
                 from .exceptions import ConfigValidationError
                 raise ConfigValidationError(f"profile '{profile}': every region is excluded, nothing to scan")
+            config_manager.scan_regions = regions   # the proxies of every scanned region (lot 188)
             session = prepared or config_manager.get_aws_session(region=regions[0])
             from .exceptions import AuthenticationError
             try:
@@ -372,6 +373,7 @@ class MultiProfileRunner:
         if not regions or not (manager.needs_mfa_token() or _chain_asks_mfa(manager)):
             return None   # no prompt possible: resolved in its worker, in parallel
         try:
+            manager.scan_regions = regions   # the proxies of every scanned region (lot 188)
             session = manager.get_aws_session(region=regions[0])
             credentials = session.get_credentials()
             if credentials is None:
