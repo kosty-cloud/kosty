@@ -59,4 +59,8 @@ def _logging_configured(waf, arn) -> bool:
             return True
         except waf.exceptions.WAFNonexistentItemException:
             continue
+        except waf.exceptions.WAFInvalidParameterException:
+            if scope is None:
+                raise
+            continue   # a scope this region / partition does not offer: no such configuration (review of lot 188)
     return False

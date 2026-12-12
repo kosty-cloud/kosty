@@ -83,8 +83,11 @@ def distribution_tenant_uses(session: Any, web_acl_arn: str) -> bool:
     to the caller (the association is then unknown)."""
     cloudfront = session.client('cloudfront')
     for page in iter_pages(cloudfront, 'list_distribution_tenants_by_customization', WebACLArn=web_acl_arn):
-        if page.get('DistributionTenantList'):
-            return True
+        for tenant in page.get('DistributionTenantList') or []:
+            # a tenant whose WebAcl customization is "disable" runs without any ACL (review of lot 188)
+            action = ((tenant.get('Customizations') or {}).get('WebAcl') or {}).get('Action')
+            if action != 'disable':
+                return True
     return False
 
 

@@ -604,6 +604,12 @@ operation: it is the IAM action of `BatchGetDiscoverableRegistryRecord`, which h
 (Amazon Bedrock AgentCore Developer Guide, registry IAM permissions), rated HIGH as
 `agent-registry:GetRegistryRecord`.
 
+`aws-apigateway-009` reports, per REST API, the methods (OPTIONS aside) whose request validator
+checks neither the body nor the parameters, or that have none, among the methods a validator has
+something to check on: declared request parameters or a request model (API Gateway validates the
+required parameters and the body against the method's model). A method without either, such as a
+plain GET, is not reported.
+
 `aws-bedrock-005` / `aws-sagemaker-005` count an interface endpoint of the runtime / API service
 or of its FIPS service (`bedrock-runtime-fips`, `sagemaker.api-fips`), in either partition's
 naming, unless it is deleting, deleted, rejected, failed or expired (it carries no traffic).

@@ -15,7 +15,8 @@ import re
 from typing import Iterable
 
 from kosty.providers.aws.error_utils import (
-    BOTOCORE_CREDENTIAL_MESSAGES, BOTOCORE_CREDENTIALS_FAILURE, CONTAINED_SUFFIX, CREDENTIAL_ERROR_CODES, NOT_AN_AWS_ANSWER, PERMISSION_ERROR_CODES,
+    BOTOCORE_CREDENTIAL_MESSAGES, BOTOCORE_CREDENTIALS_FAILURE, CONTAINED_SUFFIX, INVALID_CREDENTIAL_CHARACTER,
+    INVALID_HEADER_CONFIGURATION, CREDENTIAL_ERROR_CODES, NOT_AN_AWS_ANSWER, PERMISSION_ERROR_CODES,
     TRANSIENT_ERROR_CODES, UNAVAILABLE_ERROR_CODES,
 )
 
@@ -69,6 +70,17 @@ def _recorded_error(message: str):
         message = rest
 
 
+def _record_end(message: str) -> str:
+    """*message* without the suffix a contained error ends with."""
+    return message[:-len(CONTAINED_SUFFIX)].rstrip() if message.endswith(CONTAINED_SUFFIX) else message
+
+
+def _local_failure(message: str) -> bool:
+    """A record error_utils.describe_error marked as a header value http.client refused before
+    sending (the user agent): a configuration error, never "AWS could not be reached" (lot 188)."""
+    return _record_end(str(message)).endswith(INVALID_HEADER_CONFIGURATION)
+
+
 def _botocore_credentials_text(name: str, rest: str) -> bool:
     """A recorded plain exception botocore raises with a credentials meaning (a RuntimeError
     "Credentials were refreshed, but the refreshed credentials are still expired." ...), by its
@@ -99,12 +111,12 @@ def _credentials(message: str) -> bool:
       by its name only;
     - a message recording no type (a bare "organization: access validation failed: ExpiredToken")
       by its text;
-    - any record error_utils.describe_error marked as raised by botocore's credentials code (an
-      unparsable Expiration of a refresh: ParserError, lot 188), as is_credential_error decided.
+    - any record error_utils.describe_error marked as a credentials error is_credential_error
+      decided by origin or content (an unparsable Expiration of a refresh: ParserError; a line
+      break in the access key or session token, which http.client refused in a header: lot 188).
     """
     from kosty.providers.aws.error_utils import is_credential_type
-    text = message[:-len(CONTAINED_SUFFIX)].rstrip() if message.endswith(CONTAINED_SUFFIX) else message
-    if text.endswith(BOTOCORE_CREDENTIALS_FAILURE):
+    if _record_end(message).endswith((BOTOCORE_CREDENTIALS_FAILURE, INVALID_CREDENTIAL_CHARACTER)):
         return True
     name, cls, rest = _recorded_error(message)
     if name is not None and _botocore_credentials_text(name, rest):
@@ -161,6 +173,8 @@ def is_unreachable_error(message) -> bool:
     """A recorded error meaning AWS could not answer: unreachable, failing (5xx)
     or throttling after the retries (exit 5 for a check that failed)."""
     text = str(message)
+    if _local_failure(text):
+        return False
     return _mentions(text, _TRANSIENT_CODES) or bool(_HTTP_UNANSWERED.search(text))
 
 
@@ -222,7 +236,8 @@ def exit_code_for_errors(errors: Iterable[str]) -> int:
         return CREDENTIALS_ERROR
     if any(_permission(e) for e in errors):
         return PERMISSION_DENIED
-    if any(_mentions(e, UNAVAILABLE_ERROR_CODES) and CONTAINED_MARKER not in e for e in errors):
+    if any(_mentions(e, UNAVAILABLE_ERROR_CODES) and CONTAINED_MARKER not in e and not _local_failure(e)
+           for e in errors):
         return SERVICE_UNAVAILABLE
     # An organization scan that could not start failed outright too: throttled
     # or unreachable Organizations is "service unavailable" (5), as for an account.

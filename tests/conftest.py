@@ -310,6 +310,43 @@ def _isolate_aws_environment(monkeypatch, tmp_path_factory):
     _isolate(monkeypatch, _empty_aws_dir(tmp_path_factory))
 
 
+_LOOPBACK_HOSTS = ('127.0.0.1', 'localhost', '::1', None, '')
+
+
+def _loopback(host) -> bool:
+    return host in _LOOPBACK_HOSTS or str(host).startswith('127.')
+
+
+@pytest.fixture(autouse=True)
+def _fail_on_network_access(monkeypatch):
+    """The suite is offline: a connection or name lookup of a host other than the loopback is refused
+    (OSError, as a network down) and fails the test, whatever the code under test did with the
+    error (kosty contains it and goes on: a test reaching the real STS could pass). An external
+    network guard (netguard) only logged such attempts; review of lot 188."""
+    import socket
+    attempts = []
+    connect, getaddrinfo = socket.socket.connect, socket.getaddrinfo
+
+    def guarded_connect(sock, address):
+        if isinstance(address, tuple) and not _loopback(address[0]):
+            attempts.append(f'connect {address[0]}')
+            raise OSError(f'test network guard: {address[0]} is not the loopback')
+        return connect(sock, address)
+
+    def guarded_getaddrinfo(host, *args, **kwargs):
+        if not _loopback(host):
+            attempts.append(f'getaddrinfo {host}')
+            raise socket.gaierror(f'test network guard: {host} is not the loopback')
+        return getaddrinfo(host, *args, **kwargs)
+    monkeypatch.setattr(socket.socket, 'connect', guarded_connect)
+    monkeypatch.setattr(socket, 'getaddrinfo', guarded_getaddrinfo)
+    yield attempts
+    monkeypatch.setattr(socket.socket, 'connect', connect)   # before teardown of other fixtures
+    monkeypatch.setattr(socket, 'getaddrinfo', getaddrinfo)
+    if attempts:
+        pytest.fail(f'the test tried to reach the network: {sorted(set(attempts))[:5]}')
+
+
 @pytest.fixture(autouse=True)
 def _fail_on_silent_aws_gaps():
     """A hand-made session asked for a service the test did not provide, or a

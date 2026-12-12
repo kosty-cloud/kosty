@@ -68,12 +68,20 @@ def proxies(monkeypatch):
     return set_
 
 
+IMDS_ON = {'AWS_EC2_METADATA_DISABLED': 'false'}
+
+
 @pytest.mark.parametrize('env, name', [
+    # STS alone bypassed: every other service still goes through the proxy
     ({'HTTPS_PROXY': LEAK, 'NO_PROXY': 'sts.us-east-1.amazonaws.com,sts.amazonaws.com'}, 'HTTPS_PROXY'),
-    ({'HTTPS_PROXY': LEAK, 'NO_PROXY': '*'}, 'HTTPS_PROXY'),
-    ({'https_proxy': LEAK, 'no_proxy': '.amazonaws.com'}, 'https_proxy'),
-    ({'HTTP_PROXY': LEAK}, 'HTTP_PROXY'),                    # used by http:// endpoints (AWS_ENDPOINT_URL)
-    ({'HTTP_PROXY': LEAK, 'HTTPS_PROXY': 'http://127.0.0.1:3128'}, 'HTTP_PROXY'),
+    ({'https_proxy': LEAK, 'no_proxy': 'sts.amazonaws.com,.sts.us-east-1.amazonaws.com'}, 'https_proxy'),
+    # HTTP_PROXY: the instance metadata endpoint (instance role credentials) uses it ...
+    ({'HTTP_PROXY': LEAK, **IMDS_ON}, 'HTTP_PROXY'),
+    ({'HTTP_PROXY': LEAK, 'HTTPS_PROXY': 'http://127.0.0.1:3128', **IMDS_ON}, 'HTTP_PROXY'),
+    ({'HTTP_PROXY': LEAK, 'NO_PROXY': '.amazonaws.com', **IMDS_ON}, 'HTTP_PROXY'),
+    # ... and so do http:// endpoints (AWS_ENDPOINT_URL, one service's, a profile's endpoint_url)
+    ({'HTTP_PROXY': LEAK, 'AWS_ENDPOINT_URL': 'http://localhost:9'}, 'HTTP_PROXY'),
+    ({'HTTP_PROXY': LEAK, 'AWS_ENDPOINT_URL_S3': 'http://localhost:9'}, 'HTTP_PROXY'),
 ], ids=str)
 def test_every_proxy_variable_is_checked(tmp_path, monkeypatch, proxies, env, name):
     """Observed (5a33305, audit 50): [] whenever STS bypassed the proxy (NO_PROXY) or used the
@@ -83,9 +91,31 @@ def test_every_proxy_variable_is_checked(tmp_path, monkeypatch, proxies, env, na
     assert proxy_settings_problems(_aws_profile(tmp_path, monkeypatch)) == [MASKED_PROBLEM.format(name=name)]
 
 
+@pytest.mark.parametrize('env', [
+    {'HTTPS_PROXY': BAD, 'NO_PROXY': '*'}, {'HTTPS_PROXY': BAD, 'no_proxy': '.amazonaws.com'},
+    {'HTTPS_PROXY': BAD, 'NO_PROXY': 'amazonaws.com'}, {'HTTP_PROXY': BAD, 'NO_PROXY': '*', **IMDS_ON},
+    {'HTTP_PROXY': BAD, 'NO_PROXY': '.amazonaws.com,169.254.169.254', **IMDS_ON},
+    {'HTTP_PROXY': BAD},                    # https endpoints, no instance metadata (disabled): never used
+    {'HTTP_PROXY': BAD, 'AWS_CONTAINER_CREDENTIALS_FULL_URI': 'http://169.254.170.2/c'},   # no proxy for it
+], ids=str)
+def test_proxy_no_aws_request_uses_passes(tmp_path, monkeypatch, proxies, env):
+    """Review of lot 188: a malformed proxy NO_PROXY bypasses for every endpoint kosty calls (and the
+    instance metadata one) is never used by botocore: 3.13.0 / 5a33305 ran, so does kosty."""
+    from kosty.providers.aws.boto_session import proxy_settings_problems
+    proxies(**env)
+    assert proxy_settings_problems(_aws_profile(tmp_path, monkeypatch)) == []
+
+
+def test_profile_endpoint_url_is_a_target(tmp_path, monkeypatch, proxies):
+    from kosty.providers.aws.boto_session import proxy_settings_problems
+    proxies(HTTP_PROXY=LEAK)
+    session = _aws_profile(tmp_path, monkeypatch, endpoint_url='http://localhost:9')
+    assert proxy_settings_problems(session) == [MASKED_PROBLEM.format(name='HTTP_PROXY')]
+
+
 def test_both_schemes_said(tmp_path, monkeypatch, proxies):
     from kosty.providers.aws.boto_session import proxy_settings_problems
-    proxies(HTTPS_PROXY=BAD, http_proxy=LEAK, NO_PROXY='*')
+    proxies(HTTPS_PROXY=BAD, http_proxy=LEAK, **IMDS_ON)
     assert proxy_settings_problems(_aws_profile(tmp_path, monkeypatch)) == [
         f"HTTPS_PROXY is '{BAD}': not a proxy URL botocore can use (Invalid IPv6 URL); write http://host:port,"
         " or unset it", MASKED_PROBLEM.format(name='http_proxy')]
@@ -94,7 +124,11 @@ def test_both_schemes_said(tmp_path, monkeypatch, proxies):
 @pytest.mark.parametrize('env', [
     {},
     {'HTTPS_PROXY': 'http://127.0.0.1:3128', 'HTTP_PROXY': 'http://user:pw@proxy.example:8080'},
-    {'HTTP_PROXY': 'proxy.example:8080', 'NO_PROXY': '*'},       # botocore adds http://
+    {'HTTP_PROXY': 'proxy.example:8080', **IMDS_ON},           # botocore adds http://
+    # used as written (review of lot 188: refused as "a scheme botocore does not read")
+    {'HTTPS_PROXY': 'http://proxy:3128//'}, {'HTTPS_PROXY': '//proxy:3128'}, {'HTTPS_PROXY': '//proxy:3128//x'},
+    {'HTTPS_PROXY': 'http://u:p@proxy:3128//'}, {'HTTPS_PROXY': 'https://proxy:3128/a://b'},
+    {'HTTPS_PROXY': '//proxy:3128/a://b'},
     {'HTTPS_PROXY': BAD, 'https_proxy': 'http://127.0.0.1:3128'},   # never read: urllib reads the lower case one
     {'HTTP_PROXY': BAD, 'http_proxy': 'http://127.0.0.1:3128'},
     {'HTTPS_PROXY': '', 'HTTP_PROXY': ''},
@@ -193,7 +227,8 @@ def test_proxy_user_info_masked_where_urllib3_quotes_a_piece(proxies):
                     " a valid host or port")
     assert describe_error(ValueError('user alice:S3/cr3t, carol:x%2Fy, carol:x/y')) == 'ValueError: user ***, ***, ***'
     assert describe_error(ValueError('dave:zz')) == 'ValueError: dave:zz'   # FTP_PROXY: not read by botocore
-    assert describe_error(ValueError('x cr3t y')) == 'ValueError: x *** y'   # a piece of 4 characters
+    # what follows a '/' of the password is no piece (urllib3 never quotes it alone; review of lot 188)
+    assert describe_error(ValueError('x cr3t y')) == 'ValueError: x cr3t y'
     proxies(https_proxy='http://a:b@h')   # short pieces stay (3 characters or fewer: no meaning alone)
     assert describe_error(ValueError('a:b')) == 'ValueError: a:b'
     proxies(https_proxy='http://proxyhost:3128')   # no user info: nothing of it masked
@@ -439,9 +474,12 @@ def test_acm_lists_acme_and_n2_certificates():
     assert contained.messages == []
 
 
-def test_acm_n2_listing_error_keeps_the_others():
-    """A pass AWS refuses (a partition without N2 roots) is recorded; the certificates of the
-    other pass are still reported."""
+@pytest.mark.parametrize('code, recorded', [('ThrottlingException', True), ('ValidationException', False),
+                                            ('InvalidArgsException', False)])
+def test_acm_n2_listing_error_keeps_the_others(code, recorded):
+    """A pass AWS refuses is recorded and the certificates of the other pass are still reported; an
+    N2 filter this ACM does not take (ValidationException / InvalidArgsException) means no N2
+    certificate there, not an error (review of lot 188)."""
     from kosty.providers.aws.services.acm.check_expiring_certificates import ALL_KEY_TYPES, check_expiring_certificates
     if not _acm_new_filters():
         pytest.skip('botocore without the ACM origin / root filters')
@@ -450,12 +488,30 @@ def test_acm_n2_listing_error_keeps_the_others():
     base = {'CertificateStatuses': ['ISSUED', 'EXPIRED'], 'Includes': {'keyTypes': ALL_KEY_TYPES},
             'CertificateKeyPairOrigins': ['AWS_MANAGED', 'ACME', 'CUSTOMER_PROVIDED']}
     acm.add_response('list_certificates', {'CertificateSummaryList': [_cert('plain', 2)]}, base)
-    acm.add_client_error('list_certificates', 'ValidationException', expected_params={
+    acm.add_client_error('list_certificates', code, expected_params={
         **base, 'RootHierarchyTypes': ['N2_AMAZON_MANAGED', 'N2_SFG2_AMAZON_MANAGED']})
     with aws, collect_contained_errors('aws-acm-001', 'us-east-1') as contained:
         findings = check_expiring_certificates(session=aws.session, region='us-east-1')
     assert [f.resource_id for f in findings] == ['plain.example.com']
-    assert len(contained.messages) == 1 and 'ValidationException' in contained.messages[0]
+    assert [code in m for m in contained.messages] == ([True] if recorded else [])
+
+
+@pytest.mark.parametrize('code', ['ValidationException', 'InvalidArgsException'])
+def test_acm_origin_filter_refused_falls_back_to_the_plain_listing(code):
+    """Review of lot 188: an ACM that does not take CertificateKeyPairOrigins answered the first
+    listing with an error: no certificate of the region was reported. The 3.13.0 listing instead."""
+    from kosty.providers.aws.services.acm.check_expiring_certificates import ALL_KEY_TYPES, check_expiring_certificates
+    if not _acm_new_filters():
+        pytest.skip('botocore without the ACM origin / root filters')
+    aws = StubbedAWS()
+    acm = aws.stub('acm')
+    plain = {'CertificateStatuses': ['ISSUED', 'EXPIRED'], 'Includes': {'keyTypes': ALL_KEY_TYPES}}
+    acm.add_client_error('list_certificates', code, expected_params={
+        **plain, 'CertificateKeyPairOrigins': ['AWS_MANAGED', 'ACME', 'CUSTOMER_PROVIDED']})
+    acm.add_response('list_certificates', {'CertificateSummaryList': [_cert('plain', 2)]}, plain)
+    with aws, collect_contained_errors('aws-acm-001', 'us-east-1') as contained:
+        findings = check_expiring_certificates(session=aws.session, region='us-east-1')
+    assert [f.resource_id for f in findings] == ['plain.example.com'] and contained.messages == []
 
 
 def test_acm_first_listing_error_keeps_the_n2_one():
@@ -587,6 +643,17 @@ def test_waf001_distribution_tenant_is_an_association():
     assert _waf001_cloudfront(tenants=[_tenant(_acl('cf', 'global')['ARN'])]) == ([], [])
 
 
+def test_waf001_disabled_tenant_is_no_association():
+    """Review of lot 188: a tenant whose WebAcl customization is "disable" runs without the ACL."""
+    from tests.test_regress_s3_waf_acm_ssm import _acl
+    disabled = _tenant(_acl('cf', 'global')['ARN'])
+    disabled['Customizations'] = {'WebAcl': {'Action': 'disable'}}
+    assert _waf001_cloudfront(tenants=[disabled]) == (['cf'], [])
+    assert _waf001_cloudfront(tenants=[disabled, _tenant(_acl('cf', 'global')['ARN'])]) == ([], [])
+    no_customization = dict(disabled, Customizations={})   # listed by the filter: trusted
+    assert _waf001_cloudfront(tenants=[no_customization]) == ([], [])
+
+
 def test_waf001_cloudfront_acl_used_by_nothing_still_reported():
     assert _waf001_cloudfront() == (['cf'], [])
     # a type the API does not offer here: nothing attached through it
@@ -659,6 +726,17 @@ def test_waf004_no_logging_at_all_still_reported():
     assert _waf004([(None, 'none'), ('SECURITY_LAKE', 'none'), ('CLOUDWATCH_TELEMETRY_RULE_MANAGED', 'none')]) == (['a'], [])
 
 
+def test_waf004_scope_not_offered_is_no_configuration():
+    """Review of lot 188: WAFInvalidParameterException on a managed LogScope (not offered here) means
+    no such configuration, not an unknown answer."""
+    assert _waf004([(None, 'none'), ('SECURITY_LAKE', 'WAFInvalidParameterException'),
+                    ('CLOUDWATCH_TELEMETRY_RULE_MANAGED', 'none')]) == (['a'], [])
+    assert _waf004([(None, 'none'), ('SECURITY_LAKE', 'WAFInvalidParameterException'),
+                    ('CLOUDWATCH_TELEMETRY_RULE_MANAGED', 'found')]) == ([], [])
+    reported, messages = _waf004([(None, 'WAFInvalidParameterException')])   # the customer's own: unknown
+    assert reported == [] and len(messages) == 1
+
+
 @pytest.mark.parametrize('failing', ['SECURITY_LAKE', 'CLOUDWATCH_TELEMETRY_RULE_MANAGED'])
 def test_waf004_scope_error_is_unknown(failing):
     answers = [(None, 'none')]
@@ -693,16 +771,21 @@ BODY = {'id': 'v1', 'name': 'body', 'validateRequestBody': True, 'validateReques
 NOTHING = {'id': 'v0', 'name': 'nothing', 'validateRequestBody': False, 'validateRequestParameters': False}
 
 
+MODEL = {'requestModels': {'application/json': 'Order'}}
+QUERY = {'requestParameters': {'method.request.querystring.id': True}}
+
+
 def test_apigw009_validator_no_method_uses():
     """Observed (5a33305, audit 50 fork A): an API with a validator object was clean, whatever its
     methods used."""
-    assert _apigw009([BODY], [('/orders', {'POST': {'httpMethod': 'POST', 'authorizationType': 'NONE'}})]) == [
+    assert _apigw009([BODY], [('/orders', {'POST': {'httpMethod': 'POST', 'authorizationType': 'NONE', **MODEL}})]) == [
         ('orders', 'No request validation on 1 method(s): POST /orders')]
 
 
 def test_apigw009_methods_validated_or_not():
-    methods = [('/orders', {'POST': {'requestValidatorId': 'v1'}, 'OPTIONS': {}, 'GET': {'requestValidatorId': 'v0'}}),
-               ('/orders/{id}', {'PUT': {}, 'DELETE': {'requestValidatorId': 'gone'}}),
+    methods = [('/orders', {'POST': {'requestValidatorId': 'v1', **MODEL}, 'OPTIONS': {**QUERY},
+                            'GET': {'requestValidatorId': 'v0', **QUERY}}),
+               ('/orders/{id}', {'PUT': {**MODEL}, 'DELETE': {'requestValidatorId': 'gone', **QUERY}}),
                ('/', None)]
     assert _apigw009([BODY, NOTHING], methods) == [
         ('orders', 'No request validation on 3 method(s): GET /orders, PUT /orders/{id}, DELETE /orders/{id}')]
@@ -712,13 +795,22 @@ PARAMS = {'id': 'v2', 'name': 'params', 'validateRequestBody': False, 'validateR
 
 
 def test_apigw009_every_method_validated_or_none():
-    assert _apigw009([BODY], [('/orders', {'POST': {'requestValidatorId': 'v1'}, 'OPTIONS': {}})]) == []
-    assert _apigw009([PARAMS], [('/orders', {'GET': {'requestValidatorId': 'v2'}})]) == []   # parameters only
+    assert _apigw009([BODY], [('/orders', {'POST': {'requestValidatorId': 'v1', **MODEL}, 'OPTIONS': {}})]) == []
+    assert _apigw009([PARAMS], [('/orders', {'GET': {'requestValidatorId': 'v2', **QUERY}})]) == []   # parameters only
     assert _apigw009([], [('/', {})]) == []   # nothing to validate
 
 
+def test_apigw009_nothing_to_validate_not_reported():
+    """Review of lot 188: a method without request parameters nor request model (a plain GET, a POST
+    whose body has no model) gives a validator nothing to check: every REST API has some."""
+    assert _apigw009([], [('/', {'GET': {}, 'POST': {'requestParameters': {}, 'requestModels': {}}}),
+                          ('/health', {'GET': {'httpMethod': 'GET'}})]) == []
+    assert _apigw009([], [('/', {'GET': {}}), ('/items', {'GET': {**QUERY}})]) == [
+        ('orders', 'No request validation on 1 method(s): GET /items')]
+
+
 def test_apigw009_many_methods_cut():
-    methods = [(f'/p{i}', {'POST': {}}) for i in range(7)]
+    methods = [(f'/p{i}', {'POST': {**MODEL}}) for i in range(7)]
     assert _apigw009([], methods) == [
         ('orders', 'No request validation on 7 method(s): POST /p0, POST /p1, POST /p2, POST /p3, POST /p4, …')]
 
@@ -886,7 +978,9 @@ def test_sg004_every_world_open_database_port_named():
     PostgreSQL port open to ::/0 by a second rule not named."""
     assert _sg004([_rule(3306, 3306, ['0.0.0.0/0']), _rule(22, 22, ['0.0.0.0/0']), _rule(5432, 5432, v6=['::/0']),
                    _rule(1433, 1433, ['10.0.0.0/8'])]) == [
-        'Database ports open to 0.0.0.0/0 and ::/0 (ports 3306, 5432)']
+        'Database ports open to 0.0.0.0/0 (ports 3306) and ::/0 (ports 5432)']   # each source its ports
+    assert _sg004([_rule(3306, 3306, ['0.0.0.0/0']), _rule(5432, 5432, ['0.0.0.0/0'], ['::/0'])]) == [
+        'Database ports open to 0.0.0.0/0 (ports 3306, 5432) and ::/0 (ports 5432)']
 
 
 def test_sg004_neighbours():
@@ -1038,8 +1132,8 @@ def test_unusable_proxy_values_refused(tmp_path, monkeypatch, proxies, value, re
 @pytest.mark.parametrize('value', ['http://u:p@', 'http://alice:S3cr3t@:3128'])
 def test_unusable_proxy_with_user_info_masked(tmp_path, monkeypatch, proxies, value):
     from kosty.providers.aws.boto_session import proxy_settings_problems
-    proxies(HTTP_PROXY=value)
-    assert proxy_settings_problems(_aws_profile(tmp_path, monkeypatch)) == [MASKED_PROBLEM.format(name='HTTP_PROXY')]
+    proxies(HTTPS_PROXY=value)
+    assert proxy_settings_problems(_aws_profile(tmp_path, monkeypatch)) == [MASKED_PROBLEM.format(name='HTTPS_PROXY')]
 
 
 @pytest.mark.parametrize('value', ['http://h:3128', 'h:3128', 'https://h', 'http://[::1]:3128', 'http://h:3128/',
@@ -1056,10 +1150,10 @@ def test_empty_host_proxy_with_role_arn_is_a_config_error(tmp_path, monkeypatch,
     from tests.test_regress_lot177_core import _manager
     _aws_profile(tmp_path, monkeypatch)
     manager = _manager(tmp_path, monkeypatch, 'default:\n  aws_profile: p\n  role_arn: arn:aws:iam::111111111111:role/r\n')
-    proxies(HTTP_PROXY='http://:3128')
+    proxies(HTTPS_PROXY='http://:3128')
     with patch('kosty.providers.aws.assume.assumed_session') as assume, pytest.raises(ConfigValidationError) as caught:
         manager.get_aws_session(region='us-east-1')
-    assert str(caught.value).startswith("HTTP_PROXY is 'http://:3128': not a proxy URL botocore can use (no host)")
+    assert str(caught.value).startswith("HTTPS_PROXY is 'http://:3128': not a proxy URL botocore can use (no host)")
     assert not assume.called and 'Failed' not in capsys.readouterr().err
 
 
@@ -1106,3 +1200,246 @@ def test_credentials_type_from_botocore_needs_no_marker():
     record = describe_error(caught.value)
     assert record.startswith('CredentialRetrievalError: ') and not record.endswith(')')
     assert exit_code_for_errors([f'aws-ec2-001 [us-east-1]: {record}']) == 3
+
+
+# --------------------------------------------------------------------------------------------------
+# Review of lot 188
+# --------------------------------------------------------------------------------------------------
+TOKEN = 'SECRETTOKENVALUE'
+
+
+def _header_failure(**kwargs):
+    """The HTTPClientError of an STS call whose credentials / config http.client refuses in a header
+    (raised before any connection: the endpoint is never reached)."""
+    import boto3
+    from botocore.config import Config
+    creds = {'aws_access_key_id': 'AKIAFAKEFAKEFAKEFAKE', 'aws_secret_access_key': 'fake', **kwargs.pop('creds', {})}
+    config = Config(retries={'max_attempts': 0}, **kwargs)
+    client = boto3.Session(region_name='us-east-1', **creds).client('sts', endpoint_url='http://127.0.0.1:9',
+                                                                    config=config)
+    try:
+        client.get_caller_identity()
+    except Exception as exc:   # noqa: BLE001
+        return exc
+    raise AssertionError('no error')
+
+
+CREDENTIAL_HEADERS = [{'aws_session_token': TOKEN + '\n'}, {'aws_session_token': TOKEN + '\r'},
+                      {'aws_access_key_id': 'AKIA' + TOKEN + '\n'}]
+
+
+@pytest.mark.parametrize('creds', CREDENTIAL_HEADERS, ids=['token LF', 'token CR', 'access key LF'])
+def test_invalid_credential_header_is_a_credentials_error(creds):
+    """Review of lot 188: a CR / LF in AWS_SESSION_TOKEN (a CRLF .env file) made http.client refuse the
+    header, botocore wrapped it as HTTPClientError: "AWS STS could not be reached ... retry later",
+    exit 5 (3.13.0: 1), the token printed. A credentials error (3), the value never shown."""
+    from kosty.core.exit_codes import exit_code_for_errors
+    from kosty.providers.aws.error_utils import (describe_error, handle_check_error, invalid_header_value,
+                                                 is_credential_error, is_unavailable_error, mask_secrets,
+                                                 record_check_error)
+    exc = _header_failure(creds=creds)
+    assert type(exc).__name__ == 'HTTPClientError' and TOKEN in str(exc)
+    assert invalid_header_value(exc) == 'credentials'
+    assert is_credential_error(exc) and not is_unavailable_error(exc)
+    record = describe_error(exc)
+    assert TOKEN not in record and TOKEN not in mask_secrets(exc)
+    assert record.endswith('in the access key or session token: check its value, or the .env file it comes from)')
+    assert exit_code_for_errors([f'aws-ec2-001 [us-east-1]: {record}']) == 3
+    with collect_contained_errors('aws-ec2-001', 'us-east-1') as collector:
+        with pytest.raises(type(exc)):
+            handle_check_error(exc)   # the check stops
+        record_check_error(exc)       # a section records it: still 3
+    assert exit_code_for_errors(collector.messages) == 3
+
+
+def test_invalid_user_agent_header_is_a_configuration_error():
+    from kosty.core.engine import _as_unreachable_scan
+    from kosty.core.exit_codes import exit_code_for_errors
+    from kosty.providers.aws.error_utils import (describe_error, invalid_header_value, is_credential_error,
+                                                 is_unavailable_error)
+    exc = _header_failure(user_agent_extra='a\nb')
+    assert invalid_header_value(exc) == 'config'
+    assert not is_credential_error(exc) and not is_unavailable_error(exc)
+    record = f'aws-ec2-001 [us-east-1]: {describe_error(exc)}'
+    assert 'Boto3/' not in record and record.endswith('in the user agent: a configuration error)')
+    assert exit_code_for_errors([record]) == 1   # a check that failed on it: not "AWS not reached"
+    contained = record + ' (check continued; results may be incomplete)'
+    assert exit_code_for_errors(_as_unreachable_scan([contained])) == 0
+
+
+def test_other_http_client_errors_stay_unavailable():
+    from botocore.exceptions import HTTPClientError
+    from kosty.providers.aws.error_utils import invalid_header_value, is_unavailable_error
+    for inner in (ValueError('No host specified.'), ValueError("Invalid header name b'x y'")):
+        exc = HTTPClientError(error=inner)
+        assert invalid_header_value(exc) == '' and is_unavailable_error(exc)
+    assert invalid_header_value(ValueError("Invalid header value b'x'")) == ''   # not botocore's wrapper
+
+
+@pytest.mark.parametrize('env', [{'AWS_SESSION_TOKEN': TOKEN + '\r'}, {'AWS_SESSION_TOKEN': TOKEN + '\n'}],
+                         ids=['CR', 'LF'])
+@pytest.mark.parametrize('args', [['ec2', 'audit', '--region', 'us-east-1'],
+                                  ['audit', '--profiles', '--output', 'console']], ids=' '.join)
+def test_invalid_credential_header_at_startup(tmp_path, monkeypatch, env, args):
+    """Startup: exit 3 with the hint, the token never printed (3.13.0: 1, 5a33305: 5)."""
+    from click.testing import CliRunner
+    from kosty.cli import cli
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'kosty.yaml').write_text('profiles:\n  a: {}\n', encoding='utf-8')
+    monkeypatch.setenv('AWS_ACCESS_KEY_ID', 'AKIAFAKEFAKEFAKEFAKE')
+    monkeypatch.setenv('AWS_SECRET_ACCESS_KEY', 'fake')
+    monkeypatch.setenv('AWS_ENDPOINT_URL', 'http://127.0.0.1:9')
+    monkeypatch.setenv('AWS_MAX_ATTEMPTS', '1')
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    with patch('kosty.core.engine_scanner.EngineScanner', side_effect=AssertionError('the scan started')), \
+            patch('kosty.core.multi_profile_runner.EngineScanner', side_effect=AssertionError('the scan started')):
+        outcome = CliRunner().invoke(cli, ['--config-file', 'kosty.yaml', *args])
+    assert outcome.exit_code == 3, outcome.output
+    assert 'line break or an invalid character' in outcome.output and TOKEN not in outcome.output
+    assert 'could not be reached' not in outcome.output and 'scan started' not in outcome.output
+    for path in tmp_path.rglob('*.json'):
+        assert TOKEN not in path.read_text(errors='replace')
+
+
+def test_invalid_user_agent_at_startup_exits_1(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+    from kosty.cli import cli
+    exc = _header_failure(user_agent_extra='a\nb')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('AWS_ACCESS_KEY_ID', 'AKIAFAKEFAKEFAKEFAKE')
+    monkeypatch.setenv('AWS_SECRET_ACCESS_KEY', 'fake')
+    with patch('kosty.providers.aws.session_utils.get_account_id', side_effect=exc):
+        outcome = CliRunner().invoke(cli, ['ec2', 'audit', '--region', 'us-east-1'])
+    assert outcome.exit_code == 1, outcome.output
+    assert 'user agent' in outcome.output and 'Boto3/' not in outcome.output
+
+
+def test_invalid_credential_header_mid_scan_exits_3():
+    """Mid-scan (a refreshed token with a line break): the check stops, exit 3, nothing printed of it."""
+    import botocore.credentials as bc
+    import botocore.session
+    from kosty.core.engine import ScanEngine
+    from kosty.core.exit_codes import exit_code_for_errors
+    from tests.test_regress_lot127_core import _entry
+
+    def check(session, region, **kwargs):
+        from kosty.providers.aws.error_utils import handle_check_error
+        core = botocore.session.get_session()
+        core._credentials = bc.Credentials('AKIAFAKEFAKEFAKEFAKE', 's', TOKEN + '\r\n')
+        ec2 = core.create_client('ec2', region_name='us-east-1', endpoint_url='http://127.0.0.1:9')
+        try:
+            ec2.describe_volumes()
+        except Exception as exc:   # noqa: BLE001 - the check convention
+            handle_check_error(exc)
+        return []
+    with patch('kosty.providers.aws.boto_session.wrap_session', lambda session, config_manager=None: session):
+        _findings, errors = ScanEngine(max_workers=1)._run_tasks([(_entry('aws-test-001', check), 'us-east-1')],
+                                                                 object(), debug=True)
+    assert len(errors) == 1 and TOKEN not in errors[0] and exit_code_for_errors(errors) == 3
+
+
+def test_auth_summary_hides_the_header_value():
+    from kosty.core.config import _summarize_auth_error
+    text = _summarize_auth_error(_header_failure(creds={'aws_session_token': TOKEN + '\n'}))
+    assert TOKEN not in text and 'access key or session token' in text
+
+
+@pytest.mark.parametrize('case', ['create_from_metadata', 'arity', 'provider'])
+def test_programming_errors_in_botocore_credentials_are_not_credentials(case):
+    """Review of lot 188: the origin rule took any error of botocore.credentials for credentials (3);
+    only a refresh answer it cannot store (_set_from_data) is."""
+    import botocore.credentials as bc
+    from kosty.core.exit_codes import exit_code_for_errors
+    from kosty.providers.aws.error_utils import describe_error, is_credential_error
+    soon = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=60)).isoformat()
+    good = {'access_key': 'a', 'secret_key': 'b', 'token': 'c', 'expiry_time': soon}
+    try:
+        if case == 'create_from_metadata':
+            bc.RefreshableCredentials.create_from_metadata(metadata={}, refresh_using=lambda: good, method='x')
+        elif case == 'arity':
+            bc.RefreshableCredentials.create_from_metadata(
+                metadata=good, refresh_using=lambda needed: good, method='x').get_frozen_credentials()
+        else:
+            bc.AssumeRoleProvider(load_config=None, client_creator=None, cache={}, profile_name='x').load()
+    except Exception as exc:   # noqa: BLE001
+        error = exc
+    assert not is_credential_error(error)
+    assert exit_code_for_errors([f'aws-ec2-001 [us-east-1]: {describe_error(error)}']) == 1
+
+
+@pytest.mark.parametrize('proxy, text', [
+    ('http://admin:Expired/Token@p:1', 'An error occurred (ExpiredToken) when calling the GetCallerIdentity operation: x'),
+    ('http://proxyuser:S3cret/role@proxy:3128', 'AssumeRole failed for arn:aws:iam::123456789012:role/proxyuser-role'),
+    (None, 'An error occurred (ValidationException): https://example.com/path?email=bob@example.com is invalid'),
+    (None, 'git::https://github.com/org/repo.git@v1.2 not found'),
+    (None, 's3://bucket/key@2024 not found, https://a.b/c,d@e.f'),
+    (None, 'see https://docs.aws.amazon.com/x#a@b'),
+])
+def test_mask_leaves_other_text(proxies, proxy, text):
+    """Review of lot 188: the pieces after a '/' of a proxy password (`Token` masked the code of
+    `(ExpiredToken)`, changing the exit code read from the record; `role` mangled ARNs) and an '@' of
+    a path or query taken for user info."""
+    from kosty.core.exit_codes import exit_code_for_errors
+    from kosty.providers.aws.error_utils import mask_secrets
+    if proxy:
+        proxies(HTTPS_PROXY=proxy)
+    assert mask_secrets(text) == text
+    if 'ExpiredToken' in text:
+        assert exit_code_for_errors([f'aws-ec2-001 [us-east-1]: ClientError: {mask_secrets(text)}']) == 3
+
+
+@pytest.mark.parametrize('proxy, quoted', [('http://alice:pa?ss@h:1', "'alice:pa'"), ('http://alice:pa#ss@h:1', "'alice:pa'"),
+                                           ('http://alice:S3/cr3t@h:1', "'alice:S3'")])
+def test_mask_the_part_urllib3_quotes(proxies, proxy, quoted):
+    from kosty.providers.aws.error_utils import mask_secrets
+    proxies(HTTPS_PROXY=proxy)
+    assert mask_secrets(f'Failed to parse: {quoted} is not a valid host or port') == \
+        "Failed to parse: '***' is not a valid host or port"
+
+
+def test_network_guard_fails_the_test(_fail_on_network_access):
+    """Review of lot 188: the conftest guard refuses a non-loopback lookup or connection (the test
+    fails at teardown); this test empties its record after checking it."""
+    import socket
+    with pytest.raises(OSError):
+        socket.getaddrinfo('sts.us-east-1.amazonaws.com', 443)
+    sock = socket.socket()
+    try:
+        with pytest.raises(OSError):
+            sock.connect(('192.0.2.1', 443))
+    finally:
+        sock.close()
+    socket.getaddrinfo('127.0.0.1', 9)   # the loopback is allowed
+    assert _fail_on_network_access == ['getaddrinfo sts.us-east-1.amazonaws.com', 'connect 192.0.2.1']
+    _fail_on_network_access.clear()
+
+
+@pytest.mark.parametrize('proxy, text, shown', [
+    # botocore's own mask_proxy_url leaves what follows a '?' / '#' of the password, spaces included
+    ('http://69XYKWK:#55V9YJ75 6V@127.0.0.1:9', 'Failed to connect to proxy URL: "http://***#55V9YJ75 ***@127.0.0.1:9"',
+     'Failed to connect to proxy URL: "***@127.0.0.1:9"'),
+    ('https:///6*XZZQV:67 ~9,5_7,J,WK2@[::1]:9', 'proxy URL: "https:///6*XZZQV:67 ***@[::1]:9"', 'proxy URL: "***@[::1]:9"'),
+    # a value without scheme ("//" or none): what botocore reads after it
+    ('//J3:V,J963894 7J49#@127.0.0.1:9', "Failed to parse: Host 'J3:V,J963894 7J49' contains invalid character ' '",
+     "Failed to parse: Host '***' contains invalid character ' '"),
+    # urllib3's host: the part after the last '@' of what it read as the authority
+    ('https://W@8QW ;:973Q5Y4Q*8YY7%8/@[::1]:9', "Failed to parse: Host '8QW ;:973Q5Y4Q*8YY7%8' contains invalid",
+     "Failed to parse: Host '***' contains invalid"),
+], ids=['botocore mask', 'scheme ///', 'no scheme', 'urllib3 host'])
+def test_mask_residual_fragments(proxies, proxy, text, shown):
+    """Review of lot 188 (600-value fuzz): fragments of the proxy password left in records."""
+    from kosty.providers.aws.error_utils import mask_secrets
+    proxies(HTTPS_PROXY=proxy)
+    assert mask_secrets(text) == shown
+
+
+def test_session_building_error_with_an_invalid_header():
+    """The other startup path (session building: a ~/.aws/config role, an SSO profile): the same hint
+    (exit 3), or a configuration error for the user agent (exit 1)."""
+    from kosty.core.exceptions import ConfigValidationError
+    from kosty.providers.aws.session_utils import describe_credentials_error
+    kind, message = describe_credentials_error(_header_failure(creds={'aws_session_token': TOKEN + '\r'}))
+    assert kind == 'credentials' and message.startswith('The AWS credentials hold a line break') and TOKEN not in message
+    with pytest.raises(ConfigValidationError, match='user agent'):
+        describe_credentials_error(_header_failure(user_agent_extra='a\nb'))
