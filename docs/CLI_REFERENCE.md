@@ -886,10 +886,11 @@ Peak resident memory (RSS) measured with kosty 3.13.1 on macOS arm64, Python 3.1
 nothing to report (the same figures with every CPU core busy):
 - **Per-service scan** (`kosty ec2 audit`): about 130 MB.
 - **Full audit of one account** (`kosty audit`): about 240 MB.
-- **Organization scan** (`kosty audit --organization`): about 280 MB with one account at a
-  time, then about 10 MB more per account scanned at once: 310-370 MB with `--max-accounts 4`,
-  about 360 MB with 10, 460-480 MB with 20, about 800 MB with 50 (an organization of 50
-  accounts). Every account shares one botocore model cache, and each model is parsed once.
+- **Organization scan** (`kosty audit --organization`, an organization of 50 accounts): up to
+  about 330 MB with `--max-accounts 4`, up to about 360 MB with 10, up to about 480 MB with
+  20 and up to about 800 MB with 50, that is up to about 10 MB more per account scanned at
+  once (two machines measured: 290-330, 315-360, 345-480 and 430-810 MB). Every account
+  shares one botocore model cache, and each model is parsed once.
   In 3.13.0 each account scanned at once added about 150 MB (1.2 GB with 4 at once, 2 GB with
   10, 2.9 GB with 20 of 50 accounts), and a single account's scan peaked at 450-570 MB.
 

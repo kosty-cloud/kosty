@@ -47,6 +47,10 @@ def _serialize_cold_loads(loader: Any) -> Any:
     take one re-entrant lock: the first caller parses, the others wait and read the cache.
     Re-entrant because load_service_model itself calls load_data_with_path. Wrapped once
     per loader (the sentinel), however many accounts share it.
+
+    A wrapped loader holds an RLock (and closures over it), so it can no longer be deep-copied
+    or pickled: kosty does neither; only a library caller copying the session's loader would
+    notice.
     """
     with _WRAP_LOCK:
         if getattr(loader, _LOAD_LOCK, None) is not None:

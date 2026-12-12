@@ -166,8 +166,9 @@ def open_new_report_file(file_path: str, allow_outside_cwd: bool = False, first:
     silently replaced the first report and its .sha256. A name already taken by a regular
     file (another run's report) is left alone and the next free one is used: name_2.json,
     name_3.json ... Anything else at the name (a symbolic link, a FIFO, a directory) is no
-    report of another run: the error open_report_file always gave is raised. An explicit
-    --save-to file name does not come here: it is rewritten, as documented.
+    report of another run: the error open_report_file always gave is raised (for a directory,
+    without any open: never the truncating open on a default name). An explicit --save-to
+    file name does not come here: it is rewritten, as documented.
 
     *first* is the suffix tried first (report_suffix of the run's first file): the CSV and
     the other files of a run take the JSON's suffix when it is free for them, so the files
@@ -185,8 +186,14 @@ def open_new_report_file(file_path: str, allow_outside_cwd: bool = False, first:
                 kind = _kind_at(name)
                 if kind == 'missing':
                     continue   # removed since: try the exclusive open again, never one that empties
+                if kind == 'directory':
+                    # the error open() always gave for it, raised without opening anything: a
+                    # report swapped in since would be emptied by the truncating open
+                    raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), name) from None
                 if kind == 'other':
-                    return name, open_report_file(name, allow_outside_cwd)   # the error it always gave
+                    # (a link or a FIFO is refused by open_report_file itself; this is anything
+                    # else that is not a regular file, a socket: still an exclusive open)
+                    return name, open_report_file(name, allow_outside_cwd, exclusive=True)
                 break          # another run's report (or unknown): the next name
     raise SaveLocationError(
         f"Refusing to overwrite a report: {file_path}, {stem}_2{ext} ... {stem}_{_NEW_NAME_TRIES}{ext}"
@@ -205,8 +212,8 @@ def report_suffix(requested: str, written: str) -> int:
 
 def _kind_at(file_path: str) -> str:
     """What is at *file_path* (lstat by its path from the current directory, the name itself
-    not followed): 'missing', 'other' (a link, a FIFO, a directory: no report), or 'taken'
-    (a regular file, or what lstat cannot tell: never opened in a way that empties it)."""
+    not followed): 'missing', 'directory', 'other' (a link, a FIFO, a socket: no report), or
+    'taken' (a regular file, or what lstat cannot tell: never opened in a way that empties it)."""
     try:
         _directory, name, local_dir = _as_opened(file_path)
         info = os.lstat(os.path.join(local_dir, name))
@@ -214,6 +221,8 @@ def _kind_at(file_path: str) -> str:
         return 'missing'
     except OSError:
         return 'taken'
+    if stat.S_ISDIR(info.st_mode):
+        return 'directory'
     return 'taken' if stat.S_ISREG(info.st_mode) else 'other'
 
 
