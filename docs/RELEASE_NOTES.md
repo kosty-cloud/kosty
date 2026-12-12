@@ -626,7 +626,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     an Oracle bring-your-own-license `.metal` whose next smaller class (its 24xlarge) costs the
     same is reported with no saving, the risk saying so.
   - rds-002 moves an instance to the largest smaller class of its family that its engine
-    version offers with its licence model (and Multi-AZ, for a Multi-AZ instance), read from
+    version offers with its licence model (and Multi-AZ, for a Multi-AZ instance; for
+    Multi-AZ DB clusters, for a cluster's instances), read from
     `DescribeOrderableDBInstanceOptions` with the instance's `LicenseModel` (no new IAM
     action), or from the price list when that call fails, and saves the difference of the two
     prices (an Oracle Standard Edition 2 bring-your-own-license `db.r6i.32xlarge` moves to its
@@ -635,9 +636,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     reported, and no longer is (fewer findings). A class several sizes down (not the family's
     next size) is suggested only while the instance's CPU, scaled to it, stays below twice the
     threshold (fewer findings).
-  - sg-003 no longer reports a security group that another group's rules in the account
-    reference (deleting it fails while they do; fewer findings); its risk says launch templates
-    and launch configurations are not read.
+  - sg-003 no longer reports a security group that a group in use references: one attached to
+    a network interface, or referenced in turn by such a group (deleting it fails while the rule
+    exists; fewer findings). A group referenced only by unused groups (two unattached groups
+    whose rules reference each other) is still reported, as in 3.13.0, its risk naming them;
+    the risk says launch templates and launch configurations are not read.
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -704,6 +707,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - The internet opened by several rules or groups together (`0.0.0.0/1` + `128.0.0.0/1` on
     one port) is open: sg-001 / 002 / 004 per group, ec2-005 / 006 / 007, eip-003 and public
     exposure over every group of the public interface.
+  - sg-001 names every admin port a group opens to the internet: port 22 and port 3389 opened
+    by two rules are "Port 22/3389 open to 0.0.0.0/0" (3.13.0 named the first open rule's
+    ports, "Port 22 open to 0.0.0.0/0"); ports with different sources are listed one by one
+    ("Port 22 open to 0.0.0.0/0, port 3389 open to ::/0"). sg-002 calls all-traffic rules
+    that together cover the internet "All traffic open to 0.0.0.0/0 (several rules
+    together)", and names each address family fully open with its own wording ("All traffic
+    open to 0.0.0.0/0, all tcp ports open to ::/0 (several rules together)").
   - iam-012 no longer reports a role trusting `{"AWS": "*"}` or another account when a
     "Deny unless" pins the organization or requires a literal ExternalId (`Deny` ...
     `StringNotEquals aws:PrincipalOrgID o-...` / `sts:ExternalId ...`); for a role trusting
@@ -3571,6 +3581,52 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   CONFIGURATION.md's "Plugin integrity" did not name the lot 183 cases: kosty run from a zip
   archive, a scan or a per-service command with no check loaded, an unreadable plugin file
   (now also a directory); they do, with the proxy variable above.
+- **sg-003: groups referenced only by unused groups (lot 187):** lot 185 took a security group
+  for in use as soon as any other group's rules referenced it, even a group attached to
+  nothing: the unattached pair whose rules reference each other (web's egress to db, db's
+  ingress from web), which 3.13.0 reported, was hidden, and so was any reference cycle among
+  unused groups. A group is now in use when it is attached to a network interface or
+  referenced by a group in use (transitively, across VPCs); a rule of an unused group (default
+  groups included, which are still never reported) does not count. The pair, a cycle and a
+  chain of unattached groups are reported; a group an attached one references, directly or
+  through others, is not. As deleting a referenced group fails while the rule exists, the risk
+  of a group referenced by unused groups names them (three at most, "and N more"): "Not
+  attached to any network interface nor referenced by a group in use: likely unused, adds
+  confusion during audits (launch templates and launch configurations are not read: check them
+  before deleting it) (referenced by rules of unused groups: sg-web; remove those rules before
+  deleting it)".
+- **rds-002: the instances of a Multi-AZ DB cluster (lot 187):** rds-002 kept only the classes
+  offered Multi-AZ (`MultiAZCapable`) for an instance whose `MultiAZ` is true. If
+  DescribeDBInstances reports it for a Multi-AZ DB cluster's instances (rds-004 already skips
+  that case; not observed), a cluster on a class offered for Multi-AZ DB clusters only
+  (`db.c6gd`) had no smaller class and was not reported. `MultiAZCapable` now applies to
+  Multi-AZ DB instance deployments only; a cluster's instances move to a class offered for
+  Multi-AZ DB clusters (`SupportsClusters`, same DescribeOrderableDBInstanceOptions answer, no
+  new IAM action). The cluster finding also named and priced the family's next size rather
+  than the class checked for its instances: with the orderable classes skipping a size (a
+  `db.r6gd.4xlarge` cluster, no `db.r6gd.2xlarge` offered), it said "modify the DB cluster's
+  instance class to db.r6gd.2xlarge" and saved $2,108.97; it now says `db.r6gd.xlarge`, saves
+  $3,163.82, and the risk says why ("the next smaller class postgres offers for Multi-AZ DB
+  clusters").
+- **sg-001: every admin port open; sg-002: all traffic through several rules (lot 187):**
+  sg-001 stopped at the first rule open to the internet and named its ports only: port 22
+  open by one rule and 3389 by another was "Port 22 open to 0.0.0.0/0". It now names every
+  admin port open, by a rule alone or by several together (lot 144), the ports with the same
+  sources together, in port order: "Port 22/3389 open to 0.0.0.0/0", "Port 22 open to
+  0.0.0.0/0, port 3389 open to ::/0"; "(several rules together)" follows a port a source opens
+  only through several rules ("Port 22 open to 0.0.0.0/0, port 3389 open to 0.0.0.0/0 (several
+  rules together)"). sg-002 called two all-traffic rules (`-1`) on `0.0.0.0/1` and
+  `128.0.0.0/1` "All tcp ports open to 0.0.0.0/0 (several rules together)": they open every
+  protocol, "All traffic open to 0.0.0.0/0 (several rules together)" now; all traffic on one
+  half and every tcp port on the other stays "All tcp ports". Each address family fully open
+  through several rules is named, with its own wording: `-1` halves on IPv4 and tcp halves on
+  IPv6 are "All traffic open to 0.0.0.0/0, all tcp ports open to ::/0 (several rules
+  together)", tcp halves on IPv4 and udp halves on IPv6 "All tcp ports open to 0.0.0.0/0, all
+  udp ports open to ::/0" (before: the first protocol's families only, "All tcp ports open
+  to 0.0.0.0/0"); a family with every tcp and every udp port open is named "all tcp ports",
+  as before. Severity and the findings
+  reported are unchanged. sg-004 (database ports) still names only the first open rule's
+  ports (not changed here).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
