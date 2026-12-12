@@ -209,6 +209,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     (`InternalServerException`, `ServiceException` ...), a 429, a proxy's 403 / 404 / 407 page (one
     botocore cannot parse too) or a TLS failure (an inspecting proxy, a certificate mismatch) (it exited 0); STS failing the
     TLS handshake exits 5 (it was 1).
+  - 5 before the scan: a CA bundle kosty cannot read (`AWS_CA_BUNDLE` / `ca_bundle` naming a
+    missing or unreadable file, a directory, a file without PEM certificate), with the advice
+    to check `AWS_CA_BUNDLE` / `ca_bundle` instead of "retry later"; 3.13.0 exited 1, every check
+    failing with "(e.g. missing permissions)".
   - Interrupted: Ctrl-C exits 1 ("Aborted!"), SIGTERM (`docker stop`, systemd) exits 143;
     both stop at once, even while checks or organization calls wait on AWS (organization
     scans waited for the call in flight, and SIGTERM did not stop them).
@@ -415,6 +419,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   banner of `kosty audit` no longer says "✅ completed" when checks failed;
   organization failures are printed on stderr; `--save-to` with console output
   says nothing is written; with `--profiles` a failed role is one "✗ Failed" line per profile.
+  - "N check(s) could not complete ..." names the cause of the exit code: "(the AWS
+    credentials failed)" for an exit 3 ("; missing permissions too" when checks were also
+    refused), "(e.g. missing permissions)" for an exit 4, "(AWS could not be reached or did not
+    answer in time)" for an exit 5; 3.13.0 always said "(e.g. missing permissions)".
   - bedrock-011 / bedrock-012 (`--deep`) warn when their CloudWatch Logs Insights query does
     not complete (the exit code is unchanged).
   - bedrock-011 / bedrock-012 (`--deep`) warn when Bedrock invocation logging goes to Amazon S3
@@ -1035,7 +1043,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     so `exclude.arns` matches it; it was named by the API name, which REST APIs may share. The
     name is its `ResourceName`.
   - A default report name already written by a run of the same second is not replaced: the
-    report gets the next free name (`kosty_ec2_<account>_<timestamp>_2.json`, `_3` ...), with
+    report gets the next free name (`kosty_EC2_<account>_<timestamp>_2.json`, `_3` ...), with
     its own `.sha256` (3.13.0 silently overwrote it and its `.sha256`). Per-service JSON
     reports have `regions`, the regions scanned.
 - **CLI:** `AWS_PROFILE` naming a missing profile exits 3 (it crashed, exit 1); `audit
@@ -3834,11 +3842,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   (122 parses of 122 files); credentials, configuration and clients stay per account (each
   account's calls are signed with its own role credentials, from concurrent threads too: a
   stress test of 10,000 requests from 50 accounts saw no other account's key). Measured
-  again (50 accounts, with idle and with busy CPU cores): up to about 10 MB per account
-  scanned at once, up to about 330 MB with 4 at once, 480 MB with 20, 800 MB with 50; about
-  240 MB for a single account and 130 MB for `kosty ec2 audit`; scans are faster (12
-  accounts: 12-14 s instead of 48-61 s). CLI_REFERENCE.md's "Memory Usage" gives the
-  measured figures.
+  again (50 accounts, with idle and with busy CPU cores, figures of lot 192): about 10-15 MB
+  per account scanned at once, up to about 400 MB with 4 at once, 560 MB with 20, 1 GB with
+  50; up to about 280 MB for a single account and 160 MB for `kosty ec2 audit`; scans are
+  faster (12 accounts: 12-14 s instead of 48-61 s). CLI_REFERENCE.md's "Memory Usage" gives
+  the measured figures.
 - **Reports of the same second (lot 189):** two runs saving in the same second (two
   per-service scans, a cron job and a manual run) wrote the same default report name
   (`kosty_<...>_<timestamp>`, the time to the second): both said "saved", the second silently
@@ -3872,6 +3880,41 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   for the C / POSIX locale (PEP 540), so `LC_ALL=C`, `LC_ALL=POSIX` and `LANG=C` work. They now
   say what the known limit above says: Python configured for ASCII (`LC_ALL=C` with
   `PYTHONUTF8=0`).
+- **Warning hint: the cause of the exit code (lot 192):** the "N check(s) could not complete
+  or returned partial results (...)" hint looked for a permission error before a credentials
+  one, while the exit code ranks credentials (3) above permissions (4): one AccessDenied and
+  eight ExpiredToken exited 3 with "(e.g. missing permissions)". The hint now follows the exit
+  code: "(the AWS credentials failed)", with "; missing permissions too" when checks were also
+  refused, then "(e.g. missing permissions)", then "(AWS could not be reached or did not
+  answer in time)".
+- **A CA bundle kosty cannot read: check it, not "retry later" (lot 192):** `AWS_CA_BUNDLE`
+  (or a profile's `ca_bundle`) naming a missing or unreadable file, a directory or a file
+  without PEM certificate exits 5, as a TLS failure, but said "AWS STS could not be reached or
+  is throttling (SSLError: ... No such file or directory); retry later.": retrying never fixes
+  a local file. When the TLS failure comes from such a file (urllib3 loads the bundle once the
+  connection is up and reports its error as an SSLError), the startup message (`kosty audit`,
+  the per-service commands, `--profiles`) says "AWS STS could not be reached (...); check
+  AWS_CA_BUNDLE / ca_bundle (the CA certificate bundle file: missing, unreadable or not PEM).",
+  and so does the kosty.yaml `role_arn` block ("Failed to assume role"). A TLS failure of the
+  network (a handshake refused, a certificate that does not verify) still says "retry later";
+  the exit code is 5 either way.
+- **Docs: report names (lot 192):** docs/CLI_REFERENCE.md and these notes (the 3.6.0 notes
+  too) showed a per-service report name with the service in lower case (`ec2`); kosty names it
+  after the service as it names it, `kosty_EC2_...` (`S3`, `PublicExposure` ...), and a
+  case-sensitive file system or glob tells them apart: the examples now give the names kosty
+  writes, and CLI_REFERENCE.md
+  names each kind (per-service, `kosty ai`, full audit, organization, `--profiles` reports and
+  summary). A test compares every report name the docs give with the code's.
+- **Docs: memory figures (lot 192):** the figures of docs/CLI_REFERENCE.md ("Memory Usage")
+  and of the lot 189 bullet were exceeded by 5-17 % on an independent run (`kosty ec2 audit`
+  142 MB for "about 130 MB", a single account 256 MB for "about 240 MB", 50 accounts at once
+  903-938 MB for "up to about 800 MB"). Measured again with two fake AWS endpoints (one
+  answering every call, one refusing most), three runs each with idle CPU cores and one with
+  every core busy: they
+  are now upper bounds with a margin of about 10 % over every run, the independent one
+  included (up to about 160 MB for `kosty ec2 audit`, 280 MB for one account, 400 / 420 /
+  560 MB and 1 GB with 4 / 10 / 20 / 50 accounts at once, about 10-15 MB per account scanned
+  at once), with the conditions of the measure and the highest figure measured.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
@@ -4623,8 +4666,8 @@ warning it removes was only observable inside a pytest session.
   A broken or tampered plugin is no longer silently invisible on the per-service
   path.
 - A per-service report saved to a local path now gets the same `.sha256` sidecar
-  that full-audit reports already wrote (e.g. `kosty_ec2_*.json` alongside
-  `kosty_ec2_*.json.sha256`). The sidecar records the file basename and verifies
+  that full-audit reports already wrote (e.g. `kosty_EC2_*.json` alongside
+  `kosty_EC2_*.json.sha256`). The sidecar records the file basename and verifies
   with `sha256sum -c`. Reports saved to S3 or network shares keep no sidecar,
   unchanged. Report JSON/CSV content is byte-for-byte identical to before.
 - Multi-profile audit (`kosty audit --profiles`) now writes its per-profile and

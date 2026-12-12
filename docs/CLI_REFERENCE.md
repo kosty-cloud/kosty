@@ -778,9 +778,10 @@ Human-readable table format with color coding:
 
 ### JSON Output
 `kosty audit --output json` writes `kosty_full_<account>_<timestamp>.json` (in the current
-directory, or `--save-to`): findings grouped by account, each finding a flat object (the
-check's `details` are merged into it, e.g. `instance_type` below). Severity and type are
-lower case.
+directory, or `--save-to`; `kosty_full_org_<timestamp>.json` for `--organization`,
+`kosty_full_org_<account>_<timestamp>.json` with `--org-admin-account-id <account>`): findings
+grouped by account, each finding a flat object (the check's `details` are merged into it,
+e.g. `instance_type` below). Severity and type are lower case.
 ```json
 {
   "scan_timestamp": "2026-11-29T17:21:19.724396+00:00",
@@ -818,7 +819,10 @@ finding included); `errors` lists the checks and accounts that could not complet
 (an account that was not scanned has no findings, but is not clean).
 Each finding also carries lower-case aliases (`region`, `service`, `resource_id`,
 `resource_name`) for older consumers. Per-service commands (`kosty ec2 audit --output json`)
-write `kosty_<service>_<account>_<timestamp>.json` with `{scan_timestamp, service,
+write `kosty_<service>_<account>_<timestamp>.json`, the service named as kosty names it
+(`kosty_EC2_<account>_<timestamp>.json` for `kosty ec2`, `kosty_S3_...`, `kosty_PublicExposure_...`;
+`kosty_ai_<account>_<timestamp>.json` for `kosty ai audit`; `org` as the account of an
+organization scan), with `{scan_timestamp, service,
 total_issues, results, summary, errors, pricing_basis, regions}`, where `results` is the list of findings,
 `regions` the regions scanned (after kosty.yaml `exclude.regions`),
 `summary` holds `total_issues`, `accounts_with_findings` and `total_accounts` (the accounts
@@ -840,9 +844,10 @@ checksums): run `sha256sum -c` from the
 report's directory (`cd reports && sha256sum -c kosty_full_*.json.sha256`).
 
 A default report name (`kosty_<...>_<timestamp>`, the time to the second, in the current
-directory or a `--save-to` directory; the `audit --profiles` reports and summary too) never
+directory or a `--save-to` directory; the `audit --profiles` reports and summary too:
+`kosty_audit_<profile>_<timestamp>.json`, `kosty_summary_<timestamp>.json`) never
 replaces another run's report: when a run of the same second already wrote that name, the
-report is written under the next free one, `kosty_ec2_123456789012_20261212_023054_2.json`
+report is written under the next free one, `kosty_EC2_123456789012_20261212_023054_2.json`
 (then `_3` ...), with its own `.sha256`, and the name printed is the one written. The other
 files of the run (the CSV after the JSON; the `--profiles` reports and summary after the first
 one) try that suffix first, so the files of one run share one name; only when another run
@@ -881,16 +886,19 @@ results are partial.
 - **Rate limited environments**: 5-10 workers
 
 ### Memory Usage
-Peak resident memory (RSS) measured with kosty 3.13.1 on macOS arm64, Python 3.13,
-`--max-workers 20`, one region, against a fake AWS endpoint that answers every call with
-nothing to report (the same figures with every CPU core busy):
-- **Per-service scan** (`kosty ec2 audit`): about 130 MB.
-- **Full audit of one account** (`kosty audit`): about 240 MB.
+Peak resident memory (RSS, the kernel's maximum) measured with kosty 3.13.1 on macOS arm64,
+Python 3.13, botocore 1.44.19, `--max-workers 20`, one region, against two fake AWS endpoints
+(one answering every call with an empty answer, one refusing most calls), three runs each
+with idle CPU cores and one with every core busy (4, 20 and 50 accounts at once), and an
+independent run; the figures below hold on every run with a margin of about 10 % (the
+highest measured in brackets):
+- **Per-service scan** (`kosty ec2 audit`): up to about 160 MB (145 MB).
+- **Full audit of one account** (`kosty audit`): up to about 280 MB (259 MB).
 - **Organization scan** (`kosty audit --organization`, an organization of 50 accounts): up to
-  about 330 MB with `--max-accounts 4`, up to about 360 MB with 10, up to about 480 MB with
-  20 and up to about 800 MB with 50, that is up to about 10 MB more per account scanned at
-  once (two machines measured: 290-330, 315-360, 345-480 and 430-810 MB). Every account
-  shares one botocore model cache, and each model is parsed once.
+  about 400 MB with `--max-accounts 4` (352 MB), up to about 420 MB with 10 (381 MB), up to
+  about 560 MB with 20 (511 MB) and up to about 1 GB with 50 (938 MB), that is about 10-15 MB
+  more per account scanned at once. Every account shares one botocore model cache, and each
+  model is parsed once.
   In 3.13.0 each account scanned at once added about 150 MB (1.2 GB with 4 at once, 2 GB with
   10, 2.9 GB with 20 of 50 accounts), and a single account's scan peaked at 450-570 MB.
 
