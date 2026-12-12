@@ -167,9 +167,9 @@ def proxy_settings_problems(session: Any) -> list:
         if '@' in raw:
             # user info (a password): never echoed, nor urllib3's reason, which quotes it
             # ("'alice:S3cr3t' is not a valid host or port" for a '/' in the password).
-            # Masked as botocore masks proxy URLs (utils.mask_proxy_url).
-            prefix, _at, host = raw.rpartition('@')
-            masked = (prefix.split('://', 1)[0] + '://' if '://' in prefix else '') + '***:***@' + host
+            # Everything after the scheme is masked: a password may itself hold an unencoded '@',
+            # so the text after the last '@' is not known to be the host (review of lot 186).
+            masked = (raw.split('://', 1)[0] + '://' if '://' in raw else '') + '***'
             return [f"{name} is {_shown(masked, quote=True)}: not a proxy URL botocore can use; write"
                     f" http://host:port (percent-encode special characters of the user name / password:"
                     f" %2F, %23, %40), or unset it"]

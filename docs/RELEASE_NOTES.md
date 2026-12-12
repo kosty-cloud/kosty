@@ -3376,7 +3376,7 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   the one botocore reads (`HTTP_PROXY` for `http://` endpoints, the lower-case one first); a
   proxy `NO_PROXY` bypasses, or the other scheme's, is not used and not checked. A value with
   user info (`http://alice:pass@host:port`) is never echoed with it, nor is urllib3's reason
-  (which quotes it): "HTTPS_PROXY is 'http://***:***@host:port': not a proxy URL botocore can
+  (which quotes it): "HTTPS_PROXY is 'http://***': not a proxy URL botocore can
   use; write http://host:port (percent-encode special characters of the user name / password:
   %2F, %23, %40), or unset it" (a review found the password of a '/' in it on stdout and in
   `audit --profiles`' kosty_summary_*.json). kosty.yaml has no proxy setting. The test suite

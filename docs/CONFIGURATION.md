@@ -227,8 +227,8 @@ profiles using it fail). An AWS profile `retry_mode` that is no such mode is rep
 
 A proxy variable botocore cannot parse (`HTTPS_PROXY=http://[bad`, a port that is no number;
 `HTTP_PROXY` for `http://` endpoints, the lower-case variable first) is a configuration error
-too, exit 1 before the scan, naming the variable (a user name and password in it are shown
-`***:***`; percent-encode their special characters: `%2F`, `%23`, `%40`); a proxy `NO_PROXY`
+too, exit 1 before the scan, naming the variable (a value holding a user name and password is
+shown as `http://***`, nothing after the scheme; percent-encode their special characters: `%2F`, `%23`, `%40`); a proxy `NO_PROXY`
 bypasses, or that of the other scheme, is not used and not checked.
 
 The startup STS call (account id, rejected credentials) uses these timeouts and retries: when
