@@ -132,6 +132,9 @@ def rejected_credentials(session: Any) -> str:
     try:
         get_account_id(session)
     except Exception as exc:
+        _refuse_invalid_user_agent(exc)
+        if _invalid_credential_character(exc):
+            return INVALID_CREDENTIAL_CHARACTER
         code = error_code(exc)
         if code in _REJECTED_KEY_CODES:
             return code
@@ -154,8 +157,33 @@ def rejected_credentials(session: Any) -> str:
     return ''
 
 
+# rejected_credentials' answer for an access key / session token http.client refused in a header.
+INVALID_CREDENTIAL_CHARACTER = 'invalid character'
+
+
+def _invalid_credential_character(exc) -> bool:
+    from kosty.providers.aws.error_utils import invalid_header_value
+    return invalid_header_value(exc) == 'credentials'
+
+
+def _refuse_invalid_user_agent(exc) -> None:
+    """ConfigValidationError (exit 1) for a user agent http.client refused in a header: a
+    configuration problem, not AWS out of reach (review of lot 188: exit 5, "retry later")."""
+    from kosty.core.exceptions import ConfigValidationError
+    from kosty.providers.aws.error_utils import invalid_header_value
+    if invalid_header_value(exc) == 'config':
+        raise ConfigValidationError("The user agent of kosty's AWS requests holds a line break or an invalid"
+                                    " character (AWS_SDK_UA_APP_ID / sdk_ua_app_id, a botocore user_agent_extra):"
+                                    " fix that value") from exc
+
+
 def credentials_problem_message(problem: str) -> str:
     """The user-facing sentence for a rejected_credentials() answer."""
+    if problem == INVALID_CREDENTIAL_CHARACTER:
+        # never the value itself: it is the session token or the access key (review of lot 188)
+        return ("The AWS credentials hold a line break or an invalid character (in the access key or"
+                " session token): check their value, or the .env file they come from (Windows line"
+                " ends add a carriage return).")
     if ' on AssumeRole' in problem:
         return (f"The role of the AWS profile in use could not be assumed ({problem}). Check the role's"
                 " trust policy and the profile's source credentials.")
@@ -176,6 +204,9 @@ def describe_credentials_error(exc) -> tuple:
     """
     from kosty.core.config import _sts_unavailable
     from kosty.providers.aws.error_utils import error_code, is_credential_error, mask_secrets
+    _refuse_invalid_user_agent(exc)
+    if _invalid_credential_character(exc):
+        return 'credentials', credentials_problem_message(INVALID_CREDENTIAL_CHARACTER)
     text = ' '.join(mask_secrets(exc).split())   # one line (a credential_process may print several)
     reason = f"{type(exc).__name__}: {text}" if text else type(exc).__name__
     if _sts_unavailable(exc):

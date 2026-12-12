@@ -21,7 +21,8 @@ def check_missing_request_validation(session: 'boto3.Session', region: str, **kw
     the body or the parameters (GetRequestValidators). 3.13.0 only asked whether the API had a
     validator at all: one no method used made the API clean (lot 188). The methods come with
     their resources (GetResources with embed=methods, as apigateway-003), one call per page; CORS
-    preflight (OPTIONS) methods are left out.
+    preflight (OPTIONS) methods are left out, and so are methods with nothing a validator could
+    check (_validatable: a plain GET), which every REST API has (review of lot 188).
     """
     apigw = session.client('apigateway', region_name=region)
     account_id = get_account_id(session)
@@ -36,7 +37,8 @@ def check_missing_request_validation(session: 'boto3.Session', region: str, **kw
                                for res in iter_items(apigw, 'get_resources', 'items', restApiId=api['id'],
                                                      embed=['methods'])
                                for name, method in (res.get('resourceMethods') or {}).items()
-                               if name.upper() != 'OPTIONS' and (method or {}).get('requestValidatorId') not in validating]
+                               if name.upper() != 'OPTIONS' and _validatable(method or {})
+                               and (method or {}).get('requestValidatorId') not in validating]
                 if unvalidated:
                     named = ', '.join(unvalidated[:_NAMED]) + (', …' if len(unvalidated) > _NAMED else '')
                     findings.append(Finding(
@@ -53,3 +55,11 @@ def check_missing_request_validation(session: 'boto3.Session', region: str, **kw
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _validatable(method) -> bool:
+    """A method a request validator has something to check on: request parameters it declares
+    (required or not) or a request model (the body). API Gateway validates the required parameters
+    and the body against the method's model (API Gateway Developer Guide, "Request validation for
+    REST APIs"); without either a validator checks nothing."""
+    return bool(method.get('requestParameters') or method.get('requestModels'))

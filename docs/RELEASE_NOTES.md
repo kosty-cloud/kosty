@@ -385,8 +385,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     silently did not run its checks (`chmod 000 services/sns; kosty sns audit`: "SNS: No issues
     found", exit 0).
   - 1 before the scan: every proxy variable botocore reads (`HTTPS_PROXY` and `HTTP_PROXY`, the
-    lower-case one first) is checked, whatever `NO_PROXY` says and whatever the scheme of the
-    endpoints, and so is a value urllib3 parses but cannot use: no host (`http://:3128`,
+    lower-case one first) is checked when botocore would use it for an endpoint kosty calls (the
+    STS one, another of the partition, an endpoint URL set) or, `HTTP_PROXY`, for the instance
+    metadata endpoint (instance role credentials); a proxy `NO_PROXY` bypasses for all of them
+    (`*`, `.amazonaws.com`) is never used and not checked, as 3.13.0 ran. So is a value urllib3
+    parses but cannot use: no host (`http://:3128`,
     `HTTPS_PROXY=http://$PROXY_HOST:3128` with the variable unset: "No host specified" at each
     request in 3.13.0, every check failing, exit 1, and "Failed to assume role", exit 3, with
     `role_arn`), port 0, a scheme botocore does not read (`socks5://`, `HTTP://`); 3.13.0 scanned
@@ -394,7 +397,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     errors and `--debug` quoting part of the proxy's user name and password (now masked).
   - 5: a check that failed with HTTPClientError (botocore's "An HTTP Client raised an unhandled
     exception": the request never reached AWS), and a scan every check of which hit it (3.13.0:
-    1 for a failed check, 0 when the checks contained it).
+    1 for a failed check, 0 when the checks contained it). Except a header value http.client
+    refuses: a line break or invalid character in the access key or session token (a `.env` file
+    with Windows line ends) is a credentials error, 3, at startup ("The AWS credentials hold a line
+    break or an invalid character ...") and during the scan (3.13.0: 1, the token printed in the
+    errors; now never shown); one in the user agent is a configuration error, 1.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -964,15 +971,16 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     administrator access", and the paths are judged as with the snapshot.
   - waf-001 no longer reports a CloudFront-scope Web ACL an Amplify Gen 3 app or a CloudFront
     distribution tenant uses (it was HIGH "Web ACL not associated with any resource"); one whose
-    tenants cannot be listed is not reported (the error is recorded). waf-004 no longer reports
+    tenants cannot be listed is not reported (the error is recorded); a tenant whose WebAcl
+    customization is `disable` does not count. waf-004 no longer reports
     a Web ACL whose logging Amazon Security Lake or a CloudWatch telemetry rule manages (HIGH "WAF
     logging not enabled"). waf-005 also reports a critical managed rule group with rules
     overridden to Allow ("has 2 rule(s) overridden to Allow", HIGH; 3.13.0: no finding).
-  - apigateway-009 reports a REST API whose methods use no request validator that checks
-    anything, naming them ("No request validation on 2 method(s): POST /orders, PUT /orders/{id}"),
-    including an API with a validator no method uses (3.13.0: no finding); an API without
-    methods is not reported (3.13.0: "No request validators defined" for any API without a
-    validator).
+  - apigateway-009 reports a REST API whose methods with something to validate (request
+    parameters or a request model) use no request validator that checks anything, naming them
+    ("No request validation on 2 method(s): POST /orders, PUT /orders/{id}"), including an API with
+    a validator no method uses (3.13.0: no finding); an API without such methods (only plain GETs)
+    is not reported (3.13.0: "No request validators defined" for any API without a validator).
   - ebs-006 counts only a completed snapshot, ec2-012 only an available AMI, as a recent backup
     (more findings: a failed or still pending one counted). ebs-004 reports a volume attached to
     an AWS-managed resource (an ECS Fargate task: "Unencrypted volume attached to an AWS-managed
@@ -980,8 +988,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     later volume. acm-001 lists ACME-origin and Amazon N2 certificates too (with a botocore
     whose ACM model has the filters; not 1.43.1's). rds-016 reports, LOW, a static
     `rds.force_ssl=1` (SQL Server) waiting for a reboot ("SSL/TLS may not be enforced yet").
-    sg-004 names every database port open to the internet, of every rule ("(ports 3306, 5432)";
-    3.13.0 named the first rule's).
+    sg-004 names every database port open to the internet, of every rule, with its source
+    ("0.0.0.0/0 (ports 3306) and ::/0 (ports 5432)"; 3.13.0 named the first rule's).
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
@@ -3632,11 +3640,17 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   name and password), written to the JSON report's errors and printed by `--debug`, and the run
   exited 0 (the checks contained the error). Both proxies botocore reads (`HTTPS_PROXY`,
   `HTTP_PROXY`, the lower-case variable first; one it shadows is never read) are parsed before the
-  scan whatever `NO_PROXY` says: "HTTP_PROXY is 'http://***': not a proxy URL botocore can use
-  ...", exit 1. Every recorded error (report errors, `--debug` lines, the account and profile
-  failure lines) masks the user info of a URL (`scheme://user:pass@host` is `scheme://***@host`)
-  and, wherever it appears, that of the proxy variables in use, whole or cut at a '/', '?' or '#'
-  (urllib3 quotes the part it read as the host). HTTPClientError, botocore's wrapper of an
+  scan when botocore would use them: for the STS endpoint, an endpoint of the partition other than
+  STS, an endpoint URL set in the environment or the AWS profile, or (`HTTP_PROXY`) the instance
+  metadata endpoint botocore fetches instance role credentials from through it (its container
+  credentials fetcher uses no proxy); `NO_PROXY` bypassing every one of them (`*`,
+  `.amazonaws.com`) leaves the proxy unused and unchecked (review of lot 188: refused, exit 1,
+  where 3.13.0 ran). "HTTP_PROXY is 'http://***': not a proxy URL botocore can use ...", exit 1.
+  Every recorded error (report errors, `--debug` lines, the account and profile failure lines)
+  masks the user info of a URL (`scheme://user:pass@host` is `scheme://***@host`; an `@` of a path
+  or query is not user info) and, wherever it appears, that of the proxy variables in use, whole
+  or up to its first '/', '?' or '#' (the part urllib3 quotes as the host; not what follows, which
+  masked words such as `Token` in `(ExpiredToken)`: review of lot 188). HTTPClientError, botocore's wrapper of an
   exception of the HTTP client before AWS answered, counts as AWS not reached, as
   EndpointConnectionError: a check that failed with it, or a scan every check of which hit it,
   exits 5 (exit code 5: "an AWS endpoint could not be reached"; a configuration error, exit 1, is
@@ -3646,7 +3660,9 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   certificates only when `RootHierarchyTypes` asks for them (ACM API Reference): acm-001 never
   saw either expire. It lists every origin, then the N2 certificates (each reported once), when
   the client's model has the filters (botocore 1.43.1's has not: one listing, as before); a
-  listing AWS refuses is recorded and the other still reported.
+  listing AWS refuses is recorded and the other still reported, but a filter this ACM does not
+  take (ValidationException, InvalidArgsException) gives the 3.13.0 listing instead (review of lot
+  188: no certificate of the region was reported) or, for the N2 one, no N2 certificate.
 - **ebs-004: volumes of AWS-managed resources (lot 188):** a volume attached to an AWS-managed
   resource (an ECS Fargate task) has no `InstanceId` in its attachment: ebs-004 raised KeyError
   and no later volume of the region was reported. It names the resource ("Unencrypted volume
@@ -3657,19 +3673,24 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   used only by an Amplify Gen 3 app (ListResourcesForWebACL `AMPLIFY_GEN_3`) or by a CloudFront
   distribution tenant (its `Customizations.WebAcl` override, read with
   ListDistributionTenantsByCustomization) was HIGH "Web ACL not associated with any resource".
-  Both are read; an error on either leaves the association unknown (recorded, no finding), as for
-  the regional types. New permission: `cloudfront:ListDistributionTenantsByCustomization`.
+  Both are read (a tenant whose WebAcl customization is `disable` runs without it); an error on
+  either leaves the association unknown (recorded, no finding), as for the regional types. New
+  permission: `cloudfront:ListDistributionTenantsByCustomization`.
 - **waf-004: managed logging (lot 188):** GetLoggingConfiguration returns the customer's own
   configuration unless `LogScope` names another: a Web ACL logged through Amazon Security Lake or
   a CloudWatch telemetry rule was HIGH "WAF logging not enabled". The `SECURITY_LAKE` and
-  `CLOUDWATCH_TELEMETRY_RULE_MANAGED` configurations are asked for before reporting; an error on
-  one leaves the answer unknown (recorded, no finding).
+  `CLOUDWATCH_TELEMETRY_RULE_MANAGED` configurations are asked for before reporting; a scope
+  answered WAFInvalidParameterException (not offered there) has none, another error leaves the
+  answer unknown (recorded, no finding).
 - **apigateway-009: methods, not validator objects (lot 188):** "Find methods without request
   validation" only asked whether a REST API had a request validator: one no method used left the
   API clean. It reads the methods (GetResources with `embed=methods`, one call per page, as
   apigateway-003) and reports the methods, OPTIONS aside, whose `requestValidatorId` names no
   validator of the API that checks the body or the parameters ("No request validation on 2
-  method(s): POST /orders, PUT /orders/{id}", five named at most).
+  method(s): POST /orders, PUT /orders/{id}", five named at most), among the methods a validator
+  has something to check on: request parameters or a request model (API Gateway validates the
+  required parameters and the body against the model); a plain GET is not reported, so ordinary
+  REST APIs do not all get a MEDIUM (review of lot 188).
 - **Backups, WAF overrides, TLS waiting for a reboot (lot 188):** ebs-006 counted a recent snapshot
   in State `error` (or still `pending`) as a backup, ec2-012 a `failed` or `pending` AMI: only a
   completed snapshot and an available AMI count. waf-005 looked for rules overridden to Count
@@ -3678,8 +3699,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `rds.force_ssl=1` on a SQL Server instance whose parameter group is `pending-reboot` (a static
   parameter, applied at the next reboot): LOW "SSL/TLS may not be enforced yet" (which change waits
   is not said, hence "may"). sg-004 named the ports of the first rule open to the internet only
-  ("ports 3306" hid PostgreSQL open to `::/0` in a second rule): it names every such rule's ports
-  and sources. The ElastiCache catalogue said "Redis clusters": elasticache-001 covers Redis and
+  ("ports 3306" hid PostgreSQL open to `::/0` in a second rule): it names every such rule's ports,
+  each source with its own ("0.0.0.0/0 (ports 3306) and ::/0 (ports 5432)"). The ElastiCache catalogue said "Redis clusters": elasticache-001 covers Redis and
   Valkey (Memcached has no encryption at rest), elasticache-002 Memcached too.
 - **Exit code of a botocore credentials text raised elsewhere (lot 188):** a RuntimeError /
   ValueError with the exact text of a botocore credentials failure (lot 184) raised by other code
@@ -3694,25 +3715,45 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   unparsable value ("HTTP_PROXY is 'http://:3128': not a proxy URL botocore can use (no host)",
   exit 1, with `--profiles` each profile), and so are port 0 and a scheme botocore does not read
   (`socks5://host:1080`, `HTTP://host:3128`: botocore puts "http://" before anything not
-  starting with "http:" / "https:", so the scheme's name became the host).
+  starting with "http:", "https:" or "//", so the scheme's name became the host; decided from the
+  value itself: `http://proxy:3128//` is used as written, review of lot 188).
 - **Credential refresh failures in botocore's credentials code (lot 188):** a credential_process,
   container or instance-profile refresh during the scan whose answer has an Expiration botocore
   cannot parse ("garbage", "2020-13-45T99:99:99Z") raises dateutil's ParserError from
   RefreshableCredentials, outside botocore's own error handling, on every later call: each
   check recorded it and the run exited 1 (organization: "account not scanned: ParserError"),
   while the same failure at startup exits 3; lot 184 matched two exact texts only. An exception
-  whose innermost frame outside dateutil / six is in `botocore.credentials` (botocore 1.43.1 to
-  1.44.19) is a credentials error: the checks stop and the run exits 3 (its record says "(a
-  failure of botocore's credentials)", so the exit code reads the check's decision). The same
-  types raised by kosty, a plugin or another botocore module (a response's timestamp), and an
-  error raised further down a refresh (an AWS answer to its AssumeRole, a connection error), are
-  judged as before. The credential and exit-code matrices of audits 47 to 49 (214 cases) give
+  whose innermost frame outside dateutil / six is RefreshableCredentials._set_from_data, which
+  stores a refresh's answer (botocore 1.43.1 to 1.44.19), is a credentials error: the checks stop
+  and the run exits 3 (its record says "(a failure of botocore's credentials)", so the exit code
+  reads the check's decision). A programming error elsewhere in botocore.credentials
+  (create_from_metadata without a key, a refresh function of the wrong arity: review of lot 188),
+  the same types raised by kosty, a plugin or another botocore module (a response's timestamp),
+  and an error raised further down a refresh (an AWS answer to its AssumeRole, a connection
+  error), are judged as before. The credential and exit-code matrices of audits 47 to 49 (214 cases) give
   the same exit codes as before; of audit 50's 60 refresh cases only those with an unparsable
   Expiration change, to 3. At startup the wording stays "The AWS credentials could not be
   loaded: ParserError: ...".
 - **Docs: stale refresh at startup (lot 188):** the upgrade note of the stale-refresh exit code
   said the same failure at startup "already exited 3" in 3.13.0; an expired credential_process at
   startup exited 1 in 3.13.0 (the next note), now corrected.
+- **A line break in the access key or session token (review of lot 188):** http.client refuses a
+  header value with a CR / LF (a `.env` file with Windows line ends: `AWS_SESSION_TOKEN=...\r`) and
+  botocore wraps it as HTTPClientError, which lot 188 counted as AWS out of reach: "AWS STS could
+  not be reached or is throttling ... retry later", exit 5 (3.13.0: 1, every check failing), the
+  token printed in full in the message, the report's errors and `--debug`. A refused header value
+  of the access key (Authorization) or the session token is a credentials error: "The AWS
+  credentials hold a line break or an invalid character (in the access key or session token):
+  check their value, or the .env file they come from", exit 3 at startup (`--profiles` too) and
+  during the scan (the checks stop); one of the user agent (`AWS_SDK_UA_APP_ID`, a botocore
+  `user_agent_extra`) is a configuration error, exit 1. The header value is never shown (every
+  recorded error, console line and `--debug` line says `Invalid header value ***`); the other
+  HTTPClientError causes still exit 5.
+- **Tests: no network, loudly (review of lot 188):** a test that looks up or connects to a host
+  other than the loopback fails (tests/conftest.py), whatever the code under test did with the
+  refused connection (kosty contains it and goes on, so a test that reached the real STS could
+  pass); `tests/test_regress_lot177_core._cli` sends STS to 127.0.0.1 (the `--profiles` path made
+  a real STS call when the startup refusal it tests regressed).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

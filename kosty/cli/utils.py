@@ -199,7 +199,11 @@ def session_or_exit(ctx, config_manager, region=None):
         # e.g. a failing credential_process ("vault: token expired"), an expired
         # SSO login, a refused role or MFA code: the reason and the usual hint.
         from kosty.providers.aws.session_utils import describe_credentials_error
-        kind, message = describe_credentials_error(exc)
+        try:
+            kind, message = describe_credentials_error(exc)
+        except ConfigValidationError as config_error:   # a user agent http.client refused (lot 188)
+            print_config_error(config_error)
+            ctx.exit(1)
         print(f"\n❌ {message}", file=sys.stderr)
         ctx.exit(5 if kind == 'unavailable' else 3)
     if credentials is None:
@@ -212,6 +216,9 @@ def session_or_exit(ctx, config_manager, region=None):
     from kosty.providers.aws import session_utils
     try:
         problem = session_utils.rejected_credentials(session)
+    except ConfigValidationError as exc:   # a user agent http.client refused (lot 188)
+        print_config_error(exc)
+        ctx.exit(1)
     except AWSUnavailableError as exc:
         # STS throttled / unreachable after its retries: retry later (5), at once
         print(f"\n❌ {exc}", file=sys.stderr)

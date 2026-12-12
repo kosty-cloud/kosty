@@ -231,9 +231,15 @@ number or 0, an unencoded `/` in the password, no host: `http://:3128`, a scheme
 variable (a value holding a user name and password is shown as `http://***`, nothing after the
 scheme; percent-encode their special characters: `%2F`, `%23`, `%40`). Both variables botocore
 reads are checked, `HTTPS_PROXY` and `HTTP_PROXY` (the lower-case variable first; an upper-case
-one it shadows is never read), whatever `NO_PROXY` says: a proxy bypassed for STS still serves
-the other services. Errors kosty records or prints never show the user info of a URL nor that of
-these variables (`***`).
+one it shadows is never read), when botocore would use them: for the STS endpoint, another AWS
+endpoint of the partition or an endpoint URL you set (a proxy bypassed for STS alone still serves
+the other services), and, for `HTTP_PROXY`, the instance metadata endpoint, through which botocore
+fetches instance role credentials (its container credentials fetcher uses no proxy; set
+`AWS_EC2_METADATA_DISABLED=true` or add `169.254.169.254` to `NO_PROXY` when no instance role is
+used). A proxy `NO_PROXY` bypasses for all of them (`*`, `.amazonaws.com`) is never used and not
+checked. Errors kosty records or prints never show the user info of a URL nor that of these
+variables (`***`), nor a request header value http.client refuses (a line break in the access key
+or session token: a credentials error, exit 3).
 
 The startup STS call (account id, rejected credentials) uses these timeouts and retries: when
 STS throttles, fails or refuses the connection the run stops (exit 5) within seconds, but an STS

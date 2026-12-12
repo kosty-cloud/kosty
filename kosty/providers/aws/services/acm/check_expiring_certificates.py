@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
-from kosty.providers.aws.error_utils import handle_check_error
+from kosty.providers.aws.error_utils import error_code, handle_check_error
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -14,6 +14,9 @@ ALL_KEY_TYPES = ['RSA_1024', 'RSA_2048', 'RSA_3072', 'RSA_4096',
 # them, and lists Amazon N2 certificates only when RootHierarchyTypes asks for them, and then
 # only them (ACM API Reference, ListCertificates): two listings (lot 188).
 ALL_ORIGINS = ['AWS_MANAGED', 'ACME', 'CUSTOMER_PROVIDED']
+# Answers of a ListCertificates that does not take CertificateKeyPairOrigins / RootHierarchyTypes
+# (ACM API Reference: ValidationException, InvalidArgsException).
+_FILTER_REFUSED = frozenset({'ValidationException', 'InvalidArgsException'})
 N2_ROOTS = ['N2_AMAZON_MANAGED', 'N2_SFG2_AMAZON_MANAGED']
 
 
@@ -47,7 +50,9 @@ def check_expiring_certificates(session: 'boto3.Session', region: str, days=30, 
     now = datetime.now(timezone.utc)
     cutoff = now + timedelta(days=days)
     seen = set()   # a certificate both listings return is reported once
-    for extra in _listings(acm):
+    listings = _listings(acm)
+    while listings:
+        extra = listings.pop(0)
         try:
             paginator = acm.get_paginator('list_certificates')
             # Without Includes.keyTypes, ListCertificates returns RSA_1024/RSA_2048
@@ -64,6 +69,12 @@ def check_expiring_certificates(session: 'boto3.Session', region: str, days=30, 
                     if finding:
                         findings.append(finding)
         except Exception as _exc:
+            if extra and error_code(_exc) in _FILTER_REFUSED:
+                # ACM here does not take the filter (review of lot 188): the plain listing of
+                # 3.13.0 instead of the one with every origin, and no N2 listing
+                if 'RootHierarchyTypes' not in extra:
+                    listings = [{}]
+                continue
             handle_check_error(_exc)   # one listing refused: the other's certificates still count
 
     return findings

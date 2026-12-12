@@ -40,11 +40,13 @@ def _summarize_auth_error(exc: Exception) -> str:
     truncated, so a verbose boto3/botocore stack string (which can echo
     request parameters) is not dumped wholesale into the output.
     """
-    from kosty.providers.aws.error_utils import mask_secrets
+    from kosty.providers.aws.error_utils import INVALID_CREDENTIAL_CHARACTER, invalid_header_value, mask_secrets
     text = mask_secrets(exc).strip()   # URL / proxy user info never shown (lot 188)
     first_line = text.splitlines()[0] if text else ''
     if len(first_line) > 200:
         first_line = first_line[:200] + '…'
+    if invalid_header_value(exc) == 'credentials':
+        first_line += f" {INVALID_CREDENTIAL_CHARACTER}"   # the hint, never the value (lot 188)
     name = type(exc).__name__
     return f"{name}: {first_line}" if first_line else name
 
@@ -1711,6 +1713,8 @@ class ConfigManager:
             except ConfigValidationError:
                 raise   # retry settings botocore refuses: a configuration error (exit 1), no AWS call made
             except Exception as e:
+                from kosty.providers.aws.session_utils import _refuse_invalid_user_agent
+                _refuse_invalid_user_agent(e)   # a user agent http.client refused: exit 1 (lot 188)
                 config_file = self._config_label('No config file')
                 unavailable = _sts_unavailable(e)
                 if not self.quiet_auth_errors:
