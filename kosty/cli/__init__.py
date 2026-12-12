@@ -266,7 +266,8 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     settings = settings_or_exit(ctx, config_manager, cli_args, group_args(ctx))
     # STS and the session use the first region actually scanned: an excluded
     # region (often an opt-in one not enabled) would fail before any scan.
-    session_region = scanned_regions_or_exit(ctx, config_manager, settings['regions'])[0]
+    scanned = scanned_regions_or_exit(ctx, config_manager, settings['regions'])
+    session_region = scanned[0]
     output = implied_output(output or group_args(ctx).get('output')
                             or getattr(config_manager, 'file_config', {}).get('output'), save_to)
     if output not in ('console', 'json', 'csv', 'all'):
@@ -283,6 +284,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     if config_manager.get('save_to_allow_outside', False):
         allow_outside_cwd = True
 
+    config_manager.scan_regions = scanned   # the proxies of every scanned region are checked (lot 188)
     session = session_or_exit(ctx, config_manager, region=session_region)
 
     if save_to and output in ['json', 'csv', 'all']:

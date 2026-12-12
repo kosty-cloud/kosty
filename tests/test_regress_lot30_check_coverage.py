@@ -401,13 +401,18 @@ def test_cloudtrail_003_trail_without_kms(kms_key, flagged):
     ([], True), ([{"id": "v1", "name": "body", "validateRequestBody": True}], False)])
 def test_apigateway_009_missing_request_validation(validators, flagged):
     """Bug: no test reached the apigateway-009 finding. Expected: a REST API
-    with no request validator is flagged; one with a validator is not."""
+    with no request validator is flagged; one whose method uses a validator is not
+    (the methods are read since lot 188)."""
     from kosty.providers.aws.services.apigateway.check_missing_request_validation import \
         check_missing_request_validation
     aws = StubbedAWS()
     apigw = aws.stub("apigateway")
     apigw.add_response("get_rest_apis", {"items": [{"id": "a1", "name": "orders"}]}, {})
     apigw.add_response("get_request_validators", {"items": validators}, {"restApiId": "a1"})
+    apigw.add_response("get_resources", {"items": [{"id": "r1", "path": "/orders", "resourceMethods": {
+        # a body model: something to validate (lot 188 review: a method without one is not counted)
+        "POST": {"requestModels": {"application/json": "Order"}, **({"requestValidatorId": "v1"} if validators else {})}}}]},
+        {"restApiId": "a1", "embed": ["methods"]})
     with aws, _clean():
         findings = check_missing_request_validation(session=aws.session, region=aws.region)
     assert [f.resource_id for f in findings] == (["orders"] if flagged else [])

@@ -117,6 +117,8 @@ def test_waf_list_web_acls_is_paginated():
                      {"Scope": "REGIONAL", "NextMarker": "m2"})
     waf.add_client_error("get_logging_configuration", "WAFNonexistentItemException",
                          expected_params={"ResourceArn": _acl("second")["ARN"]})
+    from tests.test_regress_lot188_security import stub_no_managed_logging   # (lot 188)
+    stub_no_managed_logging(waf, _acl("second")["ARN"])
     with aws:
         findings = check_no_logging(session=aws.session, region="eu-west-1", primary_region="us-east-1")
     assert [f.resource_id for f in findings] == ["second"]
@@ -147,9 +149,11 @@ def test_waf_unreferenced_cloudfront_acl_is_unassociated():
     waf.add_response("list_web_acls", {"WebACLs": [_acl("cf", "global")]}, {"Scope": "CLOUDFRONT"})
     aws.stub("cloudfront").add_response("list_distributions", {"DistributionList": {
         "Marker": "", "MaxItems": 100, "IsTruncated": False, "Quantity": 0}})
-    # no Amplify Hosting app uses it either
+    # no Amplify Hosting app uses it either, nor an Amplify Gen 3 app or a distribution tenant
     waf.add_response("list_resources_for_web_acl", {"ResourceArns": []},
                      {"WebACLArn": _acl("cf", "global")["ARN"], "ResourceType": "AMPLIFY"})
+    from tests.test_regress_lot188_security import stub_no_cloudfront_users   # (lot 188)
+    stub_no_cloudfront_users(waf, aws.stub("cloudfront"), _acl("cf", "global")["ARN"])
     with aws:
         findings = check_unassociated_acls(session=aws.session, region="us-east-1",
                                            primary_region="us-east-1")
@@ -174,14 +178,13 @@ def test_acm_lists_every_key_type():
     only, so expiring ECDSA / RSA-4096 certificates were never reported."""
     from kosty.providers.aws.services.acm.check_expiring_certificates import (
         ALL_KEY_TYPES, check_expiring_certificates)
+    from tests.test_regress_lot188_security import stub_acm_listings   # two listings (lot 188)
+    assert len(ALL_KEY_TYPES) == 7   # every key type (stub_acm_listings sends them)
     aws = StubbedAWS()
-    aws.stub("acm").add_response(
-        "list_certificates",
-        {"CertificateSummaryList": [{
-            "CertificateArn": "arn:aws:acm:us-east-1:123456789012:certificate/abc",
-            "DomainName": "ec.example.com", "KeyAlgorithm": "EC-prime256v1",
-            "NotAfter": NOW + timedelta(days=5, hours=1)}]},
-        {"CertificateStatuses": ["ISSUED", "EXPIRED"], "Includes": {"keyTypes": ALL_KEY_TYPES}})
+    stub_acm_listings(aws.stub("acm"), [{
+        "CertificateArn": "arn:aws:acm:us-east-1:123456789012:certificate/abc",
+        "DomainName": "ec.example.com", "KeyAlgorithm": "EC-prime256v1",
+        "NotAfter": NOW + timedelta(days=5, hours=1)}])
     with aws:
         findings = check_expiring_certificates(session=aws.session, region=aws.region)
     assert [f.resource_id for f in findings] == ["ec.example.com"]

@@ -132,6 +132,9 @@ def rejected_credentials(session: Any) -> str:
     try:
         get_account_id(session)
     except Exception as exc:
+        _refuse_invalid_user_agent(exc)
+        if _invalid_credential_character(exc):
+            return INVALID_CREDENTIAL_CHARACTER
         code = error_code(exc)
         if code in _REJECTED_KEY_CODES:
             return code
@@ -154,8 +157,34 @@ def rejected_credentials(session: Any) -> str:
     return ''
 
 
+# rejected_credentials' answer for an access key / session token http.client refused in a header.
+INVALID_CREDENTIAL_CHARACTER = 'invalid character'
+
+
+def _invalid_credential_character(exc) -> bool:
+    from kosty.providers.aws.error_utils import invalid_header_value
+    return invalid_header_value(exc) == 'credentials'
+
+
+def _refuse_invalid_user_agent(exc) -> None:
+    """ConfigValidationError (exit 1) for a user agent http.client refused in a header: a
+    configuration problem, not AWS out of reach (review of lot 188: exit 5, "retry later")."""
+    from kosty.core.exceptions import ConfigValidationError
+    from kosty.providers.aws.error_utils import invalid_header_value
+    if invalid_header_value(exc) == 'config':
+        # (botocore cleans the app id it reads from the environment / AWS profile: a user_agent_extra
+        # set by code is the cause; review of lot 188)
+        raise ConfigValidationError("The user agent of kosty's AWS requests holds a line break or an invalid"
+                                    " character (a botocore user_agent_extra): fix that value") from exc
+
+
 def credentials_problem_message(problem: str) -> str:
     """The user-facing sentence for a rejected_credentials() answer."""
+    if problem == INVALID_CREDENTIAL_CHARACTER:
+        # never the value itself: it is the session token or the access key (review of lot 188)
+        return ("The AWS credentials hold a line break or an invalid character (in the access key or"
+                " session token): check their value, or the .env file they come from (Windows line"
+                " ends add a carriage return).")
     if ' on AssumeRole' in problem:
         return (f"The role of the AWS profile in use could not be assumed ({problem}). Check the role's"
                 " trust policy and the profile's source credentials.")
@@ -175,8 +204,11 @@ def describe_credentials_error(exc) -> tuple:
     main-thread preparation) so they say the same thing.
     """
     from kosty.core.config import _sts_unavailable
-    from kosty.providers.aws.error_utils import error_code, is_credential_error
-    text = ' '.join(str(exc).split())   # one line (a credential_process may print several)
+    from kosty.providers.aws.error_utils import error_code, is_credential_error, mask_secrets
+    _refuse_invalid_user_agent(exc)
+    if _invalid_credential_character(exc):
+        return 'credentials', credentials_problem_message(INVALID_CREDENTIAL_CHARACTER)
+    text = ' '.join(mask_secrets(exc).split())   # one line (a credential_process may print several)
     reason = f"{type(exc).__name__}: {text}" if text else type(exc).__name__
     if _sts_unavailable(exc):
         return 'unavailable', f"AWS STS could not be reached or is throttling ({reason}); retry later."
@@ -186,7 +218,9 @@ def describe_credentials_error(exc) -> tuple:
         return 'credentials', f"An MFA code is required but no terminal is available ({reason})."
     code = error_code(exc)
     operation = str(getattr(exc, 'operation_name', '') or '')
-    if is_credential_error(exc) or (code and operation.startswith('AssumeRole')):
+    # (by_origin=False: an error of botocore's credentials code that names no credentials problem, a
+    # profile it cannot read, is said "could not be loaded", as in 3.13.0; exit 3 either way)
+    if is_credential_error(exc, by_origin=False) or (code and operation.startswith('AssumeRole')):
         problem = f"{code} on {operation}" if operation.startswith('AssumeRole') else (code or type(exc).__name__)
         return 'credentials', f"{credentials_problem_message(problem)} (Reason: {reason})"
     return 'credentials', f"The AWS credentials could not be loaded: {reason}"

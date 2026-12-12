@@ -272,11 +272,17 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     'bedrock-agentcore:getharness', 'airflow:getenvironment', 'airflow-serverless:getworkflowrun',
                     'emr-serverless:getapplication', 'emr-serverless:getjobrun', 'emr-serverless:getsession',
                     # ... code the account deploys or runs (sandbox commands, worker scripts and job
-                    # templates, device job recipes, skill packages):
+                    # templates, skill packages):
                     'codebuild:batchgetcommandexecutions', 'deadline:batchgetjobentity', 'deadline:getfleet',
-                    'deadline:getqueueenvironment', 'iot:getpackageversion', 'agent-registry:getregistryrecord',
+                    'deadline:getqueueenvironment', 'agent-registry:getregistryrecord',
+                    # the IAM action of BatchGetDiscoverableRegistryRecord, which has none of its own
+                    # (Amazon Bedrock AgentCore Developer Guide, registry IAM permissions; botocore has no
+                    # GetDiscoverableRegistryRecord operation): lot 188
                     'agent-registry:getdiscoverableregistryrecord',
-                    'agent-registry:batchgetdiscoverableregistryrecord',   # no action in the SAR yet: by its name
+                    # ... the code snippets of Amazon Inspector code-vulnerability findings: they "can show
+                    # hardcoded credentials and other sensitive materials" (Amazon Inspector User Guide,
+                    # "Amazon Inspector Lambda code scanning"; lot 188)
+                    'inspector2:batchgetcodesnippet',
                     # ... stored data: execution / task inputs and results, records read from a source,
                     # end-customer records (profiles, CRM contacts, patients, payment wallets, phone
                     # numbers of a proxy session, fraud events), device positions (as
@@ -294,6 +300,11 @@ _SENSITIVE_READS = ('secretsmanager:getsecretvalue', 's3:getobject', 's3:getobje
                     'geo:batchgetdeviceposition', 'geo:getdeviceposition', 'geo:getdevicepositionhistory',
                     'iotmanagedintegrations:getmanagedthingstate', 'ses:getarchivesearchresults',
                     'ses:getmessageinsights', 'ses:getexportjob', 'workdocs:getdocumentversion')
+                    # Not rated (lot 188, known limits): iot:GetPackageVersion (its recipe and attributes
+                    # are sensitive for botocore, but no AWS page documents a secret or code there),
+                    # codeguru-security:GetFindings / BatchGetFindings (code snippets of findings; the
+                    # service was discontinued on 2025-11-20) and continuum:GetCodeFinding (a finding's
+                    # vulnerable code fragment; no AWS page documents secrets in it).
                     # Not rated (known limits, docs/SERVICES.md): cloudwatch omni GetLookupData (a lookup
                     # table's rows) has no IAM action in the SAR yet and would rate cloudwatch:Get* HIGH;
                     # Lex V1's retired GetBotChannelAssociation(s), launchwizard:GetDeployment and

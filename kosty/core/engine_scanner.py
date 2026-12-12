@@ -40,7 +40,7 @@ from typing import List
 
 import boto3
 
-from kosty.providers.aws.error_utils import describe_error, refuse_html_pages
+from kosty.providers.aws.error_utils import describe_error, mask_secrets, refuse_html_pages
 from .engine import ScanEngine
 from .registry import registry
 from .reporter import CostOptimizationReporter
@@ -324,7 +324,7 @@ class EngineScanner:
                 except Exception as e:
                     # e.g. AssumeRole denied: the account was not scanned at all,
                     # which must count as an error, not as "0 issues".
-                    print(f"  ✗ {self.label}{account_id}: {e}", file=sys.stderr)
+                    print(f"  ✗ {self.label}{account_id}: {mask_secrets(e)}", file=sys.stderr)
                     self.errors.append(f"{account_id}: account not scanned: {describe_error(e)}")
                     return []
 
@@ -493,7 +493,7 @@ class EngineScanner:
             await loop.run_in_executor(None, org_client.list_accounts)
             return True
         except Exception as e:
-            error_msg = str(e)
+            error_msg = mask_secrets(e)   # URL / proxy user info never printed (lot 188)
             # The type too: str(EndpointConnectionError) carries no code, and the
             # exit code (5 when AWS could not answer) is read from this text.
             self._org_failure = describe_error(e)
@@ -527,7 +527,7 @@ class EngineScanner:
             return accounts
         except Exception as e:
             self._org_failure = describe_error(e)
-            print(f"❌ {self.label}Failed to list accounts: {e}", file=sys.stderr)
+            print(f"❌ {self.label}Failed to list accounts: {mask_secrets(e)}", file=sys.stderr)
             return []
 
     async def _org_session(self, session):

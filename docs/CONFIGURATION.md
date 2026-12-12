@@ -225,11 +225,22 @@ number of 1 or more) is a configuration error, exit 1, before the scan (with `--
 profiles using it fail). An AWS profile `retry_mode` that is no such mode is replaced by
 `standard`, with a warning on stderr; the run goes on.
 
-A proxy variable botocore cannot parse (`HTTPS_PROXY=http://[bad`, a port that is no number;
-`HTTP_PROXY` for `http://` endpoints, the lower-case variable first) is a configuration error
-too, exit 1 before the scan, naming the variable (a value holding a user name and password is
-shown as `http://***`, nothing after the scheme; percent-encode their special characters: `%2F`, `%23`, `%40`); a proxy `NO_PROXY`
-bypasses, or that of the other scheme, is not used and not checked.
+A proxy variable botocore cannot parse or use (`HTTPS_PROXY=http://[bad`, a port that is no
+number or 0, an unencoded `/` in the password, no host: `http://:3128`, a scheme other than
+`http://` / `https://` in lower case: `socks5://`) is a configuration error too, exit 1 before the scan, naming the
+variable (a value holding a user name and password is shown as `http://***`, nothing after the
+scheme; percent-encode their special characters: `%2F`, `%23`, `%40`). Both variables botocore
+reads are checked, `HTTPS_PROXY` and `HTTP_PROXY` (the lower-case variable first; an upper-case
+one it shadows is never read), when botocore would use them: for STS, EC2 and S3 of the first
+region, IAM and the global STS, EC2 of every other scanned region or an endpoint URL you set (a
+proxy bypassed for STS alone, or for the first region's hosts only, still serves the other
+endpoints), and, for `HTTP_PROXY`, the instance metadata endpoint, through which botocore
+fetches instance role credentials (its container credentials fetcher uses no proxy; set
+`AWS_EC2_METADATA_DISABLED=true` or add `169.254.169.254` to `NO_PROXY` when no instance role is
+used). A proxy `NO_PROXY` bypasses for all of them (`*`, `.amazonaws.com`) is never used and not
+checked. Errors kosty records or prints never show the user info of a URL nor that of these
+variables (`***`), nor a request header value http.client refuses (a line break in the access key
+or session token: a credentials error, exit 3).
 
 The startup STS call (account id, rejected credentials) uses these timeouts and retries: when
 STS throttles, fails or refuses the connection the run stops (exit 5) within seconds, but an STS
