@@ -835,6 +835,9 @@ CHANGES = [
     ('rds-002: a Multi-AZ DB cluster\'s instances move to a class offered for Multi-AZ DB clusters',
      'rds-002: the instances of a Multi-AZ DB cluster (lot 187)', 'Costs',
      'for Multi-AZ DB clusters, for a cluster\'s instances'),
+    ('sg-001 names every admin port open (3.13.0: the first open rule\'s); sg-002 all-traffic halves "All traffic"',
+     'sg-001: every admin port open; sg-002: all traffic through several rules (lot 187)', 'Security',
+     'sg-001 names every admin port a group opens to the internet'),
 ]
 
 

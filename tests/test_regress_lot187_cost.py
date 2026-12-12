@@ -14,6 +14,10 @@
    (SupportsClusters), a Multi-AZ DB instance to one offered Multi-AZ (MultiAZCapable). The
    cluster finding priced and named the family's next size (downsize()) rather than the
    offered class checked for its instances.
+3. (audit 50, security) sg-001 named the first rule open to the internet only: port 22 open
+   by one rule and 3389 by another said "Port 22 open to 0.0.0.0/0". sg-002 called all
+   traffic opened by two all-traffic rules (0.0.0.0/1 + 128.0.0.0/1, protocol -1) "All tcp
+   ports".
 """
 import importlib
 from contextlib import ExitStack
@@ -293,3 +297,83 @@ def test_referencing_groups_are_named_in_order():
     groups = [_sg("sg-r2", ingress=["sg-t"]), _sg("sg-r0", ingress=["sg-t"]), _sg("sg-t"),
               _sg("sg-r1", egress=["sg-t"])]
     assert _reported(groups)["sg-t"] == _referenced_risk("sg-r0, sg-r1, sg-r2")
+
+
+# --------------------------------------------------------------------------
+# 3. sg-001: every admin port open; sg-002: all traffic through two rules
+# --------------------------------------------------------------------------
+
+from tests.aws_stubs import StubbedAWS   # noqa: E402
+from tests.test_regress_lot144_security import HIGH, HIGH6, LOW, LOW6, _group, _rule   # noqa: E402
+
+
+def _issues(check_name, *groups):
+    from kosty.providers.aws.services.sg import check_security_groups as mod
+    aws = StubbedAWS()
+    aws.stub("ec2").add_response("describe_security_groups", {"SecurityGroups": list(groups)}, {})
+    with aws, collect_contained_errors(check_name, aws.region) as errors:
+        findings = getattr(mod, check_name)(session=aws.session, region=aws.region)
+    assert errors.messages == []
+    return [(f.resource_id, f.issue) for f in findings]
+
+
+def test_auditor_repro_sg_001_second_rule_named():
+    """22 by one rule, 3389 by another (before: "Port 22 open to 0.0.0.0/0")."""
+    group = _group("sg-1", _rule(22, "0.0.0.0/0"), _rule(3389, "0.0.0.0/0"))
+    assert _issues("check_ssh_rdp_open", group) == [("sg-1", "Port 22/3389 open to 0.0.0.0/0")]
+
+
+@pytest.mark.parametrize("rules,issue", [
+    # one rule, both ports, as before
+    ([_rule(0, "0.0.0.0/0", "::/0", protocol="-1")], "Port 22/3389 open to 0.0.0.0/0 and ::/0"),
+    ([_rule(22, "0.0.0.0/0")], "Port 22 open to 0.0.0.0/0"),
+    ([_rule(3389, "::/0")], "Port 3389 open to ::/0"),
+    # different sources per port, in port order whatever the rules' order
+    ([_rule(3389, "::/0"), _rule(22, "0.0.0.0/0")], "Port 22 open to 0.0.0.0/0, port 3389 open to ::/0"),
+    ([_rule(3389, "0.0.0.0/0"), _rule(22, "::/0")], "Port 22 open to ::/0, port 3389 open to 0.0.0.0/0"),
+    # each family by its own rule: the sources of every rule
+    ([_rule(22, "0.0.0.0/0"), _rule(22, "::/0"), _rule(22, "::/0")], "Port 22 open to 0.0.0.0/0 and ::/0"),
+    # 22 by one rule, 3389 only by two rules together
+    ([_rule(22, "0.0.0.0/0"), _rule(3389, LOW), _rule(3389, HIGH)],
+     "Port 22 open to 0.0.0.0/0, port 3389 open to 0.0.0.0/0 (several rules together)"),
+    # 22: IPv4 by a rule alone, IPv6 only by two halves
+    ([_rule(22, "0.0.0.0/0", LOW6), _rule(22, HIGH6)], "Port 22 open to 0.0.0.0/0 and ::/0 (several rules together)"),
+    # 3389 by a rule alone that does not cover 22 alone, 22 by halves
+    ([_rule(22, LOW), _rule(22, HIGH), _rule(3389, "0.0.0.0/0")],
+     "Port 22 open to 0.0.0.0/0 (several rules together), port 3389 open to 0.0.0.0/0"),
+    # only together, as lot 144 had it
+    ([_rule(22, LOW), _rule(0, HIGH, to_port=65535)], "Port 22 open to 0.0.0.0/0 (several rules together)"),
+    # a world-open rule on another port: not an admin port; halves of different ports: nothing
+    ([_rule(443, "0.0.0.0/0"), _rule(22, "10.0.0.0/8")], None),
+    ([_rule(22, LOW), _rule(3389, HIGH)], None),
+    # UDP on 22 is not SSH
+    ([_rule(22, "0.0.0.0/0", protocol="udp")], None),
+])
+def test_sg_001_every_open_admin_port(rules, issue):
+    assert _issues("check_ssh_rdp_open", _group("sg-1", *rules)) == ([("sg-1", issue)] if issue else [])
+
+
+def test_auditor_repro_sg_002_all_traffic_halves():
+    """-1 on 0.0.0.0/1 + 128.0.0.0/1 opens every protocol (before: "All tcp ports")."""
+    group = _group("sg-1", _rule(0, LOW, protocol="-1"), _rule(0, HIGH, protocol="-1"))
+    assert _issues("check_all_ports_open", group) == [("sg-1", "All traffic open to 0.0.0.0/0 (several rules together)")]
+
+
+@pytest.mark.parametrize("rules,issue", [
+    ([_rule(0, LOW6, protocol="-1"), _rule(0, HIGH6, protocol="-1")], "All traffic open to ::/0 (several rules together)"),
+    ([_rule(0, LOW, LOW6, protocol="-1"), _rule(0, HIGH, HIGH6, protocol="-1")],
+     "All traffic open to 0.0.0.0/0 and ::/0 (several rules together)"),
+    ([_rule(0, LOW, protocol="all"), _rule(0, HIGH, protocol="-1")], "All traffic open to 0.0.0.0/0 (several rules together)"),
+    # all traffic on one half, every tcp port on the other: tcp only
+    ([_rule(0, LOW, protocol="-1"), _rule(0, HIGH, to_port=65535)], "All tcp ports open to 0.0.0.0/0 (several rules together)"),
+    ([_rule(0, LOW, protocol="-1"), _rule(0, HIGH, protocol="udp", to_port=65535)],
+     "All udp ports open to 0.0.0.0/0 (several rules together)"),
+    # every tcp port by halves, no all-traffic rule
+    ([_rule(0, LOW, to_port=65535), _rule(0, HIGH, to_port=65535)], "All tcp ports open to 0.0.0.0/0 (several rules together)"),
+    # halves of different families: nothing
+    ([_rule(0, LOW, protocol="-1"), _rule(0, HIGH6, protocol="-1")], None),
+    # one all-traffic rule alone: as before
+    ([_rule(0, "0.0.0.0/0", protocol="-1")], "All traffic open to 0.0.0.0/0"),
+])
+def test_sg_002_all_traffic_together(rules, issue):
+    assert _issues("check_all_ports_open", _group("sg-1", *rules)) == ([("sg-1", issue)] if issue else [])
