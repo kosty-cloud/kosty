@@ -431,9 +431,9 @@ def test_sg_002_all_ports_through_two_rules():
               _group('sg-mixed', _rule(0, LOW, to_port=65535), _rule(0, HIGH, protocol='udp', to_port=65535)),
               _group('sg-one', _rule(0, '0.0.0.0/0', protocol='-1'))]
     assert [(f.resource_id, f.issue) for f in _sg_check(check_all_ports_open, *groups)] == [
-        ('sg-all', 'All tcp ports open to 0.0.0.0/0 (several rules together)'),
+        ('sg-all', 'All traffic open to 0.0.0.0/0 (several rules together)'),   # lot 187: was 'All tcp ports'
         ('sg-udp', 'All udp ports open to 0.0.0.0/0 (several rules together)'),
-        ('sg-6', 'All tcp ports open to ::/0 (several rules together)'),
+        ('sg-6', 'All traffic open to ::/0 (several rules together)'),
         ('sg-one', 'All traffic open to 0.0.0.0/0')]
     # port 0 is not needed (rule_is_all_ports starts at 1, as before)
     assert len(_sg_check(check_all_ports_open, _group('sg-1', _rule(1, LOW, to_port=65535),

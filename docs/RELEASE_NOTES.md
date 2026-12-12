@@ -707,6 +707,12 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - The internet opened by several rules or groups together (`0.0.0.0/1` + `128.0.0.0/1` on
     one port) is open: sg-001 / 002 / 004 per group, ec2-005 / 006 / 007, eip-003 and public
     exposure over every group of the public interface.
+  - sg-001 names every admin port a group opens to the internet: port 22 and port 3389 opened
+    by two rules are "Port 22/3389 open to 0.0.0.0/0" (3.13.0 named the first open rule's
+    ports, "Port 22 open to 0.0.0.0/0"); ports with different sources are listed one by one
+    ("Port 22 open to 0.0.0.0/0, port 3389 open to ::/0"). sg-002 calls all-traffic rules
+    that together cover the internet "All traffic open to 0.0.0.0/0 (several rules
+    together)".
   - iam-012 no longer reports a role trusting `{"AWS": "*"}` or another account when a
     "Deny unless" pins the organization or requires a literal ExternalId (`Deny` ...
     `StringNotEquals aws:PrincipalOrgID o-...` / `sts:ExternalId ...`); for a role trusting
@@ -3601,6 +3607,19 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   instance class to db.r6gd.2xlarge" and saved $2,108.97; it now says `db.r6gd.xlarge`, saves
   $3,163.82, and the risk says why ("the next smaller class postgres offers for Multi-AZ DB
   clusters").
+- **sg-001: every admin port open; sg-002: all traffic through several rules (lot 187):**
+  sg-001 stopped at the first rule open to the internet and named its ports only: port 22
+  open by one rule and 3389 by another was "Port 22 open to 0.0.0.0/0". It now names every
+  admin port open, by a rule alone or by several together (lot 144), the ports with the same
+  sources together, in port order: "Port 22/3389 open to 0.0.0.0/0", "Port 22 open to
+  0.0.0.0/0, port 3389 open to ::/0"; "(several rules together)" follows a port a source opens
+  only through several rules ("Port 22 open to 0.0.0.0/0, port 3389 open to 0.0.0.0/0 (several
+  rules together)"). sg-002 called two all-traffic rules (`-1`) on `0.0.0.0/1` and
+  `128.0.0.0/1` "All tcp ports open to 0.0.0.0/0 (several rules together)": they open every
+  protocol, "All traffic open to 0.0.0.0/0 (several rules together)" now; all traffic on one
+  half and every tcp port on the other stays "All tcp ports". Severity and the findings
+  reported are unchanged. sg-004 (database ports) still names only the first open rule's
+  ports (not changed here).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
