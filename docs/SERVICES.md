@@ -504,8 +504,12 @@ deployed code (`lambda:GetFunction`, `cloudfront:GetFunction`, `appsync:GetResol
 `kinesisvideo:GetMedia`, `iot:GetRetainedMessage`, `codeartifact:GetPackageVersionAsset`,
 `logs:GetQueryResults`, `states:GetExecutionHistory`, `wafv2:GetSampledRequests`, the values of an
 IoT SiteWise series and their aggregates, `secretsmanager:GetSecretValue` ...). API Gateway reads are
-`apigateway:GET` on resource paths: on `*`, `arn:aws:apigateway:*::/apikeys`, `/apikeys/*` or
-`/usageplans/*` it reads every API key's value.
+`apigateway:GET` on resource paths: on `*`, or on a pattern covering every key of one of the
+resource types holding key values (Service Authorization Reference: ApiKeys, ApiKey, UsagePlanKeys,
+UsagePlanKey) such as `arn:aws:apigateway:*::/apikeys`, `/apikeys/*`, `/apikeys*`, `/apikeys/?*`,
+`/usageplans/*`, `/usageplans/*/keys`, `/usageplans/??????/keys` (usage plan ids have 6
+characters, API key ids 10) or `/usageplans/*/keys/*`, it reads every API key's value (one key,
+`/apikeys/k1`, or the keys of one usage plan, `/usageplans/p1/keys`, are named resources).
 The list comes from a sweep of botocore 1.44.19 and 1.43.1
 on 2026-12-11 (lot 182): every Get / BatchGet operation whose answer has a member named after a
 password, secret, credential, private key, session / access / refresh / ID token, API key,
@@ -515,9 +519,26 @@ a blob / stream (1,008 operations), then the members botocore marks "sensitive" 
 token, key, secret, password, credential, passphrase or private, then (a third pass) the string
 members named after a link, presigned or signed URL, or download (`ses:GetArchiveMessage`'s
 pre-signed link to the raw message); each was classified from its API reference and mapped to its
-action with the Service Authorization Reference. Describe, List and
-other read prefixes were not swept, nor members named otherwise (`states:DescribeExecution` returns
-an execution's input and stays read-only).
+action with the Service Authorization Reference. Then (lot 184) every member botocore marks
+"sensitive" in a Get / BatchGet answer, whatever its name (581 operations, 2,275 members), was
+classified member by member with the same rules, each with its reason: the embed URLs of
+`quicksight:GetSessionEmbedUrl` / `GetDashboardEmbedUrl` (they open a session), an attendee's join token (`chime:GetAttendee`), licence keys
+(`evs:GetEnvironment`), an activation code (`thinclient:GetEnvironment`), the pre-shared keys of
+`ec2:GetVpnConnectionDeviceSampleConfiguration`, CloudFront origin custom header values
+(`cloudfront:GetDistribution`: "Treat header names and values as secure credentials", CloudFront
+Developer Guide, "Restrict access to Application Load Balancers"), environment variables
+(`lambda:GetWebFunctionRevision`, `airflow:GetEnvironment`, `emr-serverless:GetJobRun`, the PLAINTEXT
+values of `amplifygen3:GetDeployment`, as CodeBuild's), task
+parameters (`ssm:GetMaintenanceWindowExecutionTaskInvocation`), code (`deadline:GetQueueEnvironment`,
+`codebuild:BatchGetCommandExecutions`), payloads and records (`lambda:GetDurableExecution`,
+`glue:GetEntityRecords`, `profile:BatchGetProfile`'s customer profiles, as
+`profile:GetProfileHistoryRecord`, `frauddetector:GetEvent`, Partner Central's end-customer contacts,
+the pre-signed link to an export file of `ses:GetExportJob`, as `ses:GetArchiveMessage`) and device
+positions (`geo:GetDevicePosition`, as `iotwireless:GetResourcePosition`) are sensitive: HIGH only
+for a secret, a credential or stored content the answer is documented to hold.
+Describe, List and other read prefixes were not swept, nor members botocore does not mark
+"sensitive" and named otherwise (`states:DescribeExecution` returns an execution's input and stays
+read-only).
 Not sensitive: credentials of the caller itself with its own permissions (`sts:GetSessionToken`,
 `sts:GetFederationToken`, `ecr:GetAuthorizationToken`, `codeartifact:GetAuthorizationToken`,
 `connect:GetFederationToken`) or data limited by its own grants (`lakeformation:GetDataAccess`,
@@ -531,14 +552,30 @@ references of secrets (a masked secret too: `cloudextensions:GetProfile`), publi
 keys, AWS-provided content, monitoring UI links, figures AWS computes about the account (costs,
 usage, its metrics and counts) and findings (the resource details of Security Hub findings, which
 may copy a function's environment, are not rated), and `secretsmanager:BatchGetSecretValue`, which
-also needs `secretsmanager:GetSecretValue` on each secret, nor `macie2:GetSensitiveDataOccurrences`,
+also needs `secretsmanager:GetSecretValue` on each secret, contacts of the account itself
+(`account:GetContactInformation`), job settings (the parameter values of a Deadline Cloud job or task,
+substituted into the job template, whose scripts make `deadline:GetQueueEnvironment` and
+`deadline:BatchGetJobEntity` sensitive), administrator-written transformation configuration
+(`elemental-inference:GetFunction`, `healthlake:GetDataTransformationProfile`, as rule expressions),
+`lambda:GetDurableExecutionState`, which needs a checkpoint token of the running execution as well,
+`workdocs:GetDocument` / `GetResources` (a document's source link comes from
+`workdocs:GetDocumentVersion` only), `gamelift:GetPlayerConnectionDetails` (its player gateway token
+only admits a player session's UDP relay traffic, for minutes), nor `macie2:GetSensitiveDataOccurrences`,
 whose samples also need the sensitive data discovery result, its KMS key and, with user credentials,
 the S3 object, each rated on its own (Macie User Guide, "Configuration options for retrieving
 sensitive data samples"). Known limits, not rated: in an
 organization's management or delegated-admin account, `cloudwatch:GetSpaceCredentialsForOrganization`
 issues member-account credentials (`cloudwatch:Get*` is in most monitoring roles); the beta
 `invoicing:GetProcurementPortalPreference` names a procurement portal shared secret, but botocore
-does not mark it sensitive and whether the answer holds it is unconfirmed (reviewed, uncertain).
+does not mark it sensitive and whether the answer holds it is unconfirmed (reviewed, uncertain);
+`cloudwatch:GetLookupData` (CloudWatch lookup tables) returns a table's rows but has no action in the
+Service Authorization Reference yet, and listing it under that name would rate `cloudwatch:Get*`
+HIGH; `cloudformation:GetResourceRequestStatus` returns the resource model of a Cloud Control request
+of the last 7 days, whose properties (write-only ones are not returned) are unconfirmed
+(`cloudformation:Get*` is in most read-only roles); `lex:GetBotChannelAssociation` /
+`GetBotChannelAssociations` (Lex V1, retired) return a channel configuration whose secrets may be
+masked (unconfirmed), and so may `launchwizard:GetDeployment`'s specifications (database and SAP
+passwords) and `workspaces-web:GetIdentityProvider`'s provider details (client secret, private key).
 
 `aws-bedrock-005` / `aws-sagemaker-005` count an interface endpoint of the runtime / API service
 or of its FIPS service (`bedrock-runtime-fips`, `sagemaker.api-fips`), in either partition's

@@ -321,6 +321,20 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     LoginRefreshRequired, LoginInsufficientPermissions, LoginTokenLoadError, LoginError) or a
     missing bearer token (NoAuthTokenError): the checks stop as for expired credentials; 3.13.0
     exited 1 (0 for a check that went on past it) and every check went on failing.
+  - 3: credentials that a refresh hands back already expired during the scan (a
+    credential_process, container or instance-profile source; botocore's RuntimeError
+    "Credentials were refreshed, but the refreshed credentials are still expired.") or a
+    container authorization token with a line break (its ValueError "Auth token value is not a
+    legal header value"): the checks stop as for expired credentials; 3.13.0 exited 1, every
+    check failing on it (the same failure at startup already exited 3).
+  - 3 at startup: a credential_process that returns credentials already expired, and an
+    `aws login` session whose cached token is expired and cannot be refreshed (botocore's
+    LoginRefreshRequired, LoginInsufficientPermissions); with `--profiles`, also a
+    credential_process answering something that is not JSON and an `aws login` profile with a
+    missing or partial token cache, or that botocore cannot use without `botocore[crt]`: 3.13.0
+    exited 1 (measured with audit 49's harness on 3.13.0 and 3.13.1). 5 at startup: the AWS
+    Sign-In service failing (a 5xx on CreateOAuth2Token) while an `aws login` session is
+    refreshed (3.13.0: 1).
   - 4 / 0: an AWS error whose message quotes another AWS answer of a credentials code (an
     AccessDenied quoting "An error occurred (ExpiredToken) ..."): 4, and 0 for an
     InvalidParameterValue quoting one that the check goes on past (3.13.0: 3).
@@ -769,103 +783,130 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     narrower boundary is HIGH (3.13.0: CRITICAL). It reads the IAM snapshot
     (GetAccountAuthorizationDetails) the other IAM checks share, else each role's policies and
     the permissions boundary GetRole returns.
-  - iam-009 rates these 190 Get / BatchGet actions on every resource HIGH "sensitive reads" (3.13.0:
+  - iam-009 rates these 251 Get / BatchGet actions on every resource HIGH "sensitive reads" (3.13.0:
     LOW "read-only"; listed by a script comparing 3.13.0 and 3.13.1 over every action of the
-    sensitive list, the Get* / BatchGet* wildcards of their services and the AWS-managed policies
-    moto ships): credentials, passwords and tokens issued for a cluster, a session, a connection or
-    another identity (`redshift:GetClusterCredentials`,
-    `elasticmapreduce:GetClusterSessionCredentials`, `ivs:GetStreamKey` ...), secrets kept in a
-    configuration (`amplifybackend:GetBackendAuth`, `wickr:GetOidcInfo`, API key values read with
-    `apigateway:GET` ...), environment variables returned in clear
-    (`lambda:GetFunctionConfiguration`, `codebuild:BatchGetProjects` ...), deployed code
-    (`cloudfront:GetFunction`, `ssm:GetDocument` ...) and stored data (`kinesis:GetRecords`,
-    `athena:GetQueryResults`, `codecommit:GetFile`, `ebs:GetSnapshotBlock`, `iot:GetRetainedMessage`
-    ...): `acm:` GetAcmeExternalAccountBindingCredentials; `aidevops:` GetAssetContent,
-    GetAssetFile; `airflow-serverless:` GetWorkflow; `amplify:` GetApp, GetBranch; `amplifybackend:`
-    GetBackendAuth; `amplifygen3:` GetApiKey, GetFile; `apigateway:` GET; `appconfig:`
-    GetConfiguration, GetHostedConfigurationVersion, GetLatestConfiguration; `appsync:` GetFunction,
-    GetGraphqlApiEnvironmentVariables, GetResolver; `athena:` GetQueryResults,
-    GetQueryResultsStream, GetQueryResultStream, GetSessionEndpoint; `backup-external:`
-    GetActivationCredentials; `bedrock-agentcore:` GetAgentRuntime, GetDataset, GetEvent,
-    GetMemoryRecord, GetResourceApiKey, GetResourceOauth2Token, GetResourcePaymentToken,
+    sensitive list, the Get* / BatchGet* wildcards of their services and the AWS-managed policy
+    documents moto ships): credentials, passwords and tokens issued for a cluster, a session, a
+    connection or another identity (`redshift:GetClusterCredentials`,
+    `elasticmapreduce:GetClusterSessionCredentials`, `ivs:GetStreamKey`, an attendee's join token
+    read with `chime:GetAttendee`, QuickSight embed URLs ...), secrets kept in a configuration
+    (`amplifybackend:GetBackendAuth`, `wickr:GetOidcInfo`, API key values read with `apigateway:GET`
+    ...), environment variables returned in clear (`lambda:GetFunctionConfiguration`,
+    `codebuild:BatchGetProjects` ...), deployed code (`cloudfront:GetFunction`, `ssm:GetDocument`
+    ...) and stored data (`kinesis:GetRecords`, `athena:GetQueryResults`, `codecommit:GetFile`,
+    `ebs:GetSnapshotBlock`, `iot:GetRetainedMessage`, the customer profiles of
+    `profile:BatchGetProfile`, the device positions of `geo:GetDevicePosition` ...): `acm:`
+    GetAcmeExternalAccountBindingCredentials; `agent-registry:` BatchGetDiscoverableRegistryRecord,
+    GetDiscoverableRegistryRecord, GetRegistryRecord; `aidevops:` GetAssetContent, GetAssetFile;
+    `airflow-serverless:` GetWorkflow, GetWorkflowRun; `airflow:` GetEnvironment; `amplify:` GetApp,
+    GetBranch; `amplifybackend:` GetBackendAuth; `amplifygen3:` GetApiKey, GetDeployment, GetFile,
+    GetIntegrationConfiguration; `apigateway:` GET; `appconfig:` GetConfiguration,
+    GetHostedConfigurationVersion, GetLatestConfiguration; `appsync:` GetFunction,
+    GetGraphqlApiEnvironmentVariables, GetResolver; `arc-region-switch:` GetPlan, GetPlanExecution,
+    GetPlanInRegion; `athena:` GetQueryResults, GetQueryResultsStream, GetQueryResultStream,
+    GetSessionEndpoint; `backup-external:` GetActivationCredentials; `bedrock-agentcore:`
+    GetAgentRuntime, GetDataset, GetEvent, GetHarness, GetMemoryRecord, GetPaymentInstrument,
+    GetRecommendation, GetResourceApiKey, GetResourceOauth2Token, GetResourcePaymentToken,
     GetWorkloadAccessToken, GetWorkloadAccessTokenForJWT, GetWorkloadAccessTokenForUserId;
-    `bedrock:` GetDocumentContent, GetFlow, GetFlowVersion, GetInvocationStep; `cases:` GetCase;
-    `cassandra:` GetRecords; `chime:` GetBot, GetChannelMessage, GetMediaPipeline; `cleanrooms-ml:`
-    GetTrainedModelInferenceJob; `clouddirectory:` GetLinkAttributes, GetObjectAttributes;
-    `cloudextensions:` GetProfileEntry; `cloudfront-keyvaluestore:` GetKey; `cloudfront:`
-    GetConnectionFunction, GetFunction; `codeartifact:` GetPackageVersionAsset; `codebuild:`
-    BatchGetBuildBatches, BatchGetBuilds, BatchGetProjects, BatchGetSandboxes; `codecommit:`
-    GetBlob, GetBlobDifferences, GetFile; `codepipeline:` GetJobDetails, GetPipeline,
-    GetThirdPartyJobDetails; `cognito-identity:` GetOpenIdTokenForDeveloperIdentity; `connect:`
-    GetAttachedFile; `credentialbroker:` GetApiKey, GetOAuthToken; `dataexchange:` GetAsset, GetJob;
-    `datazone:` GetConnection, GetEnvironmentCredentials; `devicefarm:` GetProject, GetRun;
-    `dynamodb:` GetRecords; `ebs:` GetSnapshotBlock; `ec2:` GetLaunchTemplateData;
-    `elasticloadbalancing:` GetProxyConfigurationContents; `elasticmapreduce:`
-    GetClusterSessionCredentials, GetSessionEndpoint; `emr-containers:`
-    GetManagedEndpointSessionCredentials; `emr-serverless:` GetSessionEndpoint; `finspace:`
-    GetKxConnectionString; `frauddetector:` GetEventPredictionMetadata; `gamelift:`
+    `bedrock:` GetDocumentContent, GetEvaluationJob, GetFlow, GetFlowVersion, GetInvocationStep;
+    `cases:` GetCase; `cassandra:` GetRecords; `chime:` GetAttendee, GetBot, GetChannelMessage,
+    GetMediaPipeline, GetProxySession; `cleanrooms-ml:` GetTrainedModelInferenceJob;
+    `clouddirectory:` GetLinkAttributes, GetObjectAttributes; `cloudextensions:` GetProfileEntry;
+    `cloudfront-keyvaluestore:` GetKey; `cloudfront:` GetConnectionFunction, GetDistribution,
+    GetDistributionConfig, GetFunction; `codeartifact:` GetPackageVersionAsset; `codebuild:`
+    BatchGetBuildBatches, BatchGetBuilds, BatchGetCommandExecutions, BatchGetProjects,
+    BatchGetSandboxes; `codecommit:` GetBlob, GetBlobDifferences, GetFile; `codepipeline:`
+    GetJobDetails, GetPipeline, GetThirdPartyJobDetails; `cognito-identity:`
+    GetOpenIdTokenForDeveloperIdentity; `connect:` GetAttachedFile; `credentialbroker:` GetApiKey,
+    GetOAuthToken; `dataexchange:` GetAsset, GetJob; `datazone:` GetConnection,
+    GetEnvironmentCredentials, GetNotebook, GetNotebookRun; `deadline:` BatchGetJobEntity, GetFleet,
+    GetQueueEnvironment; `devicefarm:` GetProject, GetRemoteAccessSession, GetRun; `dynamodb:`
+    GetRecords; `ebs:` GetSnapshotBlock; `ec2:` GetLaunchTemplateData,
+    GetVpnConnectionDeviceSampleConfiguration; `elasticloadbalancing:`
+    GetProxyConfigurationContents; `elasticmapreduce:` GetClusterSessionCredentials,
+    GetSessionEndpoint; `emr-containers:` GetManagedEndpointSessionCredentials; `emr-serverless:`
+    GetApplication, GetJobRun, GetSession, GetSessionEndpoint; `evs:` GetEnvironment; `finspace:`
+    GetKxConnectionString; `frauddetector:` GetEvent, GetEventPredictionMetadata; `gamelift:`
     GetComputeAccess, GetComputeAuthToken, GetGameSessionLogUrl, GetInstanceAccess;
-    `gameliftstreams:` GetStreamSession, GetStreamUrl; `glacier:` GetJobOutput; `glue:`
-    BatchGetJobs, GetConnection, GetConnections, GetJob, GetJobs, GetSessionEndpoint; `greengrass:`
-    GetComponent, GetComponentVersionArtifact, GetFunctionDefinitionVersion; `health-agent:`
-    GetPatientInsightsJob; `imagebuilder:` GetComponent, GetImage, GetImageRecipe; `interconnect:`
-    GetConnection; `iot:` GetCommandExecution, GetRetainedMessage, GetThingShadow, GetTopicRule,
-    GetTopicRuleDestination; `iotmanagedintegrations:` GetManagedThing; `iotsitewise:`
+    `gameliftstreams:` GetStreamSession, GetStreamUrl; `geo:` BatchGetDevicePosition,
+    GetDevicePosition, GetDevicePositionHistory; `glacier:` GetJobOutput; `glue:` BatchGetJobs,
+    GetConnection, GetConnections, GetEntityRecords, GetJob, GetJobs, GetSessionEndpoint;
+    `greengrass:` GetComponent, GetComponentVersionArtifact, GetFunctionDefinitionVersion;
+    `health-agent:` GetMedicalCodingJob, GetPatientInsightsJob; `imagebuilder:` GetComponent,
+    GetImage, GetImageRecipe; `interconnect:` GetConnection; `iot:` GetCommandExecution,
+    GetPackageVersion, GetRetainedMessage, GetThingShadow, GetTopicRule, GetTopicRuleDestination;
+    `iotmanagedintegrations:` GetManagedThing, GetManagedThingState; `iotsitewise:`
     BatchGetAssetPropertyAggregates, BatchGetAssetPropertyValue, BatchGetAssetPropertyValueHistory,
     GetAssetPropertyAggregates, GetAssetPropertyValue, GetAssetPropertyValueHistory, GetCaptureData,
     GetInterpolatedAssetPropertyValues; `iottwinmaker:` GetPropertyValueHistory; `iotwireless:`
     GetResourcePosition, GetWirelessDevice; `ivs:` BatchGetChannel, BatchGetStreamKey, GetChannel,
     GetIngestConfiguration, GetStreamKey, GetStreamSession; `kinesis:` GetRecords; `kinesisvideo:`
     GetClip, GetDASHStreamingSessionURL, GetHLSStreamingSessionURL, GetIceServerConfig, GetMedia,
-    GetMediaForFragmentList; `lambda:` GetDurableExecutionHistory, GetFunctionConfiguration,
-    GetLayerVersion, GetMicrovmImageVersion; `lex:` GetSession; `lightsail:`
-    GetContainerServiceDeployments, GetInstanceAccessDetails, GetRelationalDatabase,
-    GetRelationalDatabaseMasterUserPassword, GetRelationalDatabases; `logs:` GetLogObject,
-    GetLogRecord, GetQueryResults; `mediastore:` GetObject; `medical-imaging:` GetImageFrame,
-    GetImageSetMetadata; `mobiletargeting:` GetBaiduChannel, GetGcmChannel; `neptune-db:`
-    GetStreamRecords; `omics:` GetReadSet, GetReference; `osm:` BatchGetEvent, GetEvent, GetMemory;
-    `pca-connector-scep:` GetChallengePassword; `profile:` BatchGetCalculatedAttributeForProfile,
-    BatchGetIntentForProfile, GetCalculatedAttributeForProfile, GetProfileHistoryRecord,
-    GetProfileRecommendations; `redshift-serverless:` GetCredentials, GetIdentityCenterAuthToken;
+    GetMediaForFragmentList; `lambda:` GetDurableExecution, GetDurableExecutionHistory,
+    GetFunctionConfiguration, GetLayerVersion, GetMicrovmImageVersion, GetWebFunctionRevision;
+    `lex:` GetSession; `lightsail:` GetContainerServiceDeployments, GetInstanceAccessDetails,
+    GetRelationalDatabase, GetRelationalDatabaseMasterUserPassword, GetRelationalDatabases; `logs:`
+    GetLogObject, GetLogRecord, GetQueryResults; `mediastore:` GetObject; `medical-imaging:`
+    GetImageFrame, GetImageSetMetadata; `mobiletargeting:` GetBaiduChannel, GetGcmChannel;
+    `neptune-db:` GetStreamRecords; `omics:` GetReadSet, GetReference; `osm:` BatchGetEvent,
+    GetEvent, GetMemory; `partnercentral:` GetAwsOpportunitySummary, GetChannelContract,
+    GetCustomerAccountBulkJobReportUrl, GetEngagement, GetOpportunity, GetResourceSnapshot;
+    `pca-connector-scep:` GetChallengePassword; `personalize:` GetPersonalizedRanking,
+    GetRecommendations; `profile:` BatchGetCalculatedAttributeForProfile, BatchGetIntentForProfile,
+    BatchGetProfile, GetCalculatedAttributeForProfile, GetProfileHistoryRecord,
+    GetProfileRecommendations, GetSegmentMembership; `quicksight:` GetDashboardEmbedUrl,
+    GetSessionEmbedUrl; `redshift-serverless:` GetCredentials, GetIdentityCenterAuthToken;
     `redshift:` GetClusterCredentials, GetClusterCredentialsWithIAM, GetIdentityCenterAuthToken;
     `rekognition:` GetFaceLivenessSessionResults; `route53globalresolver:` GetAccessToken; `s3:`
-    GetObjectAnnotation; `s3vectors:` GetVectors; `sdb:` GetAttributes; `security-ir:`
-    GetCaseAttachmentDownloadUrl; `ses:` GetArchiveMessage, GetArchiveMessageContent; `ssm:`
-    GetDocument, GetMaintenanceWindowTask; `states:` GetActivityTask, GetExecutionHistory;
-    `textract:` GetDocumentAnalysis, GetDocumentTextDetection, GetExpenseAnalysis,
-    GetLendingAnalysis; `tnb:` GetSolFunctionPackageContent; `waf-regional:` GetSampledRequests;
-    `waf:` GetSampledRequests; `wafv2:` GetSampledRequests; `wickr:` GetOidcInfo, GetOpentdfConfig;
-    `wisdom:` GetContent, GetImportJob, GetNextMessage; `workmailmessageflow:` GetRawMessageContent.
-    So do the 87 wildcards covering them on every resource (`acm:Get*`, `aidevops:Get*`,
-    `airflow-serverless:Get*`, `amplify:Get*`, `amplifybackend:Get*`, `amplifygen3:Get*`,
-    `apigateway:GET`, `apigateway:Get*`, `appconfig:Get*`, `appsync:Get*`, `athena:Get*`,
+    GetObjectAnnotation; `s3vectors:` GetVectors; `sagemaker:` GetSamplingOperationResult; `sdb:`
+    GetAttributes; `security-ir:` GetCaseAttachmentDownloadUrl; `ses:` GetArchiveMessage,
+    GetArchiveMessageContent, GetArchiveSearchResults, GetExportJob, GetMessageInsights; `ssm:`
+    GetDocument, GetMaintenanceWindowExecutionTask, GetMaintenanceWindowExecutionTaskInvocation,
+    GetMaintenanceWindowTask; `states:` GetActivityTask, GetExecutionHistory; `textract:`
+    GetDocumentAnalysis, GetDocumentTextDetection, GetExpenseAnalysis, GetLendingAnalysis;
+    `thinclient:` GetEnvironment; `tnb:` GetSolFunctionPackageContent; `waf-regional:`
+    GetSampledRequests; `waf:` GetSampledRequests; `wafv2:` GetSampledRequests; `wickr:`
+    GetOidcInfo, GetOpentdfConfig; `wisdom:` GetContent, GetImportJob, GetNextMessage,
+    GetRecommendations; `workdocs:` GetDocumentVersion; `workmailmessageflow:` GetRawMessageContent.
+    So do the 102 wildcards covering them on every resource (`acm:Get*`, `agent-registry:BatchGet*`,
+    `agent-registry:Get*`, `aidevops:Get*`, `airflow-serverless:Get*`, `airflow:Get*`,
+    `amplify:Get*`, `amplifybackend:Get*`, `amplifygen3:Get*`, `apigateway:GET`, `apigateway:Get*`,
+    `appconfig:Get*`, `appsync:Get*`, `arc-region-switch:Get*`, `athena:Get*`,
     `backup-external:Get*`, `bedrock-agentcore:Get*`, `bedrock:Get*`, `cases:Get*`,
     `cassandra:Get*`, `chime:Get*`, `cleanrooms-ml:Get*`, `clouddirectory:Get*`,
     `cloudextensions:Get*`, `cloudfront-keyvaluestore:Get*`, `cloudfront:Get*`, `codeartifact:Get*`,
     `codebuild:BatchGet*`, `codecommit:Get*`, `codepipeline:Get*`, `cognito-identity:Get*`,
     `connect:Get*`, `credentialbroker:Get*`, `dataexchange:Get*`, `datazone:Get*`,
-    `devicefarm:Get*`, `ebs:Get*`, `elasticloadbalancing:Get*`, `elasticmapreduce:Get*`,
-    `emr-containers:Get*`, `emr-serverless:Get*`, `finspace:Get*`, `frauddetector:Get*`,
-    `gamelift:Get*`, `gameliftstreams:Get*`, `glacier:Get*`, `glue:BatchGet*`, `glue:Get*`,
-    `greengrass:Get*`, `health-agent:Get*`, `imagebuilder:Get*`, `interconnect:Get*`, `iot:Get*`,
-    `iotmanagedintegrations:Get*`, `iotsitewise:BatchGet*`, `iotsitewise:Get*`, `iottwinmaker:Get*`,
-    `iotwireless:Get*`, `ivs:BatchGet*`, `ivs:Get*`, `kinesis:Get*`, `kinesisvideo:Get*`,
-    `lex:Get*`, `lightsail:Get*`, `mediastore:Get*`, `medical-imaging:Get*`, `mobiletargeting:Get*`,
-    `neptune-db:Get*`, `omics:Get*`, `osm:BatchGet*`, `osm:Get*`, `pca-connector-scep:Get*`,
-    `profile:BatchGet*`, `profile:Get*`, `redshift-serverless:Get*`, `redshift:Get*`,
-    `rekognition:Get*`, `route53globalresolver:Get*`, `s3vectors:Get*`, `sdb:Get*`,
-    `security-ir:Get*`, `ses:Get*`, `states:Get*`, `textract:Get*`, `tnb:Get*`, `waf-regional:Get*`,
-    `waf:Get*`, `wafv2:Get*`, `wickr:Get*`, `wisdom:Get*`, `workmailmessageflow:Get*`) and 28
-    AWS-managed policies (were LOW): AIDevOpsAgentReadOnlyAccess, AmazonBedrockReadOnly,
+    `deadline:BatchGet*`, `deadline:Get*`, `devicefarm:Get*`, `ebs:Get*`,
+    `elasticloadbalancing:Get*`, `elasticmapreduce:Get*`, `emr-containers:Get*`,
+    `emr-serverless:Get*`, `evs:Get*`, `finspace:Get*`, `frauddetector:Get*`, `gamelift:Get*`,
+    `gameliftstreams:Get*`, `geo:BatchGet*`, `geo:Get*`, `glacier:Get*`, `glue:BatchGet*`,
+    `glue:Get*`, `greengrass:Get*`, `health-agent:Get*`, `imagebuilder:Get*`, `interconnect:Get*`,
+    `iot:Get*`, `iotmanagedintegrations:Get*`, `iotsitewise:BatchGet*`, `iotsitewise:Get*`,
+    `iottwinmaker:Get*`, `iotwireless:Get*`, `ivs:BatchGet*`, `ivs:Get*`, `kinesis:Get*`,
+    `kinesisvideo:Get*`, `lex:Get*`, `lightsail:Get*`, `mediastore:Get*`, `medical-imaging:Get*`,
+    `mobiletargeting:Get*`, `neptune-db:Get*`, `omics:Get*`, `osm:BatchGet*`, `osm:Get*`,
+    `partnercentral:Get*`, `pca-connector-scep:Get*`, `personalize:Get*`, `profile:BatchGet*`,
+    `profile:Get*`, `quicksight:Get*`, `redshift-serverless:Get*`, `redshift:Get*`,
+    `rekognition:Get*`, `route53globalresolver:Get*`, `s3vectors:Get*`, `sagemaker:Get*`,
+    `sdb:Get*`, `security-ir:Get*`, `ses:Get*`, `states:Get*`, `textract:Get*`, `thinclient:Get*`,
+    `tnb:Get*`, `waf-regional:Get*`, `waf:Get*`, `wafv2:Get*`, `wickr:Get*`, `wisdom:Get*`,
+    `workdocs:Get*`, `workmailmessageflow:Get*`), and so does a customer-managed copy of any of
+    these 29 AWS-managed policy documents (were LOW; iam-009 rates inline and customer-managed
+    policies, never AWS-managed ones): AIDevOpsAgentReadOnlyAccess, AmazonBedrockReadOnly,
     AmazonChimeReadOnly, AmazonConnectReadOnlyAccess, AmazonGlacierReadOnlyAccess,
     AmazonKinesisReadOnlyAccess, AmazonKinesisVideoStreamsReadOnlyAccess, AmazonOmicsReadOnlyAccess,
     AmazonRekognitionServiceRole, AmazonRoute53GlobalResolverReadOnlyAccess,
     AmazonSESReadOnlyAccess, AmazonWorkMailMessageFlowReadOnlyAccess, AmazonWorkMailReadOnlyAccess,
-    AWSCleanRoomsReadOnlyAccess, AWSCodePipeline_ReadOnlyAccess, AWSDataExchangeReadOnly,
-    AWSElementalMediaStoreReadOnly, AWSFMMemberReadOnlyAccess, AWSGreengrassReadOnlyAccess,
-    AWSHealthImagingReadOnlyAccess, AWSImageBuilderReadOnlyAccess, AWSIoTWirelessReadOnlyAccess,
-    AWSProtonReadOnlyAccess, AWSSecurityIncidentResponseReadOnlyAccess, CloudFrontReadOnlyAccess,
-    ElasticLoadBalancingReadOnly, GameLiftContainerFleetPolicy, IVSReadOnlyAccess.
+    AmazonWorkSpacesThinClientReadOnlyAccess, AWSCleanRoomsReadOnlyAccess,
+    AWSCodePipeline_ReadOnlyAccess, AWSDataExchangeReadOnly, AWSElementalMediaStoreReadOnly,
+    AWSFMMemberReadOnlyAccess, AWSGreengrassReadOnlyAccess, AWSHealthImagingReadOnlyAccess,
+    AWSImageBuilderReadOnlyAccess, AWSIoTWirelessReadOnlyAccess, AWSProtonReadOnlyAccess,
+    AWSSecurityIncidentResponseReadOnlyAccess, CloudFrontReadOnlyAccess,
+    ElasticLoadBalancingReadOnly, GameLiftContainerFleetPolicy, IVSReadOnlyAccess. And so does
+    `apigateway:GET` on a resource pattern covering every API key (`arn:aws:apigateway:*::/apikeys`,
+    `/apikeys/*`, `/apikeys*`, `/usageplans/*`, `/usageplans/*/keys`, `/usageplans/*/keys/*` ...),
+    which had no finding.
   - iam-008 and iam-018 without GetAccountAuthorizationDetails read the permissions boundary
     (`iam:GetUser` / `iam:GetRole`, already granted by `iam:Get*`): an administrator within a
     narrower boundary is no longer HIGH "Admin access without MFA" nor CRITICAL "full
@@ -3315,6 +3356,78 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `config._DUPLICATES_WARNED` and `cloudwatch_utils._CLAMP_WARNED` (and
   `engine_scanner._PRINTED_WARNINGS` after each test too): a test reading the same relative
   kosty.yaml as an earlier one saw no duplicate-key warning.
+- **iam-009: API Gateway keys under every resource pattern (lot 184):** lot 182 read
+  `apigateway:GET` on every API key from three written forms (`/apikeys`, `/apikeys/*`,
+  `/usageplans/*`): `/usageplans/*/keys`, `/usageplans/*/keys/*` (the UsagePlanKeys / UsagePlanKey
+  resource types of the Service Authorization Reference: GetUsagePlanKeys / GetUsagePlanKey return
+  the key values), `/apikeys*` and `/apikeys/?*` read every key value too and had no finding. A
+  resource pattern is now matched (IAM wildcards) against ARNs of the ApiKeys, ApiKey,
+  UsagePlanKeys and UsagePlanKey types written with unrelated ids of their real lengths (API key
+  ids 10 characters, usage plan ids 6): one covering both forms of a type reads every key, HIGH
+  "allows sensitive reads on every resource (...)" (`/usageplans/??????/keys` too, not
+  `/usageplans/??????????/*`). One key
+  (`/apikeys/k1`), an id prefix (`/apikeys/a*`), the keys of one usage plan
+  (`/usageplans/p1/keys`, `/usageplans/p1/keys/*`) or another service's paths stay without finding.
+- **iam-009: every "sensitive" member of a Get answer reviewed (lot 184):** the lot 182 sweep
+  read the members botocore marks "sensitive" only when their name held token, key, secret,
+  password, credential, passphrase or private, and an operation it had already classified on
+  another member kept that class: the embed URLs of `quicksight:GetSessionEmbedUrl` /
+  `GetDashboardEmbedUrl`, the join token of `chime:GetAttendee`, the licence keys of
+  `evs:GetEnvironment`, the activation code of `thinclient:GetEnvironment`, the pre-shared keys of
+  `ec2:GetVpnConnectionDeviceSampleConfiguration`, the environment variables of
+  `lambda:GetWebFunctionRevision`, the task parameters of
+  `ssm:GetMaintenanceWindowExecutionTaskInvocation`, the payloads of `lambda:GetDurableExecution`,
+  the customer profiles of `profile:BatchGetProfile`, the records of `glue:GetEntityRecords`, the
+  commands and output of `codebuild:BatchGetCommandExecutions`, the device positions of
+  `geo:GetDevicePosition` and the event data of `frauddetector:GetEvent` were LOW "read-only".
+  Every member that botocore 1.44.19 or 1.43.1 marks "sensitive" in a Get / BatchGet answer,
+  whatever its name (581 operations, 2,275 members), was classified member by member with the
+  same rules, each with its reason (2026-12-11), HIGH only for a secret, a credential or stored
+  content the answer is documented to hold: 61 more actions are HIGH "allows sensitive reads" (upgrade notes),
+  among them CloudFront's `GetDistribution` / `GetDistributionConfig` (origin custom header values:
+  "Treat header names and values as secure credentials", CloudFront Developer Guide, "Restrict
+  access to Application Load Balancers"), Amplify Gen 3's `GetDeployment` /
+  `GetIntegrationConfiguration` (PLAINTEXT environment variables, as CodeBuild's; lot 182 had
+  judged them on another member), MWAA's `airflow:GetEnvironment` and EMR Serverless's job runs
+  (environment variables), Deadline Cloud's worker scripts and job templates, Partner Central's
+  end-customer contacts, `ses:GetMessageInsights` (recipients and subjects) and
+  `ses:GetExportJob` (a pre-signed link to the export file, as `ses:GetArchiveMessage`; found by
+  the review, its member is not marked "sensitive"). A customer-managed copy of
+  AmazonWorkSpacesThinClientReadOnlyAccess (`thinclient:GetEnvironment`) is HIGH too (iam-009
+  rates inline and customer-managed policies only). Reviewed and not rated:
+  `secretsmanager:BatchGetSecretValue` and `lambda:GetDurableExecutionState` (each needs more
+  than the action: GetSecretValue on each secret, a runtime checkpoint token), the account's own
+  contacts, the parameter values of a Deadline Cloud job or task (settings substituted into the
+  job template), administrator-written transformation configuration
+  (`elemental-inference:GetFunction`, `healthlake:GetDataTransformationProfile`, as rule
+  expressions), `workdocs:GetDocument` / `GetResources` (the source link comes from
+  `workdocs:GetDocumentVersion` only, HIGH), `frauddetector:GetListElements`, company-level Partner
+  Central data (`GetCustomerAccount`, `GetEngagementInvitation`) and
+  `partnercentral:GetOpportunityBulkJobReportUrl` (its report's content undocumented),
+  `gamelift:GetPlayerConnectionDetails` (its PlayerGatewayToken only admits a player session's UDP
+  relay traffic, for minutes; `gamelift:Get*` is HIGH anyway), and five more known limits
+  (docs/SERVICES.md): `cloudwatch:GetLookupData` (a lookup table's rows, no action in the Service
+  Authorization Reference yet, and `cloudwatch:Get*` is in most monitoring roles),
+  `cloudformation:GetResourceRequestStatus` (a Cloud Control request's resource model, its
+  properties unconfirmed), Lex V1's retired `lex:GetBotChannelAssociation(s)`,
+  `launchwizard:GetDeployment` and `workspaces-web:GetIdentityProvider` (their configuration holds
+  passwords, client secrets or private keys, but whether the answer returns them unmasked is
+  unconfirmed). The lot 182 notes and SERVICES.md now say what each pass reviewed.
+- **Credentials refreshed but still expired mid-scan (lot 184):** when a credential_process,
+  container or instance-profile source hands back credentials that are already expired, botocore
+  raises a plain RuntimeError ("Credentials were refreshed, but the refreshed credentials are still
+  expired."), which kosty read as one of its own wrappers: every check failed on it (kosty's
+  account-id lookup raised it again) and the run exited 1, where the same failure at startup exits
+  3. That RuntimeError, and botocore's ValueError for a container authorization token with a line
+  break ("Auth token value is not a legal header value", the token file is read again at each
+  refresh), are credentials errors by their exact text and, for a live exception, their origin
+  (botocore's credentials module): the checks stop, exit 3. The same text raised elsewhere, or
+  quoted in another error, is not one. botocore 1.43.1 and 1.44.19's credentials, tokens and utils
+  modules raise no other plain exception with a credentials meaning (the rest are configuration
+  or parsing errors). The startup exit codes the audit 49 harness measured against 3.13.0 that
+  the upgrade notes did not give (an expired credential_process or `aws login` session: 3, was
+  1; AWS Sign-In failing while an `aws login` session is refreshed: 5, was 1; with `--profiles`,
+  the other credentials failures of a profile's startup: 3, was 1) are now in the upgrade notes.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
