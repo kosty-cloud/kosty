@@ -509,6 +509,14 @@ organization event data stores"): the CRITICAL text names both. An organization 
 in member accounts and counts as a trail. AWS closes CloudTrail Lake to
 new customers from May 31, 2026 (CloudTrail API Reference, ListEventDataStores).
 
+`aws-iam-009` rates `Action: "*"`, a service-wide action (`s3:*`) and an Allow `NotAction` (every
+action but those listed) alike: HIGH on every resource (`*`, `NotResource`, an ARN covering every
+resource of its service or of one type), HIGH on IAM roles, users, groups or managed policies whose
+escalating writes they allow (a role's trust policy or policies and passing it, a user's access keys,
+password or policies, a group's members or policies, a policy's versions: "... on IAM roles
+(privilege escalation)"), else MEDIUM "... on specific resources". iam-014, iam-015 and iam-018 judge
+the escalation paths on their own, whatever iam-009 rates.
+
 `aws-iam-009` rates an Allow of reads only (Describe, List, Get, BatchGet, Head, View, Lookup,
 Search) on every resource LOW "read-only", except sensitive reads, rated HIGH ("allows sensitive
 reads"): reads whose answer is a secret or stored data, not metadata. A Get / BatchGet action is

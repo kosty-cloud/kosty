@@ -182,8 +182,8 @@ _IMDS_URL = 'http://169.254.169.254/'
 
 def _proxy_targets(session: Any, regions: Any = None) -> list:
     """The URLs botocore may send kosty's requests to, as far as proxies go: in the session's region,
-    the STS, EC2 and S3 endpoints; the global endpoints of its partition (IAM; the global STS of the
-    aws partition); the EC2 endpoint of every other scanned region (*regions*: review of lot 188, a
+    the STS, EC2 and S3 endpoints; the global endpoints of its partition (IAM; the global STS when the
+    partition has one: _global_sts); the EC2 endpoint of every other scanned region (*regions*: review of lot 188, a
     NO_PROXY of the first region's hosts, `.us-east-1.amazonaws.com`, let a malformed proxy through);
     the endpoint URLs set in the environment or the AWS profile (botocore's clients read them); and
     the instance metadata endpoint unless AWS_EC2_METADATA_DISABLED (instance role credentials:
@@ -200,14 +200,36 @@ def _proxy_targets(session: Any, regions: Any = None) -> list:
             urls.append(session.client(service, region_name=where)._endpoint.host)
         except Exception:  # noqa: BLE001 - a client botocore cannot make: said when the session is used
             continue
-    if not region.startswith(('cn-', 'us-gov-', 'us-iso')):
-        urls.append('https://sts.amazonaws.com')   # the aws partition's global STS (no region)
+    global_sts = _global_sts(session, region)
+    if global_sts:
+        urls.append(global_sts)
     # (the clients above already use AWS_ENDPOINT_URL and the AWS profile's endpoint_url; another
     # service's own endpoint URL is only in its variable)
     urls += [value for name, value in os.environ.items() if name.startswith('AWS_ENDPOINT_URL') and value]
     if os.environ.get('AWS_EC2_METADATA_DISABLED', 'false').lower() != 'true':
         urls.append(os.environ.get('AWS_EC2_METADATA_SERVICE_ENDPOINT') or _IMDS_URL)
     return urls
+
+
+def _global_sts(session: Any, region: str):
+    """The URL of the global STS endpoint of *region*'s partition, as botocore resolves it for an STS
+    client, or None when the partition has none. botocore's endpoint data gives STS a partition
+    endpoint in the aws partition only (`aws-global`, sts.amazonaws.com: botocore's STS clients
+    without a region, such as the credential providers of a session without one, and
+    sts_regional_endpoints=legacy call it); none in aws-cn, aws-us-gov, the iso partitions or
+    aws-eusc. Resolved through a client, so an endpoint URL that sends STS elsewhere
+    (AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_STS, a profile's endpoint_url) is what botocore calls in its
+    place. 737934c probed sts.amazonaws.com unless the region started with cn-, us-gov- or us-iso:
+    a malformed proxy NO_PROXY bypassed for every endpoint of an eu-isoe-west-1 or eusc-de-east-1
+    scan, or of a scan sent to an endpoint URL, was refused (lot 191)."""
+    from kosty.providers.aws.arn_utils import partition_of
+    try:
+        partitions = session._loader.load_data('endpoints')['partitions']   # the boto3 session's data loader
+        partition = next(p for p in partitions if p.get('partition') == partition_of(region))
+        global_region = (partition.get('services', {}).get('sts') or {}).get('partitionEndpoint')
+        return session.client('sts', region_name=global_region)._endpoint.host if global_region else None
+    except Exception:  # noqa: BLE001 - no endpoint data or client: none probed (the regional STS is)
+        return None
 
 
 def _proxy_used(scheme: str, targets: list) -> bool:

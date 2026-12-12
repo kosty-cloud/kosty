@@ -279,8 +279,8 @@ def is_credential_error(exc: BaseException, by_origin: bool = True) -> bool:
         return False
     if (type(exc).__name__, str(exc)) in BOTOCORE_CREDENTIAL_MESSAGES:
         return _botocore_credentials_failure(exc)   # botocore's own text: by its origin (lot 184)
-    if invalid_header_value(exc) == 'credentials':
-        return True   # a line break in the access key / session token (review of lot 188)
+    if invalid_credential_character(exc):
+        return True   # a line break in the access key / session token (review of lot 188), an invalid character (lot 191)
     if by_origin and _refresh_answer_failure(exc):
         # whatever its type and text (lot 188); not *by_origin*: the startup message keeps saying
         # "could not be loaded" for a configuration botocore cannot read (InvalidConfigError ...)
@@ -480,6 +480,64 @@ _HEADER_VALUE = re.compile(r"""(Invalid header value )b?(?:'(?:[^'\\]|\\.)*'|"(?
 _USER_AGENT_PREFIXES = ('Boto3/', 'Botocore/', 'botocore/', 'aws-cli/', 'aws-sdk-')
 
 
+# Characters AWS credentials are made of: printable ASCII (access key ids are `[\w]+`, IAM API Reference,
+# AccessKey; secret keys and session tokens are base64 text). Anything else (a lone surrogate, the byte
+# 0xE9 of a Latin-1 .env file as Python reads the environment; an accented letter; a control character)
+# cannot be signed: botocore's SigV4 signer raised AttributeError ("'Header' object has no attribute
+# 'split'") or UnicodeEncodeError, or the request left with it (lot 191).
+_NOT_PRINTABLE_ASCII = re.compile(r'[^\x20-\x7e]')
+# (attribute of botocore's frozen credentials, its name in messages)
+_CREDENTIAL_PARTS = (('access_key', 'access key'), ('secret_key', 'secret key'), ('token', 'session token'))
+
+
+class InvalidCredentialCharacterError(Exception):
+    """The credentials a request would be signed with hold a character outside printable ASCII
+    (refuse_invalid_credentials): a credentials error (exit 3) whose text names the parts, never
+    their values."""
+
+
+def invalid_credential_parts(frozen: Any) -> list:
+    """The names of the parts of botocore's *frozen* credentials (access_key, secret_key, token) that
+    hold a character outside printable ASCII, in that order; [] when none does."""
+    return [name for attribute, name in _CREDENTIAL_PARTS
+            if isinstance(getattr(frozen, attribute, None), str)
+            and _NOT_PRINTABLE_ASCII.search(getattr(frozen, attribute))]
+
+
+def invalid_credentials_error(parts: list) -> InvalidCredentialCharacterError:
+    """The error for the credential *parts* invalid_credential_parts named."""
+    verb = 'holds' if len(parts) == 1 else 'hold'
+    return InvalidCredentialCharacterError(f"the {' and '.join(parts)} of the AWS credentials {verb} a character"
+                                           " outside printable ASCII (the request was not sent)")
+
+
+def refuse_invalid_credentials(request=None, request_signer=None, signature_version=None, **kwargs) -> None:
+    """botocore ``before-sign`` handler: InvalidCredentialCharacterError when the credentials the
+    request would be signed with hold a character outside printable ASCII (invalid_credential_parts).
+    The credentials are read as RequestSigner.get_auth_instance reads them next (botocore 1.43.1 to
+    1.44.19: the request's own credentials, else the signer's), so a mid-scan refresh is judged too;
+    an unsigned or token-signed request uses none."""
+    import botocore.auth
+    signer = botocore.auth.AUTH_TYPE_MAPS.get(signature_version)   # none for botocore.UNSIGNED
+    if signer is None or getattr(signer, 'REQUIRES_TOKEN', False) or getattr(signer, 'REQUIRES_IDENTITY_CACHE', False):
+        return   # unsigned, bearer token, S3 Express session credentials (issued by AWS): not these credentials
+    context = getattr(request, 'context', None)
+    signing = context.get('signing', {}) if isinstance(context, dict) else {}
+    credentials = signing.get('request_credentials') or getattr(request_signer, '_credentials', None)
+    # (none: nothing is signed with credentials; a frozen set has no get_frozen_credentials)
+    frozen = credentials.get_frozen_credentials() if hasattr(credentials, 'get_frozen_credentials') else credentials
+    parts = invalid_credential_parts(frozen)
+    if parts:
+        raise invalid_credentials_error(parts)
+
+
+def invalid_credential_character(exc: BaseException) -> bool:
+    """*exc* means the credentials hold a line break or a character that cannot be sent: kosty refused
+    them before signing (InvalidCredentialCharacterError), or http.client refused the access key /
+    session token in a header (invalid_header_value; a client without kosty's handlers)."""
+    return isinstance(exc, InvalidCredentialCharacterError) or invalid_header_value(exc) == 'credentials'
+
+
 def invalid_header_value(exc: BaseException) -> str:
     """'credentials' / 'config' for an HTTPClientError of http.client's "Invalid header value" (a CR
     or LF, or a character outside latin-1, in a header), else ''. The request never left: no
@@ -532,7 +590,7 @@ def describe_error(exc: BaseException) -> str:
             text += f" {NOT_BOTOCORE_CREDENTIALS}"
     elif _refresh_answer_failure(exc) and not _credentials(text):
         text += f" {BOTOCORE_CREDENTIALS_FAILURE}"
-    elif invalid_header_value(exc) == 'credentials':
+    elif invalid_credential_character(exc):
         text += f" {INVALID_CREDENTIAL_CHARACTER}"
     elif invalid_header_value(exc) == 'config':
         text += f" {INVALID_HEADER_CONFIGURATION}"
@@ -543,9 +601,10 @@ def describe_error(exc: BaseException) -> str:
 NOT_BOTOCORE_CREDENTIALS = "(not raised by botocore's credentials)"
 # Ends the record of another error botocore's credentials code raised (describe_error): exit 3.
 BOTOCORE_CREDENTIALS_FAILURE = "(a failure of botocore's credentials)"
-# Ends the record of an access key / session token http.client refused in a header: exit 3.
-INVALID_CREDENTIAL_CHARACTER = ("(a line break or invalid character in the access key or session token: check"
-                                " its value, or the .env file it comes from)")
+# Ends the record of credentials refused before signing (lot 191), or of an access key / session token
+# http.client refused in a header: exit 3.
+INVALID_CREDENTIAL_CHARACTER = ("(a line break or invalid character in the access key, secret key or session token:"
+                                " check its value, or the .env file it comes from)")
 # Ends the record of a user agent http.client refused in a header: a configuration error (not 5).
 INVALID_HEADER_CONFIGURATION = "(a line break or invalid character in the user agent: a configuration error)"
 
@@ -634,10 +693,12 @@ def refuse_html_page(response_dict=None, **kwargs) -> None:
 def refuse_html_pages(client: Any) -> Any:
     """Register refuse_html_page on a botocore *client* (any other object is left
     as is) and return it: STS too, whose 200 page was read as an empty answer and
-    failed every check with KeyError 'GetCallerIdentityResult' (exit 1)."""
+    failed every check with KeyError 'GetCallerIdentityResult' (exit 1). Registers
+    refuse_invalid_credentials too (lot 191)."""
     from botocore.client import BaseClient
     if isinstance(client, BaseClient):
         client.meta.events.register('before-parse', refuse_html_page, unique_id='kosty-html-page')
+        client.meta.events.register('before-sign', refuse_invalid_credentials, unique_id='kosty-credentials')
     return client
 
 
@@ -645,10 +706,14 @@ def session_refuses_html_pages(session: Any) -> Any:
     """Register refuse_html_page on a boto3 *session* (any other object is left as is)
     and return it: every client it creates afterwards inherits it, botocore's own too
     (the STS / SSO clients resolving a ~/.aws/config role or an SSO profile, whose
-    200 page failed with KeyError 'AssumeRoleResult' / 'roleCredentials', exit 3)."""
+    200 page failed with KeyError 'AssumeRoleResult' / 'roleCredentials', exit 3).
+    Registers refuse_invalid_credentials too: every request of every kosty session,
+    the AssumeRole of role_arn and botocore's own included, is refused before signing
+    when its credentials hold an invalid character (lot 191)."""
     from boto3.session import Session   # the class itself: boto3.Session may be a test double
     if isinstance(session, Session):
         session.events.register('before-parse', refuse_html_page, unique_id='kosty-html-page')
+        session.events.register('before-sign', refuse_invalid_credentials, unique_id='kosty-credentials')
     return session
 
 
