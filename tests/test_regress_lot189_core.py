@@ -24,6 +24,7 @@
 import hashlib
 import json
 import os
+import pathlib
 import re
 import sys
 import threading
@@ -233,7 +234,7 @@ def test_org_scanner_assumed_sessions_share_the_loader():
 
 
 def test_cli_reference_memory_figures_are_measured():
-    text = open(os.path.join(ROOT, 'docs', 'CLI_REFERENCE.md'), encoding='utf-8').read()
+    text = pathlib.Path(os.path.join(ROOT, 'docs', 'CLI_REFERENCE.md')).read_text(encoding='utf-8')
     section = ' '.join(text.split('### Memory Usage', 1)[1].split('---', 1)[0].split())
     assert '~100MB' not in section and '2GB+' not in section and '500MB-1GB' not in section
     assert '--max-accounts' in section and 'peak resident memory' in section.lower()
@@ -246,12 +247,12 @@ def test_cli_reference_memory_figures_are_measured():
 # --------------------------------------------------------------------------
 
 def _digest_line(path):
-    data = open(path, 'rb').read()
+    data = pathlib.Path(path).read_bytes()
     return f'{hashlib.sha256(data).hexdigest()}  {os.path.basename(path)}\n'
 
 
 def _sidecar_matches(path):
-    return open(f'{path}.sha256', encoding='utf-8').read() == _digest_line(path)
+    return pathlib.Path(f'{path}.sha256').read_text(encoding='utf-8') == _digest_line(path)
 
 
 def test_write_with_hash_new_name_takes_the_next_free_suffix(tmp_path, monkeypatch):
@@ -616,7 +617,7 @@ def test_unlistable_root_in_strict_mode_unchanged(tmp_path, clean_registry):
 # --------------------------------------------------------------------------
 
 def _read(*parts):
-    return open(os.path.join(ROOT, *parts), encoding='utf-8').read()
+    return pathlib.Path(os.path.join(ROOT, *parts)).read_text(encoding='utf-8')
 
 
 def test_locale_limit_docs_match_the_release_notes():

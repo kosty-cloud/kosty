@@ -29,6 +29,7 @@
 # Offline: botocore Stubber, fake endpoints on 127.0.0.1 / localhost, network guard.
 import datetime
 import os
+import pathlib
 import sys
 from unittest.mock import patch
 
@@ -398,7 +399,7 @@ def test_neighbours_still_high(action):
 
 
 def test_known_limits_documented():
-    services = open(os.path.join(ROOT, 'docs', 'SERVICES.md'), encoding='utf-8').read()
+    services = pathlib.Path(os.path.join(ROOT, 'docs', 'SERVICES.md')).read_text(encoding='utf-8')
     text = ' '.join(services.split())
     for name in ('`inspector2:BatchGetCodeSnippet`', '`iot:GetPackageVersion`', '`codeguru-security:GetFindings`',
                  '`continuum:GetCodeFinding`', '`agent-registry:GetDiscoverableRegistryRecord`'):
@@ -996,7 +997,7 @@ def test_sg004_neighbours():
 def test_elasticache_descriptions_name_every_engine():
     """SERVICES.md said "Redis clusters" for both: elasticache-002 also reports Memcached (and
     Valkey) clusters; elasticache-001 Valkey too (the catalogue is generated from the code)."""
-    services = ' '.join(open(os.path.join(ROOT, 'docs', 'SERVICES.md'), encoding='utf-8').read().split())
+    services = ' '.join(pathlib.Path(os.path.join(ROOT, 'docs', 'SERVICES.md')).read_text(encoding='utf-8').split())
     assert '| Find Redis and Valkey clusters without encryption at rest (Memcached has none) |' in services
     assert '| Find Redis, Valkey and Memcached clusters without encryption in transit |' in services
 
