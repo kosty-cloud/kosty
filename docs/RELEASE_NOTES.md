@@ -1034,6 +1034,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     issue, "API orders unused ...") and carries its ARN (`arn:aws:apigateway:<region>::/restapis/<id>`),
     so `exclude.arns` matches it; it was named by the API name, which REST APIs may share. The
     name is its `ResourceName`.
+  - A default report name already written by a run of the same second is not replaced: the
+    report gets the next free name (`kosty_ec2_<account>_<timestamp>_2.json`, `_3` ...), with
+    its own `.sha256` (3.13.0 silently overwrote it and its `.sha256`). Per-service JSON
+    reports have `regions`, the regions scanned.
 - **CLI:** `AWS_PROFILE` naming a missing profile exits 3 (it crashed, exit 1); `audit
   --profiles --region <invalid>` exits 2; `--verbose` with a file-only output says it only
   changes the console.
@@ -3817,6 +3821,57 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   refused connection (kosty contains it and goes on, so a test that reached the real STS could
   pass); `tests/test_regress_lot177_core._cli` sends STS to 127.0.0.1 (the `--profiles` path made
   a real STS call when the startup refusal it tests regressed).
+- **Organization scans: memory per account scanned at once (lot 189):** each account of an
+  organization scan got a botocore session of its own, which parsed again the service models
+  of its clients, and the check threads that start together on an empty model cache each
+  parsed the same models side by side (the same model was parsed many times: in a 12-account
+  scan, thousands of parses of 122 files). Peak memory grew by about 150 MB per
+  account scanned at once (measured on a fake organization, `--max-workers 20`, one region:
+  1.2-1.4 GB with 4 accounts at once, 2.0 GB with 10, 2.9 GB with 20 of 50 accounts; a single
+  account 450-570 MB), and docs/CLI_REFERENCE.md said "~500MB-1GB". The accounts' sessions
+  now share the scanning session's model cache (botocore's data loader, which reads
+  botocore's JSON files only), and its model loads take one lock, so each file is parsed once
+  (122 parses of 122 files); credentials, configuration and clients stay per account (each
+  account's calls are signed with its own role credentials, from concurrent threads too: a
+  stress test of 10,000 requests from 50 accounts saw no other account's key). Measured
+  again (50 accounts, with idle and with busy CPU cores): up to about 10 MB per account
+  scanned at once, up to about 330 MB with 4 at once, 480 MB with 20, 800 MB with 50; about
+  240 MB for a single account and 130 MB for `kosty ec2 audit`; scans are faster (12
+  accounts: 12-14 s instead of 48-61 s). CLI_REFERENCE.md's "Memory Usage" gives the
+  measured figures.
+- **Reports of the same second (lot 189):** two runs saving in the same second (two
+  per-service scans, a cron job and a manual run) wrote the same default report name
+  (`kosty_<...>_<timestamp>`, the time to the second): both said "saved", the second silently
+  replaced the first report and its `.sha256`. A default report name is now created, never
+  rewritten (O_EXCL, through the same checked open as every report): when a run of the same
+  second already wrote it, the report gets the next free name (`..._2.json`, `_3` ...) with its
+  own `.sha256`, and the name printed is the one written (current directory, a `--save-to`
+  directory, a network share, the `audit --profiles` reports and summary). The other files of
+  the run (its CSV, the other `--profiles` reports and the summary) try the suffix its first
+  file got, so one run's files share one name unless another run holds it for one of them; a
+  name found gone between the check and the write is tried again exclusively. A symbolic link, a
+  FIFO or a directory at the name is refused as before. An explicit report name
+  (`--save-to out/report.json`) is rewritten as documented, and an S3 upload under a default
+  name still replaces an object of that name. Per-service JSON reports now record the regions
+  scanned (`regions`, after kosty.yaml `exclude.regions`): two reports of one account and
+  service could not be told apart.
+- **Plugin directory that cannot be listed: no "no plugins.sha256" warning (lot 189):** with
+  the whole plugin directory unreadable (chmod 000), "no plugins.sha256 in <dir> — plugin
+  integrity not verified" preceded "Unreadable plugin directory: <dir> (Permission denied)":
+  the manifest is there, the directory cannot be read. Only the error is given now (strict
+  mode still says "no readable plugins.sha256").
+- **Tests: nothing left in the source tree (lot 189):** a `kosty audit --profiles` test run from
+  the source root (test_regress_lot17_core, a report write error) left an empty `output/`
+  there: `--profiles` creates its directory before the scan. It runs in its temporary
+  directory, and a
+  session guard of tests/conftest.py fails the suite (an error at teardown naming what
+  appeared) when a run adds a file or directory to the source tree (hidden ones and bytecode
+  caches aside).
+- **Docs: the click 8.0 locale limit (lot 189):** README.md and docs/DOCUMENTATION.md said an
+  ASCII locale such as plain `LC_ALL=C` stops click 8.0 at start; Python turns UTF-8 mode on
+  for the C / POSIX locale (PEP 540), so `LC_ALL=C`, `LC_ALL=POSIX` and `LANG=C` work. They now
+  say what the known limit above says: Python configured for ASCII (`LC_ALL=C` with
+  `PYTHONUTF8=0`).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

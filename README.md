@@ -190,9 +190,10 @@ Full check list per service → [docs/SERVICES.md](https://github.com/kosty-clou
 ```bash
 # PyPI (recommended) — requires Python 3.10+
 pip install kosty
-# With click 8.0.x (the oldest supported) in an ASCII locale (LC_ALL=C), click stops
-# at start ("Python was configured to use ASCII"): use a UTF-8 locale
-# (LC_ALL=C.UTF-8), PYTHONUTF8=1, or click >= 8.1
+# With click 8.0.x (the oldest supported) and Python configured for ASCII
+# (LC_ALL=C with PYTHONUTF8=0), click stops at start ("Python was configured to
+# use ASCII"): use a UTF-8 locale (LC_ALL=C.UTF-8), PYTHONUTF8=1, or click >= 8.1.
+# Plain LC_ALL=C / LC_ALL=POSIX / LANG=C work: Python turns UTF-8 mode on there.
 
 # Docker — runs as your user so it reads ~/.aws (0600 files; writable so SSO
 # tokens can be refreshed) and writes reports to the current directory

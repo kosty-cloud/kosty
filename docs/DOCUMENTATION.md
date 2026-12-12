@@ -12,9 +12,10 @@ Kosty is a comprehensive AWS cost optimization and security audit CLI tool that 
 ## 🔧 Installation
 
 ### Prerequisites
-- Python 3.10 or higher (with click 8.0.x, the oldest supported, an ASCII locale such as
-  `LC_ALL=C` stops click at start, "Python was configured to use ASCII": use a UTF-8 locale
-  such as `LC_ALL=C.UTF-8`, `PYTHONUTF8=1`, or click 8.1 or later)
+- Python 3.10 or higher (with click 8.0.x, the oldest supported, and Python configured for
+  ASCII, `LC_ALL=C` with `PYTHONUTF8=0`, click stops at start, "Python was configured to use
+  ASCII": use a UTF-8 locale such as `LC_ALL=C.UTF-8`, `PYTHONUTF8=1`, or click 8.1 or later;
+  plain `LC_ALL=C`, `LC_ALL=POSIX` or `LANG=C` work: Python turns UTF-8 mode on there)
 - AWS CLI configured with appropriate credentials
 
 ### Quick Installation (Recommended)

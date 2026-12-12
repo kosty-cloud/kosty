@@ -16,6 +16,7 @@ from .utils import (
     check_overrides,
     _serialize_findings_csv,
     _persist_report,
+    report_suffix,
     _empty_findings_csv,
     exit_with_status,
     validate_save_or_exit,
@@ -155,6 +156,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
                 print(PRICING_BASIS_LINE)   # us-east-1 prices, whatever the region
 
     timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
+    first = 1   # the suffix the JSON got: the CSV of this run tries it first
     account_id = (_report_account(items, bool(org.get('organization')), session)
                   if output in ('json', 'csv', 'all') else None)
     if output in ['json', 'all']:
@@ -177,6 +179,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         content = json.dumps(report, indent=2, default=str)
         try:
             dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
+            first = report_suffix(filename, dest)   # the CSV of this run tries the JSON's suffix first
             print(f"\n📄 AI audit JSON report saved: {dest}")
         except _save_errors() as e:
             print(not_saved_line('JSON', e), file=sys.stderr)
@@ -186,7 +189,8 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         filename = f"kosty_ai_{account_id}_{timestamp}.csv"
         content = _serialize_findings_csv(items) if items else _empty_findings_csv()
         try:
-            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd, session=session)
+            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd, session=session,
+                                   **({'first': first} if first != 1 else {}))
             print(f"📊 AI audit CSV report saved: {dest}")
         except _save_errors() as e:
             print(not_saved_line('CSV', e), file=sys.stderr)

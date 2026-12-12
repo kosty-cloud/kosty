@@ -888,6 +888,13 @@ CHANGES = [
     ('sg-004: every world-open database port named (finding text)',
      'it names every such rule\'s ports', 'Security',
      'sg-004 names every database port open to the internet, of every rule'),
+    # lot 189 (audit 50)
+    ('a default report name written by a run of the same second: name_2 ... (3.13.0: overwritten)',
+     'Reports of the same second (lot 189)', 'Reports',
+     'A default report name already written by a run of the same second is not replaced'),
+    ('per-service JSON reports have `regions`, the regions scanned',
+     'Per-service JSON reports now record the regions\n  scanned (`regions`', 'Reports',
+     'Per-service JSON\n    reports have `regions`, the regions scanned'),
 ]
 
 
