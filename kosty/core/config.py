@@ -40,9 +40,13 @@ def _summarize_auth_error(exc: Exception) -> str:
     truncated, so a verbose boto3/botocore stack string (which can echo
     request parameters) is not dumped wholesale into the output.
     """
-    first_line = str(exc).strip().splitlines()[0] if str(exc).strip() else ''
+    from kosty.providers.aws.error_utils import INVALID_CREDENTIAL_CHARACTER, invalid_header_value, mask_secrets
+    text = mask_secrets(exc).strip()   # URL / proxy user info never shown (lot 188)
+    first_line = text.splitlines()[0] if text else ''
     if len(first_line) > 200:
         first_line = first_line[:200] + '…'
+    if invalid_header_value(exc) == 'credentials':
+        first_line += f" {INVALID_CREDENTIAL_CHARACTER}"   # the hint, never the value (lot 188)
     name = type(exc).__name__
     return f"{name}: {first_line}" if first_line else name
 
@@ -984,7 +988,11 @@ class ConfigManager:
     Failing here is intentional — better than a cryptic boto3 error
     halfway through a 20-region org scan.
     """
-    
+
+    # The regions the command scans, set by the CLI before get_aws_session: the proxy variables
+    # botocore would use for any of them are checked (boto_session.proxy_settings_problems).
+    scan_regions: Optional[list] = None
+
     def __init__(self, config_file: Optional[str] = None, profile: str = "default",
                  multi_profile: bool = False, loaded: Optional[tuple] = None):
         self.config_file = config_file
@@ -1627,7 +1635,7 @@ class ConfigManager:
                                                           ignored_profile_retry_mode, proxy_settings_problems,
                                                           retry_settings_problems)
             # (a proxy variable botocore cannot parse: every check failed on it, lot 186)
-            problems = retry_settings_problems(session, self) or proxy_settings_problems(session)
+            problems = retry_settings_problems(session, self) or proxy_settings_problems(session, self.scan_regions)
             if problems:
                 raise ConfigValidationError('\n'.join(problems))
             warning = ignored_profile_retry_mode(session)
@@ -1649,10 +1657,11 @@ class ConfigManager:
         get_aws_session, which builds it next (a credentials error)."""
         from kosty.providers.aws.boto_session import proxy_settings_problems, retry_settings_problems
         try:
+            # (a probe without region is checked in the scan's first region: _proxy_targets)
             probe = boto3.Session(profile_name=aws_profile) if aws_profile else boto3.Session()
         except Exception:  # noqa: BLE001 - reported when the session is built
             return
-        problems = retry_settings_problems(probe, self) or proxy_settings_problems(probe)
+        problems = retry_settings_problems(probe, self) or proxy_settings_problems(probe, self.scan_regions)
         if problems:
             raise ConfigValidationError('\n'.join(problems))
 
@@ -1709,6 +1718,8 @@ class ConfigManager:
             except ConfigValidationError:
                 raise   # retry settings botocore refuses: a configuration error (exit 1), no AWS call made
             except Exception as e:
+                from kosty.providers.aws.session_utils import _refuse_invalid_user_agent
+                _refuse_invalid_user_agent(e)   # a user agent http.client refused: exit 1 (lot 188)
                 config_file = self._config_label('No config file')
                 unavailable = _sts_unavailable(e)
                 if not self.quiet_auth_errors:

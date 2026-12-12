@@ -310,6 +310,58 @@ def _isolate_aws_environment(monkeypatch, tmp_path_factory):
     _isolate(monkeypatch, _empty_aws_dir(tmp_path_factory))
 
 
+_LOOPBACK_HOSTS = ('127.0.0.1', 'localhost', '::1', None, '')
+
+
+def _loopback(host) -> bool:
+    return host in _LOOPBACK_HOSTS or str(host).startswith('127.')
+
+
+# Name lookups the guard refuses for a host other than the loopback (getnameinfo takes a socket
+# address, the others a host).
+_GUARDED_LOOKUPS = ('getaddrinfo', 'gethostbyname', 'gethostbyname_ex', 'gethostbyaddr', 'getnameinfo')
+
+
+def install_network_guard(mp, attempts) -> None:
+    """Refuse, with *mp* (a MonkeyPatch), every connection (socket.connect / connect_ex) and name
+    lookup (getaddrinfo, gethostbyname(_ex), gethostbyaddr, getnameinfo) of a host other than the
+    loopback, before the real call: OSError, recorded in *attempts*."""
+    import socket
+
+    def refuse(what, host):
+        attempts.append(f'{what} {host}')
+        error = OSError if what in ('connect', 'connect_ex') else socket.gaierror
+        raise error(f'test network guard: {host} is not the loopback')
+    for method in ('connect', 'connect_ex'):
+        def guarded_connect(sock, address, _original=getattr(socket.socket, method), _method=method):
+            if isinstance(address, tuple) and not _loopback(address[0]):
+                refuse(_method, address[0])
+            return _original(sock, address)
+        mp.setattr(socket.socket, method, guarded_connect)
+    for name in _GUARDED_LOOKUPS:
+        def guarded_lookup(target, *args, _original=getattr(socket, name), _name=name, **kwargs):
+            host = target[0] if _name == 'getnameinfo' and isinstance(target, tuple) else target
+            if not _loopback(host):
+                refuse(_name, host)
+            return _original(target, *args, **kwargs)
+        mp.setattr(socket, name, guarded_lookup)
+
+
+@pytest.fixture(autouse=True)
+def _fail_on_network_access():
+    """The suite is offline: a connection or name lookup of a host other than the loopback is refused
+    (OSError, as a network down) and fails the test, whatever the code under test did with the
+    error (kosty contains it and goes on: a test reaching the real STS could pass). An external
+    network guard (netguard) only logged such attempts; review of lot 188."""
+    mp = pytest.MonkeyPatch()
+    attempts = []
+    install_network_guard(mp, attempts)
+    yield attempts
+    mp.undo()
+    if attempts:
+        pytest.fail(f'the test tried to reach the network: {sorted(set(attempts))[:5]}')
+
+
 @pytest.fixture(autouse=True)
 def _fail_on_silent_aws_gaps():
     """A hand-made session asked for a service the test did not provide, or a

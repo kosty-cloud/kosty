@@ -122,7 +122,9 @@ def test_iam_009_wildcards_covering_them(action):
     # amplifygen3:GetDeployment the plain environment variables: HIGH, test_regress_lot184_security.py)
     'cloudfront:ListFunctions', 'cloudfront:DescribeFunction',
     'apigateway:GetPortal', 'apigateway:GetProductPage', 'secretsmanager:GetRandomPassword',
-    'securityhub:GetFindings', 'inspector2:BatchGetCodeSnippet', 'codeguru-security:GetFindings',
+    # (lot 188: inspector2:BatchGetCodeSnippet's snippets "can show hardcoded credentials": HIGH,
+    # test_regress_lot188_security.py)
+    'securityhub:GetFindings', 'codeguru-security:GetFindings',
     'pi:GetDimensionKeyDetails', 'elasticmapreduce:GetOnClusterAppUIPresignedURL', 'athena:GetResourceDashboard',
     'lightsail:GetBucketAccessKeys', 'bedrock-agentcore:GetOauth2CredentialProvider', 'codedeploy:GetDeployment',
     'mediaconnect:GetRouterInputThumbnail', 'wafv2:GetWebACL', 'ivs:GetPublicKey', 'artifact:GetReport',

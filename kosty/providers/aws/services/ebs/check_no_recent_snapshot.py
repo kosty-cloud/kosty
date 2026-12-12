@@ -27,8 +27,10 @@ def check_no_recent_snapshot(session: 'boto3.Session', region: str, days=7, **kw
                 OwnerIds=[account_id],
                 Filters=[{'Name': 'volume-id', 'Values': [vol['VolumeId']]}]
             ))}
+            # only a completed snapshot restores the volume: one in State error (or still pending)
+            # is no backup (lot 188)
             has_recent = any(
-                _utc(s['StartTime']) > cutoff
+                s.get('State') == 'completed' and _utc(s['StartTime']) > cutoff
                 for s in snaps['Snapshots']
             )
             if not has_recent:

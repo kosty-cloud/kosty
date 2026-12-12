@@ -437,6 +437,10 @@ def _cli(tmp_path, monkeypatch, args, config='default: {}\n', profile=None, **en
     _aws_profile(tmp_path, monkeypatch, **(profile or {}))
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'kosty.yaml').write_text(config, encoding='utf-8')
+    # no real STS whatever regresses (a startup refusal that lets the --profiles path call STS: review
+    # of lot 188; the scan itself is replaced below); STS only, so that the other endpoints, and the
+    # proxies botocore would use for them, stay the real ones; a test may set its own
+    monkeypatch.setenv('AWS_ENDPOINT_URL_STS', 'http://127.0.0.1:9')
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     scans = []

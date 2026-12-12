@@ -556,7 +556,7 @@ def test_ec2_recent_ami_via_source_instance_id_counts_as_backup():
     aws = StubbedAWS()
     ec2 = aws.stub("ec2")
     ec2.add_response("describe_images", {"Images": [{
-        "ImageId": "ami-1", "SourceInstanceId": "i-1",
+        "ImageId": "ami-1", "SourceInstanceId": "i-1", "State": "available",
         "CreationDate": NOW.strftime('%Y-%m-%dT%H:%M:%S.000Z')}]}, {"Owners": ["self"]})
     ec2.add_response("describe_instances", {"Reservations": [{"Instances": [{"InstanceId": "i-1"}]}]},
                      {"Filters": [{"Name": "instance-state-name",

@@ -632,9 +632,8 @@ def test_other_unparsable_proxies(tmp_path, monkeypatch, proxies, value, reason)
     {'HTTPS_PROXY': 'http://127.0.0.1:3128'},
     {'HTTPS_PROXY': 'http://user:pw@proxy.example:8080'},
     {'HTTPS_PROXY': 'proxy.example:8080'},                       # botocore adds http://
-    {'HTTP_PROXY': BAD},                                         # https endpoints: not used
-    {'HTTPS_PROXY': BAD, 'NO_PROXY': '*'},                       # never used
-    {'HTTPS_PROXY': BAD, 'no_proxy': '.amazonaws.com'},
+    # (an HTTP_PROXY with https endpoints, or a proxy NO_PROXY bypasses, are refused since lot 188:
+    # test_regress_lot188_security.test_every_proxy_variable_is_checked)
     {'HTTPS_PROXY': BAD, 'https_proxy': 'http://127.0.0.1:3128'},   # urllib reads the lower case one
     {'HTTPS_PROXY': ''},
     {'ALL_PROXY': BAD, 'FTP_PROXY': BAD},                        # botocore reads http / https only
@@ -707,8 +706,8 @@ def test_session_without_client_is_left_alone(proxies):
 
 @pytest.mark.parametrize('region', ['us-east-1', None])
 def test_session_region_is_the_endpoints(tmp_path, monkeypatch, proxies, region):
-    """The STS endpoint of the session's region (sts.<region>), or the global one without region:
-    NO_PROXY naming the regional endpoint bypasses the proxy there only."""
+    """Whatever the session's region, and whatever NO_PROXY says of its STS endpoint: the other
+    services still go through the proxy (lot 188; lot 186 checked the STS endpoint only)."""
     import boto3
     from kosty.providers.aws.boto_session import proxy_settings_problems
     _aws_profile(tmp_path, monkeypatch)
@@ -716,7 +715,7 @@ def test_session_region_is_the_endpoints(tmp_path, monkeypatch, proxies, region)
     monkeypatch.delenv('AWS_REGION', raising=False)
     proxies(HTTPS_PROXY=BAD, NO_PROXY='sts.us-east-1.amazonaws.com')
     session = boto3.Session(region_name=region, aws_access_key_id='AKIAFAKEFAKEFAKEFAKE', aws_secret_access_key='x')
-    assert bool(proxy_settings_problems(session)) == (region is None)
+    assert proxy_settings_problems(session) == [BAD_HTTPS]
 
 
 def test_mfa_code_not_asked_for_a_bad_proxy(tmp_path, monkeypatch, proxies):

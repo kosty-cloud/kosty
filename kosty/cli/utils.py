@@ -169,7 +169,8 @@ def session_or_exit(ctx, config_manager, region=None):
     """Return the configured AWS session, or exit with code 3 (credentials error), 1 for
     retry settings botocore refuses (a configuration error).
 
-    *region* is the scan's first region: STS and the session use it.
+    *region* is the scan's first region: STS and the session use it (the callers set
+    config_manager.scan_regions, every scanned region, for the proxy check).
     """
     import sys
     from ..core.exceptions import AuthenticationError, AWSUnavailableError, ConfigValidationError
@@ -199,7 +200,11 @@ def session_or_exit(ctx, config_manager, region=None):
         # e.g. a failing credential_process ("vault: token expired"), an expired
         # SSO login, a refused role or MFA code: the reason and the usual hint.
         from kosty.providers.aws.session_utils import describe_credentials_error
-        kind, message = describe_credentials_error(exc)
+        try:
+            kind, message = describe_credentials_error(exc)
+        except ConfigValidationError as config_error:   # a user agent http.client refused (lot 188)
+            print_config_error(config_error)
+            ctx.exit(1)
         print(f"\n❌ {message}", file=sys.stderr)
         ctx.exit(5 if kind == 'unavailable' else 3)
     if credentials is None:
@@ -212,6 +217,9 @@ def session_or_exit(ctx, config_manager, region=None):
     from kosty.providers.aws import session_utils
     try:
         problem = session_utils.rejected_credentials(session)
+    except ConfigValidationError as exc:   # a user agent http.client refused (lot 188)
+        print_config_error(exc)
+        ctx.exit(1)
     except AWSUnavailableError as exc:
         # STS throttled / unreachable after its retries: retry later (5), at once
         print(f"\n❌ {exc}", file=sys.stderr)
@@ -269,6 +277,7 @@ def _resolve_scan_params(ctx, profile, organization, region, max_workers, region
     # output) exit 1 before the credentials too, as in `kosty audit`: they exited 3 (or
     # asked an MFA code first) in per-service and `kosty ai` commands.
     output, save_to = resolve_output(ctx, config_manager, output, save_to)
+    config_manager.scan_regions = scanned   # the proxies of every scanned region are checked (lot 188)
     session = session_or_exit(ctx, config_manager, region=scanned[0])
     org = {
         'organization': settings['organization'],

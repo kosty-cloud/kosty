@@ -234,6 +234,7 @@ class MultiProfileRunner:
             if not regions:
                 from .exceptions import ConfigValidationError
                 raise ConfigValidationError(f"profile '{profile}': every region is excluded, nothing to scan")
+            config_manager.scan_regions = regions   # the proxies of every scanned region (lot 188)
             session = prepared or config_manager.get_aws_session(region=regions[0])
             from .exceptions import AuthenticationError
             try:
@@ -323,13 +324,14 @@ class MultiProfileRunner:
             # SystemExit too: a credentials failure must fail this profile only,
             # never the whole multi-profile run.
             from .exceptions import AuthenticationError, AWSUnavailableError
-            from kosty.providers.aws.error_utils import is_credential_error
-            reason = '; '.join(line.strip() for line in str(e).splitlines() if line.strip())
+            from kosty.providers.aws.error_utils import is_credential_error, mask_secrets
+            text = mask_secrets(e)   # URL / proxy user info never shown nor saved (lot 188)
+            reason = '; '.join(line.strip() for line in text.splitlines() if line.strip())
             print(f"[{profile}] ✗ Failed: {reason or type(e).__name__}", file=sys.stderr)
             return {
                 'profile': profile,
                 'status': 'error',
-                'error': str(e),
+                'error': text,
                 # exit code 3 (credentials) rather than 1 (failed profile); a configuration
                 # error or STS unavailable never is, whatever its text (is_credential_error)
                 'credentials': isinstance(e, AuthenticationError) or is_credential_error(e),
@@ -371,6 +373,7 @@ class MultiProfileRunner:
         if not regions or not (manager.needs_mfa_token() or _chain_asks_mfa(manager)):
             return None   # no prompt possible: resolved in its worker, in parallel
         try:
+            manager.scan_regions = regions   # the proxies of every scanned region (lot 188)
             session = manager.get_aws_session(region=regions[0])
             credentials = session.get_credentials()
             if credentials is None:

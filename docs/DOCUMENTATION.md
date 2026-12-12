@@ -110,6 +110,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "cloudwatch:GetMetricStatistics",
                 "cloudwatch:GetMetricData",
                 "cloudfront:ListDistributions",
+                "cloudfront:ListDistributionTenantsByCustomization",
                 "logs:DescribeLogGroups",
                 "backup:List*",
                 "backup:GetBackupPlan",
@@ -211,7 +212,9 @@ The three statements:
   that service's own list action (`ListResourcesForWebACL` of `appsync`, `cognito-idp`,
   `amplify` and `amplifygen3`, `apprunner:ListAssociatedServicesForWebAcl`, `ec2:DescribeVerifiedAccessInstanceWebAclAssociations`,
   `elasticloadbalancing:ListProxyWafAssociations`, `bedrock-agentcore:GatewayListResourcesForWebACL`;
-  ALB is covered by `elasticloadbalancing:Describe*`): without one, `aws-waf-001` cannot tell
+  ALB is covered by `elasticloadbalancing:Describe*`); a CloudFront-scope ACL is also looked up in
+  the CloudFront distributions (`cloudfront:ListDistributions`) and distribution tenants
+  (`cloudfront:ListDistributionTenantsByCustomization`): without one, `aws-waf-001` cannot tell
   whether an ACL is attached and records the access error instead of a finding.
 - `KostyApiGatewayRead`: `apigateway:GET` only on REST / HTTP APIs and custom domains, not
   on API keys (`/apikeys`) or exports.
@@ -234,7 +237,7 @@ The three statements:
 Upgrading: a role built from an older policy does not keep working as is. This policy is
 narrower than the 3.9 one (wildcards removed), but it grants actions older policies did not:
 add the new IAM permissions named in the [release notes](RELEASE_NOTES.md) of each version
-since yours (3.13.1 adds 16 to the 3.13.0 policy, among them the `aws-waf-001` actions above),
+since yours (3.13.1 adds 17 to the 3.13.0 policy, among them the `aws-waf-001` actions above),
 or the checks that call them record an AccessDenied and the run exits 4. In [organization mode](#-organization-mode) the identity that runs Kosty
 also needs `sts:AssumeRole` on the cross-account role of each member account
 (`arn:aws:iam::*:role/OrganizationAccountAccessRole`, or the `--cross-account-role` you pass),

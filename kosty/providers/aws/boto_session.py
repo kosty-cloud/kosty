@@ -132,51 +132,132 @@ def retry_settings_problems(session: Any, config_manager: Any = None) -> list:
     return problems
 
 
-def proxy_settings_problems(session: Any) -> list:
-    """The proxy environment variable botocore cannot use for kosty's AWS calls, one line (empty
-    when none): HTTPS_PROXY=http://[bad (an unclosed IPv6 bracket), a port that is no number ...
-    botocore reads it at each request and raises HTTPClientError ("Invalid IPv6 URL", "Failed to
-    parse"); at the startup STS call that is no credentials problem, so 3.13.0 scanned on and
-    every check failed with it (exit 1), nothing naming the variable.
+def proxy_settings_problems(session: Any, regions: Any = None) -> list:
+    """The proxy environment variables botocore cannot use for kosty's AWS calls, one line each
+    (empty when none): HTTPS_PROXY=http://[bad (an unclosed IPv6 bracket), a port that is no
+    number, an unencoded '/' in the password ... botocore reads them at each request and raises
+    HTTPClientError ("Invalid IPv6 URL", "Failed to parse"); at the startup STS call that is no
+    credentials problem, so 3.13.0 scanned on and every check failed with it (exit 1), nothing
+    naming the variable.
 
-    Checked as botocore uses it (httpsession: proxy_url_for, then the proxy's connection
-    manager), for the endpoint of the startup STS client: NO_PROXY applies, and the proxy of the
-    other scheme (HTTP_PROXY for https endpoints) is not used. No request is sent. Nothing is
-    checked when no HTTP(S)_PROXY variable is set (no client made)."""
+    Both proxies botocore reads are checked, as urllib picks them (the lower-case variable wins:
+    urllib.request.getproxies_environment; an upper-case one it shadows is never read), when
+    botocore would use them for one of kosty's requests (_proxy_used): lot 186 checked only the
+    proxy of the startup STS endpoint, so with STS alone in NO_PROXY every other service still
+    failed on the proxy, its urllib3 error quoting the user info (lot 188). Checked as botocore
+    uses them (httpsession: ProxyConfiguration.proxy_url_for, then the proxy's connection
+    manager), and refused when urllib3 parses them but they cannot work (_refuse_unusable_proxy).
+    No request is sent. Nothing is checked when no HTTP(S)_PROXY variable is set (no client made)."""
     import os
-    from urllib.parse import urlparse
-    from kosty.core.config import _shown
+    from urllib.request import getproxies_environment
+    from botocore.httpsession import ProxyConfiguration
     if not any(name.lower() in ('http_proxy', 'https_proxy') for name in os.environ):
         return []
     try:
-        endpoint = session.client('sts')._endpoint   # in the session's region, as the startup STS
-        http = endpoint.http_session
-        proxy_url = http._proxy_config.proxy_url_for(endpoint.host)
-        scheme = urlparse(endpoint.host).scheme
-        raw = http._proxy_config._proxies.get(scheme)
+        # the session's own HTTP client (its proxy settings: proxy_ca_bundle ...), no request
+        http = session.client('sts')._endpoint.http_session
     except Exception:  # noqa: BLE001 - no client (said when the session is used), or another botocore
         return []
-    try:
-        http._get_connection_manager(endpoint.host, proxy_url)
-    except ValueError as exc:   # urlparse's, and urllib3's LocationParseError
-        # urllib reads the lower-case variable first (urllib.request.getproxies_environment)
-        names = sorted((name for name in os.environ
-                        if name.lower() == f'{scheme}_proxy' and os.environ[name] == raw),
-                       key=lambda name: name != name.lower())
-        name = names[0] if names else f'{scheme.upper()}_PROXY'
-        if '@' in raw:
-            # user info (a password): never echoed, nor urllib3's reason, which quotes it
-            # ("'alice:S3cr3t' is not a valid host or port" for a '/' in the password).
-            # Everything after the scheme is masked: a password may itself hold an unencoded '@',
-            # so the text after the last '@' is not known to be the host (review of lot 186).
-            masked = (raw.split('://', 1)[0] + '://' if '://' in raw else '') + '***'
-            return [f"{name} is {_shown(masked, quote=True)}: not a proxy URL botocore can use; write"
-                    f" http://host:port (percent-encode special characters of the user name / password:"
-                    f" %2F, %23, %40), or unset it"]
-        reason = _shown(' '.join(str(exc).split()) or type(exc).__name__)
-        return [f"{name} is {_shown(raw, quote=True)}: not a proxy URL botocore can use ({reason});"
-                f" write http://host:port, or unset it"]
-    return []
+    proxies = getproxies_environment()
+    targets = _proxy_targets(session, regions)
+    problems = []
+    for scheme in ('https', 'http'):
+        raw = proxies.get(scheme)
+        if not raw or not _proxy_used(scheme, targets):
+            continue
+        try:
+            proxy_url = ProxyConfiguration({scheme: raw}).proxy_url_for(f'{scheme}://sts.amazonaws.com')
+            http._get_connection_manager(f'{scheme}://sts.amazonaws.com', proxy_url)
+            _refuse_unusable_proxy(raw, proxy_url)
+        except ValueError as exc:   # urlparse's, and urllib3's LocationParseError
+            problems.append(_proxy_problem(scheme, raw, exc))
+    return problems
+
+
+# botocore's instance metadata endpoint (utils.InstanceMetadataFetcher, the IMDS credentials of an
+# instance role): it reads the environment proxies for it (get_environ_proxies); the container
+# credentials fetcher reads none.
+_IMDS_URL = 'http://169.254.169.254/'
+
+
+def _proxy_targets(session: Any, regions: Any = None) -> list:
+    """The URLs botocore may send kosty's requests to, as far as proxies go: in the session's region,
+    the STS, EC2 and S3 endpoints; the global endpoints of its partition (IAM; the global STS of the
+    aws partition); the EC2 endpoint of every other scanned region (*regions*: review of lot 188, a
+    NO_PROXY of the first region's hosts, `.us-east-1.amazonaws.com`, let a malformed proxy through);
+    the endpoint URLs set in the environment or the AWS profile (botocore's clients read them); and
+    the instance metadata endpoint unless AWS_EC2_METADATA_DISABLED (instance role credentials:
+    botocore fetches them through HTTP_PROXY)."""
+    import os
+    # a session without region (the AssumeRole base session of role_arn): the scan's first region,
+    # not us-east-1, whose partition may not be the scan's (review 3 of lot 188)
+    region = getattr(session, 'region_name', None) or next(iter(regions or []), None) or 'us-east-1'
+    clients = [(service, region) for service in ('sts', 'ec2', 's3', 'iam')]
+    clients += [('ec2', other) for other in dict.fromkeys(regions or []) if isinstance(other, str) and other != region]
+    urls = []
+    for service, where in clients:
+        try:
+            urls.append(session.client(service, region_name=where)._endpoint.host)
+        except Exception:  # noqa: BLE001 - a client botocore cannot make: said when the session is used
+            continue
+    if not region.startswith(('cn-', 'us-gov-', 'us-iso')):
+        urls.append('https://sts.amazonaws.com')   # the aws partition's global STS (no region)
+    # (the clients above already use AWS_ENDPOINT_URL and the AWS profile's endpoint_url; another
+    # service's own endpoint URL is only in its variable)
+    urls += [value for name, value in os.environ.items() if name.startswith('AWS_ENDPOINT_URL') and value]
+    if os.environ.get('AWS_EC2_METADATA_DISABLED', 'false').lower() != 'true':
+        urls.append(os.environ.get('AWS_EC2_METADATA_SERVICE_ENDPOINT') or _IMDS_URL)
+    return urls
+
+
+def _proxy_used(scheme: str, targets: list) -> bool:
+    """True when botocore would send one of *targets* of *scheme* through the environment proxy:
+    NO_PROXY (botocore.utils.should_bypass_proxies) bypasses none of them. A proxy NO_PROXY bypasses
+    for every AWS endpoint kosty calls (`*`, `.amazonaws.com`) is never used: 3.13.0 ran with it, and
+    so does kosty (review of lot 188)."""
+    from urllib.parse import urlparse
+    from botocore.utils import should_bypass_proxies
+    return any(urlparse(url).scheme == scheme and not should_bypass_proxies(url) for url in targets)
+
+
+def _refuse_unusable_proxy(raw: str, proxy_url: str) -> None:
+    """ValueError for a proxy value urllib3 parses (its proxy manager is built) but that cannot work:
+    a scheme botocore does not read (`socks5://host`, `HTTP://host`: ProxyConfiguration prefixes
+    "http://" to anything not starting with "http:", "https:" or "//", so the scheme's name became
+    the host; decided from the value itself: `http://proxy:3128//` is used as written, review of
+    lot 188), no host (`http://:3128`, HTTPS_PROXY=http://$PROXY_HOST:3128 with PROXY_HOST unset;
+    urllib3 fails at each request, "No host specified": every check failed, exit 1, nothing named
+    the variable, lot 188), or port 0."""
+    from urllib3.util import parse_url
+    if '://' in raw and not raw.startswith(('http:', 'https:', '//')):
+        raise ValueError('a scheme botocore does not read: it uses http:// and https:// proxies, written in lower case')
+    parsed = parse_url(proxy_url)   # as the proxy manager read it
+    if not parsed.host:
+        raise ValueError('no host')
+    if parsed.port == 0:
+        raise ValueError('port 0')
+
+
+def _proxy_problem(scheme: str, raw: str, exc: Exception) -> str:
+    """The line naming the *scheme* proxy variable whose value *raw* botocore cannot use."""
+    import os
+    from kosty.core.config import _shown
+    # urllib reads the lower-case variable first (urllib.request.getproxies_environment)
+    names = sorted((name for name in os.environ if name.lower() == f'{scheme}_proxy' and os.environ[name] == raw),
+                   key=lambda name: name != name.lower())
+    name = names[0] if names else f'{scheme.upper()}_PROXY'
+    if '@' in raw:
+        # user info (a password): never echoed, nor urllib3's reason, which quotes it
+        # ("'alice:S3cr3t' is not a valid host or port" for a '/' in the password).
+        # Everything after the scheme is masked: a password may itself hold an unencoded '@',
+        # so the text after the last '@' is not known to be the host (review of lot 186).
+        masked = (raw.split('://', 1)[0] + '://' if '://' in raw else '') + '***'
+        return (f"{name} is {_shown(masked, quote=True)}: not a proxy URL botocore can use; write"
+                f" http://host:port (percent-encode special characters of the user name / password:"
+                f" %2F, %23, %40), or unset it")
+    reason = _shown(' '.join(str(exc).split()) or type(exc).__name__)
+    return (f"{name} is {_shown(raw, quote=True)}: not a proxy URL botocore can use ({reason});"
+            f" write http://host:port, or unset it")
 
 
 def ignored_profile_retry_mode(session: Any):
