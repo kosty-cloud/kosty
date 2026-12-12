@@ -374,6 +374,29 @@ def test_auditor_repro_sg_002_all_traffic_halves():
     ([_rule(0, LOW, protocol="-1"), _rule(0, HIGH6, protocol="-1")], None),
     # one all-traffic rule alone: as before
     ([_rule(0, "0.0.0.0/0", protocol="-1")], "All traffic open to 0.0.0.0/0"),
+    # every family fully open is named, with its own wording (review of round 2: the -1
+    # halves' family alone was named)
+    ([_rule(0, LOW, protocol="-1"), _rule(0, HIGH, protocol="-1"), _rule(0, LOW6, to_port=65535),
+      _rule(0, HIGH6, to_port=65535)],
+     "All traffic open to 0.0.0.0/0, all tcp ports open to ::/0 (several rules together)"),
+    ([_rule(0, LOW6, protocol="-1"), _rule(0, HIGH6, protocol="-1"), _rule(0, LOW, to_port=65535),
+      _rule(0, HIGH, to_port=65535)],
+     "All traffic open to ::/0, all tcp ports open to 0.0.0.0/0 (several rules together)"),
+    ([_rule(0, LOW, protocol="-1"), _rule(0, HIGH, protocol="-1"), _rule(0, LOW6, protocol="udp", to_port=65535),
+      _rule(0, HIGH6, protocol="udp", to_port=65535)],
+     "All traffic open to 0.0.0.0/0, all udp ports open to ::/0 (several rules together)"),
+    ([_rule(0, LOW, to_port=65535), _rule(0, HIGH, to_port=65535), _rule(0, LOW6, protocol="udp", to_port=65535),
+      _rule(0, HIGH6, protocol="udp", to_port=65535)],
+     "All tcp ports open to 0.0.0.0/0, all udp ports open to ::/0 (several rules together)"),
+    ([_rule(0, LOW, LOW6, to_port=65535), _rule(0, HIGH, HIGH6, to_port=65535)],
+     "All tcp ports open to 0.0.0.0/0 and ::/0 (several rules together)"),
+    # tcp and udp both open to one family: tcp named, as before
+    ([_rule(0, LOW, to_port=65535), _rule(0, HIGH, to_port=65535), _rule(0, LOW, protocol="udp", to_port=65535),
+      _rule(0, HIGH, protocol="udp", to_port=65535)],
+     "All tcp ports open to 0.0.0.0/0 (several rules together)"),
+    # all traffic to IPv4 halves, IPv6 tcp only half open: IPv4 only
+    ([_rule(0, LOW, protocol="-1"), _rule(0, HIGH, protocol="-1"), _rule(0, LOW6, to_port=65535)],
+     "All traffic open to 0.0.0.0/0 (several rules together)"),
 ])
 def test_sg_002_all_traffic_together(rules, issue):
     assert _issues("check_all_ports_open", _group("sg-1", *rules)) == ([("sg-1", issue)] if issue else [])

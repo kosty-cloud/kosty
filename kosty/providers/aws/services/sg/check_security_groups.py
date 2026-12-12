@@ -83,36 +83,35 @@ def check_all_ports_open(session: 'boto3.Session', region: str, **kwargs) -> Lis
                     ))
                     break
             else:
-                # No rule alone, several together (0.0.0.0/1 + 128.0.0.0/1 on every port).
-                # All-traffic rules (-1) whose sources together cover the internet open every
-                # protocol, not only tcp ports ("All tcp ports" before)
-                every = [r for r in sg.get('IpPermissions', []) if str(r.get('IpProtocol', '')).lower() in ('-1', 'all')]
-                sources = world_sources({'IpRanges': [c for r in every for c in r.get('IpRanges') or []],
-                                         'Ipv6Ranges': [c for r in every for c in r.get('Ipv6Ranges') or []]})
-                if sources:
+                # No rule alone, several together (0.0.0.0/1 + 128.0.0.0/1 on every port), named
+                # per address family: all traffic when all-traffic rules (-1) together cover it
+                # (every protocol, not only tcp ports), else every tcp (or udp) port. Each family
+                # fully open is named ("All traffic open to 0.0.0.0/0, all tcp ports open to ::/0")
+                rules = sg.get('IpPermissions', [])
+                every = [r for r in rules if str(r.get('IpProtocol', '')).lower() in ('-1', 'all')]
+                all_traffic = world_sources({'IpRanges': [c for r in every for c in r.get('IpRanges') or []],
+                                             'Ipv6Ranges': [c for r in every for c in r.get('Ipv6Ranges') or []]})
+                labels = {}
+                for world in (WORLD_IPV4, WORLD_IPV6):
+                    if world in all_traffic:
+                        labels.setdefault("all traffic", []).append(world)
+                        continue
+                    for protocol in ('tcp', 'udp'):
+                        if any(start <= 1 and end >= 65535 for start, end in world_open_runs(rules, protocol, world)):
+                            labels.setdefault(f"all {protocol} ports", []).append(world)
+                            break
+                if labels:
+                    parts = [f"{label} open to {' and '.join(labels[label])}"
+                             for label in ("all traffic", "all tcp ports", "all udp ports") if label in labels]
+                    text = ', '.join(parts)
                     findings.append(Finding(
                         check_id="aws-sg-002", service="SG",
                         resource_id=sg['GroupId'], region=region, account_id=account_id,
-                        issue=f"All traffic open to {' and '.join(sources)} (several rules together)",
+                        issue=f"{text[0].upper()}{text[1:]} (several rules together)",
                         severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
                         risk="Entire instance exposed to the internet",
                         resource_name=sg.get('GroupName', ''),
                     ))
-                    continue
-                for protocol in ('tcp', 'udp'):
-                    sources = [w for w in (WORLD_IPV4, WORLD_IPV6)
-                               if any(start <= 1 and end >= 65535
-                                      for start, end in world_open_runs(sg.get('IpPermissions', []), protocol, w))]
-                    if sources:
-                        findings.append(Finding(
-                            check_id="aws-sg-002", service="SG",
-                            resource_id=sg['GroupId'], region=region, account_id=account_id,
-                            issue=f"All {protocol} ports open to {' and '.join(sources)} (several rules together)",
-                            severity=Severity.CRITICAL, finding_type=FindingType.SECURITY,
-                            risk="Entire instance exposed to the internet",
-                            resource_name=sg.get('GroupName', ''),
-                        ))
-                        break
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
