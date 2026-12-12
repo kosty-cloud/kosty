@@ -3575,18 +3575,23 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   CONFIGURATION.md's "Plugin integrity" did not name the lot 183 cases: kosty run from a zip
   archive, a scan or a per-service command with no check loaded, an unreadable plugin file
   (now also a directory); they do, with the proxy variable above.
-- **Organization scans: memory follows `--max-accounts` no longer (lot 189):** each account of
-  an organization scan got a botocore session of its own, which parsed again the service
-  models of its clients: about 150 MB (and CPU time) per account scanned at once. Peak memory
-  followed `--max-accounts` (measured on a fake organization, `--max-workers 20`, one region:
-  1.2-1.4 GB with 4 accounts at once, 2.0 GB with 10, 2.9 GB with 20 of 50 accounts), and
-  docs/CLI_REFERENCE.md said "~500MB-1GB". The accounts' sessions now share the scanning
-  session's model cache (botocore's data loader, which reads botocore's JSON files only);
-  credentials, configuration and clients stay per account (each account's calls are signed
-  with its own role credentials, from concurrent threads too). Measured again: 0.4-1.6 GB
-  whatever `--max-accounts` (1 to 50), and the 12-account scans took 13-24 s instead of
-  48-61 s (the models are parsed once).
-  CLI_REFERENCE.md's "Memory Usage" gives the measured figures.
+- **Organization scans: memory per account scanned at once (lot 189):** each account of an
+  organization scan got a botocore session of its own, which parsed again the service models
+  of its clients, and the check threads that start together on an empty model cache each
+  parsed the same models side by side (a 12-account scan: 2,805 parses of 122 files, the EC2
+  model 148 times; a single account: 274 parses of 118). Peak memory grew by about 150 MB per
+  account scanned at once (measured on a fake organization, `--max-workers 20`, one region:
+  1.2-1.4 GB with 4 accounts at once, 2.0 GB with 10, 2.9 GB with 20 of 50 accounts; a single
+  account 450-570 MB), and docs/CLI_REFERENCE.md said "~500MB-1GB". The accounts' sessions
+  now share the scanning session's model cache (botocore's data loader, which reads
+  botocore's JSON files only), and its model loads take one lock, so each file is parsed once
+  (122 parses of 122 files); credentials, configuration and clients stay per account (each
+  account's calls are signed with its own role credentials, from concurrent threads too: a
+  stress test of 10,000 requests from 50 accounts saw no other account's key). Measured
+  again: about 10 MB per account scanned at once (310-370 MB with 4, 460-480 MB with 20, about
+  800 MB with 50 of 50 accounts, the same with every CPU core busy), 240 MB for a single
+  account, 130 MB for `kosty ec2 audit`; scans are faster (12 accounts: 12-14 s instead of
+  48-61 s). CLI_REFERENCE.md's "Memory Usage" gives the measured figures.
 - **Reports of the same second (lot 189):** two runs saving in the same second (two
   per-service scans, a cron job and a manual run) wrote the same default report name
   (`kosty_<...>_<timestamp>`, the time to the second): both said "saved", the second silently
@@ -3594,7 +3599,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   rewritten (O_EXCL, through the same checked open as every report): when a run of the same
   second already wrote it, the report gets the next free name (`..._2.json`, `_3` ...) with its
   own `.sha256`, and the name printed is the one written (current directory, a `--save-to`
-  directory, a network share, the `audit --profiles` reports and summary). A symbolic link, a
+  directory, a network share, the `audit --profiles` reports and summary). The other files of
+  the run (its CSV, the other `--profiles` reports and the summary) try the suffix its first
+  file got, so one run's files share one name unless another run holds it for one of them; a
+  name found gone between the check and the write is tried again exclusively. A symbolic link, a
   FIFO or a directory at the name is refused as before. An explicit report name
   (`--save-to out/report.json`) is rewritten as documented, and an S3 upload under a default
   name still replaces an object of that name. Per-service JSON reports now record the regions

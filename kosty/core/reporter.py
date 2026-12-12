@@ -72,11 +72,12 @@ def _is_cost(item: Dict[str, Any]) -> bool:
 
 
 def _write_with_hash(content: str, filename: str, allow_outside_cwd: bool = False,
-                     new_name: bool = False) -> str:
+                     new_name: bool = False, first: int = 1) -> str:
     """Write content to filename and a SHA-256 sidecar alongside it; return the name written.
 
     With *new_name* (a default report name), the report is created, never rewritten: a
-    name taken by another run's report gives name_2, name_3 ... (storage.open_new_report_file).
+    name taken by another run's report gives name_2, name_3 ... (storage.open_new_report_file),
+    the suffix *first* tried first (the one the run's first file got).
 
     The sidecar uses the same format as sha256sum(1) so it can be verified
     with a single command:  sha256sum -c <filename>.sha256
@@ -97,7 +98,7 @@ def _write_with_hash(content: str, filename: str, allow_outside_cwd: bool = Fals
     # never matched the file there (and CSV rows became '\r\r\n').
     data = content.encode('utf-8')
     if new_name:
-        filename, report = open_new_report_file(filename, allow_outside_cwd)
+        filename, report = open_new_report_file(filename, allow_outside_cwd, first=first)
     else:
         report = open_report_file(filename, allow_outside_cwd)
     with report as f:
@@ -161,6 +162,8 @@ class CostOptimizationReporter:
         # are counted) and the scan's errors, written to the JSON report.
         self.accounts_scanned = None
         self.scan_errors: List[str] = []
+        # suffix the run's first default-named report got (_2 ...): its sibling tries it first
+        self._report_suffix = 1
 
     def _report_scope(self) -> str:
         """Account named in report file names: the account scanned, even when clean."""
@@ -384,8 +387,6 @@ class CostOptimizationReporter:
         AccountId are injected if a plugin forgot to set them (shouldn't happen
         in practice, but defensive is better than a broken dashboard).
         """
-        from .storage import StorageManager
-
         default_name = not filename
         if not filename:
             timestamp = self.scan_timestamp.strftime('%Y%m%d_%H%M%S')
@@ -433,11 +434,21 @@ class CostOptimizationReporter:
 
         content = json.dumps(report_data, indent=2, default=str)
 
-        if save_to:
-            return run_async(StorageManager(session=session).save_file(
-                content, filename, save_to, 'json', allow_outside_cwd=allow_outside_cwd))
+        return self._save_default(content, filename, save_to, 'json', allow_outside_cwd, session, default_name)
 
-        return _write_with_hash(content, filename, new_name=default_name)
+    def _save_default(self, content, filename, save_to, file_format, allow_outside_cwd, session, default_name):
+        """Write one report of the run; the name a default one got (name_2 ...) gives the
+        suffix its siblings try first, so the JSON and CSV of one run share one name."""
+        from .storage import StorageManager, report_suffix
+        first = getattr(self, '_report_suffix', 1)
+        if save_to:
+            written = run_async(StorageManager(session=session).save_file(
+                content, filename, save_to, file_format, allow_outside_cwd=allow_outside_cwd, first=first))
+        else:
+            written = _write_with_hash(content, filename, new_name=default_name, first=first)
+        if default_name and first == 1:
+            self._report_suffix = report_suffix(filename, written)
+        return written
 
     def save_csv_report(self, filename: str = None, organization: bool = False,
                         org_admin_account_id: str = None, save_to: str = None,
@@ -447,8 +458,6 @@ class CostOptimizationReporter:
         Intentionally coarse-grained: the CSV is meant for a quick spreadsheet
         overview, not a full finding dump. Use the JSON report for that.
         """
-        from .storage import StorageManager
-
         default_name = not filename
         if not filename:
             timestamp = self.scan_timestamp.strftime('%Y%m%d_%H%M%S')
@@ -489,8 +498,4 @@ class CostOptimizationReporter:
         csv_content = output.getvalue()
         output.close()
 
-        if save_to:
-            return run_async(StorageManager(session=session).save_file(
-                csv_content, filename, save_to, 'csv', allow_outside_cwd=allow_outside_cwd))
-
-        return _write_with_hash(csv_content, filename, new_name=default_name)
+        return self._save_default(csv_content, filename, save_to, 'csv', allow_outside_cwd, session, default_name)

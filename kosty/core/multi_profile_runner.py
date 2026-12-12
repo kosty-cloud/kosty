@@ -509,7 +509,7 @@ class MultiProfileRunner:
         timeout still stops at once: every further write would wait for the share.
         """
         from .exceptions import SaveLocationError, SidecarNotSaved, ReportsNotSaved
-        from .storage import StorageManager, confine_local_path
+        from .storage import StorageManager, confine_local_path, report_suffix
         storage = StorageManager()
         root = output_dir
         failures = []
@@ -521,10 +521,12 @@ class MultiProfileRunner:
             """The name written when the report is on disk with its .sha256 (*filename*, or
             filename_2 ... when another run's report has the name: default names have a one-second
             timestamp); else None, the failure collected (raised at the end: the list of the
-            files saved is not returned then)."""
+            files saved is not returned then). The run's first file gives the suffix the others
+            try first: the reports and summary of one run share one name when it is free."""
+            requested = filename
             try:
                 filename = blocking(lambda: _write_with_hash(content, filename, allow_outside_cwd=allow_outside_cwd,
-                                                             new_name=True))
+                                                             new_name=True, first=run_suffix[0] or 1))
             except TimeoutError:
                 # stops here (each further write would wait for the share): the failures
                 # collected so far are said now, the CLI says the timeout
@@ -538,6 +540,8 @@ class MultiProfileRunner:
                 failures.append(f"{label} not saved: {exc}")
                 return None
             saved_files.append(filename)
+            if run_suffix[0] is None:
+                run_suffix[0] = report_suffix(requested, filename)
             return filename
 
         # output_dir is expand_home()'d by the CLI already; confine_local_path expands
@@ -545,6 +549,7 @@ class MultiProfileRunner:
         resolved = blocking(lambda: confine_local_path(root, allow_outside_cwd=allow_outside_cwd))
         blocking(lambda: resolved.mkdir(parents=True, exist_ok=True), 10)
         saved_files = []
+        run_suffix = [None]   # the suffix of the run's first file written (1: none)
         timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
         output_dir = str(resolved)
 
