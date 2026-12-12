@@ -3642,8 +3642,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   name and password), written to the JSON report's errors and printed by `--debug`, and the run
   exited 0 (the checks contained the error). Both proxies botocore reads (`HTTPS_PROXY`,
   `HTTP_PROXY`, the lower-case variable first; one it shadows is never read) are parsed before the
-  scan when botocore would use them: for STS, EC2 and S3 of the first region, the global endpoints
-  of the partition (IAM, the global STS), EC2 of every other scanned region (a `NO_PROXY` of the
+  scan when botocore would use them: for STS, EC2 and S3 of the first region (that of the session,
+  else the first scanned one: the AssumeRole base session of `role_arn` has none, and a China or
+  GovCloud scan was checked against us-east-1, review 3 of lot 188), the global endpoints of the
+  partition (IAM, the global STS), EC2 of every other scanned region (a `NO_PROXY` of the
   first region's hosts, `.us-east-1.amazonaws.com`, does not cover them), an endpoint URL set in
   the environment or the AWS profile, or (`HTTP_PROXY`) the instance
   metadata endpoint botocore fetches instance role credentials from through it (its container

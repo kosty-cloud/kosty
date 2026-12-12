@@ -1657,6 +1657,7 @@ class ConfigManager:
         get_aws_session, which builds it next (a credentials error)."""
         from kosty.providers.aws.boto_session import proxy_settings_problems, retry_settings_problems
         try:
+            # (a probe without region is checked in the scan's first region: _proxy_targets)
             probe = boto3.Session(profile_name=aws_profile) if aws_profile else boto3.Session()
         except Exception:  # noqa: BLE001 - reported when the session is built
             return

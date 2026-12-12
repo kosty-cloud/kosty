@@ -1588,3 +1588,72 @@ def test_mfa_not_asked_when_another_region_uses_the_proxy(tmp_path, monkeypatch,
             pytest.raises(ConfigValidationError, match=r'^HTTPS_PROXY is'):
         manager.get_aws_session(region='us-east-1')
     assert not read.called
+
+
+# --------------------------------------------------------------------------------------------------
+# Review 3 of lot 188
+# --------------------------------------------------------------------------------------------------
+CN_CONFIG = ('default:\n  aws_profile: c\n  role_arn: arn:aws-cn:iam::111111111111:role/r\n'
+             '  mfa_serial: arn:aws-cn:iam::111111111111:mfa/u\n  regions: [cn-north-1, cn-northwest-1]\n')
+
+
+def _profile_without_region(tmp_path, monkeypatch):
+    (tmp_path / 'awsconfig').write_text('[profile c]\n', encoding='utf-8')
+    (tmp_path / 'awscreds').write_text('[c]\naws_access_key_id = AKIAFAKEFAKEFAKEFAKE\naws_secret_access_key = fake\n',
+                                       encoding='utf-8')
+    monkeypatch.setenv('AWS_CONFIG_FILE', str(tmp_path / 'awsconfig'))
+    monkeypatch.setenv('AWS_SHARED_CREDENTIALS_FILE', str(tmp_path / 'awscreds'))
+    monkeypatch.delenv('AWS_DEFAULT_REGION', raising=False)
+    monkeypatch.delenv('AWS_REGION', raising=False)
+
+
+def test_china_scan_with_mfa_role_not_refused(tmp_path, monkeypatch, proxies):
+    """Review 3 of lot 188: role_arn + mfa_serial built its proxy probe (and the AssumeRole base
+    session) without region, so us-east-1 and the global sts.amazonaws.com were probed: a China
+    scan whose NO_PROXY bypasses every .amazonaws.com.cn host was refused (false exit 1)."""
+    from tests.test_regress_lot177_core import _manager
+    _profile_without_region(tmp_path, monkeypatch)
+    manager = _manager(tmp_path, monkeypatch, CN_CONFIG)
+    manager.scan_regions = ['cn-north-1', 'cn-northwest-1']
+    proxies(HTTPS_PROXY=BAD, NO_PROXY='.amazonaws.com.cn')
+    with patch.object(type(manager), 'read_mfa_token', return_value='123456') as read, \
+            patch('kosty.providers.aws.assume.assumed_session') as assume:
+        manager.get_aws_session(region='cn-north-1')
+    assert read.called and assume.called   # no proxy refusal: the role is assumed
+
+
+def test_china_scan_with_mfa_role_still_refused_when_used(tmp_path, monkeypatch, proxies):
+    """Neighbour: a China host not bypassed (only one region in NO_PROXY): refused before the MFA code."""
+    from kosty.core.exceptions import ConfigValidationError
+    from tests.test_regress_lot177_core import _manager
+    _profile_without_region(tmp_path, monkeypatch)
+    manager = _manager(tmp_path, monkeypatch, CN_CONFIG)
+    manager.scan_regions = ['cn-north-1', 'cn-northwest-1']
+    proxies(HTTPS_PROXY=BAD, NO_PROXY='.cn-north-1.amazonaws.com.cn')
+    with patch.object(type(manager), 'read_mfa_token', return_value='123456') as read, \
+            pytest.raises(ConfigValidationError, match=r'^HTTPS_PROXY is'):
+        manager.get_aws_session(region='cn-north-1')
+    assert not read.called
+
+
+def test_profiles_mfa_preparation_passes_the_scanned_regions(tmp_path, monkeypatch):
+    """Review 3 of lot 188: the main-thread preparation of a profile asking an MFA code
+    (MultiProfileRunner._prepare_session) passes every scanned region to the proxy check."""
+    from kosty.core.config import ConfigManager
+    from kosty.core.multi_profile_runner import MultiProfileRunner
+    _aws_profile(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'kosty.yaml').write_text(
+        'profiles:\n  a:\n    aws_profile: p\n    role_arn: arn:aws:iam::111111111111:role/r\n'
+        '    mfa_serial: arn:aws:iam::111111111111:mfa/u\n    regions: [eu-west-1, us-west-2]\n', encoding='utf-8')
+    seen = []
+
+    def get_aws_session(self, region=None):
+        seen.append((region, self.scan_regions))
+        raise ConfigValidationError('stop here')
+    from kosty.core.exceptions import ConfigValidationError
+    runner = MultiProfileRunner(config_file='kosty.yaml')
+    with patch.object(ConfigManager, 'get_aws_session', get_aws_session):
+        prepared = runner._prepare_session('a', {})
+    assert isinstance(prepared, ConfigValidationError)
+    assert seen == [('eu-west-1', ['eu-west-1', 'us-west-2'])]
