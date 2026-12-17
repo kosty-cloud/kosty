@@ -270,9 +270,13 @@ def demo_full_findings() -> List[Dict[str, Any]]:
         resource_name="demo-unused-sg", finding_type="cost", severity="low",
         monthly_savings=0.0,
         issue="Security group not attached to any ENI",
-        risk=("Not attached to any network interface nor referenced by a group in use: likely"
-              " unused, adds confusion during audits (launch templates and launch configurations"
-              " are not read: check them before deleting it)"),
+        risk=("Not attached to any network interface, nor referenced by a group in use or named in the"
+              " configuration of a Lambda function, ECS service, RDS, Aurora, DocumentDB, Neptune or"
+              " Redshift database, EKS cluster or node group, SageMaker notebook instance or domain:"
+              " likely unused, adds confusion during audits (launch templates, launch configurations,"
+              " AWS Batch compute environments, EMR, Glue connections, CodeBuild projects, SageMaker user"
+              " profiles, Redshift Serverless workgroups, DocumentDB elastic clusters and other services'"
+              " configurations are not read: check them before deleting it)"),
         details={"note": "no direct charge; housekeeping finding"},
     ))
 
