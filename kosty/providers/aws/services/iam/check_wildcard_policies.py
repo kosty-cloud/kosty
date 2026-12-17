@@ -416,16 +416,27 @@ def _escalation_targets(stmt, allowed) -> str:
     """'roles', 'roles and users', 'roles, users and groups' ...: the IAM resource types of *stmt*'s Resource ARNs (one role, a
     pattern of users ...) on which an action *allowed* (a predicate on a lower-case action) escalates
     privileges (_ESCALATING_WRITES); '' when none. A wildcard on a role ARN lets one rewrite its trust
-    policy or pass it: rated as an escalation, not as "every action on specific resources" (lot 191)."""
-    from kosty.providers.aws.services.iam._permissions import _complete_arn, _glob, _iam_kind
+    policy or pass it: rated as an escalation, not as "every action on specific resources" (lot 191).
+    A name pattern counts for every type it may name (`role/app`, `r*`, `*admin*`, `*/admin`), but not
+    the resources no one can change (review of lot 191): service-linked roles (`role/aws-service-role/`,
+    owned by their AWS service, as iam-018's is_service_linked_role reads them) and AWS managed
+    policies (account `aws`: no CreatePolicyVersion / SetDefaultPolicyVersion on them)."""
+    from kosty.providers.aws.services.iam._permissions import _complete_arn, _may_start_with
     resources = stmt.get('Resource', [])
     names = []
     for resource in resources if isinstance(resources, list) else [resources]:
         parts = str(_complete_arn(str(resource))).split(':', 5)
         if len(parts) == 6 and parts[1] and parts[2].lower() == 'iam' and parts[4]:
-            names.append(parts[5])   # (an IAM ARN without partition or account matches nothing)
+            names.append((parts[4], parts[5]))   # (an IAM ARN without partition or account matches nothing)
+
+    def names_some(kind, account, name):
+        if kind == 'role' and name.startswith('role/aws-service-role/'):
+            return False
+        if kind == 'policy' and account == 'aws':
+            return False
+        return _may_start_with(name, f'{kind}/')
     found = [label for kind, label, writes in _ESCALATING_WRITES
-             if any(_iam_kind(name) == kind or _glob(f'{kind}/x', name) for name in names)
+             if any(names_some(kind, account, name) for account, name in names)
              and any(allowed(action) for action in writes)]
     return ' and '.join(filter(None, (', '.join(found[:-1]), found[-1]))) if found else ''
 
@@ -449,7 +460,7 @@ def _wildcard_finding(doc):
     risk. Allow + NotResource applies to every resource but the listed ones.
     *predicate* says what was found, for the finding text.
     """
-    from kosty.providers.aws.services.iam._permissions import _glob
+    from kosty.providers.aws.services.iam._permissions import _ACTION_SAMPLES, _glob
     level, predicate = None, None
     for stmt in statements(doc):
         if stmt.get('Effect') != 'Allow':
@@ -462,6 +473,9 @@ def _wildcard_finding(doc):
         actions = [str(a) for a in actions]
         patterns = [a.lower() for a in actions]
         service_wide = [a for a in actions if a.endswith(':*')]
+        if key == 'NotAction' and any(all(_glob(sample, p) for sample in _ACTION_SAMPLES) for p in patterns
+                                      if set(p) <= set('*?:')):
+            continue   # NotAction "*" (or "*:*"): every action excluded, nothing allowed (review of lot 191)
         if key == 'NotAction':
             # Allow everything except the listed actions: rated as Action * on the same resources
             # (near administrator on every resource, NotAction [iam:*] is PowerUser-like; on named

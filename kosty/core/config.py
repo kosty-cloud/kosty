@@ -63,7 +63,8 @@ def is_valid_region_name(region: Any) -> bool:
     matching the region pattern of one of botocore's partitions (the AWS European Sovereign Cloud's
     eusc-de-east-1 has a four-letter area: refused until lot 191)."""
     from kosty.providers.aws.arn_utils import is_partition_region
-    return isinstance(region, str) and (bool(REGION_PATTERN.match(region)) or is_partition_region(region))
+    # (fullmatch: `$` alone let 'us-east-1\n' through; review of lot 191)
+    return isinstance(region, str) and (bool(REGION_PATTERN.fullmatch(region)) or is_partition_region(region))
 
 
 # Unicode Default_Ignorable_Code_Point (DerivedCoreProperties.txt): characters rendered as

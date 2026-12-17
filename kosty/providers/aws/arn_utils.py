@@ -36,9 +36,11 @@ def partition_of(region: str) -> str:
 
 
 def is_partition_region(region: str) -> bool:
-    """True when *region* (lower-case letters, digits and hyphens: AWS region names) matches the
-    regionRegex of one of botocore's partitions (aws-eusc's matches `eusc-de-east-1`)."""
-    if not isinstance(region, str) or not re.fullmatch(r'[a-z0-9-]+', region):
+    """True when *region*, a region name of letters (<area>-[<qualifier>-]<direction>-<n>, the area of
+    any length, at most two digits), matches the regionRegex of one of botocore's partitions (aws-eusc's
+    matches `eusc-de-east-1`). The aws partition's `\\w+` / `\\d+` alone accepted typos the documented
+    format refuses (`us-east1-1`, `us-1-1`, `eu-central-100`: review of lot 191)."""
+    if not isinstance(region, str) or not re.fullmatch(r'[a-z]+(-[a-z]+)+-\d{1,2}', region):
         return False
     return any(re.fullmatch(partition['regionRegex'], region) for partition in _partitions_data()['partitions'])
 

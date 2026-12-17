@@ -96,7 +96,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   error).
   - A region whose name matches the region pattern of one of botocore's partitions is accepted
     (`eusc-de-east-1`, the AWS European Sovereign Cloud): 3.13.0 refused it ("Invalid region":
-    exit 2 for `--regions`, 1 in kosty.yaml).
+    exit 2 for `--regions`, 1 in kosty.yaml). A region name ending with a line break is refused
+    (3.13.0 accepted `us-east-1\n`).
   - An `AWS_RETRY_MODE` other than `legacy`, `standard` or `adaptive` (in lower case), or an
     `AWS_MAX_ATTEMPTS` / AWS profile `max_attempts` botocore reads that is not a whole number of
     1 or more, is a configuration error (exit 1) before the scan and before any MFA code is
@@ -449,10 +450,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     are LOW (the Lambda execution policy was HIGH).
   - iam-009 rates an Allow `NotAction` as `Action: "*"` on the same resources: on named resources
     (one bucket, one queue) MEDIUM "uses NotAction ... on specific resources" (3.13.0: HIGH
-    whatever the Resource); `Action: "*"`, `iam:*` or a `NotAction` on IAM roles, users, groups or
-    managed policies whose escalating writes it allows (a role's trust policy or policies, passing
-    it, a user's keys ...) is HIGH "... on IAM roles (privilege escalation)" (3.13.0: MEDIUM for
-    `*` / `iam:*` on them).
+    whatever the Resource); `Action: "*"`, `iam:*` or a `NotAction` on IAM roles (not service-linked
+    ones), users, groups or customer-managed policies whose escalating writes it allows (a role's
+    trust policy or policies, passing it, a user's keys ...) is HIGH "... on IAM roles (privilege
+    escalation)" (3.13.0: MEDIUM for `*` / `iam:*` on them); a `NotAction "*"`, which allows nothing,
+    is not reported (3.13.0: HIGH).
   - iam-018: an admin policy written on one's own user (`user/${aws:username}`) is an
     escalation (not under a Deny that reaches that user, `NotResource` form included); a Deny
     on one region only no longer counts everywhere. Under a permissions boundary it is one only
@@ -3906,7 +3908,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   secret key or session token is a credentials error, exit 3, "The AWS credentials hold a line break
   or an invalid character (in the access key, secret key or session token ...)", the part named in
   the recorded error, the value never shown. The same AttributeError or UnicodeEncodeError raised
-  by anything else is not a credentials error.
+  by anything else is not a credentials error. Known limit: a secret key with a valid non-ASCII
+  character is refused too (AWS issues none; only a non-AWS endpoint could take one).
 - **Proxy check: the global STS only where botocore calls it (lot 188 follow-up, lot 191):** the
   proxy check probed `https://sts.amazonaws.com` unless the region started with `cn-`, `us-gov-` or
   `us-iso`: a malformed `HTTPS_PROXY` that `NO_PROXY` bypasses for every endpoint of an
@@ -3918,13 +3921,17 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   LocalStack-like `AWS_ENDPOINT_URL=http://...`, an unusable `HTTPS_PROXY` (`http://:3128`,
   `socks5://h:1080`) that no request uses no longer stops the run (3.13.0 ran, exit 0). The refusals
   of lot 188 stay, and so does the refusal when an endpoint kosty calls still uses the proxy (only
-  STS sent to an endpoint URL: EC2, S3 and IAM still go through it).
+  STS sent to an endpoint URL: EC2, S3 and IAM still go through it). Known limit: with
+  `AWS_USE_FIPS_ENDPOINT` the probed global STS is `sts-fips.aws-global.amazonaws.com`, a name that
+  does not exist (probing it only decides whether the proxy is checked).
 - **Regions of every botocore partition, and their ARNs (lot 191):** kosty.yaml and `--regions`
   refused `eusc-de-east-1` (the AWS European Sovereign Cloud, in botocore's endpoint data) as an
   invalid region: exit 2 for `--regions`, 1 in kosty.yaml, as in 3.13.0, while CONFIGURATION.md says
-  new regions are accepted. A region name (lower-case letters, digits, hyphens) matching the region
-  pattern of one of botocore's partitions is accepted besides the documented format; typos are still
-  refused. The ARNs kosty builds (S3 / EC2 findings, public exposure, apigateway-009, sqs-001, the
+  new regions are accepted. A region name of the documented shape with an area of any length
+  (`<area>-[<qualifier>-]<direction>-<n>`, at most two digits) that matches the region pattern of one
+  of botocore's partitions is accepted besides the documented format; typos are still refused
+  (`us-east1-1`, `us-1-1`, `eu-central-100`: the aws partition's own pattern accepts them). A trailing
+  line break (`us-east-1\n`) is refused too (3.13.0 accepted it). The ARNs kosty builds (S3 / EC2 findings, public exposure, apigateway-009, sqs-001, the
   classic load balancers ...) took `aws` as the partition of every region but `cn-` / `us-gov-` ones:
   `arn:aws:s3:::b` for a bucket in `eu-isoe-west-1`, which an `exclude.arns` entry
   `arn:aws-iso-e:s3:::b` did not match. The partition is now botocore's (aws-iso, aws-iso-b,
@@ -3940,10 +3947,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `NotAction` was HIGH "uses NotAction" whatever its Resource, while `Action: "*"` on the same named
   resources is MEDIUM. It is now rated as `Action: "*"` on its resources: HIGH on every resource (as
   before), MEDIUM "... on specific resources" on named ones, and HIGH when they are IAM roles, users,
-  groups or managed policies on which an action it allows escalates (a role's trust policy or
-  policies, passing it with `iam:PassRole`, a user's keys, password or policies, a group's members or
-  policies, a policy's versions): "... on IAM roles (privilege escalation)". The same applies to
-  `Action: "*"` and `iam:*` on such IAM resources (3.13.0: MEDIUM). iam-014, iam-015 and iam-018
+  groups or customer-managed policies on which an action it allows escalates (a role's trust policy
+  or policies, passing it with `iam:PassRole`, a user's keys, password or policies, a group's members
+  or policies, a policy's versions): "... on IAM roles (privilege escalation)"; a name pattern
+  counts for every type it may name (`*admin*`). Service-linked roles and AWS managed policies
+  (`arn:aws:iam::aws:policy/...`), which no customer can change, stay MEDIUM. The same applies to
+  `Action: "*"` and `iam:*` on such IAM resources (3.13.0: MEDIUM). A `NotAction` excluding every
+  action (`"*"`, `"*:*"`) allows nothing: no finding (3.13.0: HIGH). iam-014, iam-015 and iam-018
   report their escalation paths as before.
 - **iam-014 wording (lot 191):** a PassRole limited by `StringLike` `iam:PassedToService` `"*"` (which
   matches every service) said "Can pass any role to * — privilege escalation"; it says "to any
