@@ -4093,6 +4093,24 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   `kosty ec2 audit`, 280 MiB for one account, 400 / 420 / 560 MiB and 1 GiB with 4 / 10 / 20 /
   50 accounts at once, about 10-15 MiB per account scanned at once), with the conditions of
   the measure and the highest figure measured.
+- **Tests: loopback ports, network guard, current directory (lot 193):** one suite opened about
+  8,900 loopback connections, mostly kosty subprocesses against the fake AWS servers (kosty
+  builds a botocore client per check, each with its own connection, and the lot 132 fake AWS
+  closed the connection after every answer): macOS keeps each closed connection's port in
+  TIME_WAIT for 30 s, so several suites at once ran out of ephemeral ports and kosty exited 5
+  ("Could not connect to the endpoint URL: http://127.0.0.1...") at its first STS call. The fake
+  servers keep connections alive and the subprocesses' botocore clients share one keep-alive pool
+  per HTTP configuration (tests/loopback_connections.py, test-only: kosty builds the same clients
+  and sends the same requests): about 1,100 connections per suite instead of 8,900 (`kosty audit`
+  in one region: a handful instead of 176). A failure with that
+  message (or EADDRNOTAVAIL) carries the machine's TIME_WAIT count in its report (a label: nothing
+  is skipped or retried). The conftest network guard now covers the whole session (module- and
+  session-scoped fixtures ran unguarded; the test whose setup or teardown made the attempt fails,
+  an attempt during collection fails the session), parses addresses (`127.evil.example` passed as
+  the loopback; `::ffff:127.0.0.1` was refused) and refuses UDP `sendto` / `sendmsg` to other
+  hosts; the subprocess guards of the lot 132 / 136 tests parse addresses too. The suite runs from
+  a scratch current directory: a test leaving a file there fails by name; the source-tree check
+  stays strict and says that an entry may also come from another process writing in the tree.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
