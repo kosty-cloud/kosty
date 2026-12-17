@@ -40,13 +40,13 @@ def _summarize_auth_error(exc: Exception) -> str:
     truncated, so a verbose boto3/botocore stack string (which can echo
     request parameters) is not dumped wholesale into the output.
     """
-    from kosty.providers.aws.error_utils import INVALID_CREDENTIAL_CHARACTER, invalid_header_value, mask_secrets
+    from kosty.providers.aws.error_utils import INVALID_CREDENTIAL_CHARACTER, invalid_credential_character, mask_secrets
     text = mask_secrets(exc).strip()   # URL / proxy user info never shown (lot 188)
     first_line = text.splitlines()[0] if text else ''
     if len(first_line) > 200:
         first_line = first_line[:200] + '…'
-    if invalid_header_value(exc) == 'credentials':
-        first_line += f" {INVALID_CREDENTIAL_CHARACTER}"   # the hint, never the value (lot 188)
+    if invalid_credential_character(exc):
+        first_line += f" {INVALID_CREDENTIAL_CHARACTER}"   # the hint, never the value (lots 188, 191)
     name = type(exc).__name__
     return f"{name}: {first_line}" if first_line else name
 
@@ -59,8 +59,12 @@ REGION_PATTERN = re.compile(r'^[a-z]{2}(-[a-z]+)+-\d{1,2}$')
 
 
 def is_valid_region_name(region: Any) -> bool:
-    """Return True when *region* is a well-formed AWS region name."""
-    return isinstance(region, str) and bool(REGION_PATTERN.match(region))
+    """Return True when *region* is a well-formed AWS region name: the format above, or a name
+    matching the region pattern of one of botocore's partitions (the AWS European Sovereign Cloud's
+    eusc-de-east-1 has a four-letter area: refused until lot 191)."""
+    from kosty.providers.aws.arn_utils import is_partition_region
+    # (fullmatch: `$` alone let 'us-east-1\n' through; review of lot 191)
+    return isinstance(region, str) and (bool(REGION_PATTERN.fullmatch(region)) or is_partition_region(region))
 
 
 # Unicode Default_Ignorable_Code_Point (DerivedCoreProperties.txt): characters rendered as

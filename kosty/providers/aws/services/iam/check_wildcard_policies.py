@@ -400,6 +400,47 @@ def _on_every_resource(stmt) -> bool:
     return False
 
 
+# IAM writes that escalate privileges on the resource they act on (aws-iam-018's paths of one IAM
+# action), by the IAM resource type of its ARN: a role (its trust policy and policies; passing it to a
+# service), a user (keys, password, policies), a group (members, policies), a managed policy (versions).
+_ESCALATING_WRITES = (
+    ('role', 'roles', ('iam:passrole', 'iam:updateassumerolepolicy', 'iam:putrolepolicy', 'iam:attachrolepolicy')),
+    ('user', 'users', ('iam:createaccesskey', 'iam:createloginprofile', 'iam:updateloginprofile',
+                       'iam:putuserpolicy', 'iam:attachuserpolicy')),
+    ('group', 'groups', ('iam:addusertogroup', 'iam:putgrouppolicy', 'iam:attachgrouppolicy')),
+    ('policy', 'policies', ('iam:createpolicyversion', 'iam:setdefaultpolicyversion')),
+)
+
+
+def _escalation_targets(stmt, allowed) -> str:
+    """'roles', 'roles and users', 'roles, users and groups' ...: the IAM resource types of *stmt*'s Resource ARNs (one role, a
+    pattern of users ...) on which an action *allowed* (a predicate on a lower-case action) escalates
+    privileges (_ESCALATING_WRITES); '' when none. A wildcard on a role ARN lets one rewrite its trust
+    policy or pass it: rated as an escalation, not as "every action on specific resources" (lot 191).
+    A name pattern counts for every type it may name (`role/app`, `r*`, `*admin*`, `*/admin`), but not
+    the resources no one can change (review of lot 191): service-linked roles (`role/aws-service-role/`,
+    owned by their AWS service, as iam-018's is_service_linked_role reads them) and AWS managed
+    policies (account `aws`: no CreatePolicyVersion / SetDefaultPolicyVersion on them)."""
+    from kosty.providers.aws.services.iam._permissions import _complete_arn, _may_start_with
+    resources = stmt.get('Resource', [])
+    names = []
+    for resource in resources if isinstance(resources, list) else [resources]:
+        parts = str(_complete_arn(str(resource))).split(':', 5)
+        if len(parts) == 6 and parts[1] and parts[2].lower() == 'iam' and parts[4]:
+            names.append((parts[4], parts[5]))   # (an IAM ARN without partition or account matches nothing)
+
+    def names_some(kind, account, name):
+        if kind == 'role' and name.startswith('role/aws-service-role/'):
+            return False
+        if kind == 'policy' and account == 'aws':
+            return False
+        return _may_start_with(name, f'{kind}/')
+    found = [label for kind, label, writes in _ESCALATING_WRITES
+             if any(names_some(kind, account, name) for account, name in names)
+             and any(allowed(action) for action in writes)]
+    return ' and '.join(filter(None, (', '.join(found[:-1]), found[-1]))) if found else ''
+
+
 # Write actions that only emit telemetry: they cannot change permissions or data.
 _TELEMETRY_WRITES = frozenset({
     'logs:createloggroup', 'logs:createlogstream', 'logs:putlogevents',
@@ -410,32 +451,48 @@ _TELEMETRY_WRITES = frozenset({
 def _wildcard_finding(doc):
     """(level, predicate) of the broadest grant in *doc*, or (None, None).
 
-    'high' for Action * / service:* on every resource and NotAction, for write actions or
-    sensitive reads on every resource; 'medium' for Action * / service:* on
+    'high' for Action * / service:* / NotAction on every resource, or on IAM roles, users, groups
+    or policies whose escalating writes they allow (_escalation_targets), for write actions or
+    sensitive reads on every resource; 'medium' for Action * / service:* / NotAction on
     named resources (s3:* on one bucket); 'low' when only read-only actions
     (Describe*/List*/Get*...) apply to every resource. Read-only Describe
     calls only accept Resource *, so they are not a privilege escalation
     risk. Allow + NotResource applies to every resource but the listed ones.
     *predicate* says what was found, for the finding text.
     """
+    from kosty.providers.aws.services.iam._permissions import _ACTION_SAMPLES, _glob
     level, predicate = None, None
     for stmt in statements(doc):
         if stmt.get('Effect') != 'Allow':
             continue
 
-        if 'NotAction' in stmt:
-            # Allow everything except the listed actions: near administrator
-            # whatever the Resource (NotAction [iam:*] is PowerUser-like).
-            return 'high', 'uses NotAction (every action except those listed)'
-        actions = stmt.get('Action', [])
+        key = 'NotAction' if 'NotAction' in stmt else 'Action'
+        actions = stmt.get(key, [])
         if not isinstance(actions, list):
             actions = [actions]
         actions = [str(a) for a in actions]
+        patterns = [a.lower() for a in actions]
         service_wide = [a for a in actions if a.endswith(':*')]
-        if '*' in actions or service_wide:
+        if key == 'NotAction' and any(all(_glob(sample, p) for sample in _ACTION_SAMPLES) for p in patterns
+                                      if set(p) <= set('*?:')):
+            continue   # NotAction "*" (or "*:*"): every action excluded, nothing allowed (review of lot 191)
+        if key == 'NotAction':
+            # Allow everything except the listed actions: rated as Action * on the same resources
+            # (near administrator on every resource, NotAction [iam:*] is PowerUser-like; on named
+            # resources, every action on them). 737934c rated it HIGH whatever the Resource (lot 191).
+            what = 'uses NotAction (every action except those listed)'
+        elif '*' in actions or service_wide:
             what = 'uses Action:*' if '*' in actions else f'uses a service-wide action ({service_wide[0]})'
+        else:
+            what = None
+        if what is not None:
             if _on_every_resource(stmt):
                 return 'high', what
+            # (an action the statement allows: matched by Action, or by none of NotAction)
+            targets = _escalation_targets(stmt, lambda action, patterns=patterns, negated=key == 'NotAction':
+                                          any(_glob(action, p) for p in patterns) != negated)
+            if targets:
+                return 'high', f'{what} on IAM {targets} (privilege escalation)'
             # s3:* on one bucket: every action, but on named resources only.
             if _RANK[level] < _RANK['medium']:
                 level, predicate = 'medium', f'{what} on specific resources'

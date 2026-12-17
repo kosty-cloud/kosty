@@ -94,6 +94,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   rule's `key`
   and `value` must each be one text (a list or an empty key, which never matched, is an
   error).
+  - A region whose name matches the region pattern of one of botocore's partitions is accepted
+    (`eusc-de-east-1`, the AWS European Sovereign Cloud): 3.13.0 refused it ("Invalid region":
+    exit 2 for `--regions`, 1 in kosty.yaml). A region name ending with a line break is refused
+    (3.13.0 accepted `us-east-1\n`).
   - An `AWS_RETRY_MODE` other than `legacy`, `standard` or `adaptive` (in lower case), or an
     `AWS_MAX_ATTEMPTS` / AWS profile `max_attempts` botocore reads that is not a whole number of
     1 or more, is a configuration error (exit 1) before the scan and before any MFA code is
@@ -386,7 +390,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     found", exit 0).
   - 1 before the scan: every proxy variable botocore reads (`HTTPS_PROXY` and `HTTP_PROXY`, the
     lower-case one first) is checked when botocore would use it for an endpoint kosty calls (STS,
-    EC2 and S3 of the first region, IAM and the global STS, EC2 of every other scanned region, an
+    EC2 and S3 of the first region, IAM and, in the aws partition, the global STS
+    (`sts.amazonaws.com`, unless an endpoint URL replaces it), EC2 of every other scanned region, an
     endpoint URL set) or, `HTTP_PROXY`, for the instance
     metadata endpoint (instance role credentials); a proxy `NO_PROXY` bypasses for all of them
     (`*`, `.amazonaws.com`) is never used and not checked, as 3.13.0 ran. So is a value urllib3
@@ -409,8 +414,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     region where a security group looks unused (actions of the documented policy):
     a policy or SCP denying them makes sg-003 report no group in that region and the run exit 4
     (3.13.0: 0, with the findings), the error saying "no group of this region reported".
+  - 3 at startup and during the scan: a character outside printable ASCII in the access key, secret
+    key or session token, whatever provides them (a `.env` file not saved as UTF-8, an accented
+    letter, a control character), refused before any request is signed, the value never shown:
+    3.13.0 failed every check on a byte that is not UTF-8 (AttributeError, UnicodeEncodeError: exit
+    1, or 0 when a refresh brought it during the scan and the checks contained the error) and sent
+    the other characters to AWS.
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
-  (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
+  (it was empty), in the partition of their region as botocore resolves it (`arn:aws-iso-e:`,
+  `arn:aws-eusc:` ...), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
   - A CSV cell starting with a full-width `＝`, `＋`, `－` or `＠` gets the leading quote of `=`,
     `+`, `-`, `@` (OWASP: they "may be interpreted as formulas in some locales"); 3.13.0 wrote
@@ -441,6 +453,13 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
 - **Severity and scope:**
   - iam-009: read-only or telemetry-only (logs, X-Ray, metrics) writes on every resource
     are LOW (the Lambda execution policy was HIGH).
+  - iam-009 rates an Allow `NotAction` as `Action: "*"` on the same resources: on named resources
+    (one bucket, one queue) MEDIUM "uses NotAction ... on specific resources" (3.13.0: HIGH
+    whatever the Resource); `Action: "*"`, `iam:*` or a `NotAction` on IAM roles (not service-linked
+    ones), users, groups or customer-managed policies whose escalating writes it allows (a role's
+    trust policy or policies, passing it, a user's keys ...) is HIGH "... on IAM roles (privilege
+    escalation)" (3.13.0: MEDIUM for `*` / `iam:*` on them); a `NotAction "*"`, which allows nothing,
+    is not reported (3.13.0: HIGH).
   - iam-018: an admin policy written on one's own user (`user/${aws:username}`) is an
     escalation (not under a Deny that reaches that user, `NotResource` form included); a Deny
     on one region only no longer counts everywhere. Under a permissions boundary it is one only
@@ -1027,7 +1046,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     whose ACM model has the filters; not 1.43.1's). rds-016 reports, LOW, a static
     `rds.force_ssl=1` (SQL Server) waiting for a reboot ("SSL/TLS may not be enforced yet").
     sg-004 names every database port open to the internet, of every rule, with its source
-    ("0.0.0.0/0 (ports 3306) and ::/0 (ports 5432)"; 3.13.0 named the first rule's).
+    ("0.0.0.0/0 (ports 3306) and ::/0 (ports 5432)"; 3.13.0 named the first rule's), and the
+    database ports open only through several rules together next to them, for the source they
+    concern ("0.0.0.0/0 (ports 3306; several rules together: ports 5432)": 3.13.0 did not report
+    such ports at all).
 - **Reports:** per-service and `kosty ai` reports are named after the scanned account
   (`org` for an organization scan; `unknown` only when AWS STS cannot say which account it is,
   and the run then exits 5) and their JSON has `summary` and `errors` (dashboard banner).
@@ -3961,6 +3983,70 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   (several rules together)". Ports with the same text are still grouped ("Port 22/3389 ..."),
   and a port every source of which opens it by one rule, or only through several rules, reads
   as before.
+- **Invalid characters in the credentials themselves (lot 191):** lot 188 handled a line break in
+  the access key or session token, which http.client refuses in a header. Any other character
+  outside printable ASCII went unseen: the byte of a `.env` file not saved as UTF-8 (`é` in Latin-1,
+  read by Python as a lone surrogate) made botocore's SigV4 signer raise AttributeError "'Header'
+  object has no attribute 'split'" (session token) or UnicodeEncodeError "surrogates not allowed"
+  (secret key; kosty's account-id cache for the access key), the startup STS check passed it over,
+  every check failed, exit 1 with no hint (3.13.0 the same; 0 when a refresh brought it during the
+  scan, the checks containing the error); other characters (an accented letter, a DEL) were sent to
+  AWS. The credentials a request would be signed with are now checked before it is signed, whatever
+  provides them (environment, profile, credential_process, SSO, an assumed role), at startup and at
+  each request (a refresh during the scan): a character outside printable ASCII in the access key,
+  secret key or session token is a credentials error, exit 3, "The AWS credentials hold a line break
+  or an invalid character (in the access key, secret key or session token ...)", the part named in
+  the recorded error, the value never shown. The same AttributeError or UnicodeEncodeError raised
+  by anything else is not a credentials error. Known limit: a secret key with a valid non-ASCII
+  character is refused too (AWS issues none; only a non-AWS endpoint could take one).
+- **Proxy check: the global STS only where botocore calls it (lot 188 follow-up, lot 191):** the
+  proxy check probed `https://sts.amazonaws.com` unless the region started with `cn-`, `us-gov-` or
+  `us-iso`: a malformed `HTTPS_PROXY` that `NO_PROXY` bypasses for every endpoint of an
+  `eu-isoe-west-1` (aws-iso-e) or `eusc-de-east-1` (aws-eusc) scan, or of a scan that
+  `AWS_ENDPOINT_URL` sends elsewhere, was refused (exit 1) although kosty never calls that host. The
+  global STS is now a target only when botocore's endpoint data gives the region's partition one
+  (aws only), resolved as botocore resolves an STS client, so an endpoint URL that replaces it
+  (`AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_STS`, a profile's `endpoint_url`) is probed instead: with a
+  LocalStack-like `AWS_ENDPOINT_URL=http://...`, an unusable `HTTPS_PROXY` (`http://:3128`,
+  `socks5://h:1080`) that no request uses no longer stops the run (3.13.0 ran, exit 0). The refusals
+  of lot 188 stay, and so does the refusal when an endpoint kosty calls still uses the proxy (only
+  STS sent to an endpoint URL: EC2, S3 and IAM still go through it). Known limit: with
+  `AWS_USE_FIPS_ENDPOINT` the probed global STS is `sts-fips.aws-global.amazonaws.com`, a name that
+  does not exist (probing it only decides whether the proxy is checked).
+- **Regions of every botocore partition, and their ARNs (lot 191):** kosty.yaml and `--regions`
+  refused `eusc-de-east-1` (the AWS European Sovereign Cloud, in botocore's endpoint data) as an
+  invalid region: exit 2 for `--regions`, 1 in kosty.yaml, as in 3.13.0, while CONFIGURATION.md says
+  new regions are accepted. A region name of the documented shape with an area of any length
+  (`<area>-[<qualifier>-]<direction>-<n>`, at most two digits) that matches the region pattern of one
+  of botocore's partitions is accepted besides the documented format; typos are still refused
+  (`us-east1-1`, `us-1-1`, `eu-central-100`: the aws partition's own pattern accepts them). A trailing
+  line break (`us-east-1\n`) is refused too (3.13.0 accepted it). The ARNs kosty builds (S3 / EC2 findings, public exposure, apigateway-009, sqs-001, the
+  classic load balancers ...) took `aws` as the partition of every region but `cn-` / `us-gov-` ones:
+  `arn:aws:s3:::b` for a bucket in `eu-isoe-west-1`, which an `exclude.arns` entry
+  `arn:aws-iso-e:s3:::b` did not match. The partition is now botocore's (aws-iso, aws-iso-b,
+  aws-iso-e, aws-iso-f, aws-eusc ...).
+- **sg-004: a database port open through several rules next to single-rule ports (lot 191):** the
+  "several rules together" reading (two `/1` halves) ran only when no rule alone opened a database
+  port: with MySQL open to `0.0.0.0/0` by one rule and PostgreSQL by two halves, sg-004 said
+  "Database ports open to 0.0.0.0/0 (ports 3306)" (3.13.0 the same). Every database port open to the
+  internet is named, for each source, by one rule or by several together:
+  "0.0.0.0/0 (ports 3306; several rules together: ports 5432)", "0.0.0.0/0 (ports 3306) and ::/0
+  (several rules together) (ports 5432)".
+- **iam-009: `NotAction` rated as the wildcard on the same resources (lot 191):** an Allow with
+  `NotAction` was HIGH "uses NotAction" whatever its Resource, while `Action: "*"` on the same named
+  resources is MEDIUM. It is now rated as `Action: "*"` on its resources: HIGH on every resource (as
+  before), MEDIUM "... on specific resources" on named ones, and HIGH when they are IAM roles, users,
+  groups or customer-managed policies on which an action it allows escalates (a role's trust policy
+  or policies, passing it with `iam:PassRole`, a user's keys, password or policies, a group's members
+  or policies, a policy's versions): "... on IAM roles (privilege escalation)"; a name pattern
+  counts for every type it may name (`*admin*`). Service-linked roles and AWS managed policies
+  (`arn:aws:iam::aws:policy/...`), which no customer can change, stay MEDIUM. The same applies to
+  `Action: "*"` and `iam:*` on such IAM resources (3.13.0: MEDIUM). A `NotAction` excluding every
+  action (`"*"`, `"*:*"`) allows nothing: no finding (3.13.0: HIGH). iam-014, iam-015 and iam-018
+  report their escalation paths as before.
+- **iam-014 wording (lot 191):** a PassRole limited by `StringLike` `iam:PassedToService` `"*"` (which
+  matches every service) said "Can pass any role to * — privilege escalation"; it says "to any
+  service" (3.13.0 named no service).
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 
