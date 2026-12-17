@@ -446,7 +446,10 @@ def test_regions_accepted(region):
 
 @pytest.mark.parametrize('region', ['nowhere-1', '12', 'us-east-x', 'us-east-1;eu-west-1', 'US-EAST-1', 'us-East-1',
                                     'us-east-1 ', ' us-east-1', 'us_east-1', 'us-\xe9ast-1', 'eusc-fr-east-1',
-                                    'eusc-de-east', 'eusc-de-east-1\n', 'z' * 200, '', None, 12])
+                                    'eusc-de-east', 'eusc-de-east-1\n', 'z' * 200, '', None, 12,
+                                    # review of lot 191: the aws partition's regionRegex (\\w+, \\d+) let these
+                                    # typos through, 3.13.0 refused them
+                                    'eu-central-100', 'us-east1-1', 'us-eas7-1', 'us-1-1', 'us-east-1\n'])
 def test_typos_still_refused(region):
     from kosty.core.config import is_valid_region_name
     assert not is_valid_region_name(region)
@@ -802,3 +805,61 @@ def test_endpoint_url_scan_with_an_unused_https_proxy_runs(kosty, fake_aws, prox
     result = kosty(['ec2', 'audit'], endpoint=fake_aws['ok'], AWS_ENDPOINT_URL_STS=fake_aws['sts'], HTTPS_PROXY=proxy)
     assert result.returncode == 0, result.stdout + result.stderr
     assert 'not a proxy URL' not in result.stderr
+
+
+
+# --------------------------------------------------------------------------------------------------
+# Review of lot 191
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize('resource', [
+    'arn:aws:iam::*:role/aws-service-role/*',                                      # service-linked roles
+    'arn:aws:iam::123456789012:role/aws-service-role/elasticbeanstalk.amazonaws.com/AWSServiceRoleForElasticBeanstalk',
+    'arn:aws:iam::aws:policy/AdministratorAccess',                                 # AWS-managed policies
+    'arn:aws:iam::aws:policy/service-role/*',
+    ['arn:aws:iam::aws:policy/ReadOnlyAccess', 'arn:aws:iam::*:role/aws-service-role/*'],
+], ids=str)
+@pytest.mark.parametrize('action', ['*', 'iam:*'])
+def test_iam009_resources_no_one_can_change_stay_medium(resource, action):
+    """Review of lot 191: an AWS service owns a service-linked role, AWS its managed policies (no
+    CreatePolicyVersion on them): 237487c rated `*` / `iam:*` on them HIGH "privilege escalation"
+    (3.13.0: MEDIUM)."""
+    assert _iam009({'Effect': 'Allow', 'Action': action, 'Resource': resource})[0] == 'medium'
+    assert _iam009({'Effect': 'Allow', 'NotAction': 's3:*', 'Resource': resource})[0] == 'medium'
+
+
+@pytest.mark.parametrize('resource, label', [
+    ('arn:aws:iam::123456789012:role/service-role/app', 'roles'),       # a customer role path
+    ('arn:aws:iam::123456789012:role/aws-service-roles-app', 'roles'),  # not the service-linked path
+    ('arn:aws:iam::*:policy/app', 'policies'),                          # customer-managed (any account)
+    ('arn:aws:iam::123456789012:policy/aws/app', 'policies'),
+    ('arn:aws:iam::123456789012:*admin*', 'roles, users, groups and policies'),   # leading wildcard
+    ('arn:aws:iam::123456789012:*/admin', 'roles, users, groups and policies'),
+    ('arn:aws:iam::123456789012:?ole/app', 'roles'),
+], ids=str)
+def test_iam009_customer_resources_and_wildcard_names_still_high(resource, label):
+    assert _iam009({'Effect': 'Allow', 'Action': '*', 'Resource': resource}) == (
+        'high', f'uses Action:* on IAM {label} (privilege escalation)')
+
+
+@pytest.mark.parametrize('excluded', ['*', ['*'], '*:*', ['s3:*', '??*:*']], ids=str)
+@pytest.mark.parametrize('resource', ['*', ROLE_ARN, 'arn:aws:s3:::b'])
+def test_iam009_not_action_excluding_everything_allows_nothing(excluded, resource):
+    """Review of lot 191: an Allow NotAction "*" allows no action: no finding (237487c: MEDIUM on named
+    resources; 3.13.0 and 237487c: HIGH on every resource)."""
+    assert _iam009({'Effect': 'Allow', 'NotAction': excluded, 'Resource': resource}) == (None, None)
+    assert _iam009({'Effect': 'Allow', 'NotAction': excluded, 'Resource': resource},
+                   {'Effect': 'Allow', 'Action': 'ec2:Describe*', 'Resource': '*'}) == (
+        'low', 'grants read-only actions on Resource:*')
+
+
+def test_iam009_not_action_of_wildcards_that_leave_actions_still_rated():
+    assert _iam009({'Effect': 'Allow', 'NotAction': '*s*', 'Resource': '*'}) == ('high', NOT_ACTION)
+    assert _iam009({'Effect': 'Allow', 'NotAction': '?:*', 'Resource': '*'}) == ('high', NOT_ACTION)
+    assert _iam009({'Effect': 'Allow', 'NotAction': '??:*', 'Resource': '*'}) == ('high', NOT_ACTION)   # 2-letter only
+    assert _iam009({'Effect': 'Allow', 'NotAction': '*b*', 'Resource': '*'}) == ('high', NOT_ACTION)    # not wildcards only
+
+
+def test_region_pattern_is_a_whole_match():
+    from kosty.core.config import REGION_PATTERN, is_valid_region_name
+    assert REGION_PATTERN.fullmatch('us-east-1') and not is_valid_region_name('us-east-1\n')
+    assert is_valid_region_name('us-isob-east-1') and is_valid_region_name('eu-isoe-west-1')

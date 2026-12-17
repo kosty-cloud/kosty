@@ -914,6 +914,13 @@ CHANGES = [
     ('iam-009: NotAction on named resources MEDIUM; * / iam:* / NotAction on IAM principals HIGH (severity)',
      'iam-009: `NotAction` rated as the wildcard on the same resources (lot 191)', 'Severity and scope',
      'iam-009 rates an Allow `NotAction` as `Action: "*"` on the same resources'),
+    # review of lot 191
+    ('iam-009: a NotAction "*" (allows nothing) is not reported (3.13.0: HIGH)',
+     'A `NotAction` excluding every action (`"*"`, `"*:*"`) allows nothing', 'Severity and scope',
+     'a `NotAction "*"`, which allows nothing, is not reported'),
+    ('a region name ending with a line break is refused (3.13.0: accepted)',
+     'A trailing line break (`us-east-1\\n`) is refused too', 'Config',
+     'A region name ending with a line break is refused'),
 ]
 
 
