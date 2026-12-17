@@ -899,7 +899,7 @@ CHANGES = [
     ('the "could not complete" hint names the cause of the exit code (credentials before permissions)',
      'Warning hint: the cause of the exit code (lot 192)', 'Messages',
      'names the cause of the exit code: "(the AWS\n    credentials failed)" for an exit 3'),
-    ('a CA bundle kosty cannot read: exit 5, "check AWS_CA_BUNDLE / ca_bundle" (3.13.0: exit 1)',
+    ('a CA bundle kosty cannot read: exit 5, "check AWS_CA_BUNDLE / ca_bundle / REQUESTS_CA_BUNDLE" (3.13.0: exit 1)',
      'A CA bundle kosty cannot read: check it, not "retry later" (lot 192)', 'Exit codes',
      '5 before the scan: a CA bundle kosty cannot read'),
 ]

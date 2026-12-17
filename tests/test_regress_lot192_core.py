@@ -1,9 +1,10 @@
 """Regression tests of lot 192 (audit 51, core).
 
 1. (docs) The memory figures of docs/CLI_REFERENCE.md ("Memory Usage") and the 3.13.1 release
-   notes were exceeded by 5-17 % on the auditor's run (`kosty ec2 audit` 142 MB for "about
-   130", 50 accounts at once 903-938 MB for "up to about 800"). Measured again with two fake
-   AWS endpoints, several runs each: the figures now hold on both, with a margin.
+   notes were exceeded (`kosty ec2 audit` 145 MiB for "about 130 MB", 50 accounts at once up
+   to 895 MiB for "up to about 800 MB"). Measured again with two fake AWS endpoints, several
+   runs each: the figures now hold on every run with a margin, in one unit (MiB; the review
+   found decimal MB of the auditor's run beside lot 192's MiB).
 2. (docs) The documented example of a report name taking the next free suffix was
    `kosty_ec2_123456789012_<ts>_2.json`; kosty names a per-service report after the service as
    it passes it (`kosty_EC2_...`): every documented report name now matches the code.
@@ -14,7 +15,8 @@
 4. AWS_CA_BUNDLE (or `ca_bundle`) naming a missing / unreadable / non-PEM file: the TLS
    failure exits 5 (documented) but said "AWS STS could not be reached or is throttling (...);
    retry later.": retrying never fixes a local file. It now says to check AWS_CA_BUNDLE /
-   ca_bundle; a TLS failure of the network (a handshake refused) still says "retry later".
+   ca_bundle / REQUESTS_CA_BUNDLE (botocore reads the last one when neither of the others is
+   set); a TLS failure of the network (a handshake refused) still says "retry later".
 """
 import os
 import pathlib
@@ -43,9 +45,16 @@ def _doc(*parts):
 # 1. Memory figures: upper bounds over every measured run
 # --------------------------------------------------------------------------
 
-# The highest peak RSS measured (MB) for each case: lot 192's runs (two fake AWS endpoints,
-# three runs each with idle CPU cores, one with every core busy) and audit 51's independent run.
-MEASURED_MAX = {'ec2': 145, 'single': 259, 4: 352, 10: 381, 20: 511, 50: 938}
+# Peak RSS of each case, in MiB (2**20 bytes), the one unit of the docs: lot 192's runs (ru_maxrss in
+# bytes // 2**20; two fake AWS endpoints, three runs each with idle CPU cores, one with every core
+# busy) and audit 51's independent run (/usr/bin/time -l "maximum resident set size", in bytes).
+_LOT192_MIB = {'ec2': [137, 145, 134, 135, 137, 135], 'single': [254, 256, 259, 248, 232, 254],
+               4: [326, 332, 347, 341, 254, 289, 297], 10: [356, 362, 360, 305, 300, 306],
+               20: [487, 480, 440, 420, 407, 416, 437], 50: [870, 854, 770, 695, 751, 750, 792, 734]}
+_AUDIT51_BYTES = {'ec2': [142376960], 'single': [255770624], 4: [351846400], 10: [380862464],
+                  20: [510590976], 50: [902660096, 914472960, 938147840]}
+MEASURED_MAX = {case: max(max(_LOT192_MIB[case]), *(round(b / 2 ** 20) for b in _AUDIT51_BYTES[case]))
+                for case in _LOT192_MIB}
 
 
 def _memory_section():
@@ -53,38 +62,48 @@ def _memory_section():
     return ' '.join(text.split('### Memory Usage', 1)[1].split('---', 1)[0].split())
 
 
-def _mb(figure):
+def _mib(figure):
     number, unit = figure.split()
-    return float(number) * (1000 if unit == 'GB' else 1)
+    assert unit in ('MiB', 'GiB'), figure   # one unit: no decimal MB / GB beside MiB
+    return float(number) * (1024 if unit == 'GiB' else 1)
+
+
+def test_measured_maxima_in_mib():
+    """Review of lot 192: the auditor's figures were bytes / 10**6 (MB), lot 192's MiB."""
+    assert MEASURED_MAX == {'ec2': 145, 'single': 259, 4: 347, 10: 363, 20: 487, 50: 895}
 
 
 def test_memory_figures_hold_over_every_measured_run():
-    """Bug (audit 51): `kosty ec2 audit` 142 MB for "about 130 MB", 50 accounts at once
-    903-938 MB for "up to about 800 MB": each figure is now an upper bound with a margin."""
+    """Bug (audit 51): `kosty ec2 audit` 145 MiB for "about 130 MB", 50 accounts at once up to
+    895 MiB for "up to about 800 MB": each figure is now an upper bound with a margin, in MiB."""
     section = _memory_section()
+    assert not re.search(r'\d MB\b|\d GB\b', section), 'decimal MB / GB in the section: one unit, MiB'
     found = {
-        'ec2': re.search(r'`kosty ec2 audit`\): up to about (\d+ MB)', section),
-        'single': re.search(r'`kosty audit`\): up to about (\d+ MB)', section),
-        4: re.search(r'up to about (\d+ MB) with `--max-accounts 4`', section),
-        10: re.search(r'up to about (\d+ MB) with 10\b', section),
-        20: re.search(r'up to about (\d+ MB) with 20\b', section),
-        50: re.search(r'up to about (\d+ (?:MB|GB)) with 50\b', section),
+        'ec2': re.search(r'`kosty ec2 audit`\): up to about (\d+ MiB)', section),
+        'single': re.search(r'`kosty audit`\): up to about (\d+ MiB)', section),
+        4: re.search(r'up to about (\d+ MiB) with `--max-accounts 4`', section),
+        10: re.search(r'up to about (\d+ MiB) with 10\b', section),
+        20: re.search(r'up to about (\d+ MiB) with 20\b', section),
+        50: re.search(r'up to about (\d+ (?:MiB|GiB)) with 50\b', section),
     }
     for case, match in found.items():
         assert match, f'no figure for {case}'
-        figure = _mb(match.group(1))
+        figure = _mib(match.group(1))
         # at least 5 % above the highest run, at most 30 % (a bound, not a guess)
         assert MEASURED_MAX[case] * 1.05 <= figure <= MEASURED_MAX[case] * 1.3, (case, figure)
-        assert f'({MEASURED_MAX[case]} MB)' in section, case   # the highest measured, as stated
-    assert 'about 10-15 MB more per account scanned at once' in section
+        assert f'({MEASURED_MAX[case]} MiB)' in section, case   # the highest measured, as stated
+    assert 'about 10-15 MiB more per account scanned at once' in section
     assert 'every core busy' in section and '--max-workers 20' in section and 'one region' in section
 
 
 def test_release_notes_memory_figures_match_cli_reference():
     notes = ' '.join(_doc('docs', 'RELEASE_NOTES.md').split('## Version 3.13.0', 1)[0].split())
     assert 'up to about 330 MB with 4 at once, 480 MB with 20, 800 MB with 50' not in notes
-    assert ('about 10-15 MB per account scanned at once, up to about 400 MB with 4 at once, 560 MB with 20,'
-            ' 1 GB with 50; up to about 280 MB for a single account and 160 MB for `kosty ec2 audit`') in notes
+    assert ('about 10-15 MiB per account scanned at once, up to about 400 MiB with 4 at once, 560 MiB with'
+            ' 20, 1 GiB with 50; up to about 280 MiB for a single account and 160 MiB for `kosty ec2 audit`') in notes
+    lot192 = notes.split('- **Docs: memory figures (lot 192):**', 1)[1].split(' - **', 1)[0]   # (notes: whitespace joined)
+    # MiB, the measured unit; the old docs' words are quoted as they were ("about 130 MB")
+    assert not re.search(r'\d MB\b|\d GB\b', re.sub(r'"[^"]*"', '', lot192)), lot192
 
 
 # --------------------------------------------------------------------------
@@ -151,8 +170,8 @@ def _documented_report_names():
 
 # the name of each kind of report (kosty/cli/utils.py, cli/ai_commands.py, core/reporter.py,
 # core/multi_profile_runner.py), with `<...>` / `*` placeholders and the `_N` suffix
-_TS = r'(?:<timestamp>|\d{8}_\d{6})'
-_ACCOUNT = r'(?:<account>|\d{12}|org|unknown)'
+_TS = r'(?:<timestamp>|\d{8}_\d{6}|\*)'                 # a time, its placeholder or a glob
+_ACCOUNT = r'(?:<account>|\d{12}|org|unknown|\*)'
 _TAIL = r'(?:_\d+)?(?:\.json|\.csv)?(?:\.sha256)?'
 
 
@@ -160,12 +179,12 @@ def _report_name_patterns():
     services = '|'.join(sorted(_service_names()))
     return [
         rf'kosty_<\.\.\.>_<timestamp>',                       # any default name
-        rf'kosty_<service>_<account>_<timestamp>\.json',
+        rf'kosty_<service>_{_ACCOUNT}_{_TS}{_TAIL}',
         rf'kosty_(?:{services})_(?:{_ACCOUNT}_{_TS}{_TAIL}|\*{_TAIL})',
         rf'kosty_(?:{services})_',                            # elided: `kosty_S3_...` (the dots stripped)
         rf'kosty_ai_(?:{_ACCOUNT}_{_TS}{_TAIL}|\*{_TAIL})',
         rf'kosty_full_(?:{_ACCOUNT}|org_(?:<account>|\d{{12}}))_{_TS}{_TAIL}',
-        rf'kosty_full_\*{_TAIL}',
+        rf'kosty_full_(?:org_)?\*{_TAIL}',
         rf'kosty_audit_(?:<profile>|\w+?)_{_TS}{_TAIL}',
         rf'kosty_audit_\*{_TAIL}',
         rf'kosty_audit_',                                     # the dashboard's hint (kosty_audit_<profile>_*.json)
@@ -190,7 +209,10 @@ def test_report_name_patterns_refuse_a_lower_case_service():
     for name in ('kosty_ec2_123456789012_20261212_023054_2.json', 'kosty_ec2_*.json', 'kosty_s3_<account>_<timestamp>.csv'):
         assert not any(p.fullmatch(name) for p in patterns), name
     for name in ('kosty_EC2_123456789012_20261212_023054_2.json', 'kosty_PublicExposure_org_20261212_023054.csv',
-                 'kosty_full_org_20261212_023054.json', 'kosty_summary_20250115_103000.json.sha256'):
+                 'kosty_full_org_20261212_023054.json', 'kosty_summary_20250115_103000.json.sha256',
+                 # legitimate names the docs may give later (review of lot 192)
+                 'kosty_full_org_*.json', 'kosty_EC2_org_*.json', 'kosty_<service>_<account>_<timestamp>.csv',
+                 'kosty_full_org_123456789012_*.json.sha256', 'kosty_ai_org_<timestamp>.json'):
         assert any(p.fullmatch(name) for p in patterns), name
 
 
@@ -201,6 +223,16 @@ def test_documented_kinds_of_report_names():
                  'kosty_full_<account>_<timestamp>.json', 'kosty_full_org_<timestamp>.json',
                  'kosty_audit_<profile>_<timestamp>.json', 'kosty_summary_<timestamp>.json'):
         assert f'`{name}`' in section, name
+
+
+def test_profiles_reports_directory_as_documented():
+    """Review of lot 192: `--profiles` writes into output/ (or --save-to), not the current directory."""
+    import inspect
+    from kosty.core.multi_profile_runner import MultiProfileRunner
+    assert inspect.signature(MultiProfileRunner.save_reports).parameters['output_dir'].default == 'output'
+    assert "output_dir = 'output'" in pathlib.Path(ROOT, 'kosty', 'cli', '__init__.py').read_text(encoding='utf-8')
+    section = ' '.join(_doc('docs', 'CLI_REFERENCE.md').split())
+    assert 'the `audit --profiles` reports and summary too, in `output/` or the `--save-to` directory' in section
 
 
 def test_organization_full_report_names_as_documented(tmp_path, monkeypatch):
@@ -306,11 +338,13 @@ def _listener(answer=None):
         server.close()
 
 
-def _sts_failure(monkeypatch, port, bundle):
+def _sts_failure(monkeypatch, port, bundle, variable='AWS_CA_BUNDLE'):
     """The exception kosty's startup STS call meets, through a real botocore client."""
     import boto3
     from kosty.providers.aws import session_utils
-    monkeypatch.setenv('AWS_CA_BUNDLE', str(bundle))
+    for name in ('AWS_CA_BUNDLE', 'REQUESTS_CA_BUNDLE'):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(variable, str(bundle))
     monkeypatch.setenv('AWS_ENDPOINT_URL_STS', f'https://127.0.0.1:{port}')
     monkeypatch.setenv('AWS_MAX_ATTEMPTS', '1')
     session = boto3.Session(aws_access_key_id='AKIAFAKEFAKEFAKEFAKE', aws_secret_access_key='fake',
@@ -330,20 +364,40 @@ def _bad_bundles(tmp_path):
     empty = tmp_path / 'empty.pem'
     empty.write_text('', encoding='utf-8')
     (tmp_path / 'adir').mkdir()
-    return {'missing': tmp_path / 'missing.pem', 'garbage': garbage, 'empty': empty, 'directory': tmp_path / 'adir'}
+    bundles = {'missing': tmp_path / 'missing.pem', 'garbage': garbage, 'empty': empty, 'directory': tmp_path / 'adir',
+               # other local causes urllib3 turns into an SSLError (review of lot 192): ENAMETOOLONG
+               'name too long': tmp_path / ('x' * 300 + '.pem')}
+    if os.name == 'posix':
+        os.symlink('loop.pem', tmp_path / 'loop.pem')   # ELOOP
+        bundles['link loop'] = tmp_path / 'loop.pem'
+        bundles['/dev/null'] = pathlib.Path('/dev/null')   # ENOTTY (macOS) / no certificate (Linux)
+    return bundles
 
 
-@pytest.mark.parametrize('kind', ['missing', 'garbage', 'empty', 'directory'])
+@pytest.mark.parametrize('kind', ['missing', 'garbage', 'empty', 'directory', 'name too long', 'link loop', '/dev/null'])
 def test_unreadable_ca_bundle_says_check_it(tmp_path, monkeypatch, kind):
     from kosty.core.exceptions import AWSUnavailableError
+    bundles = _bad_bundles(tmp_path)
+    if kind not in bundles:
+        pytest.skip(f'{kind}: POSIX only')
     with _listener() as port:
-        exc = _sts_failure(monkeypatch, port, _bad_bundles(tmp_path)[kind])
+        exc = _sts_failure(monkeypatch, port, bundles[kind])
     assert isinstance(exc, AWSUnavailableError)   # exit 5, as documented for a TLS failure
     text = str(exc)
     assert text.startswith('AWS STS could not be reached (SSLError: ')
-    assert text.endswith('; check AWS_CA_BUNDLE / ca_bundle (the CA certificate bundle file: missing,'
-                         ' unreadable or not PEM).')
+    assert text.endswith('; check AWS_CA_BUNDLE / ca_bundle / REQUESTS_CA_BUNDLE (the CA certificate bundle'
+                         ' file: missing, unreadable or not PEM).')
     assert 'retry later' not in text and 'throttling' not in text
+
+
+def test_requests_ca_bundle_alone_is_named_too(tmp_path, monkeypatch):
+    """Review of lot 192: botocore reads REQUESTS_CA_BUNDLE when neither ca_bundle nor
+    AWS_CA_BUNDLE is set (endpoint.py _get_verify_value): the advice names it."""
+    from kosty.core.exceptions import AWSUnavailableError
+    with _listener() as port:
+        exc = _sts_failure(monkeypatch, port, tmp_path / 'missing.pem', variable='REQUESTS_CA_BUNDLE')
+    assert isinstance(exc, AWSUnavailableError) and '[Errno 2] No such file or directory' in str(exc)
+    assert 'REQUESTS_CA_BUNDLE' in str(exc) and 'retry later' not in str(exc)
 
 
 @pytest.mark.skipif(_ROOT_USER or os.name != 'posix', reason='root reads a chmod 000 file')
@@ -412,14 +466,65 @@ def _verify_error():
     (_ssl_error(_verify_error()), False),
     (_ssl_error(ssl.SSLError(1, '[SSL: WRONG_VERSION_NUMBER] wrong version number')), False),
     (_ssl_error(ConnectionResetError(54, 'Connection reset by peer')), False),
+    (_ssl_error(OSError(25, 'Inappropriate ioctl for device')), True),        # AWS_CA_BUNDLE=/dev/null
+    (_ssl_error(OSError(62, 'Too many levels of symbolic links')), True),
+    (_ssl_error(OSError(63, 'File name too long')), True),
+    (_ssl_error(TimeoutError(60, 'Operation timed out')), False),
+    (_ssl_error(BrokenPipeError(32, 'Broken pipe')), False),
+    (_ssl_error(socket.gaierror(8, 'nodename nor servname provided')), False),   # not a builtin OSError
     # a file error that is not under an SSLError (a firewall's EPERM on connect ...): not a CA bundle
     (FileNotFoundError(2, 'No such file or directory'), False),
     (PermissionError(1, 'Operation not permitted'), False),
 ], ids=['missing', 'permission', 'directory', 'not a directory', 'requests text', 'verify failed',
-        'handshake', 'reset', 'bare file error', 'bare EPERM'])
+        'handshake', 'reset', 'ENOTTY', 'ELOOP', 'ENAMETOOLONG', 'timeout', 'broken pipe', 'gaierror',
+        'bare file error', 'bare EPERM'])
 def test_local_tls_file_problem(exc, local):
     from kosty.providers.aws.session_utils import local_tls_file_problem
     assert local_tls_file_problem(exc) is local
+
+
+def test_local_tls_file_problem_is_not_the_ssl_error_itself():
+    """botocore's SSLError is an OSError (through its vendored requests exceptions): alone, with
+    no file error under it, it is a network failure."""
+    from botocore.exceptions import SSLError
+    from kosty.providers.aws.session_utils import local_tls_file_problem
+    assert isinstance(SSLError(endpoint_url='https://x/', error='x'), OSError)
+    assert local_tls_file_problem(SSLError(endpoint_url='https://x/', error='handshake failed')) is False
+
+
+def test_local_tls_file_problem_survives_an_exception_that_cannot_be_read():
+    """A __str__ or attribute that raises never makes the message itself fail (review of lot 192)."""
+    from botocore.exceptions import SSLError
+    from kosty.providers.aws.session_utils import local_tls_file_problem
+
+    class Unreadable(Exception):
+        def __str__(self):
+            raise RuntimeError('no text')
+
+        @property
+        def library(self):
+            raise RuntimeError('no library')
+
+        @property
+        def kwargs(self):
+            raise RuntimeError('no kwargs')
+    error = SSLError(endpoint_url='https://x/', error='x')   # (botocore formats its message with str())
+    error.kwargs['error'] = Unreadable()
+    error.__context__ = Unreadable()
+    assert local_tls_file_problem(error) is False
+    error.__cause__ = FileNotFoundError(2, 'No such file or directory')
+    assert local_tls_file_problem(error) is True
+
+
+def test_local_tls_file_problem_with_an_ssl_error_whose_library_raises():
+    """An ssl.SSLError whose `library` cannot be read is no X509 error of the bundle."""
+    from kosty.providers.aws.session_utils import local_tls_file_problem
+
+    class NoLibrary(ssl.SSLError):
+        @property
+        def library(self):
+            raise RuntimeError('no library')
+    assert local_tls_file_problem(_ssl_error(NoLibrary(1, 'x'))) is False
 
 
 def test_local_tls_file_problem_reads_an_x509_error_of_the_bundle(tmp_path):
@@ -533,7 +638,7 @@ def test_audit_and_profiles_exit_5_with_the_ca_bundle_advice(tmp_path, monkeypat
                               AWS_ENDPOINT_URL_STS=f'https://127.0.0.1:{port}', AWS_MAX_ATTEMPTS='1',
                               AWS_ACCESS_KEY_ID='AKIAFAKEFAKEFAKEFAKE', AWS_SECRET_ACCESS_KEY='fake')
     assert outcome.exit_code == 5 and not scans, outcome.output
-    assert 'check AWS_CA_BUNDLE / ca_bundle (the CA certificate bundle file' in outcome.output
+    assert 'check AWS_CA_BUNDLE / ca_bundle / REQUESTS_CA_BUNDLE (the CA certificate bundle file' in outcome.output
     assert 'retry later' not in outcome.output and 'Traceback' not in outcome.output
 
 
@@ -556,8 +661,8 @@ def test_role_arn_with_a_missing_ca_bundle_says_check_it(tmp_path, monkeypatch, 
             manager.get_aws_session()
     err = capsys.readouterr().err
     assert 'Failed to assume role' in err and '[Errno 2] No such file or directory' in err
-    assert '\nAWS STS could not be reached: check AWS_CA_BUNDLE / ca_bundle (the CA certificate bundle file:' \
-           ' missing, unreadable or not PEM). Aborting.\n' in err
+    assert '\nAWS STS could not be reached: check AWS_CA_BUNDLE / ca_bundle / REQUESTS_CA_BUNDLE (the CA' \
+           ' certificate bundle file: missing, unreadable or not PEM). Aborting.\n' in err
     assert 'retry later' not in err
 
 
