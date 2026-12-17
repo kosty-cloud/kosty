@@ -199,17 +199,20 @@ def failed_check_count(errors) -> int:
 
 
 def errors_hint(errors) -> str:
-    """' (e.g. missing permissions)' / ' (the AWS credentials failed)' / ' (AWS could not be
-    reached)' for a warning."""
+    """' (the AWS credentials failed)' / ' (e.g. missing permissions)' / ' (AWS could not be
+    reached)' for a warning, in the order of the exit code."""
     # the errors failed_check_count counts: not an account's refused AssumeRole
     texts = [str(e) for e in errors or [] if NOT_SCANNED_MARKER not in str(e)
              and not str(e).startswith((ORGANIZATION_MARKER, 'plugin loader:'))]
-    if any(_permission(t) for t in texts):
-        return " (e.g. missing permissions)"
+    # The cause of the exit code first: credentials (3) rank above permissions (4) in
+    # exit_code_for_errors (audit 51: one AccessDenied and eight ExpiredToken exited 3 with
+    # "e.g. missing permissions"); never "AWS could not be reached" for a credentials failure (a
+    # line break in the session token is an HTTPClientError record: review of lot 188).
+    permission = any(_permission(t) for t in texts)
     if any(_credentials(t) for t in texts):
-        # never "AWS could not be reached" for a credentials failure (a line break in the session
-        # token is an HTTPClientError record: review of lot 188)
-        return " (the AWS credentials failed)"
+        return " (the AWS credentials failed; missing permissions too)" if permission else " (the AWS credentials failed)"
+    if permission:
+        return " (e.g. missing permissions)"
     if any(is_unreachable_error(t) for t in texts):
         return " (AWS could not be reached or did not answer in time)"
     return ""

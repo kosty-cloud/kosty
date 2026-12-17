@@ -239,7 +239,7 @@ def test_cli_reference_memory_figures_are_measured():
     assert '~100MB' not in section and '2GB+' not in section and '500MB-1GB' not in section
     assert '--max-accounts' in section and 'peak resident memory' in section.lower()
     assert 'whatever' not in section and 'per account scanned at once' in section
-    assert 'up to about 800 MB with 50' in section
+    assert 'up to about 1 GiB with 50' in section   # re-measured by lot 192 (audit 51: up to 895 MiB)
 
 
 # --------------------------------------------------------------------------

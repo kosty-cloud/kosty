@@ -1722,7 +1722,8 @@ class ConfigManager:
             except ConfigValidationError:
                 raise   # retry settings botocore refuses: a configuration error (exit 1), no AWS call made
             except Exception as e:
-                from kosty.providers.aws.session_utils import _refuse_invalid_user_agent
+                from kosty.providers.aws.session_utils import (CA_BUNDLE_ADVICE, _refuse_invalid_user_agent,
+                                                               local_tls_file_problem)
                 _refuse_invalid_user_agent(e)   # a user agent http.client refused: exit 1 (lot 188)
                 config_file = self._config_label('No config file')
                 unavailable = _sts_unavailable(e)
@@ -1730,7 +1731,9 @@ class ConfigManager:
                     print("\n".join([
                         "\nError: Failed to assume role", f"  Profile: {self.profile}", f"  Config: {config_file}",
                         f"  Role ARN: {role_arn}", f"  Reason: {_summarize_auth_error(e)}",
-                        ("\nAWS STS could not answer; retry later. Aborting.\n" if unavailable
+                        (f"\nAWS STS could not be reached: {CA_BUNDLE_ADVICE}. Aborting.\n"
+                         if unavailable and local_tls_file_problem(e)   # retrying fixes no local file
+                         else "\nAWS STS could not answer; retry later. Aborting.\n" if unavailable
                          else "\nCannot proceed without valid role access. Aborting.\n")]), file=sys.stderr)
                 if unavailable:
                     # Throttled / unreachable STS: retry later (exit 5), not a role problem.
