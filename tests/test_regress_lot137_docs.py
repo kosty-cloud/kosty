@@ -896,12 +896,19 @@ CHANGES = [
      'Per-service JSON reports now record the regions\n  scanned (`regions`', 'Reports',
      'Per-service JSON\n    reports have `regions`, the regions scanned'),
     # lot 190 (audit 51)
-    ('ec2-002 / ec2-003: every type of the price list priced (3.13.0: 827 types "price unknown", $0)',
-     'EC2 prices: every instance type of the price list (lot 190)', 'Costs',
-     'ec2-002 / ec2-003 price every instance type of the us-east-1 price list'),
+    ('ec2-002 / ec2-003: every current-generation type priced (3.13.0: 827 types "price unknown", $0)',
+     'EC2 prices: every current-generation instance type (lot 190)', 'Costs',
+     'ec2-002 / ec2-003 price every current-generation instance type of the us-east-1 EC2'),
     ('sg-003: a group a Lambda / ECS / RDS / Redshift / EKS / SageMaker configuration names is in use',
      'sg-003: groups held by a resource configuration (lot 190)', 'Costs',
      'sg-003 no longer reports a security group named in the configuration of a Lambda function'),
+    # review of lot 190
+    ('sg-003: a denied configuration read (policy / SCP) reports no group of the region, exit 4 (3.13.0: 0)',
+     'recorded with "sg-003: no group of this region reported', 'Exit codes',
+     '4: sg-003 now reads Lambda functions, ECS services'),
+    ('sg-001: "(several rules together)" follows only the sources it applies to (finding text)',
+     'sg-001: "(several rules together)" names its sources (lot 190)', 'Security',
+     'follows only the sources that open a port through several rules'),
 ]
 
 
