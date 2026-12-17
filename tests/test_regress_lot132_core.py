@@ -17,6 +17,8 @@ from botocore.exceptions import (ClientError, ConnectTimeoutError, EndpointConne
                                  NoCredentialsError, ReadTimeoutError)
 from click.testing import CliRunner
 
+from tests.loopback_connections import SHARE_BOTOCORE_CONNECTIONS
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REFUSED = 'http://127.0.0.1:9'   # discard port: the connection is refused
 
@@ -373,10 +375,18 @@ STS_OK = (b'<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011
 FAKE_ERRORS = {'500': (500, 'InternalFailure'), 'throttle': (400, 'Throttling'), 'denied': (403, 'AccessDenied')}
 
 GUARD = '''
-import os, socket
+import ipaddress, os, socket
 _LOG = os.environ['KOSTY_TEST_GUARD_LOG']
 def _local(host):
-    return host in ('127.0.0.1', 'localhost', '::1', None, '') or str(host).startswith('127.')
+    # an address of the loopback only: '127.evil.example' is a name (a real DNS lookup, lot 193)
+    if host in ('localhost', None, ''):
+        return True
+    try:
+        address = ipaddress.ip_address(host.decode() if isinstance(host, bytes) else str(host).split('%')[0])
+    except ValueError:
+        return False
+    mapped = getattr(address, 'ipv4_mapped', None)   # ::ffff:127.0.0.1
+    return address.is_loopback or (mapped is not None and mapped.is_loopback)
 def _blocked(host):
     with open(_LOG, 'a') as f:
         f.write(str(host) + chr(10))
@@ -389,7 +399,7 @@ def connect(self, address):
         _blocked(address[0])
     return _connect(self, address)
 socket.getaddrinfo, socket.socket.connect = getaddrinfo, connect
-'''
+''' + SHARE_BOTOCORE_CONNECTIONS
 
 
 S3NS = 'xmlns="http://s3.amazonaws.com/doc/2006-03-01/"'
@@ -415,6 +425,10 @@ def _s3_one_slow_bucket(path):
 def _fake_aws(mode):
     """An AWS endpoint on 127.0.0.1 answering every call with *mode*."""
     class Handler(http.server.BaseHTTPRequestHandler):
+        # keep-alive (every answer has a Content-Length): HTTP/1.0 closed the connection after
+        # each answer, one loopback connection (and port in TIME_WAIT) per AWS call (lot 193)
+        protocol_version = 'HTTP/1.1'
+
         def log_message(self, *args):
             pass
 
@@ -451,6 +465,7 @@ def _fake_aws(mode):
         do_GET = do_POST = do_PUT = do_HEAD = do_DELETE = _any
 
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server.daemon_threads = True   # server_close() must not wait for a client's idle keep-alive connection
     threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}"
 
