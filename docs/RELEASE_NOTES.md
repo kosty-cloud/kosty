@@ -209,10 +209,12 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     (`InternalServerException`, `ServiceException` ...), a 429, a proxy's 403 / 404 / 407 page (one
     botocore cannot parse too) or a TLS failure (an inspecting proxy, a certificate mismatch) (it exited 0); STS failing the
     TLS handshake exits 5 (it was 1).
-  - 5 before the scan: a CA bundle kosty cannot read (`AWS_CA_BUNDLE` / `ca_bundle` naming a
-    missing or unreadable file, a directory, a file without PEM certificate), with the advice
-    to check `AWS_CA_BUNDLE` / `ca_bundle` instead of "retry later"; 3.13.0 exited 1, every check
-    failing with "(e.g. missing permissions)".
+  - 5 before the scan: a CA bundle kosty cannot read (`AWS_CA_BUNDLE` / `ca_bundle`, or
+    `REQUESTS_CA_BUNDLE` when neither is set, naming a missing or unreadable file, a directory, a
+    file without PEM certificate), with the advice
+    to check `AWS_CA_BUNDLE` / `ca_bundle` / `REQUESTS_CA_BUNDLE` instead of "retry later";
+    3.13.0 exited 1 (every check failing, "(e.g. missing permissions)"; with `--organization`,
+    "Organization access validation failed").
   - Interrupted: Ctrl-C exits 1 ("Aborted!"), SIGTERM (`docker stop`, systemd) exits 143;
     both stop at once, even while checks or organization calls wait on AWS (organization
     scans waited for the call in flight, and SIGTERM did not stop them).
@@ -3833,18 +3835,18 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   organization scan got a botocore session of its own, which parsed again the service models
   of its clients, and the check threads that start together on an empty model cache each
   parsed the same models side by side (the same model was parsed many times: in a 12-account
-  scan, thousands of parses of 122 files). Peak memory grew by about 150 MB per
+  scan, thousands of parses of 122 files). Peak memory grew by about 150 MiB per
   account scanned at once (measured on a fake organization, `--max-workers 20`, one region:
-  1.2-1.4 GB with 4 accounts at once, 2.0 GB with 10, 2.9 GB with 20 of 50 accounts; a single
-  account 450-570 MB), and docs/CLI_REFERENCE.md said "~500MB-1GB". The accounts' sessions
+  1.2-1.4 GiB with 4 accounts at once, 2.0 GiB with 10, 2.9 GiB with 20 of 50 accounts; a single
+  account 450-570 MiB), and docs/CLI_REFERENCE.md said "~500MB-1GB". The accounts' sessions
   now share the scanning session's model cache (botocore's data loader, which reads
   botocore's JSON files only), and its model loads take one lock, so each file is parsed once
   (122 parses of 122 files); credentials, configuration and clients stay per account (each
   account's calls are signed with its own role credentials, from concurrent threads too: a
   stress test of 10,000 requests from 50 accounts saw no other account's key). Measured
-  again (50 accounts, with idle and with busy CPU cores, figures of lot 192): about 10-15 MB
-  per account scanned at once, up to about 400 MB with 4 at once, 560 MB with 20, 1 GB with
-  50; up to about 280 MB for a single account and 160 MB for `kosty ec2 audit`; scans are
+  again (50 accounts, with idle and with busy CPU cores, figures of lot 192): about 10-15 MiB
+  per account scanned at once, up to about 400 MiB with 4 at once, 560 MiB with 20, 1 GiB with
+  50; up to about 280 MiB for a single account and 160 MiB for `kosty ec2 audit`; scans are
   faster (12 accounts: 12-14 s instead of 48-61 s). CLI_REFERENCE.md's "Memory Usage" gives
   the measured figures.
 - **Reports of the same second (lot 189):** two runs saving in the same second (two
@@ -3888,16 +3890,17 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   refused, then "(e.g. missing permissions)", then "(AWS could not be reached or did not
   answer in time)".
 - **A CA bundle kosty cannot read: check it, not "retry later" (lot 192):** `AWS_CA_BUNDLE`
-  (or a profile's `ca_bundle`) naming a missing or unreadable file, a directory or a file
+  (or a profile's `ca_bundle`, or `REQUESTS_CA_BUNDLE`, which botocore reads when neither is
+  set) naming a missing or unreadable file, a directory, a link loop, `/dev/null` or a file
   without PEM certificate exits 5, as a TLS failure, but said "AWS STS could not be reached or
   is throttling (SSLError: ... No such file or directory); retry later.": retrying never fixes
   a local file. When the TLS failure comes from such a file (urllib3 loads the bundle once the
   connection is up and reports its error as an SSLError), the startup message (`kosty audit`,
   the per-service commands, `--profiles`) says "AWS STS could not be reached (...); check
-  AWS_CA_BUNDLE / ca_bundle (the CA certificate bundle file: missing, unreadable or not PEM).",
-  and so does the kosty.yaml `role_arn` block ("Failed to assume role"). A TLS failure of the
-  network (a handshake refused, a certificate that does not verify) still says "retry later";
-  the exit code is 5 either way.
+  AWS_CA_BUNDLE / ca_bundle / REQUESTS_CA_BUNDLE (the CA certificate bundle file: missing,
+  unreadable or not PEM).", and so does the kosty.yaml `role_arn` block ("Failed to assume
+  role"). A TLS failure of the network (a handshake refused, a certificate that does not
+  verify) still says "retry later"; the exit code is 5 either way.
 - **Docs: report names (lot 192):** docs/CLI_REFERENCE.md and these notes (the 3.6.0 notes
   too) showed a per-service report name with the service in lower case (`ec2`); kosty names it
   after the service as it names it, `kosty_EC2_...` (`S3`, `PublicExposure` ...), and a
@@ -3906,15 +3909,15 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   names each kind (per-service, `kosty ai`, full audit, organization, `--profiles` reports and
   summary). A test compares every report name the docs give with the code's.
 - **Docs: memory figures (lot 192):** the figures of docs/CLI_REFERENCE.md ("Memory Usage")
-  and of the lot 189 bullet were exceeded by 5-17 % on an independent run (`kosty ec2 audit`
-  142 MB for "about 130 MB", a single account 256 MB for "about 240 MB", 50 accounts at once
-  903-938 MB for "up to about 800 MB"). Measured again with two fake AWS endpoints (one
-  answering every call, one refusing most), three runs each with idle CPU cores and one with
-  every core busy: they
-  are now upper bounds with a margin of about 10 % over every run, the independent one
-  included (up to about 160 MB for `kosty ec2 audit`, 280 MB for one account, 400 / 420 /
-  560 MB and 1 GB with 4 / 10 / 20 / 50 accounts at once, about 10-15 MB per account scanned
-  at once), with the conditions of the measure and the highest figure measured.
+  and of the lot 189 bullet were exceeded (`kosty ec2 audit` up to 145 MiB for "about 130 MB",
+  a single account up to 259 MiB for "about 240 MB", 50 accounts at once up to 895 MiB for "up
+  to about 800 MB"). Measured again with two fake AWS endpoints (one answering every call, one
+  refusing most), three runs each with idle CPU cores and one with every core busy, beside an
+  independent run, all in one unit (MiB: the measures were MiB, the docs said MB): the figures
+  are now upper bounds with a margin of 8 % or more over every run (up to about 160 MiB for
+  `kosty ec2 audit`, 280 MiB for one account, 400 / 420 / 560 MiB and 1 GiB with 4 / 10 / 20 /
+  50 accounts at once, about 10-15 MiB per account scanned at once), with the conditions of
+  the measure and the highest figure measured.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

@@ -228,9 +228,10 @@ def describe_credentials_error(exc) -> tuple:
     return 'credentials', f"The AWS credentials could not be loaded: {reason}"
 
 
-# What to do when local_tls_file_problem: AWS_CA_BUNDLE or the AWS profile's ca_bundle names it.
-CA_BUNDLE_ADVICE = ("check AWS_CA_BUNDLE / ca_bundle (the CA certificate bundle file: missing, unreadable"
-                    " or not PEM)")
+# What to do when local_tls_file_problem: AWS_CA_BUNDLE or the AWS profile's ca_bundle names the file,
+# else REQUESTS_CA_BUNDLE, which botocore reads when neither is set (endpoint.py _get_verify_value).
+CA_BUNDLE_ADVICE = ("check AWS_CA_BUNDLE / ca_bundle / REQUESTS_CA_BUNDLE (the CA certificate bundle file:"
+                    " missing, unreadable or not PEM)")
 
 
 # Items (exceptions, their texts) local_tls_file_problem reads at most: botocore's SSLError for a
@@ -238,12 +239,28 @@ CA_BUNDLE_ADVICE = ("check AWS_CA_BUNDLE / ca_bundle (the CA certificate bundle 
 _CHAIN_MAX = 64
 
 
+def _local_file_error(error) -> bool:
+    """An error of reading the CA bundle file, as urllib3 meets it in load_verify_locations: any
+    built-in OSError (missing, unreadable, a directory, a link loop, a name too long, /dev/null's
+    ENOTTY ...) but the network's (ConnectionError, TimeoutError), or OpenSSL's X509 / PEM error of
+    a file without certificate (the handshake's own errors are library 'SSL'). Not botocore's
+    SSLError itself, an OSError through its vendored requests exceptions, nor socket's errors."""
+    import ssl
+    if isinstance(error, ssl.SSLError):
+        try:
+            return getattr(error, 'library', None) in ('X509', 'PEM')
+        except Exception:  # noqa: BLE001 - an attribute that raises is no answer
+            return False
+    return (isinstance(error, OSError) and type(error).__module__ == 'builtins'
+            and not isinstance(error, (ConnectionError, TimeoutError)))
+
+
 def local_tls_file_problem(exc) -> bool:
     """True for a TLS failure (botocore / urllib3 SSLError) caused by a local file, not the network:
-    the CA bundle (AWS_CA_BUNDLE / ca_bundle) missing, unreadable, a directory or holding no PEM
-    certificate. urllib3 loads it (SSLContext.load_verify_locations) once the TCP connection is up
-    and reports its OSError as an SSLError: "retry later" never fixes it (audit 51)."""
-    import ssl
+    the CA bundle (AWS_CA_BUNDLE / ca_bundle / REQUESTS_CA_BUNDLE) missing, unreadable, a directory
+    or holding no PEM certificate. urllib3 loads it (SSLContext.load_verify_locations) once the TCP
+    connection is up and reports its OSError as an SSLError: "retry later" never fixes it (audit
+    51). Reads no exception's text (a __str__ that raises cannot fail the message)."""
     from botocore.exceptions import SSLError
     from urllib3.exceptions import SSLError as URLLib3SSLError
     todo, seen = [(exc, False)], set()
@@ -254,16 +271,14 @@ def local_tls_file_problem(exc) -> bool:
         if not isinstance(error, BaseException) or id(error) in seen:
             continue
         seen.add(id(error))
-        under_ssl = under_ssl or isinstance(error, (SSLError, URLLib3SSLError))
-        if under_ssl and (
-                isinstance(error, (FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError))
-                # a file that holds no PEM certificate (the handshake's own errors are library 'SSL')
-                or (isinstance(error, ssl.SSLError) and getattr(error, 'library', None) in ('X509', 'PEM'))
-                # the requests / older botocore wording of a missing bundle
-                or 'Could not find a suitable TLS CA certificate bundle' in str(error)):
+        if under_ssl and _local_file_error(error):
             return True
-        kwargs = getattr(error, 'kwargs', None)
-        nested = [error.__cause__, error.__context__, *error.args,
-                  *(kwargs.values() if isinstance(kwargs, dict) else ())]
+        under_ssl = under_ssl or isinstance(error, (SSLError, URLLib3SSLError))
+        try:
+            kwargs = getattr(error, 'kwargs', None)
+            extra = list(kwargs.values()) if isinstance(kwargs, dict) else []
+        except Exception:  # noqa: BLE001 - an attribute that raises is no answer
+            extra = []
+        nested = [error.__cause__, error.__context__, *error.args, *extra]
         todo += [(e, under_ssl) for e in nested]
     return False

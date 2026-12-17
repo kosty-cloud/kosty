@@ -844,8 +844,9 @@ checksums): run `sha256sum -c` from the
 report's directory (`cd reports && sha256sum -c kosty_full_*.json.sha256`).
 
 A default report name (`kosty_<...>_<timestamp>`, the time to the second, in the current
-directory or a `--save-to` directory; the `audit --profiles` reports and summary too:
-`kosty_audit_<profile>_<timestamp>.json`, `kosty_summary_<timestamp>.json`) never
+directory or a `--save-to` directory; the `audit --profiles` reports and summary too, in
+`output/` or the `--save-to` directory: `kosty_audit_<profile>_<timestamp>.json`,
+`kosty_summary_<timestamp>.json`) never
 replaces another run's report: when a run of the same second already wrote that name, the
 report is written under the next free one, `kosty_EC2_123456789012_20261212_023054_2.json`
 (then `_3` ...), with its own `.sha256`, and the name printed is the one written. The other
@@ -886,21 +887,21 @@ results are partial.
 - **Rate limited environments**: 5-10 workers
 
 ### Memory Usage
-Peak resident memory (RSS, the kernel's maximum) measured with kosty 3.13.1 on macOS arm64,
-Python 3.13, botocore 1.44.19, `--max-workers 20`, one region, against two fake AWS endpoints
-(one answering every call with an empty answer, one refusing most calls), three runs each
-with idle CPU cores and one with every core busy (4, 20 and 50 accounts at once), and an
-independent run; the figures below hold on every run with a margin of about 10 % (the
-highest measured in brackets):
-- **Per-service scan** (`kosty ec2 audit`): up to about 160 MB (145 MB).
-- **Full audit of one account** (`kosty audit`): up to about 280 MB (259 MB).
+Peak resident memory (RSS, the kernel's maximum, in MiB: 1 MiB = 1,048,576 bytes) measured with
+kosty 3.13.1 on macOS arm64, Python 3.13, botocore 1.44.19, `--max-workers 20`, one region,
+against two fake AWS endpoints (one answering every call with an empty answer, one refusing
+most calls), three runs each with idle CPU cores and one with every core busy (4, 20 and 50
+accounts at once), and an independent run; the figures below hold on every run with a margin
+of 8 % or more (the highest measured in brackets):
+- **Per-service scan** (`kosty ec2 audit`): up to about 160 MiB (145 MiB).
+- **Full audit of one account** (`kosty audit`): up to about 280 MiB (259 MiB).
 - **Organization scan** (`kosty audit --organization`, an organization of 50 accounts): up to
-  about 400 MB with `--max-accounts 4` (352 MB), up to about 420 MB with 10 (381 MB), up to
-  about 560 MB with 20 (511 MB) and up to about 1 GB with 50 (938 MB), that is about 10-15 MB
-  more per account scanned at once. Every account shares one botocore model cache, and each
-  model is parsed once.
-  In 3.13.0 each account scanned at once added about 150 MB (1.2 GB with 4 at once, 2 GB with
-  10, 2.9 GB with 20 of 50 accounts), and a single account's scan peaked at 450-570 MB.
+  about 400 MiB with `--max-accounts 4` (347 MiB), up to about 420 MiB with 10 (363 MiB), up
+  to about 560 MiB with 20 (487 MiB) and up to about 1 GiB with 50 (895 MiB), that is about
+  10-15 MiB more per account scanned at once. Every account shares one botocore model cache,
+  and each model is parsed once.
+  In 3.13.0 each account scanned at once added about 150 MiB (1.2 GiB with 4 at once, 2 GiB
+  with 10, 2.9 GiB with 20 of 50 accounts), and a single account's scan peaked at 450-570 MiB.
 
 Real accounts hold their findings in memory until the reports are written, and botocore's
 own buffers grow with the answers: allow a margin above these figures for large accounts.
