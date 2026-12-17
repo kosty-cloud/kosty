@@ -404,6 +404,11 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     break or an invalid character ...") and during the scan (3.13.0: 1 for a token that held it from
     the start, 0 for a refresh that brought it during the scan; the token printed in the errors, now
     never shown); one in the user agent is a configuration error, 1.
+  - 4: sg-003 now reads Lambda functions, ECS services, RDS / DocumentDB / Neptune and Redshift
+    databases, EKS clusters and node groups, SageMaker notebook instances and domains in a
+    region where a security group looks unused (actions of the documented policy):
+    a policy or SCP denying them makes sg-003 report no group in that region and the run exit 4
+    (3.13.0: 0, with the findings), the error saying "no group of this region reported".
 - **Reports:** S3 and EC2 findings and public exposure findings carry the resource's ARN
   (it was empty), so `exclude.arns` matches them as documented; `summary.total_accounts` is
   always present in per-service and `ai` JSON (0 when the account cannot be known).
@@ -670,6 +675,24 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
     exists; fewer findings). A group referenced only by unused groups (two unattached groups
     whose rules reference each other) is still reported, as in 3.13.0, its risk naming them;
     the risk says launch templates and launch configurations are not read.
+  - ec2-002 / ec2-003 price every current-generation instance type of the us-east-1 EC2
+    On-Demand pricing page (Linux, shared tenancy): 827 of its 1,290 non-accelerated types were
+    "price unknown" with no saving in 3.13.0 (`m8i`, `c8i`, `r8i` and their `-flex`, `m8a`,
+    `m7gd`, `c7gn`, `c6in`, `r5b`, `r7iz`, `m5zn`, `x2gd`, `x2iedn`, `i4g`, `i7i`, `d3`, `h1`,
+    `t8i`, `u7i`, 101 metal sizes ...): they now carry a saving (more money reported). The
+    previous generations the page does not list (`a1`, `c1`, `c3`, `cr1`, `d2`, `g2`, `i2`,
+    `m1`, `m2`, `m3`, `r3`, `t1`, `u-9tb1` / `u-12tb1` / `u-18tb1` / `u-24tb1`) stay "price
+    unknown", as in 3.13.0. The `c4`, `i4i`, `c7i-flex`, `c7g.medium`, `r7g.medium` and
+    `r7a.medium` types, scaled from another size, move to their list price (0.6% at most;
+    `r7a.medium` $55.53 to $55.54).
+  - sg-003 no longer reports a security group named in the configuration of a Lambda function
+    (any version), an ECS service, an RDS, Aurora, DocumentDB, Neptune or Redshift database, an
+    EKS cluster or node group, a SageMaker notebook instance or Studio domain, nor the groups
+    it references (fewer findings: an Inactive Lambda function's group has no network
+    interface). They are read only in a region where a group looks unused, with actions of the
+    documented policy (no new IAM action); when one cannot be read, the error is recorded and
+    no group of the region is reported (see "Exit codes"). The risk names them and what is not
+    read.
 - **Security:**
   - iam-018: a PassRole limited by `iam:PassedToService` only escalates through the
     services it may pass roles to.
@@ -739,7 +762,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   - sg-001 names every admin port a group opens to the internet: port 22 and port 3389 opened
     by two rules are "Port 22/3389 open to 0.0.0.0/0" (3.13.0 named the first open rule's
     ports, "Port 22 open to 0.0.0.0/0"); ports with different sources are listed one by one
-    ("Port 22 open to 0.0.0.0/0, port 3389 open to ::/0"). sg-002 calls all-traffic rules
+    ("Port 22 open to 0.0.0.0/0, port 3389 open to ::/0"), and "(several rules together)"
+    follows only the sources that open a port through several rules ("Port 22 open to 0.0.0.0/0
+    and to ::/0 (several rules together)": one rule opens it to 0.0.0.0/0, two halves to ::/0).
+    sg-002 calls all-traffic rules
     that together cover the internet "All traffic open to 0.0.0.0/0 (several rules
     together)", and names each address family fully open with its own wording ("All traffic
     open to 0.0.0.0/0, all tcp ports open to ::/0 (several rules together)").
@@ -3564,7 +3590,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   capacity) and launch configurations are not read: their versions carry user data, which the
   documented policy deliberately does not grant. The risk says so: "Not attached to any network
   interface nor referenced by another group's rules: likely unused, adds confusion during audits
-  (launch templates and launch configurations are not read: check them before deleting it)".
+  (launch templates and launch configurations are not read: check them before deleting it)" (the
+  text of lot 187, then of lot 190, below).
 - **Release notes: 3.13.0's db.m6g / db.r6g / db.r6i / db.t4g prices (lot 185):** the upgrade
   note of lot 182 said 3.13.0 had these 26 classes "0.6% to 6.5% too high", dividing by 3.13.0's
   price, where the other notes divide by the right one (Oracle bring-your-own-license "7.3%
@@ -3645,11 +3672,10 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   groups included, which are still never reported) does not count. The pair, a cycle and a
   chain of unattached groups are reported; a group an attached one references, directly or
   through others, is not. As deleting a referenced group fails while the rule exists, the risk
-  of a group referenced by unused groups names them (three at most, "and N more"): "Not
-  attached to any network interface nor referenced by a group in use: likely unused, adds
-  confusion during audits (launch templates and launch configurations are not read: check them
-  before deleting it) (referenced by rules of unused groups: sg-web; remove those rules before
-  deleting it)".
+  of a group referenced by unused groups names them (three at most, "and N more"): "... (referenced
+  by rules of unused groups: sg-web; remove those rules before deleting it)", after the risk
+  text (since lot 190: "Not attached to any network interface, nor referenced by a group in use
+  or named in the configuration of ...: likely unused, ...", below).
 - **rds-002: the instances of a Multi-AZ DB cluster (lot 187):** rds-002 kept only the classes
   offered Multi-AZ (`MultiAZCapable`) for an instance whose `MultiAZ` is true. If
   DescribeDBInstances reports it for a Multi-AZ DB cluster's instances (rds-004 already skips
@@ -3670,7 +3696,8 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   sources together, in port order: "Port 22/3389 open to 0.0.0.0/0", "Port 22 open to
   0.0.0.0/0, port 3389 open to ::/0"; "(several rules together)" follows a port a source opens
   only through several rules ("Port 22 open to 0.0.0.0/0, port 3389 open to 0.0.0.0/0 (several
-  rules together)"). sg-002 called two all-traffic rules (`-1`) on `0.0.0.0/1` and
+  rules together)"; since lot 190 it qualifies only those sources: "Port 22 open to 0.0.0.0/0
+  and to ::/0 (several rules together)"). sg-002 called two all-traffic rules (`-1`) on `0.0.0.0/1` and
   `128.0.0.0/1` "All tcp ports open to 0.0.0.0/0 (several rules together)": they open every
   protocol, "All traffic open to 0.0.0.0/0 (several rules together)" now; all traffic on one
   half and every tcp port on the other stays "All tcp ports". Each address family fully open
@@ -3872,6 +3899,68 @@ change; one new option: `--deep` on `kosty lambda audit`, `security-audit` and `
   for the C / POSIX locale (PEP 540), so `LC_ALL=C`, `LC_ALL=POSIX` and `LANG=C` work. They now
   say what the known limit above says: Python configured for ASCII (`LC_ALL=C` with
   `PYTHONUTF8=0`).
+- **EC2 prices: every current-generation instance type (lot 190):** ec2-002 and ec2-003 said
+  "price unknown" ($0) for 827 of the 1,290 non-accelerated instance types of the us-east-1 EC2
+  On-Demand pricing page (`m8i` / `c8i` / `r8i` and their `-flex`, `-id`, `-in`, `-ib`, `m8a` /
+  `c8a` / `r8a`, `m7gd` / `c7gd` / `r7gd`, `m8gd`, `c7gn`, `m8gn`, `c6in` / `m6in` / `r6in`,
+  `m6idn` / `r6idn`, `r5b`, `r7iz`, `m5zn`, `x2gd` / `x2idn` / `x2iedn`, `x8g`, `i4g` / `i7i` /
+  `i8g`, `d3`, `h1`, `t8i`, `u7i`, 101 metal sizes): the price table listed about 200 types and a
+  family with no listed size was not priced. The table is now every instance type of the public
+  AWS price list of the EC2 On-Demand pricing page (us-east-1, Linux, shared tenancy, no
+  pre-installed software, published 2026-12-11: 1,392 types, accelerated ones included), the
+  current generations: generated into `kosty/providers/aws/services/_ec2_prices.py` by
+  `scripts/generate_ec2_prices.py` (from the price list URL, gzip-encoded or not, or `--input` a
+  saved copy; `--check` compares; a file that is not that price list, a price that is not a
+  positive number, a missing publication date, or a table of fewer than 1,000 types or a tenth
+  smaller than the committed one is refused, exit 2, nothing written), each price exactly the
+  price list's. The page does not list the previous generations (`a1`, `c1`, `c3`, `cr1`, `d2`,
+  `g2`, `i2`, `m1`, `m2`, `m3`, `r3`, `t1`, `u-9tb1` / `u-12tb1` / `u-18tb1` / `u-24tb1`): with no
+  size of their family in the table, they stay "price unknown", as in 3.13.0. A type missing
+  from the table (a previous generation, one launched after it, one offered only in other
+  regions) is scaled from another size of its family, as before, only when the family's listed
+  prices are linear in size (within 1%); otherwise it stays "price unknown": accelerated
+  families (ec2-002 shows no saving for accelerated instances and ec2-003 skips them, as
+  before), `hpc7g` (every size at one price), `u-6tb1` (a `u-6tb1.metal` would have been $67,750
+  a month scaled from the 56xlarge, its 112xlarge size is $39,858), `x8i`, and a family with one
+  size (`u7i-*`). The `c4`, `i4i`, `c7i-flex`, `c7g.medium`, `r7g.medium` and `r7a.medium`
+  types, scaled from another size, are at their list price (they were up to 0.6% off). The size
+  ladders already knew these families: for each of the 1,290 non-accelerated types of the
+  table, the next smaller size ec2-003 / ec2-013 suggest is a type of the table that costs less
+  (none for the 145 smallest sizes).
+- **sg-003: groups held by a resource configuration (lot 190):** sg-003 reported as "likely
+  unused" the security group of an Inactive VPC Lambda function: after 14 idle days Lambda
+  reclaims the function's Hyperplane ENIs (Lambda Developer Guide, "Giving Lambda functions
+  access to resources in an Amazon VPC", "Lambda function states"), so no network interface
+  carries the group, and deleting it breaks the function when it is next invoked. A group is
+  now in use, with the groups it references, when the configuration of one of these names it:
+  a Lambda function, every version (`ListFunctions` with `FunctionVersion=ALL`: a published
+  version keeps the VPC configuration it was published with), an ECS service (the `awsvpc`
+  network configuration of the service, its deployments and task sets: a service at zero
+  tasks), an RDS, Aurora, DocumentDB or Neptune DB instance or cluster and a Redshift cluster
+  (stopped, paused, a cluster without instances), an EKS cluster or node group (its remote
+  access groups: a node group at zero nodes), a SageMaker notebook instance (stopped) or Studio
+  domain (default user and space settings, domain settings, domain boundary group). Deleted
+  between its listing and its description, a
+  resource is skipped (SageMaker answers a deleted notebook instance with a ValidationException
+  "RecordNotFound"), and so is an ECS cluster deleted meanwhile. They are read only in a
+  region where a group looks unused, with actions of the documented policy (`lambda:List*`,
+  `ecs:List*` / `Describe*`, `rds:Describe*`, `redshift:Describe*`, `eks:List*` / `Describe*`,
+  `sagemaker:List*` / `Describe*`; no new IAM action); a service with no endpoint in the
+  region is skipped. When one cannot be read (AccessDenied, a failed call), the error is
+  recorded with "sg-003: no group of this region reported: <what> could not be read" and no
+  group of the region is reported: unknown, not unused (as when the network interfaces cannot
+  be read; a denial exits 4). The risk says what is read and what is not: launch templates,
+  launch configurations, AWS Batch compute environments, EMR, Glue connections, CodeBuild
+  projects, Redshift Serverless workgroups, DocumentDB elastic clusters and other services'
+  configurations (their actions are not in the documented policy), and SageMaker user profiles
+  (one call each): "check them before deleting it".
+- **sg-001: "(several rules together)" names its sources (lot 190):** with port 22 open to
+  0.0.0.0/0 by one rule and to ::/0 only through two halves (`::/1` + `8000::/1`), sg-001 said
+  "Port 22 open to 0.0.0.0/0 and ::/0 (several rules together)", as if both took several rules.
+  The note now follows only the sources that do: "Port 22 open to 0.0.0.0/0 and to ::/0
+  (several rules together)". Ports with the same text are still grouped ("Port 22/3389 ..."),
+  and a port every source of which opens it by one rule, or only through several rules, reads
+  as before.
 
 ## Version 3.13.0 — Sixth audit: IAM by resource type, S3 meaning of public, reproducible image (2026)
 

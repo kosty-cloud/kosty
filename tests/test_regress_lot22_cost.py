@@ -70,10 +70,11 @@ def test_common_instance_types_are_priced(instance_type):
 
 def test_accelerated_sizes_are_not_scaled_linearly():
     """GPU prices are not linear in size (g4dn.2xlarge is not 2x g4dn.xlarge):
-    an unknown accelerated size is unpriced rather than guessed."""
+    an unknown accelerated size is unpriced rather than guessed (g6e.xlarge, unpriced
+    here before, is in the price list table since lot 190)."""
     from kosty.providers.aws.services._pricing import ec2_monthly
     assert ec2_monthly("g4dn.2xlarge") == round(0.752 * 730, 2)
-    assert ec2_monthly("g6e.xlarge") == 0.0
+    assert ec2_monthly("g6e.64xlarge") == 0.0
 
 
 def _cpu_run(check, instance_type, cpu=3.0):

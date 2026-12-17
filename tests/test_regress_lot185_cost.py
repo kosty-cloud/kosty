@@ -670,15 +670,19 @@ def _pair(group_id):
 
 
 def _sg003(groups, attached=()):
-    from kosty.providers.aws.services.sg.check_security_groups import check_unused_security_groups
+    from kosty.providers.aws.services.sg import check_security_groups as mod
     aws = StubbedAWS()
     ec2 = aws.stub("ec2")
     ec2.add_response("describe_security_groups", {"SecurityGroups": groups}, {})
     ec2.add_response("describe_network_interfaces", {"NetworkInterfaces": [
         {"NetworkInterfaceId": "eni-1", "Groups": [{"GroupId": g, "GroupName": g} for g in attached]}]}, {})
-    with aws, collect_contained_errors("aws-sg-003", aws.region) as errors:
-        findings = check_unused_security_groups(session=aws.session, region=aws.region)
+    # no resource configuration names a group (lot 190 reads them when a group looks unused:
+    # tests/test_regress_lot190_cost.py)
+    with aws, collect_contained_errors("aws-sg-003", aws.region) as errors, \
+            patch.object(mod, "_configured_groups", return_value=set()) as configured:
+        findings = mod.check_unused_security_groups(session=aws.session, region=aws.region)
     assert errors.messages == []
+    assert configured.called is bool(findings)
     return findings
 
 
@@ -708,9 +712,13 @@ def test_sg_003_risk_names_what_is_not_read():
     assert finding.risk == SG_003_RISK
 
 
-SG_003_RISK = ("Not attached to any network interface nor referenced by a group in use: likely unused,"
-               " adds confusion during audits (launch templates and launch configurations are not read:"
-               " check them before deleting it)")
+SG_003_RISK = ("Not attached to any network interface, nor referenced by a group in use or named in the"
+               " configuration of a Lambda function, ECS service, RDS, Aurora, DocumentDB, Neptune or Redshift"
+               " database, EKS cluster or node group, SageMaker notebook instance or domain: likely unused,"
+               " adds confusion during audits (launch templates, launch configurations, AWS Batch compute"
+               " environments, EMR, Glue connections, CodeBuild projects, SageMaker user profiles, Redshift"
+               " Serverless workgroups, DocumentDB elastic clusters and other services' configurations are"
+               " not read: check them before deleting it)")   # lot 190
 
 
 def test_sg_003_pair_without_group_id():
