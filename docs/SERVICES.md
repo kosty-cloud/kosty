@@ -333,13 +333,15 @@ $0.034/h in sa-east-1), and China regions bill in CNY. The figures are not conve
 the console prints this basis with the savings, and every JSON report carries it as
 `pricing_basis`.
 
-EC2 instances are priced from a table of every instance type of the public AWS price list
-(us-east-1, Linux, On-Demand, shared tenancy, no pre-installed software; its publication date
-is in `kosty/providers/aws/services/_ec2_prices.py`), which `scripts/generate_ec2_prices.py`
-rebuilds. A type missing from it (launched since) is scaled from another size of its family
-when the family's listed prices are linear in size (within 1%), and is "price unknown"
-otherwise: an unknown family, an accelerated one (GPU, Inferentia, Trainium), `hpc7g`, `u-*`,
-`x8i`.
+EC2 instances are priced from a table of every instance type of the public AWS price list of
+the EC2 On-Demand pricing page (us-east-1, Linux, shared tenancy, no pre-installed software: the
+current generations; its publication date is in `kosty/providers/aws/services/_ec2_prices.py`),
+which `scripts/generate_ec2_prices.py` rebuilds. The page does not list the previous generations
+(`a1`, `c1`, `c3`, `cr1`, `d2`, `g2`, `i2`, `m1`, `m2`, `m3`, `r3`, `t1`, `u-9tb1` / `u-12tb1` /
+`u-18tb1` / `u-24tb1`): they are "price unknown". Another type missing from the table (launched
+since, or offered only in other regions) is scaled from another size of its family when the
+family's listed prices are linear in size (within 1%), and is "price unknown" otherwise: an
+unknown family, an accelerated one (GPU, Inferentia, Trainium), `hpc7g`, `u-*`, `x8i`.
 
 `aws-cloudwatch-003` lists the custom metrics published in the past three hours
 (ListMetrics `RecentlyActive=PT3H`, an approximation: metrics last published up to about
@@ -447,13 +449,16 @@ function, idle for 14 days, has no Hyperplane ENI left), an ECS service (its `aw
 configuration, its deployments' and task sets': a service at zero tasks), an RDS, Aurora,
 DocumentDB, Neptune or Redshift database (a stopped or paused one), an EKS cluster or node
 group (its remote access groups), a SageMaker notebook instance (a stopped one) or Studio
-domain (its default user and space settings, its domain boundary group). These are read, with
-the actions of the documented policy, only in a region where a group looks unused; when one of
-them cannot be read (AccessDenied ...), the error is recorded and no group of the region is
-reported (unknown, not unused). It does not read launch templates or launch configurations (an
+domain (its default user and space settings, its domain settings, its domain boundary group).
+These are read, with the actions of the documented policy, only in a region where a
+group looks unused; when one of them cannot be read (AccessDenied ...), the error is recorded
+("sg-003: no group of this region reported: ... could not be read") and no group of the region
+is reported (unknown, not unused; a denial, by the policy or an SCP, exits 4). It does not read launch templates or launch configurations (an
 Auto Scaling group at zero capacity keeps its groups there): their versions carry user data,
 which the documented policy does not grant; nor AWS Batch compute environments, EMR, Glue
-connections, CodeBuild projects or other services, whose actions the policy does not grant.
+connections, CodeBuild projects, Redshift Serverless workgroups, DocumentDB elastic clusters or
+other services, whose actions the policy does not grant, nor SageMaker user profiles (one call
+each).
 Check them before deleting a reported group.
 
 `aws-secretsmanager-002` skips, as `aws-secretsmanager-001` does, the secrets another AWS service

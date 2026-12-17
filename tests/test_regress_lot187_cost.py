@@ -334,8 +334,8 @@ def test_auditor_repro_sg_001_second_rule_named():
     # 22 by one rule, 3389 only by two rules together
     ([_rule(22, "0.0.0.0/0"), _rule(3389, LOW), _rule(3389, HIGH)],
      "Port 22 open to 0.0.0.0/0, port 3389 open to 0.0.0.0/0 (several rules together)"),
-    # 22: IPv4 by a rule alone, IPv6 only by two halves
-    ([_rule(22, "0.0.0.0/0", LOW6), _rule(22, HIGH6)], "Port 22 open to 0.0.0.0/0 and ::/0 (several rules together)"),
+    # 22: IPv4 by a rule alone, IPv6 only by two halves (lot 190: the note qualifies ::/0 only)
+    ([_rule(22, "0.0.0.0/0", LOW6), _rule(22, HIGH6)], "Port 22 open to 0.0.0.0/0 and to ::/0 (several rules together)"),
     # 3389 by a rule alone that does not cover 22 alone, 22 by halves
     ([_rule(22, LOW), _rule(22, HIGH), _rule(3389, "0.0.0.0/0")],
      "Port 22 open to 0.0.0.0/0 (several rules together), port 3389 open to 0.0.0.0/0"),

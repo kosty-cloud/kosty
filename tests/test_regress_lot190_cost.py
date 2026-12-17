@@ -4,16 +4,22 @@
    us-east-1 instance types (m8i / c8i / r8i and their -flex, m8a, m7gd, c7gn, c6in, r5b,
    r7iz, m5zn, x2gd, x2iedn, i4g, i7i, d3, h1, t8i, u7i, 101 metal sizes ...): the hand-written
    EC2_HOURLY listed about 200 types and the family scaling priced a type only when a sibling
-   was listed. EC2_HOURLY is now every type of the public price list (us-east-1 Linux
-   On-Demand, shared tenancy, no pre-installed software), generated into _ec2_prices.py by
-   scripts/generate_ec2_prices.py; the scaling covers only a type missing from it.
+   was listed. EC2_HOURLY is now every current-generation type of the price list of the EC2
+   On-Demand pricing page (us-east-1 Linux, shared tenancy, no pre-installed software; 1,392
+   types), generated into _ec2_prices.py by scripts/generate_ec2_prices.py; the scaling covers
+   only a type missing from it. The previous generations (a1, c1, c3, cr1, d2, g2, i2, m1, m2,
+   m3, r3, t1, u-9tb1 ... u-24tb1), not on the page, stay "price unknown" as in 3.13.0.
+   Review: the default fetch could not read the gzip-encoded list.
 2. sg-003 called "likely unused" the security group of an Inactive VPC Lambda function: after
    14 idle days Lambda reclaims its Hyperplane ENIs (Lambda Developer Guide, "Giving Lambda
    functions access to resources in an Amazon VPC", "Lambda function states"), so no network
    interface carries the group; deleting it breaks the function. A group named by the
    configuration of a Lambda function (every version), an ECS service, an RDS / Aurora /
    DocumentDB / Neptune or Redshift database, an EKS cluster or node group, a SageMaker
-   notebook instance or Studio domain is in use; a failed read reports nothing (unknown).
+   notebook instance or Studio domain is in use; a failed read reports nothing (unknown) and
+   says so.
+3. (review) sg-001: "(several rules together)" qualified every source of a port, not only the
+   ones that open it through several rules.
 
 Prices: the public AWS price list of the EC2 On-Demand pricing page, us-east-1 Linux,
 published 2026-12-11T17:48:25Z (the values below are the price list's).
@@ -43,6 +49,15 @@ LIST = {
     "t8i.small": 0.02496, "r8i.large": 0.13892, "m5zn.metal": 3.9641, "d3.xlarge": 0.499, "h1.2xlarge": 0.468,
     "g6e.xlarge": 1.861, "c4.xlarge": 0.199, "i4i.xlarge": 0.343,
 }
+# previous generations: not on the pricing page, "price unknown" as in 3.13.0 (review of lot 190)
+PREVIOUS = ("a1.large", "a1.metal", "c1.medium", "c3.large", "cr1.8xlarge", "d2.8xlarge", "g2.2xlarge", "i2.xlarge",
+            "m1.small", "m2.xlarge", "m3.medium", "r3.8xlarge", "t1.micro", "u-9tb1.112xlarge", "u-12tb1.112xlarge",
+            "u-18tb1.112xlarge", "u-24tb1.112xlarge")
+
+
+@pytest.mark.parametrize("instance_type", PREVIOUS)
+def test_previous_generations_stay_price_unknown(instance_type):
+    assert instance_type not in _pricing.EC2_HOURLY and ec2_monthly(instance_type) == 0.0
 
 
 def _monthly(hourly):
@@ -247,14 +262,15 @@ def _document(*records, **manifest):
     head = {"serviceId": "ec2", "currencyCode": "USD", "source": "ec2-ondemand-without-sec-sel",
             "hawkFilePublicationDate": "2026-12-11T17:48:25Z"}
     head.update(manifest)
-    return {"manifest": head,
+    return {"manifest": {k: v for k, v in head.items() if v is not None},
             "regions": {"US East (N. Virginia)": {f"{r['Instance Type']} key": r for r in records}}}
 
 
-FIXTURE = _document(_record("m8i.xlarge", "0.2116800000"), _record("m8i.large", "0.1058400000"),
-                    _record("m8i.metal-48xl", "10.1606400000"), _record("m8i.48xlarge", "10.1606400000"),
-                    _record("u7i-12tb.224xlarge", "125.5818200000"), _record("c5.metal", "4.0800000000"),
-                    _record("c5.large", "0.0850000000"), _record("t3.nano", "0.0052000000"))
+PAGE = {"m8i.xlarge": "0.2116800000", "m8i.large": "0.1058400000", "m8i.metal-48xl": "10.1606400000",
+        "m8i.48xlarge": "10.1606400000", "u7i-12tb.224xlarge": "125.5818200000", "c5.metal": "4.0800000000",
+        "c5.large": "0.0850000000", "t3.nano": "0.0052000000", "c6in.large": "0.1134000000",
+        "r7iz.large": "0.1860000000"}
+FIXTURE = _document(*[_record(t, p) for t, p in PAGE.items()])
 
 
 def _load_rendered(text, tmp_path):
@@ -271,12 +287,12 @@ def test_generator_renders_every_price_exactly(tmp_path):
     published, prices = gen.parse(json.loads(json.dumps(FIXTURE)))
     assert published == "2026-12-11T17:48:25Z"
     module = _load_rendered(gen.render(published, prices), tmp_path)
-    assert module.EC2_LIST_HOURLY == {r["Instance Type"]: float(r["price"])
-                                      for r in FIXTURE["regions"]["US East (N. Virginia)"].values()}
+    assert module.EC2_LIST_HOURLY == {t: float(p) for t, p in PAGE.items()}
     assert module.PUBLISHED == published
     # one line per family, smallest size first, bare metal last
     assert module._FAMILIES["m8i"] == "large 0.10584 xlarge 0.21168 48xlarge 10.16064 metal-48xl 10.16064"
     assert module._FAMILIES["c5"] == "large 0.085 metal 4.08"
+    assert "the current generations only" in module.__doc__ and "d2, g2" in module.__doc__
 
 
 def test_generator_wraps_long_families(tmp_path):
@@ -296,19 +312,29 @@ def test_the_committed_module_is_what_the_generator_writes():
     gen = _generator()
     prices = {t: format(__import__("decimal").Decimal(repr(p)).normalize(), "f")
               for t, p in _ec2_prices.EC2_LIST_HOURLY.items()}
-    text = (ROOT / "kosty" / "providers" / "aws" / "services" / "_ec2_prices.py").read_text(encoding="utf-8")
-    assert text == gen.render(_ec2_prices.PUBLISHED, prices)
+    path = ROOT / "kosty" / "providers" / "aws" / "services" / "_ec2_prices.py"
+    assert path.read_text(encoding="utf-8") == gen.render(_ec2_prices.PUBLISHED, prices)
+    assert gen.committed_count(str(path)) == 1392
 
 
 @pytest.mark.parametrize("document,message", [
     (_document(_record("m5.large", "0.096"), source="ec2-ondemand-with-sec-sel"), "not the"),
     (_document(_record("m5.large", "0.096"), currencyCode="CNY"), "not the"),
+    (_document(_record("m5.large", "0.096"), hawkFilePublicationDate=None), "no hawkFilePublicationDate"),
+    (_document(_record("m5.large", "0.096"), hawkFilePublicationDate=""), "no hawkFilePublicationDate"),
     (_document(_record("m5.large", "0.096", **{"Operating System": "Windows"})), "Operating System"),
     (_document(_record("m5.large", "0.096", **{"Pre Installed S/W": "SQL Std"})), "Pre Installed"),
     (_document(_record("m5.large", "0.096", **{"License Model": "Bring your own license"})), "License Model"),
     (_document(_record("m5.large", "0.096", Location="US West (Oregon)")), "Location"),
     (_document(_record("m5.large", "0")), "price"),
+    (_document(_record("m5.large", "-1")), "price"),
+    (_document(_record("m5.large", "NaN")), "price"),
+    (_document(_record("m5.large", "Infinity")), "price"),
+    (_document(_record("m5.large", "n/a")), "not a number"),
+    (_document(_record("m5.large", None)), "not a number"),
+    (_document(_record("m5.large", [1])), "not a number"),
     (_document(_record("m5large", "0.096")), "instance type"),
+    (_document(_record(None, "0.096")), "instance type"),
     (_document(), "no instance type"),
 ])
 def test_generator_refuses_another_price_list(document, message):
@@ -335,49 +361,102 @@ def test_generator_refuses_another_region():
         gen.parse(document)
 
 
+def _saved(tmp_path, document=FIXTURE, name="linux.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return ["--input", str(path)]
+
+
 def test_generator_check_and_write_modes(tmp_path, capsys):
     gen = _generator()
-    source = tmp_path / "linux.json"
-    source.write_text(json.dumps(FIXTURE), encoding="utf-8")
     output = tmp_path / "out.py"
-    assert gen.main(["--input", str(source), "--output", str(output), "--check"]) == 1   # missing
-    assert not output.exists()
-    assert gen.main(["--input", str(source), "--output", str(output)]) == 0
-    assert gen.main(["--input", str(source), "--output", str(output), "--check"]) == 0
-    output.write_text(output.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
-    assert gen.main(["--input", str(source), "--output", str(output), "--check"]) == 1
-    bad = tmp_path / "bad.json"
-    bad.write_text(json.dumps(_document(_record("m5.large", "0.096"), source="other")), encoding="utf-8")
-    assert gen.main(["--input", str(bad), "--output", str(output)]) == 2
-    assert "not the" in capsys.readouterr().err
+    args = _saved(tmp_path) + ["--output", str(output)]
+    with patch.object(gen, "MIN_TYPES", 5):
+        assert gen.main(args + ["--check"]) == 1   # missing
+        assert not output.exists()
+        assert gen.main(args) == 0
+        assert gen.main(args + ["--check"]) == 0
+        output.write_text(output.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
+        assert gen.main(args + ["--check"]) == 1
+        bad = _saved(tmp_path, _document(_record("m5.large", "0.096"), source="other"), "bad.json")
+        assert gen.main(bad + ["--output", str(output)]) == 2
+        assert "not the" in capsys.readouterr().err
+        # a price that is not a number, a file that is not JSON / UTF-8: exit 2, no traceback
+        nan = _saved(tmp_path, _document(*[_record(t, "abc" if t == "c5.large" else p) for t, p in PAGE.items()]),
+                     "nan.json")
+        assert gen.main(nan + ["--output", str(output)]) == 2
+        (tmp_path / "junk.json").write_bytes(b"\xff\xfe garbage")
+        assert gen.main(["--input", str(tmp_path / "junk.json"), "--output", str(output)]) == 2
+        (tmp_path / "list.json").write_text("[]", encoding="utf-8")
+        assert gen.main(["--input", str(tmp_path / "list.json"), "--output", str(output)]) == 2
+        err = capsys.readouterr().err
+        assert "not a number" in err and "Traceback" not in err
 
 
-def test_generator_fetches_only_the_documented_url():
-    """Without --input it reads PRICE_LIST_URL (here a recorder: nothing is fetched)."""
+def test_generator_refuses_a_table_that_shrinks(tmp_path, capsys):
+    gen = _generator()
+    output = tmp_path / "out.py"
+    with patch.object(gen, "MIN_TYPES", 5):
+        assert gen.main(_saved(tmp_path) + ["--output", str(output)]) == 0       # 10 types
+        assert gen.committed_count(str(output)) == 10
+        smaller = _saved(tmp_path, _document(*[_record(t, p) for t, p in list(PAGE.items())[:8]]), "small.json")
+        assert gen.main(smaller + ["--output", str(output)]) == 2               # 8 < 9: a tenth less
+        assert "not written" in capsys.readouterr().err and gen.committed_count(str(output)) == 10
+        nine = _saved(tmp_path, _document(*[_record(t, p) for t, p in list(PAGE.items())[:9]]), "nine.json")
+        assert gen.main(nine + ["--output", str(output)]) == 0                  # 9: exactly a tenth less
+        assert gen.main(smaller + ["--output", str(output), "--allow-shrink"]) == 0
+        assert gen.committed_count(str(output)) == 8
+        assert gen.main(_saved(tmp_path) + ["--output", str(output)]) == 0       # grows: fine
+    assert gen.main(_saved(tmp_path) + ["--output", str(tmp_path / "new.py")]) == 2   # 10 < MIN_TYPES
+    assert gen.main(_saved(tmp_path) + ["--output", str(tmp_path / "new.py"), "--allow-shrink"]) == 2
+    assert "not written" in capsys.readouterr().err and not (tmp_path / "new.py").exists()
+    assert gen.committed_count(str(tmp_path / "none.py")) is None
+    (tmp_path / "junk.py").write_text("x = 1\n", encoding="utf-8")
+    assert gen.committed_count(str(tmp_path / "junk.py")) is None
+    (tmp_path / "bad.py").write_text("_FAMILIES = f(1)\n", encoding="utf-8")
+    assert gen.committed_count(str(tmp_path / "bad.py")) is None
+
+
+class _Answer:
+    def __init__(self, body, headers=None):
+        self.body, self.headers = body, headers or {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self.body
+
+
+@pytest.mark.parametrize("compress,header", [(True, "gzip"), (True, "GZIP"), (True, ""), (False, "")])
+def test_generator_fetches_the_documented_url(compress, header):
+    """Without --input it reads PRICE_LIST_URL (here a recorder: nothing is fetched).
+    CloudFront serves it gzip-encoded (Content-Encoding: gzip) whatever the request asks: it
+    was decoded as UTF-8 and failed, exit 2 (review of lot 190). Decompressed now, as is a body
+    that starts with the gzip magic number."""
+    import gzip
     gen = _generator()
     seen = []
-
-    class _Answer:
-        def __init__(self, body):
-            self.body = body
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def read(self):
-            return self.body
+    body = json.dumps(FIXTURE).encode("utf-8")
 
     def _urlopen(url, timeout=None):
         seen.append((url, timeout))
-        return _Answer(json.dumps(FIXTURE).encode("utf-8"))
+        return _Answer(gzip.compress(body) if compress else body, {"Content-Encoding": header} if header else {})
 
     with patch.object(gen.urllib.request, "urlopen", _urlopen):
         assert gen.load() == FIXTURE
     assert seen == [(gen.PRICE_LIST_URL, 60)]
     assert "ec2-ondemand-without-sec-sel/US%20East%20(N.%20Virginia)/Linux/index.json" in gen.PRICE_LIST_URL
+
+
+def test_generator_reads_a_saved_gzip_copy(tmp_path):
+    import gzip
+    gen = _generator()
+    (tmp_path / "linux.json.gz").write_bytes(gzip.compress(json.dumps(FIXTURE).encode("utf-8")))
+    assert gen.load(str(tmp_path / "linux.json.gz")) == FIXTURE
 
 
 # --------------------------------------------------------------------------
@@ -544,7 +623,9 @@ def test_ecs_service_deleted_meanwhile_is_skipped():
 def test_ecs_other_failure_reports_nothing():
     findings, errors = _sg003([_group("sg-lone")], configure=_ecs_failure("ACCESS_DENIED"), stop_after="lambda",
                               allow_errors=True)
-    assert findings == [] and len(errors) == 1 and "ACCESS_DENIED" in errors[0]
+    assert findings == [] and len(errors) == 2 and "ACCESS_DENIED" in errors[1]
+    assert errors[0].startswith("aws-sg-003 [us-east-1]: SourceNotRead: sg-003: no group of this region reported:"
+                                " ECS services could not be read (RuntimeError)")
 
 
 def _stub_rest_after_ecs(aws):
@@ -594,11 +675,13 @@ def test_eks_cluster_without_vpc_details():
 
 
 def test_sagemaker_stopped_notebook_and_domain_keep_their_groups():
-    groups = [_group(g) for g in ("sg-nb", "sg-user", "sg-space", "sg-boundary", "sg-lone")]
+    groups = [_group(g) for g in ("sg-nb", "sg-user", "sg-space", "sg-boundary", "sg-domain", "sg-lone")]
     domains = {"d-1": {"DefaultUserSettings": {"SecurityGroups": ["sg-user"]},
                        "DefaultSpaceSettings": {"SecurityGroups": ["sg-space"]},
                        "SecurityGroupIdForDomainBoundary": "sg-boundary"},
-               "d-2": {}}
+               # review of lot 190: the domain's own settings name groups too (same call)
+               "d-2": {"DomainSettings": {"SecurityGroupIds": ["sg-domain"]}},
+               "d-3": {}}
     assert _ids(groups, notebooks={"nb": ["sg-nb"], "nb2": []}, domains=domains) == ["sg-lone"]
 
 
@@ -608,11 +691,58 @@ def test_sagemaker_notebook_deleted_meanwhile_is_skipped():
         stub.add_response("list_notebook_instances", {"NotebookInstances": [
             {"NotebookInstanceName": "gone", "NotebookInstanceArn": "arn:aws:sagemaker:us-east-1:1:notebook-instance/gone"}]},
             {})
-        stub.add_client_error("describe_notebook_instance", "ResourceNotFound", "gone",
+        # what SageMaker answers for a deleted notebook instance (no modeled error)
+        stub.add_client_error("describe_notebook_instance", "ValidationException", "RecordNotFound",
                               expected_params={"NotebookInstanceName": "gone"})
-        stub.add_response("list_domains", {"Domains": [{"DomainId": "d-gone"}]}, {})
+        stub.add_response("list_domains", {"Domains": [{"DomainId": "d-gone"}, {"DomainId": "d-1"}]}, {})
         stub.add_client_error("describe_domain", "ResourceNotFound", "gone", expected_params={"DomainId": "d-gone"})
-    assert _ids([_group("sg-lone")], configure=configure, stop_after="eks") == ["sg-lone"]
+        stub.add_response("describe_domain", {"DomainId": "d-1"}, {"DomainId": "d-1"})
+    findings, errors = _sg003([_group("sg-lone")], configure=configure, stop_after="eks")
+    assert [f.resource_id for f in findings] == ["sg-lone"] and errors == []
+
+
+def test_sagemaker_other_validation_error_is_no_deletion():
+    def configure(aws):
+        stub = aws.stub("sagemaker")
+        stub.add_response("list_notebook_instances", {"NotebookInstances": [
+            {"NotebookInstanceName": "nb", "NotebookInstanceArn": "arn:aws:sagemaker:us-east-1:1:notebook-instance/nb"}]},
+            {})
+        stub.add_client_error("describe_notebook_instance", "ValidationException", "1 validation error detected",
+                              expected_params={"NotebookInstanceName": "nb"})
+    findings, errors = _sg003([_group("sg-lone")], configure=configure, stop_after="eks", allow_errors=True)
+    assert findings == [] and len(errors) == 2 and "SageMaker" in errors[0]
+
+
+def test_ecs_cluster_deleted_between_listing_and_describing_services():
+    """ClusterNotFoundException from DescribeServices: that cluster is skipped, the region's
+    groups are still judged (never "no finding, no error")."""
+    gone = f"arn:aws:ecs:us-east-1:{ACCOUNT_ID}:cluster/gone"
+    live = f"arn:aws:ecs:us-east-1:{ACCOUNT_ID}:cluster/live"
+    arn = f"arn:aws:ecs:us-east-1:{ACCOUNT_ID}:service/live/s"
+
+    def configure(aws):
+        stub = aws.stub("ecs")
+        stub.add_response("list_clusters", {"clusterArns": [gone, live]}, {})
+        stub.add_response("list_services", {"serviceArns": [f"{gone}/s"]}, {"cluster": gone})
+        stub.add_client_error("describe_services", "ClusterNotFoundException", "gone",
+                              expected_params={"cluster": gone, "services": [f"{gone}/s"]})
+        stub.add_response("list_services", {"serviceArns": [arn]}, {"cluster": live})
+        stub.add_response("describe_services", {"services": [_ecs_service(arn, ["sg-live"])], "failures": []},
+                          {"cluster": live, "services": [arn]})
+        _stub_rest_after_ecs(aws)
+    findings, errors = _sg003([_group("sg-live"), _group("sg-lone")], configure=configure, stop_after="lambda")
+    assert [f.resource_id for f in findings] == ["sg-lone"] and errors == []
+
+
+def test_a_not_found_error_escaping_is_recorded():
+    """An error of the "not found" kind is not recorded by the error convention (a normal
+    answer): from a read sg-003 needs, it now says why the region has no finding."""
+    def configure(aws):
+        aws.stub("lambda").add_client_error("list_functions", "ResourceNotFoundException", "no",
+                                            expected_params={"FunctionVersion": "ALL"})
+    findings, errors = _sg003([_group("sg-lone")], configure=configure, no_reads=True, allow_errors=True)
+    assert findings == [] and len(errors) == 1
+    assert "no group of this region reported: Lambda functions could not be read (ResourceNotFoundException)" in errors[0]
 
 
 def test_eks_cluster_and_node_group_deleted_meanwhile_are_skipped():
@@ -668,7 +798,9 @@ def test_a_failed_read_reports_no_group(service, operation, code):
     stop = {"lambda": None, "eks": "redshift", "sagemaker": "eks"}[service]
     kwargs = {"no_reads": True} if service == "lambda" else {"stop_after": stop}
     findings, errors = _sg003([_group("sg-lone")], configure=configure, allow_errors=True, **kwargs)
-    assert findings == [] and len(errors) == 1 and code in errors[0]
+    label = {"lambda": "Lambda functions", "eks": "EKS clusters", "sagemaker": "SageMaker notebook instances"}[service]
+    assert findings == [] and len(errors) == 2 and code in errors[1]
+    assert "SourceNotRead: sg-003: no group of this region reported: " + label in errors[0]
 
 
 def test_service_without_endpoint_in_the_region_is_skipped():
@@ -724,7 +856,8 @@ def test_risk_names_what_is_read_and_what_is_not():
         " of a Lambda function, ECS service, RDS, Aurora, DocumentDB, Neptune or Redshift database, EKS cluster"
         " or node group, SageMaker notebook instance or domain: likely unused, adds confusion during audits"
         " (launch templates, launch configurations, AWS Batch compute environments, EMR, Glue connections,"
-        " CodeBuild projects and other services' configurations are not read: check them before deleting it)")
+        " CodeBuild projects, SageMaker user profiles, Redshift Serverless workgroups, DocumentDB elastic clusters"
+        " and other services' configurations are not read: check them before deleting it)")
 
 
 def test_pair_of_unused_groups_still_named():
@@ -733,3 +866,38 @@ def test_pair_of_unused_groups_still_named():
     assert [f.resource_id for f in findings] == ["sg-db", "sg-web"]
     assert findings[0].risk.endswith("(referenced by rules of unused groups: sg-web; remove those rules before"
                                      " deleting it)")
+
+
+# --------------------------------------------------------------------------
+# 3. (review of lot 190) sg-001: "(several rules together)" qualifies only its sources
+# --------------------------------------------------------------------------
+
+from tests.test_regress_lot144_security import HIGH, HIGH6, LOW, LOW6, _rule   # noqa: E402
+from tests.test_regress_lot187_cost import _issues   # noqa: E402
+
+
+def _sg001(*rules):
+    group = {"GroupId": "sg-1", "GroupName": "web", "IpPermissions": list(rules)}
+    return _issues("check_ssh_rdp_open", group)
+
+
+@pytest.mark.parametrize("rules,issue", [
+    # Bug: one rule opens 22 to 0.0.0.0/0, two halves to ::/0: "(several rules together)" read as
+    # qualifying both ("Port 22 open to 0.0.0.0/0 and ::/0 (several rules together)")
+    ([_rule(22, "0.0.0.0/0"), _rule(22, LOW6), _rule(22, HIGH6)],
+     "Port 22 open to 0.0.0.0/0 and to ::/0 (several rules together)"),
+    ([_rule(22, "::/0"), _rule(22, LOW), _rule(22, HIGH)],
+     "Port 22 open to ::/0 and to 0.0.0.0/0 (several rules together)"),
+    # both ports the same mix: grouped as before
+    ([_rule(0, "0.0.0.0/0", protocol="-1"), _rule(22, LOW6), _rule(22, HIGH6), _rule(3389, LOW6), _rule(3389, HIGH6)],
+     "Port 22/3389 open to 0.0.0.0/0 and to ::/0 (several rules together)"),
+    # one port mixed, the other by single rules: two groups
+    ([_rule(0, "0.0.0.0/0", protocol="-1"), _rule(3389, "::/0"), _rule(22, LOW6), _rule(22, HIGH6)],
+     "Port 22 open to 0.0.0.0/0 and to ::/0 (several rules together), port 3389 open to 0.0.0.0/0 and ::/0"),
+    # unchanged texts: every source by one rule, every source only together
+    ([_rule(22, "0.0.0.0/0", "::/0")], "Port 22 open to 0.0.0.0/0 and ::/0"),
+    ([_rule(22, LOW, LOW6), _rule(22, HIGH, HIGH6)], "Port 22 open to 0.0.0.0/0 and ::/0 (several rules together)"),
+    ([_rule(22, LOW), _rule(22, HIGH)], "Port 22 open to 0.0.0.0/0 (several rules together)"),
+])
+def test_sg_001_several_rules_together_names_its_sources(rules, issue):
+    assert _sg001(*rules) == [("sg-1", issue)]

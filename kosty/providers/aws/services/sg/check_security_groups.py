@@ -2,7 +2,7 @@ from kosty.core.registry import register_check
 from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
-from kosty.providers.aws.error_utils import handle_check_error, is_absent_resource_error
+from kosty.providers.aws.error_utils import error_code, handle_check_error, is_absent_resource_error
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services.bedrock._usage import _has_endpoint
 from kosty.providers.aws.sg_utils import (WORLD_IPV4, WORLD_IPV6, covered_ports, describe_sources, is_world_open,
@@ -50,15 +50,20 @@ def check_ssh_rdp_open(session: 'boto3.Session', region: str, **kwargs) -> List[
 def _open_ports_text(open_ports, alone) -> str:
     """"Port 22/3389 open to 0.0.0.0/0", the ports with the same sources together, in port
     order ("Port 22 open to 0.0.0.0/0, port 3389 open to ::/0"); "(several rules together)"
-    after a port a source opens only through several rules (*alone*: the (port, source)
-    pairs one rule opens by itself)."""
+    after the sources that open a port only through several rules (*alone*: the (port,
+    source) pairs one rule opens by itself): "Port 22 open to 0.0.0.0/0 and to ::/0 (several
+    rules together)" when one rule opens it to 0.0.0.0/0 and two halves to ::/0."""
     groups = {}
     for port in sorted(open_ports):
-        together = any((port, source) not in alone for source in open_ports[port])
-        groups.setdefault((port_sources_text({port: open_ports[port]}), together), []).append(str(port))
-    return "Port " + ", port ".join(f"{'/'.join(ports)} open to {sources}"
-                                    + (" (several rules together)" if together else "")
-                                    for (sources, together), ports in groups.items())
+        by_one = [source for source in open_ports[port] if (port, source) in alone]
+        by_several = [source for source in open_ports[port] if (port, source) not in alone]
+        key = (port_sources_text({port: by_one}), port_sources_text({port: by_several}))
+        groups.setdefault(key, []).append(str(port))
+    texts = []
+    for (by_one, by_several), ports in groups.items():
+        sources = " and to ".join(text for text in (by_one, by_several) if text)
+        texts.append(f"{'/'.join(ports)} open to {sources}" + (" (several rules together)" if by_several else ""))
+    return "Port " + ", port ".join(texts)
 
 
 @register_check(check_id="aws-sg-002", service="SG", provider="aws", finding_type=FindingType.SECURITY, description="Find security groups with all ports open to 0.0.0.0/0")
@@ -171,7 +176,8 @@ def check_unused_security_groups(session: 'boto3.Session', region: str, **kwargs
                 # configurations are not read: their versions carry user data, which the
                 # documented policy does not grant (ec2:DescribeLaunchTemplateVersions);
                 # nor the services whose actions it does not grant (batch, elasticmapreduce,
-                # glue, codebuild ...)
+                # glue, codebuild, redshift-serverless, docdb-elastic ...), nor SageMaker user profiles
+                # (one DescribeUserProfile each)
                 risk=(SG_003_RISK
                       + (f" (referenced by rules of unused groups: {_first_ids(referrers)}; remove those"
                          " rules before deleting it)" if referrers else "")),
@@ -186,8 +192,14 @@ SG_003_RISK = ("Not attached to any network interface, nor referenced by a group
                " configuration of a Lambda function, ECS service, RDS, Aurora, DocumentDB, Neptune or"
                " Redshift database, EKS cluster or node group, SageMaker notebook instance or domain:"
                " likely unused, adds confusion during audits (launch templates, launch configurations,"
-               " AWS Batch compute environments, EMR, Glue connections, CodeBuild projects and other"
-               " services' configurations are not read: check them before deleting it)")
+               " AWS Batch compute environments, EMR, Glue connections, CodeBuild projects, SageMaker user"
+               " profiles, Redshift Serverless workgroups, DocumentDB elastic clusters and other services'"
+               " configurations are not read: check them before deleting it)")
+
+
+class SourceNotRead(RuntimeError):
+    """A resource configuration sg-003 reads could not be read: no group of the region is
+    reported (recorded with the error itself, which keeps its own type for the exit code)."""
 
 
 def _in_use(seeds, references) -> set:
@@ -209,8 +221,11 @@ def _configured_groups(session, region) -> set:
     lambda:List*, ecs:List* / Describe*, rds:Describe*, redshift:Describe*, eks:List* /
     Describe*, sagemaker:List* / Describe*)."""
     groups = set()
-    for service, read in (('lambda', _lambda_groups), ('ecs', _ecs_groups), ('rds', _rds_groups),
-                          ('redshift', _redshift_groups), ('eks', _eks_groups), ('sagemaker', _sagemaker_groups)):
+    for service, label, read in (
+            ('lambda', 'Lambda functions', _lambda_groups), ('ecs', 'ECS services', _ecs_groups),
+            ('rds', 'RDS / DocumentDB / Neptune databases', _rds_groups),
+            ('redshift', 'Redshift clusters', _redshift_groups), ('eks', 'EKS clusters', _eks_groups),
+            ('sagemaker', 'SageMaker notebook instances and domains', _sagemaker_groups)):
         try:
             groups.update(group for group in read(session, region) if group)
         except Exception as exc:
@@ -218,8 +233,21 @@ def _configured_groups(session, region) -> set:
             # there. A region that has one but did not answer is an error.
             if type(exc).__name__ == 'EndpointConnectionError' and not _has_endpoint(session, region, service):
                 continue
+            # Say why the region has no finding (an error of the "not found" kind escaping
+            # here is not recorded by itself: never "no finding, no error"), then fail as
+            # the error does (AccessDenied: exit 4; AWS not answering: 5 ...)
+            handle_check_error(SourceNotRead(f"sg-003: no group of this region reported: {label} could not be"
+                                             f" read ({type(exc).__name__})"))
             raise
     return groups
+
+
+def _gone(exc) -> bool:
+    """The resource was deleted between its listing and its description. SageMaker's
+    DescribeNotebookInstance answers a ValidationException "RecordNotFound" (its model lists
+    no error; the Terraform AWS provider tests for that message)."""
+    return is_absent_resource_error(exc) or (error_code(exc) == 'ValidationException'
+                                             and 'RecordNotFound' in str(exc))
 
 
 def _lambda_groups(session, region):
@@ -240,7 +268,12 @@ def _ecs_groups(session, region):
                 continue   # deleted meanwhile
             raise
         for start in range(0, len(arns), 10):   # DescribeServices takes 10 services
-            response = ecs.describe_services(cluster=cluster, services=arns[start:start + 10])
+            try:
+                response = ecs.describe_services(cluster=cluster, services=arns[start:start + 10])
+            except Exception as exc:
+                if is_absent_resource_error(exc):
+                    break   # the cluster was deleted meanwhile
+                raise
             failures = [f for f in response.get('failures') or [] if f.get('reason') != 'MISSING']
             if failures:   # MISSING: deleted meanwhile
                 raise RuntimeError(f"ECS DescribeServices failed: {failures[0].get('reason')}")
@@ -293,11 +326,12 @@ def _eks_groups(session, region):
 def _sagemaker_groups(session, region):
     sm = session.client('sagemaker', region_name=region)
     # a stopped notebook instance has no network interface, nor a Studio domain without apps
+    # (user profiles, one DescribeUserProfile each, are not read: the risk says so)
     for notebook in iter_items(sm, 'list_notebook_instances', 'NotebookInstances'):
         try:
             detail = sm.describe_notebook_instance(NotebookInstanceName=notebook['NotebookInstanceName'])
         except Exception as exc:
-            if is_absent_resource_error(exc):
+            if _gone(exc):
                 continue
             raise
         yield from detail.get('SecurityGroups') or []
@@ -305,11 +339,12 @@ def _sagemaker_groups(session, region):
         try:
             detail = sm.describe_domain(DomainId=domain['DomainId'])
         except Exception as exc:
-            if is_absent_resource_error(exc):
+            if _gone(exc):
                 continue
             raise
         yield from (detail.get('DefaultUserSettings') or {}).get('SecurityGroups') or []
         yield from (detail.get('DefaultSpaceSettings') or {}).get('SecurityGroups') or []
+        yield from (detail.get('DomainSettings') or {}).get('SecurityGroupIds') or []
         yield detail.get('SecurityGroupIdForDomainBoundary')
 
 

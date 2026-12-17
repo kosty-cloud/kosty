@@ -274,8 +274,9 @@ def demo_full_findings() -> List[Dict[str, Any]]:
               " configuration of a Lambda function, ECS service, RDS, Aurora, DocumentDB, Neptune or"
               " Redshift database, EKS cluster or node group, SageMaker notebook instance or domain:"
               " likely unused, adds confusion during audits (launch templates, launch configurations,"
-              " AWS Batch compute environments, EMR, Glue connections, CodeBuild projects and other"
-              " services' configurations are not read: check them before deleting it)"),
+              " AWS Batch compute environments, EMR, Glue connections, CodeBuild projects, SageMaker user"
+              " profiles, Redshift Serverless workgroups, DocumentDB elastic clusters and other services'"
+              " configurations are not read: check them before deleting it)"),
         details={"note": "no direct charge; housekeeping finding"},
     ))
 

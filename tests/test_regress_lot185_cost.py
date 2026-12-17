@@ -716,8 +716,9 @@ SG_003_RISK = ("Not attached to any network interface, nor referenced by a group
                " configuration of a Lambda function, ECS service, RDS, Aurora, DocumentDB, Neptune or Redshift"
                " database, EKS cluster or node group, SageMaker notebook instance or domain: likely unused,"
                " adds confusion during audits (launch templates, launch configurations, AWS Batch compute"
-               " environments, EMR, Glue connections, CodeBuild projects and other services' configurations"
-               " are not read: check them before deleting it)")   # lot 190
+               " environments, EMR, Glue connections, CodeBuild projects, SageMaker user profiles, Redshift"
+               " Serverless workgroups, DocumentDB elastic clusters and other services' configurations are"
+               " not read: check them before deleting it)")   # lot 190
 
 
 def test_sg_003_pair_without_group_id():
