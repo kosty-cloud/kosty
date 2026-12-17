@@ -910,7 +910,9 @@ Kosty stops with exit code 1 instead of scanning with another profile.
 
 **Solution:** Fix invalid values in config file. Kosty exits with code 1 and
 scans nothing. Regions are validated by format (`<area>-<direction>-<n>`, e.g.
-`eu-south-1`, `us-gov-west-1`), so new AWS regions are accepted.
+`eu-south-1`, `us-gov-west-1`), or by the region pattern of one of botocore's partitions
+(`eusc-de-east-1`, the AWS European Sovereign Cloud), in lower case, so new AWS regions are
+accepted.
 
 ### AssumeRole Failed
 

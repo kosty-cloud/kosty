@@ -1,5 +1,8 @@
 """ARNs for findings whose check did not set one (exclude.arns must match them)."""
 
+import functools
+import re
+
 # EC2 resource id prefix -> ARN resource type
 _EC2_TYPES = (('i-', 'instance'), ('vol-', 'volume'), ('snap-', 'snapshot'), ('sg-', 'security-group'),
               ('ami-', 'image'), ('eipalloc-', 'elastic-ip'), ('nat-', 'natgateway'), ('vpc-', 'vpc'),
@@ -9,13 +12,37 @@ _EC2_TYPES = (('i-', 'instance'), ('vol-', 'volume'), ('snap-', 'snapshot'), ('s
 _S3_ACCOUNT_RESOURCES = frozenset({'account-public-access-block'})
 
 
+@functools.lru_cache(maxsize=1)
+def _partitions_data() -> dict:
+    """botocore's partitions.json: each partition's region list and regionRegex, which its endpoint
+    rulesets match a region against (botocore.endpoint_provider), read once."""
+    from botocore.loaders import create_loader
+    return create_loader().load_data('partitions')
+
+
+@functools.lru_cache(maxsize=256)
+def _partition_name(region: str) -> str:
+    from botocore.endpoint_provider import RuleSetStandardLibrary
+    return str(RuleSetStandardLibrary(_partitions_data()).aws_partition(region)['name'])
+
+
 def partition_of(region: str) -> str:
-    region = str(region or '')
-    if region.startswith('cn-'):
-        return 'aws-cn'
-    if region.startswith('us-gov-'):
-        return 'aws-us-gov'
-    return 'aws'
+    """The partition of *region* as botocore resolves it (aws.partition of its endpoint rulesets: a
+    partition's region list, then its regionRegex, else aws): aws-cn, aws-us-gov, the iso partitions
+    (us-iso-*, us-isob-*, eu-isoe-*, us-isof-*), aws-eusc (eusc-de-east-1) ... The cn- / us-gov-
+    prefixes alone gave `aws` to the iso and eusc regions: wrong ARNs, which exclude.arns did not
+    match (lot 191)."""
+    return _partition_name(str(region or ''))
+
+
+def is_partition_region(region: str) -> bool:
+    """True when *region*, a region name of letters (<area>-[<qualifier>-]<direction>-<n>, the area of
+    any length, at most two digits), matches the regionRegex of one of botocore's partitions (aws-eusc's
+    matches `eusc-de-east-1`). The aws partition's `\\w+` / `\\d+` alone accepted typos the documented
+    format refuses (`us-east1-1`, `us-1-1`, `eu-central-100`: review of lot 191)."""
+    if not isinstance(region, str) or not re.fullmatch(r'[a-z]+(-[a-z]+)+-\d{1,2}', region):
+        return False
+    return any(re.fullmatch(partition['regionRegex'], region) for partition in _partitions_data()['partitions'])
 
 
 def derived_arn(finding) -> str:

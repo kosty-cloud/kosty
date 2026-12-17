@@ -216,11 +216,15 @@ class _Text:
 # predicates, _LEVELS' risks); test_regress_lot149_security checks the check's texts match.
 _IAM009_ON = r"(?:Resource:\*|every resource \(NotResource\)|every resource \([^()]+\))"
 _IAM009_WHAT = r"(?:uses Action:\*|uses a service-wide action \([^()]+\))"
+# where a wildcard (or NotAction) applies when not on every resource (lot 191: NotAction too, and IAM
+# principals / policies whose escalating writes it allows)
+_IAM009_SCOPE = (r"(?: on specific resources| on IAM (?:roles|users|groups|policies)"
+                 r"(?:, (?:users|groups))*(?: and (?:users|groups|policies))? \(privilege escalation\))?")
 _COMPOSED = {
     ("aws-iam-009", "issue"): [
         r"^(?:Policy|Managed policy) '[^']+' (?:"
-        + "|".join((r"uses NotAction \(every action except those listed\)",
-                    _IAM009_WHAT + "( on specific resources)?",
+        + "|".join((r"uses NotAction \(every action except those listed\)" + _IAM009_SCOPE,
+                    _IAM009_WHAT + _IAM009_SCOPE,
                     r"allows sensitive reads on " + _IAM009_ON,
                     r"grants read-only actions on " + _IAM009_ON,
                     r"writes telemetry only \(logs, traces, metrics\) on " + _IAM009_ON,
