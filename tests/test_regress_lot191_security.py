@@ -335,7 +335,11 @@ MASKED_PROBLEM = ("HTTPS_PROXY is 'http://***': not a proxy URL botocore can use
 def proxied(tmp_path, monkeypatch):
     """HTTPS_PROXY=LEAK with *no_proxy*; returns proxy_settings_problems of a profile session in *region*."""
     for name in list(os.environ):
-        if name.lower().endswith('_proxy') or name.startswith('AWS_ENDPOINT_URL'):
+        # Also scrub the region / profile env: the session's region must come from the profile
+        # below (its partition decides whether a global STS is probed), not from an ambient
+        # AWS_DEFAULT_REGION (CI sets it to us-east-1), which would make every session us-east-1.
+        if (name.lower().endswith('_proxy') or name.startswith('AWS_ENDPOINT_URL')
+                or name in ('AWS_REGION', 'AWS_DEFAULT_REGION', 'AWS_PROFILE', 'AWS_DEFAULT_PROFILE')):
             monkeypatch.delenv(name)
     monkeypatch.setenv('AWS_EC2_METADATA_DISABLED', 'true')
 

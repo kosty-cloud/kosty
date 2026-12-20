@@ -631,12 +631,22 @@ def test_below_the_bound_rows_still_add_up():
 def _node(script, timeout=20):
     import shutil
     import subprocess
+    import tempfile
     from tests.test_regress_lot24_docs_tests import ROOT
     if shutil.which('node') is None:
         pytest.skip('node not installed')
     text = Path(ROOT, 'dashboard', 'index.html').read_text(encoding='utf-8')
     start, end = text.index('// kosty:data-begin'), text.index('// kosty:data-end')
-    out = subprocess.run(['node', '-e', text[start:end] + script], capture_output=True, text=True, timeout=timeout)
+    # Pass the script through a file, not `node -e`: a large data blob (this module builds
+    # ~29k-value arrays) exceeds Linux's 128 KiB single-argument limit (MAX_ARG_STRLEN) and
+    # raises "Argument list too long"; macOS allows it, so `-e` passed there but failed in CI.
+    with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False, encoding='utf-8') as handle:
+        handle.write(text[start:end] + script)
+        path = handle.name
+    try:
+        out = subprocess.run(['node', path], capture_output=True, text=True, timeout=timeout)
+    finally:
+        Path(path).unlink()
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
