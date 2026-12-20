@@ -1,6 +1,6 @@
-# 🔧 Kosty CLI Reference
+# Kosty CLI Reference
 
-## 📋 Command Reference
+## Command Reference
 
 ### Global Commands
 
@@ -15,7 +15,7 @@ kosty --version                               # or: kosty version
 subcommand (`kosty --config-file ./kosty.yaml audit`).
 
 #### `kosty audit`
-Comprehensive scan of all 32 AWS services.
+Scans all 32 AWS services (cost + security).
 
 **Usage:**
 ```bash
@@ -79,7 +79,7 @@ kosty public-exposure --regions us-east-1,eu-west-1 --output json
 
 ---
 
-## 🔍 Service Commands
+## Service Commands
 
 All services follow the same command pattern:
 
@@ -97,12 +97,12 @@ kosty <service> check-<issue>   # Specific issue check
 
 ---
 
-## 📊 Service-Specific Commands
+## Service-Specific Commands
 
 <!-- BEGIN GENERATED: service commands (scripts/generate_cli_reference.py) -->
 
 Every service command also accepts the common parameters listed under
-[Common Parameters](#-common-parameters). Thresholds left unset fall back to
+[Common Parameters](#common-parameters). Thresholds left unset fall back to
 `kosty.yaml` `thresholds:` and then to the check default.
 
 ### ACM — `kosty acm` (4 commands)
@@ -733,7 +733,7 @@ kosty waf check-unassociated   # Find Web ACLs not associated with any resource
 
 ---
 
-## 🔧 Common Parameters
+## Common Parameters
 
 ### Threshold Parameters
 - `--days INTEGER` - Age / observation window of the check (default depends on the check, shown in `--help`): 1 to 36500 (exit 2 above it); a window read from CloudWatch metrics (the idle / oversized EC2 and RDS checks, idle SageMaker endpoints, the idle part of `ec2 audit` / `cost-audit`) uses at most 455 days, their hourly data retention, with a warning
@@ -757,7 +757,7 @@ the subcommand unless it sets its own. Precedence: command option > group option
 - `--regions TEXT` - Comma-separated regions
 - `--max-workers INTEGER` - Parallel workers, 1–200 (default: 5)
 - `--output [console|json|csv|all]` - Output format (default: console); `all` = console + JSON + CSV, accepted by every command
-- `--save-to TEXT` - S3 bucket (s3://…), local path, or network share; a value starting with `s3:` but not exactly `s3://` (`S3://bkt/`, `s3:/bkt/`), or an `s3:` value with spaces or invisible characters around it (`" s3://bkt/"`), is refused (exit 2): it was written to a local `./S3:/bkt/` directory. At the end, a variation selector or tag characters are part of the key only with the character they belong to (an emoji's U+FE0F, `s3://bkt/❤️`; a flag's tags; a CJK ideograph's variation selector; a Mongolian letter's free variation selector; a ZWJ / ZWNJ after a virama, `क्‌`): anywhere else (after a letter or `/`, U+FE00 after a math symbol) they are invisible characters (refused). An empty value, or one of invisible characters only (a zero-width space), is refused too (exit 2), and so is a value with a path segment (between `/` or `\`, local or S3) made of invisible characters or beginning or ending with one, a space included (`$'\u200b/'`, `$'reports\u200b/'`, `" reports/"`, `s3://bkt/\u200b/`, U+2800 or U+1D159, drawn blank): a folder or key that looks like another. Drawn format characters are kept: an Arabic number / year sign or end of ayah (Unicode prepended concatenation marks) starting a segment (`out/؁٢٠٢٦/`), a ZWJ after an Arabic (dual- or left-joining) letter ending one (`ه‍`), combining marks of its script between them included (`هَ‍`, a fatha); before `s3:` or around the bucket name they count as invisible. An S3 URL without a bucket name (`s3://`, `s3:///x/`) or with a character no bucket name can have (`s3://my bucket/x`) is refused too (exit 2), and so is a value that is not UTF-8 text (`$'out\xff/'`: bytes that are not UTF-8). These rules use Unicode 17.0 tables, the same on every Python. `~` is expanded before a network share is recognised (`"~/reports"` with HOME on a share gets the network timeouts)
+- `--save-to TEXT` - S3 URI (`s3://bucket/prefix/`), local path, or network share. The value is validated before the scan: a malformed `s3:` prefix (`S3://bkt/`, `s3:/bkt/`, `" s3://bkt/"`), an S3 URI without a valid bucket name (`s3://`, `s3://my bucket/x`), an empty or all-blank value, any path segment made of or padded with invisible characters, and a non-UTF-8 value are all refused (exit 2). `~` is expanded before a network share is detected. See [Save path validation](CONFIGURATION.md#save-location-confinement) for the exact character rules.
 - `--profile TEXT` - Configuration profile from kosty.yaml
 - `--cross-account-role TEXT` - Role assumed in each member account with `--organization` (default: OrganizationAccountAccessRole)
 - `--org-admin-account-id TEXT` - Account that lists the organization (delegated administrator), assumed before ListAccounts
@@ -767,7 +767,7 @@ the subcommand unless it sets its own. Precedence: command option > group option
 
 ---
 
-## 📊 Output Formats
+## Output Formats
 
 ### Console Output
 Human-readable table format with color coding:
@@ -858,7 +858,7 @@ a default name replaces an object of that name.
 
 ---
 
-## 🚀 Exit Codes
+## Exit Codes
 
 - `0` - Success (findings never change the exit code)
 - `1` - General error: invalid configuration, refused plugins (failed integrity check, or not in the manifest in strict mode), a check file listed in the manifest but missing, a plugin file or directory kosty cannot read, kosty run from a zip archive (zipapp, pex: no check loaded), a scan that loaded no check at all, a per-service command (or `kosty ai audit`) whose check is not registered, a proxy variable botocore cannot parse (`HTTP(S)_PROXY`), a report that could not be saved, a failed profile with `--profiles`, a check that failed outright (e.g. a plugin bug), an organization account that could not be scanned
@@ -878,7 +878,7 @@ results are partial.
 
 ---
 
-## 📈 Performance Guidelines
+## Performance Guidelines
 
 ### Worker Count Recommendations
 - **Single account**: 10-15 workers
@@ -909,4 +909,4 @@ own buffers grow with the answers: allow a margin above these figures for large 
 
 ---
 
-**💡 For more examples and use cases, see the main [README.md](../README.md) and [DOCUMENTATION.md](DOCUMENTATION.md)**
+See [README.md](../README.md) and [DOCUMENTATION.md](DOCUMENTATION.md) for more examples.

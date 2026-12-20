@@ -1,12 +1,8 @@
-# Kosty v3.0.0 — Plugin Architecture
+# Kosty v3 — Plugin Architecture
 
 ## Overview
 
-Kosty v3 is a plugin-based scan engine. Each check is an independent Python function that self-registers at import time. The core is an importable library — no CLI dependency.
-
-- **Pro integration** — import the engine, inject a session, get JSON results
-- **Premium gating** — load additional plugin paths for paid features
-- **Extensible** — drop a `.py` file in the plugins directory, it's live
+Kosty v3 is a plugin-based scan engine. Each check is an independent Python function that self-registers at import time. The core is an importable library with no CLI dependency: callers import the engine, inject a boto3 session, and get JSON results. Extra plugin directories (for example paid features) load through additional `load_plugins()` calls, and a new check is a `.py` file dropped into a plugins directory.
 
 ## Architecture Diagram
 

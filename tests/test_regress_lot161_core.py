@@ -497,5 +497,6 @@ def test_docs_say_the_new_rules():
     assert 'listed above were written' not in flat
     assert "3 / 4 / 5 still win when a profile's errors say more" in flat
     marked = '`\u0647\u064e\u200d`'
-    for name in ('CONFIGURATION.md', 'CLI_REFERENCE.md'):
-        assert marked in pathlib.Path(ROOT, 'docs', name).read_text(encoding='utf-8'), name
+    # The exhaustive save-to character rules (with this example) live in CONFIGURATION.md;
+    # CLI_REFERENCE.md now carries a short summary that links to that section.
+    assert marked in pathlib.Path(ROOT, 'docs', 'CONFIGURATION.md').read_text(encoding='utf-8')
