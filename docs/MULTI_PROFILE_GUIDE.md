@@ -87,7 +87,7 @@ Each profile gets its own report with:
 ```json
 {
   "profile": "customer01",
-  "timestamp": "2025-01-15T10:30:00+00:00",
+  "timestamp": "2026-01-15T10:30:00+00:00",
   "total_issues": 15,
   "total_savings": 1234.56,
   "results": { ... },
@@ -118,7 +118,7 @@ one count it once.
 
 ```json
 {
-  "timestamp": "2025-01-15T10:31:00+00:00",
+  "timestamp": "2026-01-15T10:31:00+00:00",
   "total_profiles": 3,
   "successful_profiles": 3,
   "failed_profiles": 0,
@@ -130,7 +130,7 @@ one count it once.
     "customer01": {
       "issues": 15,
       "savings": 1234.56,
-      "timestamp": "2025-01-15T10:30:00+00:00"
+      "timestamp": "2026-01-15T10:30:00+00:00"
     },
     "customer02": { ... },
     "production": { ... }
@@ -261,7 +261,7 @@ kosty audit --profiles --max-parallel-profiles 2
 # Balanced (default)
 kosty audit --profiles --max-parallel-profiles 3
 
-# Aggressive (good for powerful machines)
+# Aggressive (more CPU/RAM available)
 kosty audit --profiles --max-parallel-profiles 5
 ```
 
@@ -327,7 +327,7 @@ Failed profiles are tracked in the summary report:
       "profile": "customer02",
       "status": "error",
       "error": "Access denied for role assumption",
-      "timestamp": "2025-01-15T10:30:45+00:00"
+      "timestamp": "2026-01-15T10:30:45+00:00"
     }
   }
 }
@@ -350,13 +350,11 @@ kosty audit --profiles --output csv
 
 ## Best Practices
 
-1. **Start Small** — test with 2–3 profiles before scaling up
-2. **Monitor Resources** — watch CPU and memory during parallel execution
-3. **Adjust Concurrency** — use `--max-parallel-profiles` based on your machine
-4. **Profile Naming** — use descriptive names (`customer01`, `prod_us`, `dev_eu`)
-5. **Error Tracking** — check the summary report for failed profiles
-6. **Verify Reports** — each JSON/CSV report gets a `.sha256` sidecar; verify before reading in CI: `(cd output && sha256sum -c kosty_audit_*.json.sha256)` (the sidecar holds the file name only)
-7. **Regular Audits** — schedule multi-profile audits for consistent monitoring
+- Test with 2–3 profiles before scaling up.
+- Tune `--max-parallel-profiles` to your machine: each parallel profile is a full scan with its own CPU and memory footprint.
+- Use descriptive profile names (`customer01`, `prod_us`, `dev_eu`).
+- Check the summary report for failed profiles after each run.
+- Verify report integrity before reading in CI: each JSON/CSV report gets a `.sha256` sidecar — `(cd output && sha256sum -c kosty_audit_*.json.sha256)` (the sidecar holds the file name only).
 
 ## Troubleshooting
 

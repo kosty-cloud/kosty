@@ -1,6 +1,6 @@
 # Kosty Configuration Guide
 
-Complete guide to configuring Kosty with YAML profiles for persistent settings, exclusions, and AWS authentication.
+Configure Kosty with YAML profiles for persistent settings, exclusions, thresholds, and AWS authentication.
 
 ## Table of Contents
 
@@ -962,8 +962,8 @@ profiles:
 - [Release Notes](RELEASE_NOTES.md)
 - [Example Config File](../kosty.yaml.example)
 
-## Need Help?
+## Support
 
-- 📧 Email: yassir@kosty.cloud
-- 🐛 Issues: https://github.com/kosty-cloud/kosty/issues
-- 💬 Discussions: https://github.com/kosty-cloud/kosty/discussions
+- Email: yassir@kosty.cloud
+- Issues: https://github.com/kosty-cloud/kosty/issues
+- Discussions: https://github.com/kosty-cloud/kosty/discussions

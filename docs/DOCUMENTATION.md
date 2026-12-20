@@ -1,21 +1,21 @@
-# 📖 Kosty Documentation
+# Kosty Documentation
 
-## 🎯 Overview
+## Overview
 
-Kosty is a comprehensive AWS cost optimization and security audit CLI tool that helps you identify cost waste, security vulnerabilities, and compliance issues across 32 AWS services. With 151 checks and dedicated commands for attack surface mapping and AI/ML workload auditing, Kosty provides both high-level audits and granular individual checks for cost optimization and security hardening.
+Kosty is a read-only CLI that audits AWS accounts for cost waste and security issues — 151 checks across 32 services, plus dedicated commands for attack-surface mapping and AI/ML workload auditing. It runs both high-level audits and individual checks.
 
-### 🎯 What Kosty Audits
-- **💰 Cost Optimization**: Unused resources, oversized instances, idle services
-- **🔐 Security Vulnerabilities**: Public access, unencrypted storage, open ports
-- **🛡️ Compliance Issues**: Old access keys, weak configurations, policy violations
+### What Kosty audits
+- **Cost**: unused resources, oversized instances, idle services
+- **Security**: public access, unencrypted storage, open ports
+- **Compliance**: old access keys, weak configurations, policy violations
 
-## 🔧 Installation
+## Installation
 
 ### Prerequisites
-- Python 3.10 or higher (with click 8.0.x, the oldest supported, and Python configured for
-  ASCII, `LC_ALL=C` with `PYTHONUTF8=0`, click stops at start, "Python was configured to use
-  ASCII": use a UTF-8 locale such as `LC_ALL=C.UTF-8`, `PYTHONUTF8=1`, or click 8.1 or later;
-  plain `LC_ALL=C`, `LC_ALL=POSIX` or `LANG=C` work: Python turns UTF-8 mode on there)
+- Python 3.10 or higher (click 8.0.x or newer). With click 8.0.x and Python configured for
+  ASCII, `LC_ALL=C` with `PYTHONUTF8=0`, click stops at start ("Python was configured to use
+  ASCII"): use a UTF-8 locale such as `LC_ALL=C.UTF-8`, set `PYTHONUTF8=1`, or upgrade to
+  click 8.1+. Plain `LC_ALL=C`, `LC_ALL=POSIX` or `LANG=C` work: Python turns UTF-8 mode on there.
 - AWS CLI configured with appropriate credentials
 
 ### Quick Installation (Recommended)
@@ -37,7 +37,7 @@ cd kosty
 pip install -e .
 ```
 
-## 🚀 AWS Credentials Setup
+## AWS Credentials Setup
 
 ### Option 1: AWS CLI Configuration
 ```bash
@@ -239,12 +239,12 @@ Upgrading: a role built from an older policy does not keep working as is. This p
 narrower than the 3.9 one (wildcards removed), but it grants actions older policies did not:
 add the new IAM permissions named in the [release notes](RELEASE_NOTES.md) of each version
 since yours (3.13.1 adds 17 to the 3.13.0 policy, among them the `aws-waf-001` actions above),
-or the checks that call them record an AccessDenied and the run exits 4. In [organization mode](#-organization-mode) the identity that runs Kosty
+or the checks that call them record an AccessDenied and the run exits 4. In [organization mode](#organization-mode) the identity that runs Kosty
 also needs `sts:AssumeRole` on the cross-account role of each member account
 (`arn:aws:iam::*:role/OrganizationAccountAccessRole`, or the `--cross-account-role` you pass),
 and that role needs the policy above.
 
-## 🏢 Organization Mode
+## Organization Mode
 
 ### Setup
 To scan across your entire AWS Organization:
@@ -277,13 +277,13 @@ as `kosty audit --organization`: Kosty validates Organizations access, lists the
 accounts, skips the accounts excluded in `kosty.yaml`, assumes `--cross-account-role` in each
 one, and runs the selected checks there. `--org-admin-account-id` works the same way.
 
-## 💾 Custom Storage Locations
+## Custom Storage Locations
 
 ### Overview
-Kosty supports saving reports to multiple storage types with the `--save-to` parameter:
-- **S3 Buckets**: Enterprise cloud storage with encryption
-- **Local Paths**: Local file system directories
-- **Network Shares**: Windows UNC paths and Linux/macOS network mounts
+The `--save-to` parameter writes reports to one of three destination types:
+- **S3**: `s3://bucket/prefix/` destinations (server-side encrypted)
+- **Local paths**: directories or specific files on the local filesystem
+- **Network shares**: Windows UNC paths and Linux/macOS network mounts
 
 Paths outside the current directory (absolute paths, network mounts, UNC shares) are refused
 unless `--allow-outside-cwd` is given (or `save_to_allow_outside: true` in `kosty.yaml`),
@@ -304,11 +304,8 @@ kosty audit --organization --save-to s3://org-audits/monthly/
 kosty ec2 check-oversized-instances --save-to s3://cost-reports/ec2/
 ```
 
-#### S3 Features
-- **Automatic Encryption**: AES256 server-side encryption applied automatically
-- **Access Validation**: Upfront validation of S3 bucket permissions
-- **Path Flexibility**: Support for bucket root or custom prefixes
-- **Error Handling**: Clear error messages for permission or bucket issues
+#### S3 notes
+Reports are written with AES256 server-side encryption, to the bucket root or a custom prefix. Write access is checked before the scan starts (see the permissions below).
 
 #### Required S3 Permissions
 ```json
@@ -352,12 +349,10 @@ kosty audit --save-to C:\\Reports\\AWS\\ --allow-outside-cwd
 kosty s3 audit --save-to ./reports/s3/
 ```
 
-#### Local Storage Features
-- **Automatic Directory Creation**: Creates directories if they don't exist
-- **Permission Validation**: Tests write access before starting scans
-- **Cross-Platform**: Works on Linux, macOS, and Windows
-- **Flexible Paths**: Support for both directory and specific file paths
-- **CWD Confinement**: Local `--save-to` paths are confined to the current working directory (and its subdirectories) by default; a destination resolving outside is rejected. Use `--allow-outside-cwd` (or set `save_to_allow_outside: true` in kosty.yaml) to opt out. Every file written is confined (the CSV next to an explicit report name, each `.sha256` sidecar, the `audit --profiles` reports), and none is written through a symbolic link planted at its name (refused even with `--allow-outside-cwd`, exit 1: a link at the report's name means the report is not saved; a link at its `.sha256` name means the report is written and kosty says "<report> saved without its .sha256: …"). With an explicit report name (`--save-to out/report.json`), a link, a hard link, a FIFO or a directory at a name derived from the report name (its CSV sibling, each `.sha256`), a report name that is a loop or leads outside, and a hard link or a FIFO at the report name are refused before the scan; a network-share `--save-to` has them checked when written only. The `--save-to` value itself is your own path: a link there that resolves inside the current directory is followed, and an existing directory there is the directory the reports go into.
+#### Local storage notes
+Missing directories are created, write access is tested before the scan starts, and a path may be a directory or a specific file (Linux, macOS and Windows).
+
+By default a local `--save-to` path is confined to the current working directory and its subdirectories; a destination resolving outside is rejected. Pass `--allow-outside-cwd` (or set `save_to_allow_outside: true` in kosty.yaml) to opt out. Confinement covers every file written — the CSV beside an explicit report name, each `.sha256` sidecar, the `audit --profiles` reports. No file is written through a symbolic link planted at its name, even with `--allow-outside-cwd` (exit 1): a link at the report's name means the report is not saved; a link at its `.sha256` name means the report is written and kosty reports "<report> saved without its .sha256: …". With an explicit report name (`--save-to out/report.json`), a link, hard link, FIFO or directory at a name derived from the report name (its CSV sibling, each `.sha256`), a report name that is a loop or leads outside, and a hard link or FIFO at the report name are all refused before the scan; a network-share `--save-to` has them checked when written only. The `--save-to` value itself is your own path: a link there that resolves inside the current directory is followed, and an existing directory there is where the reports go.
 
 ### Network Share Storage
 ```bash
@@ -376,17 +371,8 @@ kosty rds audit --save-to /media/shared/rds-audit/ --allow-outside-cwd
 kosty audit --save-to /Volumes/SharedDrive/aws-audits/ --allow-outside-cwd
 ```
 
-#### Network Share Features
-- **Automatic Detection**: Detects network paths automatically, after expanding `~`
-  (`--save-to "~/reports"` with HOME on a share is a network path)
-- **Connectivity Validation**: Tests network connectivity with timeouts
-- **Timeout Management**: 10s validation, 30s write timeouts, resolving the path and testing
-  whether it is a directory included (a hung NFS / SMB mount blocks those too); the same for the
-  per-profile reports and summary of `audit --profiles`; a write that times out says "a report
-  being written may be incomplete or lack its .sha256"; a kosty.yaml on a share is read under
-  a 10 s timeout (a configuration error, exit 1, when the share does not answer)
-- **Cross-Platform**: Windows UNC, Linux/macOS mounts
-- **Error Handling**: Clear messages for network connectivity issues
+#### Network share notes
+Network paths (Windows UNC, Linux/macOS mounts) are detected automatically after `~` expansion, so `--save-to "~/reports"` with HOME on a share is treated as a network path. Connectivity is checked with timeouts: 10s to validate (resolving the path and testing whether it is a directory included — a hung NFS/SMB mount blocks these too) and 30s per write; the per-profile reports and summary of `audit --profiles` get the same treatment. A write that times out reports "a report being written may be incomplete or lack its .sha256". A kosty.yaml on a share is read under a 10s timeout (a configuration error, exit 1, if the share does not answer).
 
 ### Storage Validation
 Kosty validates storage access before starting scans:
@@ -424,7 +410,7 @@ kosty audit --regions us-east-1,eu-west-1 --save-to /mnt/reports/multi-region/ -
 kosty audit --output all --save-to s3://reports/comprehensive/
 ```
 
-## 🔐 Cross-Account Roles
+## Cross-Account Roles
 
 ### Custom Role Names
 By default, Kosty uses `OrganizationAccountAccessRole` for cross-account access. You can specify a custom role name:
@@ -508,13 +494,13 @@ Without `external_id` in `kosty.yaml`, a trust policy with this condition refuse
 (AccessDenied on every account): remove the condition or set the key.
 
 ### Error Handling
-Kosty now validates Organizations access upfront and provides clear error messages:
+Kosty validates Organizations access before scanning and reports:
 
 - **Not in Organization**: Suggests using single account mode
 - **Permission Denied**: Suggests using `--org-admin-account-id`
 - **Role cannot be assumed**: the account is reported as "account not scanned" with the AWS error (STS answers AccessDenied whether the role is missing or its trust policy refuses Kosty), and the run exits with code 4
 
-## 📊 Command Structure
+## Command Structure
 
 ### Global Commands
 ```bash
@@ -559,7 +545,7 @@ prove the report was not tampered with, because whoever can rewrite the report c
 the sidecar. To detect tampering, send the digest through a separate channel (for example a
 CI log or a signed message) and compare against that copy.
 
-## 🔍 Service Coverage
+## Service Coverage
 
 ### 32 Services, 151 Checks
 1. **EC2** — stopped, idle, oversized, IMDSv1, open ports, old AMI
@@ -595,7 +581,7 @@ CI log or a signed message) and compare against that copy.
 31. **SageMaker** — idle endpoints, zombie notebooks, no Spot training (8 checks)
 32. **PublicExposure** — 17 resource types, 3-tier classification
 
-## 💡 Usage Examples
+## Usage Examples
 
 ### Basic Usage
 ```bash
@@ -678,7 +664,7 @@ kosty ec2 audit --output csv
 # Creates CSV file for spreadsheet analysis
 ```
 
-## 📊 Dashboard Usage
+## Dashboard Usage
 
 ### Generating Reports for Dashboard
 ```bash
@@ -701,7 +687,7 @@ open dashboard/index.html
 See [`dashboard/README.md`](../dashboard/README.md) for the full walkthrough and
 the generated demo reports.
 
-## 🛠️ Troubleshooting
+## Troubleshooting
 
 ### Common Issues
 
@@ -758,22 +744,14 @@ kosty ec2 audit
 kosty rds audit
 ```
 
-## 📈 Performance Tips
+## Performance
 
-### Optimization Strategies
-1. **Use appropriate worker count** - Start with 10, adjust based on your AWS limits
-2. **Target specific regions** - Use `--region` for single region or `--regions` for multiple regions
-3. **Multi-region efficiency** - Workers are distributed across regions automatically
-4. **Use service-specific commands** - Instead of full audit, run individual service audits
-5. **Leverage organization mode efficiently** - Use higher worker counts for organization scans
+- `--max-workers` defaults to 5; raise it for large accounts or organization scans, within your AWS API rate limits.
+- Scope the scan with `--region` (one region) or `--regions` (several); workers are distributed across regions automatically.
+- Run a single service (e.g. `kosty ec2 audit`) instead of a full audit when you only need one.
+- For organization scans, `--max-workers` sets account-level parallelism; 10–20 is a reasonable start.
 
-### Best Practices
-- Run during off-peak hours to avoid API throttling
-- Use IAM roles instead of access keys when possible
-- Start with cost-audit before running full audits
-- Use JSON output for large-scale analysis
-
-## 🤝 Support
+## Support
 
 ### Getting Help
 - Check this documentation first
@@ -783,7 +761,3 @@ kosty rds audit
 
 ### Contributing
 See the main README.md for contribution guidelines.
-
----
-
-**💰 Happy cost optimizing with Kosty!**

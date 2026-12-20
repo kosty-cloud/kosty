@@ -96,7 +96,7 @@ def render():
     from kosty.cli import cli
     out = [BEGIN, '',
            'Every service command also accepts the common parameters listed under',
-           '[Common Parameters](#-common-parameters). Thresholds left unset fall back to',
+           '[Common Parameters](#common-parameters). Thresholds left unset fall back to',
            '`kosty.yaml` `thresholds:` and then to the check default.', '']
     for name in sorted(cli.commands):
         command = cli.commands[name]

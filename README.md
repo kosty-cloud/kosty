@@ -1,23 +1,22 @@
-# 💰 Kosty - AWS Cost Optimization & Security Audit CLI Tool
+# Kosty — AWS Cost Optimization & Security Audit CLI
 
 <div align="center">
 
-![Kosty Logo](https://img.shields.io/badge/💰-Kosty-blue?style=for-the-badge)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=flat-square&logo=python)](https://python.org)
 [![AWS](https://img.shields.io/badge/AWS-Compatible-orange?style=flat-square&logo=amazon-aws)](https://aws.amazon.com)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](https://github.com/kosty-cloud/kosty/blob/main/LICENSE)
 
-> 🧩 **v3.13.1 — Modular Platform** — Plugin-based engine. 151 checks, 32 services, fully extensible. Every command — full audit and per-service — runs through one scan engine. [Architecture guide →](https://github.com/kosty-cloud/kosty/blob/main/docs/ARCHITECTURE_V3.md)
+> **v3.13.1 — modular platform.** Plugin-based engine: 151 checks across 32 services. Every command — full audit and per-service — runs through one scan engine. [Architecture guide →](https://github.com/kosty-cloud/kosty/blob/main/docs/ARCHITECTURE_V3.md)
 
 **Scan 32 AWS services. Find cost waste. Detect security gaps. Audit GenAI workloads. One command.**
 
-[Quick Start](#-quick-start) • [Key Features](#-key-features) • [Service Coverage](#-service-coverage) • [Documentation](https://github.com/kosty-cloud/kosty/blob/main/docs/DOCUMENTATION.md)
+[Quick Start](#quick-start) • [Key Features](#key-features) • [Service Coverage](#service-coverage) • [Documentation](https://github.com/kosty-cloud/kosty/blob/main/docs/DOCUMENTATION.md)
 
 </div>
 
 ---
 
-## ⚡ Why Kosty
+## Why Kosty
 
 🌐 **External Attack Surface Mapping** — scan 17 resource types, classify exposure as unprotected / partially protected / protected
 
@@ -33,7 +32,7 @@
 
 ---
 
-## 🎯 Quick Start
+## Quick Start
 
 ```bash
 pip install kosty
@@ -58,7 +57,7 @@ kosty audit --organization --max-workers 20 --output all
 
 ---
 
-## 📊 Visual Dashboard
+## Visual Dashboard
 
 ![Kosty Dashboard](https://raw.githubusercontent.com/kosty-cloud/kosty/main/dashboard/kosty-dashboard-header.png)
 
@@ -82,9 +81,9 @@ service filtering, and per-finding detail. Two generated demo reports
 
 ---
 
-## 🚀 Key Features
+## Key Features
 
-### 🌐 Attack Surface Mapping
+### Attack Surface Mapping
 
 Map publicly exposed resources and evaluate protections — ALB / NLB / Classic LB, EC2, S3, RDS, API Gateway, Lambda URLs, CloudFront, OpenSearch, Redshift, EKS, ECR Public repositories, SNS, SQS, and public RDS / Aurora / EBS snapshots (private ECR repository policies and public AMIs are not checked).
 
@@ -105,7 +104,7 @@ counts as open to the internet); encryption, HTTPS / TLS, throttling, audit logg
 private endpoint, geo restriction, and a load balancer's security groups open on its listener
 ports (its purpose), absent (NLB) or unreadable are shown but not rated.
 
-### 🔐 Security Audit
+### Security Audit
 
 105 security checks (151 checks in all, 46 of them cost checks). Highlights:
 
@@ -121,9 +120,9 @@ kosty waf audit
 kosty apigateway security-audit
 ```
 
-### 🤖 AI/ML Audit
+### AI/ML Audit
 
-Dedicated `kosty ai` command for Bedrock and SageMaker workloads. Catches the invisible waste and security gaps that standard audits miss.
+Dedicated `kosty ai` command for Bedrock and SageMaker workloads.
 
 ```bash
 kosty ai audit                              # full Bedrock + SageMaker
@@ -136,7 +135,7 @@ kosty ai sagemaker check-idle-endpoints     # endpoints billed with zero invocat
 
 **SageMaker** (8 checks) — idle endpoints, zombie notebooks, Spot training, checkpointing, Inference Components, VPC endpoints, internet access, root access
 
-### 💰 Cost Optimization
+### Cost Optimization
 
 Dollar savings for 10 services — not just recommendations, estimated monthly amounts:
 
@@ -160,7 +159,7 @@ open dashboard/index.html   # visualize savings
 
 ---
 
-## 📊 Service Coverage
+## Service Coverage
 
 **32 services**, organized by category:
 
@@ -185,7 +184,7 @@ Full check list per service → [docs/SERVICES.md](https://github.com/kosty-clou
 
 ---
 
-## 🔧 Installation
+## Installation
 
 ```bash
 # PyPI (recommended) — requires Python 3.10+
@@ -213,7 +212,7 @@ git clone https://github.com/kosty-cloud/kosty.git && cd kosty && pip install -e
 
 ---
 
-## ⚙️ Configuration
+## Configuration
 
 ```yaml
 # kosty.yaml
@@ -251,7 +250,7 @@ Full configuration guide → [docs/CONFIGURATION.md](https://github.com/kosty-cl
 
 ---
 
-## 📖 Documentation
+## Documentation
 
 | Guide | Description |
 |-------|-------------|
@@ -266,7 +265,7 @@ Full configuration guide → [docs/CONFIGURATION.md](https://github.com/kosty-cl
 
 ---
 
-## 🤝 Contributing
+## Contributing
 
 1. **Report Issues** — [Open an issue](https://github.com/kosty-cloud/kosty/issues)
 2. **Add Checks** — Follow the plugin pattern in [`kosty/providers/aws/services/`](https://github.com/kosty-cloud/kosty/blob/main/docs/ARCHITECTURE_V3.md). After adding a plugin, run `python scripts/generate_manifest.py` to update the integrity manifest.
@@ -274,7 +273,7 @@ Full configuration guide → [docs/CONFIGURATION.md](https://github.com/kosty-cl
 
 ---
 
-## 💼 Professional Services
+## Professional Services
 
 Free 30-minute assessment to discuss your AWS setup.
 
@@ -282,14 +281,12 @@ Free 30-minute assessment to discuss your AWS setup.
 
 ---
 
-## 📄 License
+## License
 
 MIT License — see [LICENSE](https://github.com/kosty-cloud/kosty/blob/main/LICENSE)
 
 <div align="center">
 
-**💰 Save money. Secure infrastructure. Ship faster.**
-
-⭐ Star this repo if Kosty saved you money
+[kosty.cloud](https://kosty.cloud?utm_source=github&utm_medium=readme) · [Documentation](https://github.com/kosty-cloud/kosty/blob/main/docs/DOCUMENTATION.md) · [Report an issue](https://github.com/kosty-cloud/kosty/issues)
 
 </div>
