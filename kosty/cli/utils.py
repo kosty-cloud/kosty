@@ -14,6 +14,7 @@ from ..core.config import (AGE_DAYS_MAX, ConfigManager, DEFAULT_MAX_WORKERS, bla
                            config_save_to_problem, save_to_problem,
                            resolve_run_settings)
 from ..core.models import PRICING_BASIS, PRICING_BASIS_LINE
+from ..core.output_formats import ALL_FORMATS, findings_to_junit, writes_file, prints_console
 
 # Bounds shared by every --max-workers option (kosty.yaml enforces the same).
 MAX_WORKERS_RANGE = click.IntRange(1, 200)
@@ -60,7 +61,7 @@ def common_options(f):
     across all 30+ commands without repeating the definitions.
     """
     f = click.option('--profile', callback=nonempty_option, help='Configuration profile to use')(f)
-    f = click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
+    f = click.option('--output', default=None, type=click.Choice(list(ALL_FORMATS)),
                      help='Output format (default: output in kosty.yaml, else console)')(f)
     f = click.option('--save-to', callback=nonempty_save_to,
                      help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')(f)
@@ -322,8 +323,8 @@ def resolve_output(ctx, config_manager, output, save_to):
     chosen = (output or group_args(ctx).get('output')
               or (getattr(config_manager, 'file_config', {}).get('output') if config_manager else None))
     output = implied_output(chosen, save_to)
-    if output not in ('console', 'json', 'csv', 'all'):
-        print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
+    if output not in ALL_FORMATS:
+        print(f"\n❌ Configuration error: invalid output '{output}' ({', '.join(ALL_FORMATS)})",
               file=sys.stderr)
         ctx.exit(1)
     return output, config_save_to_or_exit(ctx, config_manager, save_to)
@@ -581,14 +582,14 @@ def report_scan_errors(errors, debug=False) -> list:
 def save_to_notice(save_to, output) -> None:
     """--save-to with console output writes nothing: say so instead of doing nothing."""
     import sys
-    if save_to and output == 'console':
+    if save_to and not writes_file(output):
         print(f"ℹ️  --save-to {save_to} is ignored: the output is console (no report is written); "
               f"use --output json, csv or all.", file=sys.stderr)
 
 
 def verbose_notice(verbose, output) -> None:
     """--verbose only changes the console output: say so instead of doing nothing."""
-    if verbose and output not in ('console', 'all'):
+    if verbose and not prints_console(output):
         print(f"ℹ️  --verbose only changes the console output (--output console or all); "
               f"the {output} report always holds every field.")
 
@@ -799,7 +800,7 @@ def validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=None)
     """Probe --save-to before scanning (exit 1 when unusable), as `kosty audit` does."""
     import asyncio
     import sys
-    if not save_to or output not in ('json', 'csv', 'all'):
+    if not save_to or not writes_file(output):
         return
     from ..core.storage import StorageManager
     try:
@@ -855,7 +856,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
     total = len(items)
     saved = True
 
-    if output == 'console' or output == 'all':
+    if prints_console(output):
         if total == 0 and errors:
             # Not a clean bill of health: some checks or accounts could not run.
             from ..core.exit_codes import NOT_SCANNED_MARKER, failed_check_count
@@ -888,7 +889,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
 
     # One name (timestamp, account) for the JSON and the CSV of one run.
     timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-    account_id = _report_account(items, organization, session) if output in ('json', 'csv', 'all') else None
+    account_id = _report_account(items, organization, session) if writes_file(output) else None
     first = 1   # the suffix the JSON got (another run's report at its name): the CSV tries it first
     if output in ['json', 'all']:
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.json"
@@ -916,6 +917,16 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
             print(f"📊 CSV report saved: {dest}" + ("" if items else " (0 findings)"))
         except _save_errors() as e:
             print(not_saved_line('CSV', e), file=sys.stderr)
+            saved = False
+
+    if output == 'junit':   # additive, explicit — never implied by 'all'
+        filename = f"kosty_{service_name}_{account_id}_{timestamp}.xml"
+        content = findings_to_junit(items, datetime.now(timezone.utc))
+        try:
+            dest = _persist_report(content, filename, save_to, 'junit', allow_outside_cwd, session=session)
+            print(f"🧪 JUnit report saved: {dest}")
+        except _save_errors() as e:
+            print(not_saved_line('JUnit', e), file=sys.stderr)
             saved = False
     return saved
 
