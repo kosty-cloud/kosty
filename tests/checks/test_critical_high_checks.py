@@ -72,14 +72,18 @@ CASES = {
     # RestorableByUserIds=['all']: AWS returns only the public snapshots
     "aws-ebs-005": ("ebs.check_public_snapshots", "check_public_snapshots",
         [("ec2", "describe_snapshots", {"Snapshots": [{"SnapshotId": "snap-1"}]},
-          {"OwnerIds": [ACCOUNT_ID], "RestorableByUserIds": ["all"]})],
+          {"OwnerIds": [ACCOUNT_ID], "RestorableByUserIds": ["all"]}),
+         # no snapshot Block Public Access in the region: the public snapshot stays public
+         ("ec2", "get_snapshot_block_public_access_state", {"State": "unblocked"}, None)],
         [("ec2", "describe_snapshots", {"Snapshots": []},
           {"OwnerIds": [ACCOUNT_ID], "RestorableByUserIds": ["all"]})], "snap-1"),
     "aws-ecs-001": ("ecs.check_privileged_tasks", "check_privileged_tasks",
         [("ecs", "list_task_definition_families", {"families": ["web"]}, {"status": "ACTIVE"}),
+         ("ecs", "list_clusters", {"clusterArns": []}, None),   # no service runs an older revision
          ("ecs", "describe_task_definition", {"taskDefinition": {"family": "web", "containerDefinitions": [
              {"name": "c", "privileged": True}]}}, {"taskDefinition": "web"})],
         [("ecs", "list_task_definition_families", {"families": ["web"]}, {"status": "ACTIVE"}),
+         ("ecs", "list_clusters", {"clusterArns": []}, None),   # no service runs an older revision
          ("ecs", "describe_task_definition", {"taskDefinition": {"family": "web", "containerDefinitions": [
              {"name": "c", "privileged": False}]}}, {"taskDefinition": "web"})], None),
     "aws-iam-002": ("iam.check_root_access_keys", "check_root_access_keys",
@@ -91,11 +95,13 @@ CASES = {
     "aws-lb-002": ("lb.check_load_balancers", "check_http_without_redirect",
         [("elbv2", "describe_load_balancers", {"LoadBalancers": [LB]}, None),
          ("elbv2", "describe_listeners", {"Listeners": [{"Protocol": "HTTP", "Port": 80, "DefaultActions": [
-             {"Type": "forward"}]}]}, {"LoadBalancerArn": LB["LoadBalancerArn"]})],
+             {"Type": "forward"}]}]}, {"LoadBalancerArn": LB["LoadBalancerArn"]}),
+         ("elb", "describe_load_balancers", {"LoadBalancerDescriptions": []}, None)],
         [("elbv2", "describe_load_balancers", {"LoadBalancers": [LB]}, None),
          ("elbv2", "describe_listeners", {"Listeners": [{"Protocol": "HTTP", "Port": 80, "DefaultActions": [
              {"Type": "redirect", "RedirectConfig": {"Protocol": "HTTPS", "StatusCode": "HTTP_301"}}]}]},
-          {"LoadBalancerArn": LB["LoadBalancerArn"]})], "web"),
+          {"LoadBalancerArn": LB["LoadBalancerArn"]}),
+         ("elb", "describe_load_balancers", {"LoadBalancerDescriptions": []}, None)], "web"),
     "aws-rds-009": ("rds.check_unencrypted_storage", "check_unencrypted_storage",
         [("rds", "describe_db_instances", {"DBInstances": [dict(DB, StorageEncrypted=False)]}, None)],
         [("rds", "describe_db_instances", {"DBInstances": [dict(DB, StorageEncrypted=True)]}, None)], "db1"),
@@ -242,8 +248,13 @@ def test_waf_002_missing_managed_rules():
     assert _waf(complete) == []
 
 
-def _training_bucket(policy):
-    return _run("bedrock.check_cross_account_model_access", "check_cross_account_model_access", [
+def _training_bucket(policy, public=False):
+    usage = [("cloudwatch", "list_metrics", {"Metrics": [{"Namespace": "AWS/Bedrock", "MetricName": "Invocations",
+                                                          "Dimensions": []}]}, {"Namespace": "AWS/Bedrock"})]
+    # the account's Block Public Access is read for a public policy only
+    pab = [("s3control", "get_public_access_block", "NoSuchPublicAccessBlockConfiguration",
+            {"AccountId": ACCOUNT_ID})] if public else []
+    return _run("bedrock.check_cross_account_model_access", "check_cross_account_model_access", usage + pab + [
         ("bedrock", "list_custom_models", {"modelSummaries": [{
             "modelArn": "arn:aws:bedrock:us-east-1:1:custom-model/m", "modelName": "m", "creationTime": NOW,
             "baseModelArn": "arn:aws:bedrock:us-east-1::foundation-model/x", "baseModelName": "x"}]}, None),
@@ -251,12 +262,13 @@ def _training_bucket(policy):
                                          "creationTime": NOW, "trainingDataConfig": {"s3Uri": "s3://train-data/x"}},
          {"modelIdentifier": "m"}),
         ("s3", "get_bucket_policy", {"Policy": json.dumps(policy)}, {"Bucket": "train-data"}),
-    ])
+    ] + ([("s3", "get_public_access_block", "NoSuchPublicAccessBlockConfiguration",   # no bucket BPA either
+           {"Bucket": "train-data"})] if public else []))
 
 
 def test_bedrock_010_training_bucket_open_to_everyone():
     open_policy = {"Statement": [{"Effect": "Allow", "Principal": "*", "Action": "s3:GetObject", "Resource": "*"}]}
-    assert _training_bucket(open_policy) == ["train-data"]
+    assert _training_bucket(open_policy, public=True) == ["train-data"]
     scoped = {"Statement": [{"Effect": "Allow", "Principal": {"AWS": f"arn:aws:iam::{ACCOUNT_ID}:root"},
                              "Action": "s3:GetObject", "Resource": "*"}]}
     assert _training_bucket(scoped) == []

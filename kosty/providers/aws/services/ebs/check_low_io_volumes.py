@@ -8,6 +8,7 @@ from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
 from kosty.core.config import resolve_threshold
+from kosty.providers.aws.services._pricing import ADAPTIVE_EBS_TYPES
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -49,7 +50,7 @@ def check_low_io_volumes(session: 'boto3.Session', region: str, days=7, **kwargs
                         resource_id=vol['VolumeId'], region=region, account_id=account_id,
                         issue=f"Low I/O volume ({iops:.2g} IOPS average over {days} days)",
                         severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                        risk="Oversized — consider smaller volume or downgrade type",
+                        risk=_low_io_advice(vol),
                     ))
             except Exception as _exc:
                 handle_check_error(_exc)
@@ -57,3 +58,27 @@ def check_low_io_volumes(session: 'boto3.Session', region: str, days=7, **kwargs
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _low_io_advice(vol) -> str:
+    """What can actually be done with a quiet volume.
+
+    An EBS volume only grows (Elastic Volumes), and a snapshot restores at
+    its size or larger: a smaller volume means copying the data to a new one.
+    An Adaptive volume (gp3a, io2a) is billed for the data it holds and its
+    provisioned IOPS (and gp3a throughput), not its size: a smaller copy saves nothing (EBS User
+    Guide, "Amazon EBS General Purpose SSD volumes" / "Provisioned IOPS SSD volumes").
+    st1 / sc1 (HDD) start at 125 GiB and cannot be boot volumes.
+    """
+    if vol.get('VolumeType') in ADAPTIVE_EBS_TYPES:
+        # gp3a bills its provisioned throughput too; io2a's comes with its IOPS
+        performance = "IOPS and throughput" if vol['VolumeType'] == 'gp3a' else "IOPS"
+        advice = ("Little I/O: check its data is still needed. Adaptive volume: billed for the data it holds,"
+                  " not its size (a smaller volume saves nothing; data deleted with TRIM stops being billed),"
+                  f" and for its provisioned {performance}: lower them if they are not needed")
+    else:
+        advice = ("Little I/O: check its data is still needed. An EBS volume cannot shrink (a snapshot restores"
+                  " at its size or larger): to make it smaller, copy the data to a new, smaller volume")
+    if vol.get('VolumeType') not in ('st1', 'sc1') and (vol.get('Size') or 0) >= 125:
+        advice += "; cold data costs less on sc1 / st1 (HDD), except a boot volume (not supported)"
+    return advice + ". Volume of a stopped instance: see ec2-001"

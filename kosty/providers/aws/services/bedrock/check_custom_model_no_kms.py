@@ -11,6 +11,9 @@ if TYPE_CHECKING:  # annotations only
 @register_check(check_id="aws-bedrock-006", service="Bedrock", provider="aws", finding_type=FindingType.SECURITY, description="Check if custom models are encrypted with customer-managed KMS")
 def check_custom_model_no_kms(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag custom models relying on AWS-managed encryption only."""
+    from kosty.providers.aws.services.bedrock._usage import bedrock_used
+    if not bedrock_used(session, region):
+        return []   # no custom model, no invocation (or no Bedrock in this region)
     bedrock = session.client('bedrock', region_name=region)
     account_id = get_account_id(session)
     findings = []

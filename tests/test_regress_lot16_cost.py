@@ -99,12 +99,18 @@ def _rds(identifier="db1", klass="db.m5.large", created=OLD, **extra):
 def test_new_rds_instance_is_not_idle(created, flagged):
     from kosty.providers.aws.services.rds.check_idle_instances import check_idle_instances
     aws = StubbedAWS()
-    aws.stub("rds").add_response("describe_db_instances", {"DBInstances": [_rds(created=created)]})
+    rds = aws.stub("rds")
+    rds.add_response("describe_db_instances", {"DBInstances": [_rds(created=created)]})
     aws.stub("cloudwatch")
     if flagged:
+        rds.add_response("describe_blue_green_deployments", {"BlueGreenDeployments": []}, {})   # lot 163
         stub_metric_data(aws.stub("cloudwatch"), [("AWS/RDS", "CPUUtilization",
                                                    [{"Name": "DBInstanceIdentifier", "Value": "db1"}])],
                          [[1.0]], 3600, "Average")
+        # 3.13.1: idle also needs no connection
+        stub_metric_data(aws.stub("cloudwatch"), [("AWS/RDS", "DatabaseConnections",
+                                                   [{"Name": "DBInstanceIdentifier", "Value": "db1"}])],
+                         [[0.0]], 3600, "Maximum")
     with aws:
         findings = check_idle_instances(session=aws.session, region=aws.region)
     assert bool(findings) is flagged

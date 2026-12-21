@@ -80,7 +80,9 @@ VPCE_DENY = {"Effect": "Deny", "Principal": "*", "Action": "execute-api:Invoke",
 @pytest.mark.parametrize("deny,public", [
     (VPCE_DENY, False),                                                          # AWS-documented private API policy
     (dict(VPCE_DENY, Condition={"NotIpAddress": {"aws:SourceIp": ["130.176.0.0/16", "15.158.0.0/16"]}}), False),
-    (dict(VPCE_DENY, Condition={"StringNotEqualsIfExists": {"aws:SourceVpce": "vpce-1a2b3c4d"}}), True),
+    # IfExists on a negated operator also denies callers without the key: still restricting
+    # (3.13.1; this case wrongly expected "public" before)
+    (dict(VPCE_DENY, Condition={"StringNotEqualsIfExists": {"aws:SourceVpce": "vpce-1a2b3c4d"}}), False),
     (dict(VPCE_DENY, Condition={"StringNotLike": {"aws:SourceVpce": "vpce-*"}}), True),   # any endpoint
     (dict(VPCE_DENY, Condition={"StringNotEquals": {"aws:SourceVpce": "vpce-1a2b3c4d"},
                                 "Bool": {"aws:SecureTransport": "false"}}), True),        # only denies HTTP

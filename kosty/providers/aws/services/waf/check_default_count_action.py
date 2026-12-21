@@ -14,7 +14,7 @@ if TYPE_CHECKING:  # annotations only
     service="WAF",
     provider="aws",
     finding_type=FindingType.SECURITY,
-    description="Ensure critical managed rules are not set to Count mode",
+    description="Ensure critical managed rules are not set to Count (or Allow) mode",
 )
 def check_default_count_action(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag ACLs where critical rule groups log but don't block."""
@@ -33,19 +33,29 @@ def check_default_count_action(session: 'boto3.Session', region: str, **kwargs) 
                         action = rule.get('OverrideAction', {}) or {}
                         # Count can be set on the whole group (OverrideAction)
                         # or rule by rule (RuleActionOverrides / ExcludedRules).
-                        counted = [o.get('Name') for o in mgr.get('RuleActionOverrides', []) or []
-                                   if 'Count' in (o.get('ActionToUse') or {})]
+                        overrides = mgr.get('RuleActionOverrides', []) or []
+                        counted = [o.get('Name') for o in overrides if 'Count' in (o.get('ActionToUse') or {})]
                         counted += [r.get('Name') for r in mgr.get('ExcludedRules', []) or []]
+                        # A rule overridden to Allow lets the requests it matches through, worse than
+                        # Count, which still lets the other rules block them (lot 188).
+                        allowed = [o.get('Name') for o in overrides if 'Allow' in (o.get('ActionToUse') or {})]
                         whole_group = 'Count' in action or 'count' in action
-                        if whole_group or counted:
-                            what = ('set to Count instead of Block' if whole_group
-                                    else f"has {len(counted)} rule(s) overridden to Count")
+                        if whole_group or counted or allowed:
+                            if whole_group:
+                                what = 'set to Count instead of Block'
+                            elif not allowed:
+                                what = f"has {len(counted)} rule(s) overridden to Count"
+                            elif not counted:
+                                what = f"has {len(allowed)} rule(s) overridden to Allow"
+                            else:
+                                what = f"has {len(counted)} rule(s) overridden to Count and {len(allowed)} to Allow"
                             findings.append(Finding(
                                 check_id="aws-waf-005", service="WAF",
                                 resource_id=acl['Name'], region=acl_region, account_id=account_id,
                                 issue=f'Rule group "{mgr["Name"]}" {what}',
                                 severity=Severity.HIGH, finding_type=FindingType.SECURITY,
-                                risk="Attacks logged but not blocked — false sense of security",
+                                risk=("Attacks the rules match are let through, not blocked" if allowed and not whole_group
+                                      else "Attacks logged but not blocked — false sense of security"),
                                 arn=acl['ARN'],
                             ))
             except Exception as _exc:

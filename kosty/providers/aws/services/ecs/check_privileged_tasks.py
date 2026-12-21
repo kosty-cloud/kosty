@@ -33,14 +33,19 @@ def check_privileged_tasks(session: 'boto3.Session', region: str, **kwargs) -> L
     except Exception as _exc:
         handle_check_error(_exc)
     try:
-        for cluster in iter_items(ecs, 'list_clusters', 'clusterArns'):
+        clusters = list(iter_items(ecs, 'list_clusters', 'clusterArns'))
+    except Exception as _exc:
+        handle_check_error(_exc)
+        clusters = []
+    for cluster in clusters:
+        try:   # one cluster deleted meanwhile does not hide the others' revisions
             arns = list(iter_items(ecs, 'list_services', 'serviceArns', cluster=cluster))
             for start in range(0, len(arns), 10):  # DescribeServices takes 10 services
                 for svc in ecs.describe_services(cluster=cluster, services=arns[start:start + 10]).get('services', []):
                     if svc.get('taskDefinition'):
                         targets.append((svc['taskDefinition'], None))
-    except Exception as _exc:
-        handle_check_error(_exc)
+        except Exception as _exc:
+            handle_check_error(_exc)
 
     asked, described = set(), set()
     for ref, family in targets:

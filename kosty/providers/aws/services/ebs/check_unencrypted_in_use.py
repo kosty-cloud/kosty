@@ -23,14 +23,28 @@ def check_unencrypted_in_use(session: 'boto3.Session', region: str, **kwargs) ->
         ]):
             if excluded_by_tags(vol, kwargs):
                 continue
-            instance_id = vol['Attachments'][0]['InstanceId'] if vol['Attachments'] else 'N/A'
             findings.append(Finding(
                 check_id="aws-ebs-004", service="EBS",
                 resource_id=vol['VolumeId'], region=region, account_id=account_id,
-                issue=f"Unencrypted volume attached to {instance_id}",
+                issue=f"Unencrypted volume attached to {_attached_to(vol.get('Attachments') or [])}",
                 severity=Severity.HIGH, finding_type=FindingType.SECURITY,
                 risk="Data at rest not protected",
             ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _attached_to(attachments) -> str:
+    """What the volume is attached to: its instances (several with Multi-Attach), or the AWS-managed
+    resource of an attachment without instance (an ECS Fargate task's volume has no InstanceId but
+    an AssociatedResource and InstanceOwningService, EC2 API Reference, VolumeAttachment), which
+    raised KeyError and ended the region's loop (lot 188)."""
+    if not attachments:
+        return 'N/A'
+    instances = [a['InstanceId'] for a in attachments if a.get('InstanceId')]
+    if instances:
+        return ', '.join(instances)
+    managed = next((a.get('AssociatedResource') or a.get('InstanceOwningService') for a in attachments
+                    if a.get('AssociatedResource') or a.get('InstanceOwningService')), None)
+    return 'an AWS-managed resource' + (f' ({managed})' if managed else '')

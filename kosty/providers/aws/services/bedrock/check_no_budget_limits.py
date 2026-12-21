@@ -33,7 +33,7 @@ def check_no_budget_limits(session: 'boto3.Session', region: str, **kwargs) -> L
         has_bedrock = any(
             'bedrock' in b.get('BudgetName', '').lower()
             or any('bedrock' in str(f).lower() for f in b.get('CostFilters', {}).values())
-            or 'bedrock' in json.dumps(b.get('FilterExpression', {}), default=str).lower()
+            or 'bedrock' in json.dumps(_without_not(b.get('FilterExpression', {})), default=str).lower()
             for b in all_budgets
         )
         if not has_bedrock:
@@ -47,3 +47,13 @@ def check_no_budget_limits(session: 'boto3.Session', region: str, **kwargs) -> L
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _without_not(expression):
+    """A budget FilterExpression without its Not branches: a budget that
+    excludes Bedrock does not track Bedrock spend."""
+    if isinstance(expression, dict):
+        return {k: _without_not(v) for k, v in expression.items() if k != 'Not'}
+    if isinstance(expression, list):
+        return [_without_not(v) for v in expression]
+    return expression

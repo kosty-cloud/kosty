@@ -33,6 +33,16 @@ def _cloudtrail(region, trails, logging=None):
     ct.add_response("describe_trails", {"trailList": trails}, {"includeShadowTrails": True})
     for trail, is_logging in zip(trails, logging or []):
         ct.add_response("get_trail_status", {"IsLogging": is_logging}, {"Name": trail["TrailARN"]})
+    logging_trails = [t for t, is_logging in zip(trails, logging or []) if is_logging]
+    if logging_trails:
+        # the first logging trail records read and write management events (the
+        # default selector): it covers the region
+        ct.add_response("get_event_selectors", {
+            "TrailARN": logging_trails[0]["TrailARN"],
+            "EventSelectors": [{"ReadWriteType": "All", "IncludeManagementEvents": True}]},
+            {"TrailName": logging_trails[0]["TrailARN"]})
+    else:   # no trail logs: the CloudTrail Lake event data stores are read (lot 179), none here
+        ct.add_response("list_event_data_stores", {"EventDataStores": []}, {})
     with aws:
         return check_not_enabled(session=aws.session, region=region)
 
@@ -71,6 +81,7 @@ def _custom_model(kms_arn=None):
     if kms_arn:
         detail["modelKmsKeyArn"] = kms_arn
     bedrock.add_response("get_custom_model", detail, {"modelIdentifier": "m1"})
+    aws.bedrock_in_use()
     with aws:
         return check_custom_model_no_kms(session=aws.session, region=aws.region)
 
@@ -89,6 +100,7 @@ def test_bedrock_inference_profiles_ignore_system_profiles():
     aws = StubbedAWS()
     aws.stub("bedrock").add_response("list_inference_profiles", {"inferenceProfileSummaries": []},
                                      {"typeEquals": "APPLICATION", "maxResults": 1})
+    aws.bedrock_in_use()
     with aws:
         assert len(check_no_inference_profiles(session=aws.session, region=aws.region)) == 1
 
@@ -162,6 +174,7 @@ def test_more_deprecated_tls_policies_are_flagged(policy):
     elb.add_response("describe_load_balancers", {"LoadBalancers": [lb]})
     elb.add_response("describe_listeners", {"Listeners": [{"SslPolicy": policy, "Port": 443}]},
                      {"LoadBalancerArn": lb["LoadBalancerArn"]})
+    aws.no_classic_load_balancers()
     with aws:
         assert len(check_deprecated_tls(session=aws.session, region=aws.region)) == 1
 
@@ -207,8 +220,9 @@ def test_family_price_fallback_scales_with_size():
     as c5.large)."""
     from kosty.providers.aws.services._pricing import EC2_HOURLY, HOURS_PER_MONTH, ec2_monthly
     large = EC2_HOURLY['c5.large']
-    assert 'c5.24xlarge' not in EC2_HOURLY
-    assert ec2_monthly('c5.24xlarge') == pytest.approx(large * 48 * HOURS_PER_MONTH, rel=1e-3)
+    # c5.24xlarge is in the price list table since lot 190: a size it does not list
+    assert 'c5.48xlarge' not in EC2_HOURLY
+    assert ec2_monthly('c5.48xlarge') == pytest.approx(large * 96 * HOURS_PER_MONTH, rel=1e-3)
     assert ec2_monthly('c5.metal') >= max(p for t, p in EC2_HOURLY.items() if t.startswith('c5.')) * HOURS_PER_MONTH - 0.01
 
 
@@ -270,6 +284,10 @@ def _lambda_public(policy):
     lam = aws.stub("lambda")
     lam.add_response("list_functions", {"Functions": [{
         "FunctionName": "fn", "FunctionArn": f"arn:aws:lambda:us-east-1:{ACCOUNT_ID}:function:fn"}]})
+    # no alias, no published version: only the unqualified policy is read
+    lam.add_response("list_aliases", {"Aliases": []}, {"FunctionName": "fn"})
+    lam.add_response("list_versions_by_function", {"Versions": [{"FunctionName": "fn", "Version": "$LATEST"}]},
+                     {"FunctionName": "fn"})
     lam.add_response("get_policy", {"Policy": json.dumps(policy)}, {"FunctionName": "fn"})
     with aws:
         return check_public_functions(session=aws.session, region=aws.region)
@@ -351,6 +369,11 @@ def test_elasticache_preferred_transit_mode_is_flagged():
     aws.stub("elasticache").add_response("describe_replication_groups", {"ReplicationGroups": [
         {"ReplicationGroupId": "rg", "TransitEncryptionEnabled": True, "TransitEncryptionMode": "preferred"},
         {"ReplicationGroupId": "ok", "TransitEncryptionEnabled": True, "TransitEncryptionMode": "required"},
+    ]})
+    # the groups' nodes only (no standalone cluster): already read through their group
+    aws.stub("elasticache").add_response("describe_cache_clusters", {"CacheClusters": [
+        {"CacheClusterId": "rg-001", "ReplicationGroupId": "rg"},
+        {"CacheClusterId": "ok-001", "ReplicationGroupId": "ok"},
     ]})
     with aws:
         findings = check_no_encryption_in_transit(session=aws.session, region=aws.region)
@@ -471,6 +494,7 @@ def test_s3_wildcard_policy_with_vpce_condition_is_not_public():
     s3.add_response("get_bucket_policy", {"Policy": json.dumps({"Statement": [{
         "Effect": "Allow", "Principal": "*", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::b1/*",
         "Condition": {"StringEquals": {"aws:SourceVpce": "vpce-123"}}}]})}, {"Bucket": "b1"})
+    aws.no_account_public_access_block()
     with aws:
         assert check_wildcard_policy(session=aws.session, region=aws.region) == []
 
@@ -533,7 +557,7 @@ def test_ec2_recent_ami_via_source_instance_id_counts_as_backup():
     aws = StubbedAWS()
     ec2 = aws.stub("ec2")
     ec2.add_response("describe_images", {"Images": [{
-        "ImageId": "ami-1", "SourceInstanceId": "i-1",
+        "ImageId": "ami-1", "SourceInstanceId": "i-1", "State": "available",
         "CreationDate": NOW.strftime('%Y-%m-%dT%H:%M:%S.000Z')}]}, {"Owners": ["self"]})
     ec2.add_response("describe_instances", {"Reservations": [{"Instances": [{"InstanceId": "i-1"}]}]},
                      {"Filters": [{"Name": "instance-state-name",

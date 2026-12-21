@@ -1,18 +1,21 @@
-# 📖 Kosty Documentation
+# Kosty Documentation
 
-## 🎯 Overview
+## Overview
 
-Kosty is a comprehensive AWS cost optimization and security audit CLI tool that helps you identify cost waste, security vulnerabilities, and compliance issues across 32 AWS services. With 151 checks and dedicated commands for attack surface mapping and AI/ML workload auditing, Kosty provides both high-level audits and granular individual checks for cost optimization and security hardening.
+Kosty is a read-only CLI that audits AWS accounts for cost waste and security issues — 151 checks across 32 services, plus dedicated commands for attack-surface mapping and AI/ML workload auditing. It runs both high-level audits and individual checks.
 
-### 🎯 What Kosty Audits
-- **💰 Cost Optimization**: Unused resources, oversized instances, idle services
-- **🔐 Security Vulnerabilities**: Public access, unencrypted storage, open ports
-- **🛡️ Compliance Issues**: Old access keys, weak configurations, policy violations
+### What Kosty audits
+- **Cost**: unused resources, oversized instances, idle services
+- **Security**: public access, unencrypted storage, open ports
+- **Compliance**: old access keys, weak configurations, policy violations
 
-## 🔧 Installation
+## Installation
 
 ### Prerequisites
-- Python 3.10 or higher
+- Python 3.10 or higher (click 8.0.x or newer). With click 8.0.x and Python configured for
+  ASCII, `LC_ALL=C` with `PYTHONUTF8=0`, click stops at start ("Python was configured to use
+  ASCII"): use a UTF-8 locale such as `LC_ALL=C.UTF-8`, set `PYTHONUTF8=1`, or upgrade to
+  click 8.1+. Plain `LC_ALL=C`, `LC_ALL=POSIX` or `LANG=C` work: Python turns UTF-8 mode on there.
 - AWS CLI configured with appropriate credentials
 
 ### Quick Installation (Recommended)
@@ -34,7 +37,7 @@ cd kosty
 pip install -e .
 ```
 
-## 🚀 AWS Credentials Setup
+## AWS Credentials Setup
 
 ### Option 1: AWS CLI Configuration
 ```bash
@@ -71,15 +74,20 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "ec2:DescribeSecurityGroups",
                 "ec2:DescribeSnapshots",
                 "ec2:DescribeSubnets",
+                "ec2:DescribeVerifiedAccessInstanceWebAclAssociations",
                 "ec2:DescribeVolumes",
                 "ec2:DescribeVpcEndpoints",
                 "ec2:DescribeVpcs",
+                "ec2:GetSnapshotBlockPublicAccessState",
                 "rds:Describe*",
                 "s3:ListAllMyBuckets",
                 "s3:ListBucket",
                 "s3:ListBucketMultipartUploads",
                 "s3:ListBucketVersions",
                 "s3:GetAccountPublicAccessBlock",
+                "s3:GetAccessPoint",
+                "s3:GetAccessPointPolicyStatus",
+                "s3:ListAccessPoints",
                 "s3:GetBucketAcl",
                 "s3:GetBucketLocation",
                 "s3:GetBucketLogging",
@@ -96,12 +104,14 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "lambda:List*",
                 "lambda:GetPolicy",
                 "elasticloadbalancing:Describe*",
+                "elasticloadbalancing:ListProxyWafAssociations",
                 "route53:List*",
                 "cloudwatch:Describe*",
                 "cloudwatch:List*",
                 "cloudwatch:GetMetricStatistics",
                 "cloudwatch:GetMetricData",
                 "cloudfront:ListDistributions",
+                "cloudfront:ListDistributionTenantsByCustomization",
                 "logs:DescribeLogGroups",
                 "backup:List*",
                 "backup:GetBackupPlan",
@@ -112,18 +122,25 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "wafv2:ListResourcesForWebACL",
                 "wafv2:GetWebACL",
                 "wafv2:GetLoggingConfiguration",
+                "appsync:ListResourcesForWebACL",
+                "cognito-idp:ListResourcesForWebACL",
+                "apprunner:ListAssociatedServicesForWebAcl",
+                "amplify:ListResourcesForWebACL",
+                "amplifygen3:ListResourcesForWebACL",
+                "bedrock-agentcore:GatewayListResourcesForWebACL",
                 "cloudtrail:DescribeTrails",
+                "cloudtrail:GetEventSelectors",
                 "cloudtrail:GetTrailStatus",
+                "cloudtrail:GetEventDataStore",
+                "cloudtrail:ListEventDataStores",
                 "guardduty:List*",
                 "guardduty:Get*",
                 "config:Describe*",
                 "secretsmanager:List*",
-                "secretsmanager:Describe*",
                 "kms:List*",
                 "kms:Describe*",
                 "kms:GetKeyRotationStatus",
                 "acm:List*",
-                "acm:Describe*",
                 "elasticache:Describe*",
                 "sns:ListTopics",
                 "sns:GetTopicAttributes",
@@ -140,6 +157,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "bedrock:ListInferenceProfiles",
                 "bedrock:ListProvisionedModelThroughputs",
                 "bedrock:GetCustomModel",
+                "bedrock:GetInferenceProfile",
                 "bedrock:GetModelInvocationLoggingConfiguration",
                 "sagemaker:List*",
                 "sagemaker:Describe*",
@@ -150,7 +168,6 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "es:Describe*",
                 "redshift:Describe*",
                 "organizations:ListAccounts",
-                "organizations:DescribeOrganization",
                 "organizations:DescribeEffectivePolicy",
                 "sts:GetCallerIdentity",
                 "servicequotas:ListServiceQuotas"
@@ -192,19 +209,42 @@ The three statements:
   for the services whose wildcards would also read data (EC2 `DescribeInstanceAttribute`
   returns user data, Bedrock `Get*` agent sessions, SSM `List*` command output, WAF
   `GetSampledRequests` request samples, CloudTrail `GetQueryResults` events).
+  `wafv2:ListResourcesForWebACL` also needs, for each resource type a Web ACL can protect,
+  that service's own list action (`ListResourcesForWebACL` of `appsync`, `cognito-idp`,
+  `amplify` and `amplifygen3`, `apprunner:ListAssociatedServicesForWebAcl`, `ec2:DescribeVerifiedAccessInstanceWebAclAssociations`,
+  `elasticloadbalancing:ListProxyWafAssociations`, `bedrock-agentcore:GatewayListResourcesForWebACL`;
+  ALB is covered by `elasticloadbalancing:Describe*`); a CloudFront-scope ACL is also looked up in
+  the CloudFront distributions (`cloudfront:ListDistributions`) and distribution tenants
+  (`cloudfront:ListDistributionTenantsByCustomization`): without one, `aws-waf-001` cannot tell
+  whether an ACL is attached and records the access error instead of a finding.
 - `KostyApiGatewayRead`: `apigateway:GET` only on REST / HTTP APIs and custom domains, not
   on API keys (`/apikeys`) or exports.
-- `KostyDeepLogsInsightsOptional`: only for `--deep` (`aws-bedrock-011`, `aws-bedrock-012`).
+- `KostyDeepLogsInsightsOptional`: only for `--deep` (`aws-bedrock-011`, `aws-bedrock-012`,
+  which scan the Bedrock invocation log group over the last 7 days, or `--days` on `kosty ai
+  bedrock check-model-sizing` / `check-batch-eligible`; Logs Insights bills per GB scanned).
   Omit it otherwise; to keep it narrow, set `logs:StartQuery`'s resource to your Bedrock
-  invocation log group (`arn:aws:logs:<region>:<account>:log-group:<group>:*`).
+  invocation log group (`arn:aws:logs:<region>:<account>:log-group:<group>:*`). Both checks
+  need invocation logging to CloudWatch Logs: logging to Amazon S3 only is reported as a
+  check that could not analyse (a warning, exit code unchanged). A model called through an
+  application inference profile is judged as the model the profile names
+  (`bedrock:GetInferenceProfile`, in `KostyReadOnlyAudit`). `aws-bedrock-011` judges the
+  premium Claude families (Opus, Sonnet, Mythos, Fable), not other providers' large models;
+  `aws-bedrock-012` counts only non-streaming calls (`Converse`, `InvokeModel`) of models the
+  Bedrock user guide lists as supporting batch inference (never a provisioned model; custom,
+  imported or unknown models are not judged), and its
+  baseline, the mean per active hour, can still flag an interactive service busy by day with
+  a trickle of calls the other hours: check that the calls can wait before moving them.
 
-Upgrading from 3.9 or earlier: this policy is narrower than the previous one (wildcards
-removed); a role built from the old one keeps working. In [organization mode](#-organization-mode) the identity that runs Kosty
+Upgrading: a role built from an older policy does not keep working as is. This policy is
+narrower than the 3.9 one (wildcards removed), but it grants actions older policies did not:
+add the new IAM permissions named in the [release notes](RELEASE_NOTES.md) of each version
+since yours (3.13.1 adds 17 to the 3.13.0 policy, among them the `aws-waf-001` actions above),
+or the checks that call them record an AccessDenied and the run exits 4. In [organization mode](#organization-mode) the identity that runs Kosty
 also needs `sts:AssumeRole` on the cross-account role of each member account
 (`arn:aws:iam::*:role/OrganizationAccountAccessRole`, or the `--cross-account-role` you pass),
 and that role needs the policy above.
 
-## 🏢 Organization Mode
+## Organization Mode
 
 ### Setup
 To scan across your entire AWS Organization:
@@ -237,13 +277,13 @@ as `kosty audit --organization`: Kosty validates Organizations access, lists the
 accounts, skips the accounts excluded in `kosty.yaml`, assumes `--cross-account-role` in each
 one, and runs the selected checks there. `--org-admin-account-id` works the same way.
 
-## 💾 Custom Storage Locations
+## Custom Storage Locations
 
 ### Overview
-Kosty supports saving reports to multiple storage types with the `--save-to` parameter:
-- **S3 Buckets**: Enterprise cloud storage with encryption
-- **Local Paths**: Local file system directories
-- **Network Shares**: Windows UNC paths and Linux/macOS network mounts
+The `--save-to` parameter writes reports to one of three destination types:
+- **S3**: `s3://bucket/prefix/` destinations (server-side encrypted)
+- **Local paths**: directories or specific files on the local filesystem
+- **Network shares**: Windows UNC paths and Linux/macOS network mounts
 
 Paths outside the current directory (absolute paths, network mounts, UNC shares) are refused
 unless `--allow-outside-cwd` is given (or `save_to_allow_outside: true` in `kosty.yaml`),
@@ -264,11 +304,8 @@ kosty audit --organization --save-to s3://org-audits/monthly/
 kosty ec2 check-oversized-instances --save-to s3://cost-reports/ec2/
 ```
 
-#### S3 Features
-- **Automatic Encryption**: AES256 server-side encryption applied automatically
-- **Access Validation**: Upfront validation of S3 bucket permissions
-- **Path Flexibility**: Support for bucket root or custom prefixes
-- **Error Handling**: Clear error messages for permission or bucket issues
+#### S3 notes
+Reports are written with AES256 server-side encryption, to the bucket root or a custom prefix. Write access is checked before the scan starts (see the permissions below).
 
 #### Required S3 Permissions
 ```json
@@ -312,12 +349,10 @@ kosty audit --save-to C:\\Reports\\AWS\\ --allow-outside-cwd
 kosty s3 audit --save-to ./reports/s3/
 ```
 
-#### Local Storage Features
-- **Automatic Directory Creation**: Creates directories if they don't exist
-- **Permission Validation**: Tests write access before starting scans
-- **Cross-Platform**: Works on Linux, macOS, and Windows
-- **Flexible Paths**: Support for both directory and specific file paths
-- **CWD Confinement**: Local `--save-to` paths are confined to the current working directory (and its subdirectories) by default; a destination resolving outside is rejected. Use `--allow-outside-cwd` (or set `save_to_allow_outside: true` in kosty.yaml) to opt out.
+#### Local storage notes
+Missing directories are created, write access is tested before the scan starts, and a path may be a directory or a specific file (Linux, macOS and Windows).
+
+By default a local `--save-to` path is confined to the current working directory and its subdirectories; a destination resolving outside is rejected. Pass `--allow-outside-cwd` (or set `save_to_allow_outside: true` in kosty.yaml) to opt out. Confinement covers every file written — the CSV beside an explicit report name, each `.sha256` sidecar, the `audit --profiles` reports. No file is written through a symbolic link planted at its name, even with `--allow-outside-cwd` (exit 1): a link at the report's name means the report is not saved; a link at its `.sha256` name means the report is written and kosty reports "<report> saved without its .sha256: …". With an explicit report name (`--save-to out/report.json`), a link, hard link, FIFO or directory at a name derived from the report name (its CSV sibling, each `.sha256`), a report name that is a loop or leads outside, and a hard link or FIFO at the report name are all refused before the scan; a network-share `--save-to` has them checked when written only. The `--save-to` value itself is your own path: a link there that resolves inside the current directory is followed, and an existing directory there is where the reports go.
 
 ### Network Share Storage
 ```bash
@@ -336,12 +371,8 @@ kosty rds audit --save-to /media/shared/rds-audit/ --allow-outside-cwd
 kosty audit --save-to /Volumes/SharedDrive/aws-audits/ --allow-outside-cwd
 ```
 
-#### Network Share Features
-- **Automatic Detection**: Detects network paths automatically
-- **Connectivity Validation**: Tests network connectivity with timeouts
-- **Timeout Management**: 10s validation, 30s write timeouts
-- **Cross-Platform**: Windows UNC, Linux/macOS mounts
-- **Error Handling**: Clear messages for network connectivity issues
+#### Network share notes
+Network paths (Windows UNC, Linux/macOS mounts) are detected automatically after `~` expansion, so `--save-to "~/reports"` with HOME on a share is treated as a network path. Connectivity is checked with timeouts: 10s to validate (resolving the path and testing whether it is a directory included — a hung NFS/SMB mount blocks these too) and 30s per write; the per-profile reports and summary of `audit --profiles` get the same treatment. A write that times out reports "a report being written may be incomplete or lack its .sha256". A kosty.yaml on a share is read under a 10s timeout (a configuration error, exit 1, if the share does not answer).
 
 ### Storage Validation
 Kosty validates storage access before starting scans:
@@ -379,7 +410,7 @@ kosty audit --regions us-east-1,eu-west-1 --save-to /mnt/reports/multi-region/ -
 kosty audit --output all --save-to s3://reports/comprehensive/
 ```
 
-## 🔐 Cross-Account Roles
+## Cross-Account Roles
 
 ### Custom Role Names
 By default, Kosty uses `OrganizationAccountAccessRole` for cross-account access. You can specify a custom role name:
@@ -463,13 +494,13 @@ Without `external_id` in `kosty.yaml`, a trust policy with this condition refuse
 (AccessDenied on every account): remove the condition or set the key.
 
 ### Error Handling
-Kosty now validates Organizations access upfront and provides clear error messages:
+Kosty validates Organizations access before scanning and reports:
 
 - **Not in Organization**: Suggests using single account mode
 - **Permission Denied**: Suggests using `--org-admin-account-id`
 - **Role cannot be assumed**: the account is reported as "account not scanned" with the AWS error (STS answers AccessDenied whether the role is missing or its trust policy refuses Kosty), and the run exits with code 4
 
-## 📊 Command Structure
+## Command Structure
 
 ### Global Commands
 ```bash
@@ -514,13 +545,13 @@ prove the report was not tampered with, because whoever can rewrite the report c
 the sidecar. To detect tampering, send the digest through a separate channel (for example a
 CI log or a signed message) and compare against that copy.
 
-## 🔍 Service Coverage
+## Service Coverage
 
 ### 32 Services, 151 Checks
 1. **EC2** — stopped, idle, oversized, IMDSv1, open ports, old AMI
 2. **RDS** — public, oversized, unencrypted, outdated engine, no SSL
 3. **S3** — public read/write, no encryption, no versioning, no lifecycle
-4. **IAM** — root keys, MFA, old keys, wildcard policies, privilege escalation (21 patterns)
+4. **IAM** — root keys, MFA, old keys, wildcard policies, privilege escalation (25 patterns)
 5. **EBS** — orphan volumes, unencrypted, public snapshots, gp2
 6. **Load Balancer** — no healthy targets, no HTTPS
 7. **Security Groups** — SSH/RDP open, all ports open, database ports
@@ -529,7 +560,7 @@ CI log or a signed message) and compare against that copy.
 10. **CloudWatch** — log groups without retention, unused alarms
 11. **Backup** — empty vaults
 12. **NAT Gateway** — unused, redundant
-13. **Snapshots** — old, public
+13. **Snapshots** — old snapshots (public ones: EBS)
 14. **API Gateway** — no WAF, no auth, no throttling, CloudFront bypass
 15. **DynamoDB** — idle tables
 16. **Route53** — unused hosted zones
@@ -548,9 +579,9 @@ CI log or a signed message) and compare against that copy.
 29. **SSM** — non-compliant patches
 30. **Bedrock** — no guardrails, shadow AI, no VPC endpoint, no prompt caching (12 checks)
 31. **SageMaker** — idle endpoints, zombie notebooks, no Spot training (8 checks)
-32. **PublicExposure** — 16 resource types, 3-tier classification
+32. **PublicExposure** — 17 resource types, 3-tier classification
 
-## 💡 Usage Examples
+## Usage Examples
 
 ### Basic Usage
 ```bash
@@ -633,7 +664,7 @@ kosty ec2 audit --output csv
 # Creates CSV file for spreadsheet analysis
 ```
 
-## 📊 Dashboard Usage
+## Dashboard Usage
 
 ### Generating Reports for Dashboard
 ```bash
@@ -656,7 +687,7 @@ open dashboard/index.html
 See [`dashboard/README.md`](../dashboard/README.md) for the full walkthrough and
 the generated demo reports.
 
-## 🛠️ Troubleshooting
+## Troubleshooting
 
 ### Common Issues
 
@@ -713,22 +744,14 @@ kosty ec2 audit
 kosty rds audit
 ```
 
-## 📈 Performance Tips
+## Performance
 
-### Optimization Strategies
-1. **Use appropriate worker count** - Start with 10, adjust based on your AWS limits
-2. **Target specific regions** - Use `--region` for single region or `--regions` for multiple regions
-3. **Multi-region efficiency** - Workers are distributed across regions automatically
-4. **Use service-specific commands** - Instead of full audit, run individual service audits
-5. **Leverage organization mode efficiently** - Use higher worker counts for organization scans
+- `--max-workers` defaults to 5; raise it for large accounts or organization scans, within your AWS API rate limits.
+- Scope the scan with `--region` (one region) or `--regions` (several); workers are distributed across regions automatically.
+- Run a single service (e.g. `kosty ec2 audit`) instead of a full audit when you only need one.
+- For organization scans, `--max-workers` sets account-level parallelism; 10–20 is a reasonable start.
 
-### Best Practices
-- Run during off-peak hours to avoid API throttling
-- Use IAM roles instead of access keys when possible
-- Start with cost-audit before running full audits
-- Use JSON output for large-scale analysis
-
-## 🤝 Support
+## Support
 
 ### Getting Help
 - Check this documentation first
@@ -738,7 +761,3 @@ kosty rds audit
 
 ### Contributing
 See the main README.md for contribution guidelines.
-
----
-
-**💰 Happy cost optimizing with Kosty!**

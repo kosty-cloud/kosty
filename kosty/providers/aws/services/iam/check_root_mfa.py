@@ -15,8 +15,12 @@ def check_root_mfa(session: 'boto3.Session', region: str, **kwargs) -> List[Find
     account_id = get_account_id(session)
     findings = []
     try:
-        summary = iam.get_account_summary()
-        if summary['SummaryMap'].get('AccountMFAEnabled', 0) == 0:
+        summary = iam.get_account_summary()['SummaryMap']
+        # Root credentials removed (centralized root access management): no
+        # password and no access key, nothing to protect with MFA.
+        no_root_credentials = (summary.get('AccountPasswordPresent') == 0
+                               and summary.get('AccountAccessKeysPresent', 0) == 0)
+        if summary.get('AccountMFAEnabled', 0) == 0 and not no_root_credentials:
             findings.append(Finding(
                 check_id="aws-iam-003", service="IAM",
                 resource_id="root", region=region, account_id=account_id,

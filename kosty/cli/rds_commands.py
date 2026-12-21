@@ -1,5 +1,5 @@
 import click
-from .utils import common_options, execute_engine_command
+from .utils import AGE_DAYS, common_options, execute_engine_command
 
 @click.group()
 @click.pass_context
@@ -29,7 +29,7 @@ def rds_security_audit(ctx, profile, organization, region, max_workers, regions,
     execute_engine_command(ctx, 'RDS', 'security_audit', output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile)
 
 @rds.command('check-idle-instances')
-@click.option('--days', type=click.IntRange(min=1), default=None, help='Days to analyze (default: idle_days in kosty.yaml, else 7)')
+@click.option('--days', type=AGE_DAYS, default=None, help='Days to analyze (default: idle_days in kosty.yaml, else 7) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def rds_check_idle_instances(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -37,7 +37,7 @@ def rds_check_idle_instances(ctx, days, profile, organization, region, max_worke
     execute_engine_command(ctx, 'RDS', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-rds-001', days=days)
 
 @rds.command('check-oversized-instances')
-@click.option('--days', type=click.IntRange(min=1), default=None, help='Days to analyze (default: 14)')
+@click.option('--days', type=AGE_DAYS, default=None, help='Days to analyze (default: 14) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def rds_check_oversized_instances(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -62,7 +62,7 @@ def rds_check_multi_az_dev(ctx, profile, organization, region, max_workers, regi
 @common_options
 @click.pass_context
 def rds_check_gp2_storage(ctx, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
-    """Find gp2 storage (should be gp3)"""
+    """Find gp2 storage (gp3: same price per GB; compare the baseline IOPS)"""
     execute_engine_command(ctx, 'RDS', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-rds-005')
 
 @rds.command('check-long-backup-retention')

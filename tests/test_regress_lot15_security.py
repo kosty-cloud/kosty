@@ -92,6 +92,10 @@ def test_multi_region_trail_must_be_logging(multi_logging, expected):
                     {"includeShadowTrails": True})
     ct.add_response("get_trail_status", {"IsLogging": multi_logging}, {"Name": ANY})
     ct.add_response("get_trail_status", {"IsLogging": True}, {"Name": ANY})
+    # the first logging trail records read and write management events (default selector)
+    first = _trail("org" if multi_logging else "local", multi_logging)["TrailARN"]
+    ct.add_response("get_event_selectors", {"TrailARN": first, "EventSelectors": [
+        {"ReadWriteType": "All", "IncludeManagementEvents": True}]}, {"TrailName": first})
     with aws:
         assert [f.issue for f in check_not_enabled(session=aws.session, region=aws.region)] == expected
 
@@ -114,6 +118,9 @@ def test_public_policy_on_an_alias_is_reported():
     lam.add_response("list_functions", {"Functions": [_FN]})
     lam.add_response("list_aliases", {"Aliases": [{"Name": "prod", "AliasArn": _FN["FunctionArn"] + ":prod"}]},
                      {"FunctionName": "fn"})
+    # no published version: $LATEST only (read through the unqualified policy)
+    lam.add_response("list_versions_by_function", {"Versions": [{"FunctionName": "fn", "Version": "$LATEST"}]},
+                     {"FunctionName": "fn"})
     lam.add_client_error("get_policy", "ResourceNotFoundException", "none", 404,
                          expected_params={"FunctionName": "fn"})
     lam.add_response("get_policy", {"Policy": _PUBLIC_INVOKE}, {"FunctionName": "fn", "Qualifier": "prod"})
@@ -131,6 +138,10 @@ def test_function_url_on_an_alias_is_exposed():
         "FunctionUrl": "https://abc.lambda-url.us-east-1.on.aws/", "FunctionArn": _FN["FunctionArn"] + ":prod",
         "AuthType": "NONE", "CreationTime": "2024-01-01T00:00:00Z", "LastModifiedTime": "2024-01-01T00:00:00Z"}]},
         {"FunctionName": "fn"})
+    # the alias's policy grants the URL to everyone (lot 176: without it the URL answers 403)
+    lam.add_response("get_policy", {"Policy": json.dumps(_doc({
+        "Effect": "Allow", "Principal": "*", "Action": "lambda:InvokeFunctionUrl", "Resource": "*"}))},
+        {"FunctionName": "fn", "Qualifier": "prod"})
     with aws:
         results = PublicExposureService()._check_lambda_urls(aws.session, aws.region)
     assert [r["ResourceId"] for r in results] == ["fn:prod"]
@@ -192,6 +203,11 @@ def test_training_bucket_cross_account(principal, expected):
     aws.stub("s3").add_response("get_bucket_policy", {"Policy": json.dumps(_doc(
         {"Effect": "Allow", "Principal": principal, "Action": "s3:GetObject", "Resource": "arn:aws:s3:::train/*"}))},
         {"Bucket": "train"})
+    aws.bedrock_in_use()
+    if principal == "*":
+        aws.no_account_public_access_block()   # read only for a public policy
+        aws.stub("s3").add_client_error("get_public_access_block", "NoSuchPublicAccessBlockConfiguration",
+                                        expected_params={"Bucket": "train"})   # no bucket BPA either
     with aws:
         assert len(check_cross_account_model_access(session=aws.session, region=aws.region)) == expected
 
@@ -367,6 +383,9 @@ def test_vpc_endpoint_names_cover_the_china_partition():
     _usage(aws, True)
     aws.stub("ec2").add_response("describe_vpc_endpoints", {"VpcEndpoints": [{"VpcEndpointId": "vpce-1"}]}, {
         "Filters": [{"Name": "service-name", "Values": ["com.amazonaws.cn-north-1.bedrock-runtime",
-                                                       "cn.com.amazonaws.cn-north-1.bedrock-runtime"]}]})
+                                                       "cn.com.amazonaws.cn-north-1.bedrock-runtime",
+                                                       # lot 175: the FIPS endpoint service too
+                                                       "com.amazonaws.cn-north-1.bedrock-runtime-fips",
+                                                       "cn.com.amazonaws.cn-north-1.bedrock-runtime-fips"]}]})
     with aws:
         assert check_no_vpc_endpoint(session=aws.session, region="cn-north-1") == []

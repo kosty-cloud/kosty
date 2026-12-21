@@ -1,27 +1,26 @@
-# 💰 Kosty - AWS Cost Optimization & Security Audit CLI Tool
+# Kosty — AWS Cost Optimization & Security Audit CLI
 
 <div align="center">
 
-![Kosty Logo](https://img.shields.io/badge/💰-Kosty-blue?style=for-the-badge)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=flat-square&logo=python)](https://python.org)
 [![AWS](https://img.shields.io/badge/AWS-Compatible-orange?style=flat-square&logo=amazon-aws)](https://aws.amazon.com)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](https://github.com/kosty-cloud/kosty/blob/main/LICENSE)
 
-> 🧩 **v3.13.0 — Modular Platform** — Plugin-based engine. 151 checks, 32 services, fully extensible. Every command — full audit and per-service — runs through one scan engine. [Architecture guide →](https://github.com/kosty-cloud/kosty/blob/main/docs/ARCHITECTURE_V3.md)
+> **v3.13.1 — modular platform.** Plugin-based engine: 151 checks across 32 services. Every command — full audit and per-service — runs through one scan engine. [Architecture guide →](https://github.com/kosty-cloud/kosty/blob/main/docs/ARCHITECTURE_V3.md)
 
 **Scan 32 AWS services. Find cost waste. Detect security gaps. Audit GenAI workloads. One command.**
 
-[Quick Start](#-quick-start) • [Key Features](#-key-features) • [Service Coverage](#-service-coverage) • [Documentation](https://github.com/kosty-cloud/kosty/blob/main/docs/DOCUMENTATION.md)
+[Quick Start](#quick-start) • [Key Features](#key-features) • [Service Coverage](#service-coverage) • [Documentation](https://github.com/kosty-cloud/kosty/blob/main/docs/DOCUMENTATION.md)
 
 </div>
 
 ---
 
-## ⚡ Why Kosty
+## Why Kosty
 
-🌐 **External Attack Surface Mapping** — scan 16 resource types, classify exposure as unprotected / partially protected / protected
+🌐 **External Attack Surface Mapping** — scan 17 resource types, classify exposure as unprotected / partially protected / protected
 
-🔐 **IAM Privilege Escalation Detection** — 21 known escalation patterns with optional `--deep` confirmation via SimulatePrincipalPolicy
+🔐 **IAM Privilege Escalation Detection** — 25 known escalation patterns with optional `--deep` confirmation via SimulatePrincipalPolicy
 
 🤖 **GenAI Security & Cost Audit** — Bedrock guardrails, shadow AI detection, SageMaker idle endpoints, prompt caching
 
@@ -29,11 +28,11 @@
 
 🛡️ **151 Security & Cost Checks** — WAF hardening, API Gateway auth/throttling/TLS, CloudTrail, GuardDuty, VPC Flow Logs, KMS rotation
 
-💰 **Real Dollar Savings** — not just recommendations, actual monthly amounts for 10 services ($700/mo per oversized db.r5.4xlarge, $33/mo per unused NAT Gateway)
+💰 **Dollar Savings Estimates** — not just recommendations, estimated monthly amounts for 10 services ($700/mo per oversized db.r5.4xlarge, $33/mo per unused NAT Gateway), at us-east-1 On-Demand list prices
 
 ---
 
-## 🎯 Quick Start
+## Quick Start
 
 ```bash
 pip install kosty
@@ -47,7 +46,7 @@ kosty public-exposure --output console
 # AI/ML audit — Bedrock + SageMaker
 kosty ai audit --output console
 
-# IAM privilege escalation detection (21 patterns)
+# IAM privilege escalation detection (25 patterns)
 kosty iam check-privilege-escalation --deep
 
 # Organization-wide scan
@@ -58,7 +57,7 @@ kosty audit --organization --max-workers 20 --output all
 
 ---
 
-## 📊 Visual Dashboard
+## Visual Dashboard
 
 ![Kosty Dashboard](https://raw.githubusercontent.com/kosty-cloud/kosty/main/dashboard/kosty-dashboard-header.png)
 
@@ -82,26 +81,34 @@ service filtering, and per-finding detail. Two generated demo reports
 
 ---
 
-## 🚀 Key Features
+## Key Features
 
-### 🌐 Attack Surface Mapping
+### Attack Surface Mapping
 
-Map everything publicly exposed and evaluate protections — ALB, EC2, S3, RDS, API Gateway, Lambda URLs, CloudFront, OpenSearch, Redshift, EKS, ECR, SNS, SQS, and snapshots.
+Map publicly exposed resources and evaluate protections — ALB / NLB / Classic LB, EC2, S3, RDS, API Gateway, Lambda URLs, CloudFront, OpenSearch, Redshift, EKS, ECR Public repositories, SNS, SQS, and public RDS / Aurora / EBS snapshots (private ECR repository policies and public AMIs are not checked).
 
 ```bash
 kosty public-exposure --output console
 ```
 
 Each finding is classified:
-- 🔴 **Exposed & Unprotected** — no protections, immediate action
+- 🔴 **Exposed & Unprotected** — no protection in place (a protection that is ✗ or unknown counts as none), immediate action
 - 🟡 **Exposed & Partially Protected** — gaps remain
 - 🟢 **Exposed & Protected** — all protections verified
 
-### 🔐 Security Audit
+Only the protections that restrict who can reach or use the resource are rated (security groups,
+load balancer security groups closing the listener ports, public access CIDRs, VPC attachment,
+authentication, CloudFront signed URLs, resource policies, Block Public Access, WAF, IMDSv2; a
+security-group rule admitting a public CIDR as wide as sg-005's "wide CIDR", such as 0.0.0.0/1,
+counts as open to the internet); encryption, HTTPS / TLS, throttling, audit logging, CORS, EKS's
+private endpoint, geo restriction, and a load balancer's security groups open on its listener
+ports (its purpose), absent (NLB) or unreadable are shown but not rated.
+
+### Security Audit
 
 105 security checks (151 checks in all, 46 of them cost checks). Highlights:
 
-- **IAM Privilege Escalation** — detects 21 known escalation patterns with optional `--deep` confirmation via SimulatePrincipalPolicy
+- **IAM Privilege Escalation** — detects 25 known escalation patterns with optional `--deep` confirmation via SimulatePrincipalPolicy
 - **WAF Hardening** — managed rules, rate limiting, bot control, logging, action mode
 - **API Gateway** — WAF association, authorization, throttling, TLS 1.2, CloudFront bypass detection, request validation
 - **Foundational** — CloudTrail, VPC Flow Logs, GuardDuty, AWS Config, KMS key rotation
@@ -113,9 +120,9 @@ kosty waf audit
 kosty apigateway security-audit
 ```
 
-### 🤖 AI/ML Audit
+### AI/ML Audit
 
-Dedicated `kosty ai` command for Bedrock and SageMaker workloads. Catches the invisible waste and security gaps that standard audits miss.
+Dedicated `kosty ai` command for Bedrock and SageMaker workloads.
 
 ```bash
 kosty ai audit                              # full Bedrock + SageMaker
@@ -128,9 +135,9 @@ kosty ai sagemaker check-idle-endpoints     # endpoints billed with zero invocat
 
 **SageMaker** (8 checks) — idle endpoints, zombie notebooks, Spot training, checkpointing, Inference Components, VPC endpoints, internet access, root access
 
-### 💰 Cost Optimization
+### Cost Optimization
 
-Real dollar savings for 10 services — not just recommendations, actual monthly amounts:
+Dollar savings for 10 services — not just recommendations, estimated monthly amounts:
 
 | Finding | Typical Savings |
 |---------|----------------|
@@ -141,6 +148,10 @@ Real dollar savings for 10 services — not just recommendations, actual monthly
 | Load Balancers with no targets | $16/mo each |
 | Unused secrets | $0.40/mo each |
 
+Savings are estimates at us-east-1 On-Demand list prices, in USD, whatever the region of
+the resource: other regions are priced differently, and China regions bill in CNY. The
+console prints this basis with the savings; JSON reports carry it as `pricing_basis`.
+
 ```bash
 kosty audit --output json   # generates report with $ amounts
 open dashboard/index.html   # visualize savings
@@ -148,7 +159,7 @@ open dashboard/index.html   # visualize savings
 
 ---
 
-## 📊 Service Coverage
+## Service Coverage
 
 **32 services**, organized by category:
 
@@ -173,14 +184,27 @@ Full check list per service → [docs/SERVICES.md](https://github.com/kosty-clou
 
 ---
 
-## 🔧 Installation
+## Installation
 
 ```bash
 # PyPI (recommended) — requires Python 3.10+
 pip install kosty
+# With click 8.0.x (the oldest supported) and Python configured for ASCII
+# (LC_ALL=C with PYTHONUTF8=0), click stops at start ("Python was configured to
+# use ASCII"): use a UTF-8 locale (LC_ALL=C.UTF-8), PYTHONUTF8=1, or click >= 8.1.
+# Plain LC_ALL=C / LC_ALL=POSIX / LANG=C work: Python turns UTF-8 mode on there.
 
-# Docker
-docker run --rm -v ~/.aws:/home/nonroot/.aws:ro ghcr.io/kosty-cloud/kosty:latest audit
+# Docker — runs as your user so it reads ~/.aws (0600 files; writable so SSO
+# tokens can be refreshed) and writes reports to the current directory
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v ~/.aws:/tmp/.aws \
+  -v "$PWD:/work" -w /work ghcr.io/kosty-cloud/kosty:latest audit
+# or with environment credentials
+docker run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
+  ghcr.io/kosty-cloud/kosty:latest audit
+# An `aws login` profile (login_session) needs botocore[crt], which the image does
+# not ship: export its credentials first, then use the command above
+#   eval "$(aws configure export-credentials --profile <name> --format env)"
+# (with pip: pip install "botocore[crt]" next to kosty)
 
 # From source
 git clone https://github.com/kosty-cloud/kosty.git && cd kosty && pip install -e .
@@ -188,7 +212,7 @@ git clone https://github.com/kosty-cloud/kosty.git && cd kosty && pip install -e
 
 ---
 
-## ⚙️ Configuration
+## Configuration
 
 ```yaml
 # kosty.yaml
@@ -226,7 +250,7 @@ Full configuration guide → [docs/CONFIGURATION.md](https://github.com/kosty-cl
 
 ---
 
-## 📖 Documentation
+## Documentation
 
 | Guide | Description |
 |-------|-------------|
@@ -241,7 +265,7 @@ Full configuration guide → [docs/CONFIGURATION.md](https://github.com/kosty-cl
 
 ---
 
-## 🤝 Contributing
+## Contributing
 
 1. **Report Issues** — [Open an issue](https://github.com/kosty-cloud/kosty/issues)
 2. **Add Checks** — Follow the plugin pattern in [`kosty/providers/aws/services/`](https://github.com/kosty-cloud/kosty/blob/main/docs/ARCHITECTURE_V3.md). After adding a plugin, run `python scripts/generate_manifest.py` to update the integrity manifest.
@@ -249,7 +273,7 @@ Full configuration guide → [docs/CONFIGURATION.md](https://github.com/kosty-cl
 
 ---
 
-## 💼 Professional Services
+## Professional Services
 
 Free 30-minute assessment to discuss your AWS setup.
 
@@ -257,14 +281,12 @@ Free 30-minute assessment to discuss your AWS setup.
 
 ---
 
-## 📄 License
+## License
 
 MIT License — see [LICENSE](https://github.com/kosty-cloud/kosty/blob/main/LICENSE)
 
 <div align="center">
 
-**💰 Save money. Secure infrastructure. Ship faster.**
-
-⭐ Star this repo if Kosty saved you money
+[kosty.cloud](https://kosty.cloud?utm_source=github&utm_medium=readme) · [Documentation](https://github.com/kosty-cloud/kosty/blob/main/docs/DOCUMENTATION.md) · [Report an issue](https://github.com/kosty-cloud/kosty/issues)
 
 </div>

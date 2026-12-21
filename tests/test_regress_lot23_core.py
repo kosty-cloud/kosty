@@ -71,9 +71,11 @@ def test_per_service_org_scan_marks_unscanned_accounts(tmp_path):
     assert outcome.exit_code == 1, outcome.output
 
 
-def test_profiles_with_refused_plugins_exit_1(tmp_path, monkeypatch):
+def test_profiles_with_refused_plugins_exit_1(tmp_path, monkeypatch, clean_registry):
     """Bug: strict_plugins refusing plugins made `kosty audit` exit 1 but
-    `kosty audit --profiles` exit 0."""
+    `kosty audit --profiles` exit 0. (clean_registry: every plugin refused, no
+    check runs, whatever earlier tests registered; lot 158: the ~150 checks
+    left by them ran over the MagicMock session and once hung the suite.)"""
     from kosty.cli import cli
     monkeypatch.chdir(tmp_path)
     config = tmp_path / "kosty.yaml"
@@ -82,6 +84,7 @@ def test_profiles_with_refused_plugins_exit_1(tmp_path, monkeypatch):
             patch("kosty.core.config.ConfigManager.get_aws_session", return_value=MagicMock()):
         outcome = CliRunner().invoke(cli, ["--config-file", str(config), "audit", "--profiles"])
     assert outcome.exit_code == 1, outcome.output
+    assert clean_registry.count == 0   # every plugin refused: no check ran
 
 
 # --------------------------------------------------------------------------
@@ -151,24 +154,33 @@ def test_ctrl_c_stops_queued_profiles(tmp_path):
     config = tmp_path / "k.yaml"
     config.write_text("profiles:\n" + "".join(f"  p{i}: {{}}\n" for i in range(6)))
     started = []
+    both_running = threading.Event()
 
-    def fake(self, profile, cli_args):
+    def fake(self, profile, cli_args, prepared=None):
         started.append(profile)
-        time.sleep(0.6)
+        if len(started) == 2:
+            both_running.set()
+        time.sleep(2.0)   # all 6 run: 3 x 2 s; stopped: about 2 s
         return {"profile": profile, "status": "success", "errors": [], "total_issues": 0, "total_savings": 0,
                 "timestamp": "", "reporter": None}
 
     runner = MultiProfileRunner(config_file=str(config))
-    # a real SIGINT (as Ctrl-C): it interrupts the main thread's wait
-    timer = threading.Timer(0.2, lambda: os.kill(os.getpid(), signal.SIGINT))
-    with patch.object(MultiProfileRunner, "_run_profile_audit", fake):
+    # a real SIGINT (as Ctrl-C) once both workers run (a fixed 0.2 s timer
+    # fired before the first one started on a loaded machine): it interrupts
+    # the main thread's wait
+    timer = threading.Thread(target=lambda: both_running.wait(10) and os.kill(os.getpid(), signal.SIGINT),
+                             daemon=True)
+    # 3.13.1: sessions are prepared in the main thread right before a profile
+    # starts (MFA prompts); not under test here.
+    with patch.object(MultiProfileRunner, "_run_profile_audit", fake), \
+            patch.object(MultiProfileRunner, "_prepare_session", lambda self, profile, cli_args: None):
         timer.start()
         t0 = time.monotonic()
         with pytest.raises(KeyboardInterrupt):
             runner.run_parallel({}, max_parallel=2)
         elapsed = time.monotonic() - t0
     assert len(started) == 2, started   # the 4 queued profiles never start
-    assert elapsed < 1.5
+    assert elapsed < 4.0
 
 
 # --------------------------------------------------------------------------
@@ -182,14 +194,21 @@ def test_cli_survives_a_non_utf8_stdout(tmp_path):
     # every service excluded and fake static keys: the scan banner is printed, no AWS call is made
     (tmp_path / "kosty.yaml").write_text("default:\n  regions: [us-east-1]\nexclude:\n  services: ["
                                          + ", ".join(sorted(_VALID_SERVICES)) + "]\n")
+    from tests.test_regress_lot132_core import _fake_aws
+    # the start-up STS check answered by a local fake STS (an unreachable STS now stops
+    # the run before the banner, exit 5: lot 183)
+    server, sts = _fake_aws('sts')
     env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONPATH=ROOT, HOME=str(tmp_path),
                AWS_ACCESS_KEY_ID="AKIAFAKE", AWS_SECRET_ACCESS_KEY="fake",
-               # no network: the start-up STS check hits a closed local port, once
-               AWS_ENDPOINT_URL_STS="http://127.0.0.1:9", AWS_MAX_ATTEMPTS="1",
+               AWS_ENDPOINT_URL_STS=sts, AWS_MAX_ATTEMPTS="1",
                AWS_CONFIG_FILE=str(tmp_path / "none"), AWS_SHARED_CREDENTIALS_FILE=str(tmp_path / "none"))
     env.pop("AWS_PROFILE", None)
-    out = subprocess.run([sys.executable, "-m", "kosty.cli", "audit"], cwd=tmp_path, env=env,
-                         capture_output=True, timeout=60)
+    try:
+        out = subprocess.run([sys.executable, "-m", "kosty.cli", "audit"], cwd=tmp_path, env=env,
+                             capture_output=True, timeout=60)
+    finally:
+        server.shutdown()
+        server.server_close()
     assert b"UnicodeEncodeError" not in out.stderr, out.stderr[-500:]
     assert b"KOSTY" in out.stdout
 

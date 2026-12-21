@@ -1,9 +1,10 @@
 """Helpers for reading resource-based policy documents in check plugins."""
 
 import fnmatch
+import itertools
 import json
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 def is_wildcard_principal(principal: Any) -> bool:
@@ -51,6 +52,8 @@ CALLER_RESTRICTING_KEYS = (
     'aws:sourceip', 'aws:sourceowner',  # SNS's legacy owner key (default topic policy)
     # S3 access-point delegation ("the meaning of public" in the S3 guide)
     's3:dataaccesspointaccount', 's3:dataaccesspointarn',
+    # the caller's unique id (AIDA... / AROA...:session): one principal
+    'aws:userid',
 )
 
 # Operators that only match the listed values. Negated operators
@@ -67,7 +70,13 @@ _NEGATED_OPERATORS = {
     'stringnotlike': 'stringlike', 'arnnotequals': 'arnequals', 'arnnotlike': 'arnlike',
     'notipaddress': 'ipaddress',
 }
+# (aws:VpceAccount / VpceOrgID / VpceOrgPaths / SourceVpcArn are not in S3's
+# "meaning of public" list: S3 still calls such a policy public, so do we.)
 _ARN_KEYS = ('aws:principalarn', 'aws:sourcearn', 's3:dataaccesspointarn')
+# Services whose ARNs hold no ':' after the account field (access point names: lowercase
+# letters, numbers, hyphens; SNS topic and SQS queue names: letters, numbers, '-', '_',
+# '.fifo'): StringLike cannot move the account field of such an ARN (lot 175).
+_COLON_FREE_SERVICES = ('s3', 'sns', 'sqs')
 _ORG_PATH_KEYS = ('aws:principalorgpaths', 'aws:sourceorgpaths')
 _WORLDS = {4: '0.0.0.0/0', 6: '::/0'}
 
@@ -94,7 +103,7 @@ def _too_broad(values: List[str]) -> bool:
     return False
 
 
-def _covers_the_internet(values: List[str]) -> bool:
+def covers_the_internet(values: List[str]) -> bool:
     """True when the CIDRs, together, cover every IPv4 or every IPv6 address."""
     import ipaddress
     by_version = {4: [], 6: []}
@@ -109,17 +118,38 @@ def _covers_the_internet(values: List[str]) -> bool:
                for n in ipaddress.collapse_addresses(networks))
 
 
-def _pinned(key: str, value: str, wildcard: bool) -> bool:
+# Policy variables naming the resource's own account / organization.
+# (not ${aws:ResourceOrgPaths}: a multivalued key cannot be a policy variable,
+# AWS may treat such a statement as invalid.)
+_RESOURCE_VARIABLES = ('${aws:resourceaccount}', '${aws:resourceorgid}')
+
+
+def _pinned(key: str, value: str, wildcard: bool, per_field: bool = True) -> bool:
     """True when *value* only matches callers of one account / org / endpoint.
 
     With a wildcard operator, ``arn:aws:iam::*:role/*``, ``o-*`` or
     ``vpce-*`` match callers in every AWS account: they pin nothing. An ARN is
     pinned by a literal 12-digit account field; an ARN without account field
     (S3) by a literal bucket name (``arn:aws:s3:::my-bucket/*``; bucket names
-    are globally unique), not ``arn:aws:s3:::logs-*``.
+    are globally unique), not ``arn:aws:s3:::logs-*``. Only ArnLike / ArnEquals
+    compare the six fields separately (*per_field*): with StringLike a '*'
+    before the account field crosses ':' (an IAM path may hold ':', so
+    ``arn:*:iam::111122223333:role/*`` matches a role of any account whose path
+    is ``/:iam::111122223333:role/``).
     """
     if not value:
         return False
+    if '${' in value:
+        # ${aws:ResourceOrgID} / ${aws:ResourceAccount}: the resource's own org or
+        # account. A caller-side variable (${aws:PrincipalAccount}) matches every
+        # caller, and an unknown one is not counted.
+        return value.strip().lower() in _RESOURCE_VARIABLES
+    if key == 'aws:userid':
+        # AROAEXAMPLE:* (one role's sessions), AIDA... (one user), the account id
+        # (its root) or <account>:<name> (a federated user) pin; "*" or "AROA*" do not.
+        head = value.split(':', 1)[0]
+        return '*' not in head and '?' not in head and bool(
+            re.fullmatch(r'[A-Z0-9]{16,128}(:.*)?', value) or re.fullmatch(r'\d{12}(:[^*?]+)?', value))
     if not wildcard:
         return True
     has_wildcard = '*' in value or '?' in value
@@ -128,11 +158,25 @@ def _pinned(key: str, value: str, wildcard: bool) -> bool:
         if len(parts) != 6:
             return not has_wildcard
         if (parts[2].lower() == 's3' and parts[4] in ('', '*')
-                and not parts[5].lower().startswith(('accesspoint/', 'job/', 'storage-lens/'))):
+                and not parts[5].lower().startswith(('accesspoint/', 'job/', 'storage-lens/'))
+                and (per_field or (parts[0] == 'arn' and not _has_wildcard(parts[1]) and parts[2] == 's3'))):
             # arn:aws:s3:*:*:my-bucket (the S3 notification docs' form) names one
             # bucket, whatever its region and account fields: names are global.
+            # With StringLike only behind a literal "arn:<partition>:s3:": a wildcard
+            # there crosses ':' (arn:*:s3:::my-bucket matches a foreign alarm named
+            # x:s3:::my-bucket; lot 175 review)
             name = parts[5].split('/', 1)[0]
             return bool(name) and '*' not in name and '?' not in name
+        if not per_field and any('*' in p or '?' in p for p in parts[:4]) and not (
+                parts[0] == 'arn' and not _has_wildcard(parts[1]) and parts[2] in _COLON_FREE_SERVICES):
+            # StringLike: a wildcard before the account field crosses ':', so the
+            # account written there may sit in the resource part of the matching
+            # ARN: an IAM path, a CloudWatch alarm name ("only UTF-8 characters",
+            # PutMetricAlarm) may hold ':' (arn:aws:cloudwatch:*:<own>:* matches an
+            # alarm of any account named x:<own>:y). Only a literal partition and a
+            # service whose names hold no ':' (S3 access point, SNS topic, SQS queue)
+            # keep it in place (lot 175: every other ARN key was read as pinned).
+            return False
         if parts[4]:
             return bool(re.fullmatch(r'\d{12}', parts[4]))
         name = parts[5].split('/', 1)[0]
@@ -142,6 +186,10 @@ def _pinned(key: str, value: str, wildcard: bool) -> bool:
     return not has_wildcard
 
 
+def _has_wildcard(text: str) -> bool:
+    return '*' in text or '?' in text
+
+
 def _restricting_values(operator: str, values: Any, key: str = '') -> bool:
     """True when the condition values actually narrow the callers down."""
     items = values if isinstance(values, list) else [values]
@@ -149,10 +197,10 @@ def _restricting_values(operator: str, values: Any, key: str = '') -> bool:
     if not items:
         return False
     if operator == 'ipaddress':
-        return not _covers_the_internet(items) and not _too_broad(items)
+        return not covers_the_internet(items) and not _too_broad(items)
     wildcard = operator in _WILDCARD_OPERATORS
     # Matching any one value is enough: every value must be pinned.
-    return all(_pinned(key, v, wildcard) for v in items)
+    return all(_pinned(key, v, wildcard, per_field=operator != 'stringlike') for v in items)
 
 
 def restricts_caller(condition: Any) -> bool:
@@ -196,8 +244,8 @@ def _is_deny_unless(statement: Any) -> bool:
     E.g. ``Deny Principal * ... StringNotEquals aws:SourceVpce vpce-1a2b``:
     only calls through that endpoint get past it. Every condition must be such
     a negated caller condition (an extra ``Bool aws:SecureTransport`` would
-    only deny plain HTTP); ``...IfExists`` / ``ForAnyValue:`` forms let a
-    caller without the key through, so they do not count.
+    only deny plain HTTP). ``StringNotEqualsIfExists`` counts: on a Deny it
+    also denies callers without the key. ``ForAnyValue:`` forms do not.
     """
     if not isinstance(statement, dict) or statement.get('Effect') != 'Deny':
         return False
@@ -207,7 +255,13 @@ def _is_deny_unless(statement: Any) -> bool:
     if not isinstance(condition, dict) or not condition:
         return False
     for operator, block in condition.items():
-        positive = _NEGATED_OPERATORS.get(str(operator).lower())
+        # A negated ...IfExists operator also matches a caller WITHOUT the key:
+        # the Deny applies to it too, so it still pins the caller (unlike a
+        # positive IfExists on an Allow, which lets such callers through).
+        operator = str(operator).lower()
+        if operator.endswith('ifexists'):
+            operator = operator[:-len('ifexists')]
+        positive = _NEGATED_OPERATORS.get(operator)
         if positive is None or not isinstance(block, dict) or not block:
             return False
         for key, values in block.items():
@@ -217,17 +271,79 @@ def _is_deny_unless(statement: Any) -> bool:
     return True
 
 
+def deny_unless_alternatives(statement: Any) -> Optional[List[Dict[str, Any]]]:
+    """The ways past a "Deny unless" statement: one positive single-key condition per key
+    of its negated conditions (``StringNotEquals k1 v1, k2 v2`` -> ``StringEquals k1 v1``,
+    ``StringEquals k2 v2``), operator names lower-cased.
+
+    A Deny applies only when ALL its conditions match: a caller meeting ANY of the positive
+    forms gets past it. ``...IfExists`` counts as in _is_deny_unless (on a Deny it also
+    refuses callers without the key). None when *statement* is no Deny, has no condition, or
+    a part of its condition is not a negated operator (``Bool``, ``Null``, a positive operator,
+    ``ForAnyValue:`` / ``ForAllValues:``): such a Deny is not read (conservative). Whether an
+    alternative pins anything is the caller's rule to apply (restricts_caller ...)."""
+    if not isinstance(statement, dict) or statement.get('Effect') != 'Deny':
+        return None
+    condition = statement.get('Condition')
+    if not isinstance(condition, dict) or not condition:
+        return None
+    alternatives = []
+    for operator, block in condition.items():
+        operator = str(operator).lower()
+        if operator.endswith('ifexists'):
+            operator = operator[:-len('ifexists')]
+        positive = _NEGATED_OPERATORS.get(operator)
+        if positive is None or not isinstance(block, dict) or not block:
+            return None
+        alternatives.extend({positive: {key: values}} for key, values in block.items())
+    return alternatives
+
+
 def _as_list(value: Any) -> List[Any]:
     if value is None:
         return []
     return value if isinstance(value, list) else [value]
 
 
-def _covered(granted: List[Any], denied: List[Any]) -> bool:
-    """True when every granted pattern falls under one of the denied patterns."""
-    denied = [str(d).lower() for d in denied]
+def _covered(granted: List[Any], denied: List[Any], fold_case: bool = True) -> bool:
+    """True when every granted pattern falls under one of the denied patterns.
+
+    Actions compare case-insensitively; resource ARNs do not (S3 object keys,
+    SNS / SQS names are case-sensitive: a Deny on b/public/* leaves b/Public/*)."""
+    fold = (lambda v: str(v).lower()) if fold_case else str
     return bool(granted) and all(
-        any(fnmatch.fnmatchcase(str(g).lower(), d) for d in denied) for g in granted)
+        any(_within(fold(g), fold(d)) for d in denied) for g in granted)
+
+
+def _within(granted: str, denied: str) -> bool:
+    """Every string the *granted* pattern matches also matches *denied*.
+
+    Matching the pattern text itself is not enough: a '?' of the Deny consumes
+    a '*' of the grant, which may be empty (b/data* grants b/data, b/data?*
+    does not deny it). The grant's wildcards are also expanded to none / one /
+    twelve characters the Deny does not write literally, so only a wildcard of
+    the Deny can absorb them."""
+    def match(name):   # '*' and '?' only: '[' is literal in IAM
+        return fnmatch.fnmatchcase(name, denied.replace('[', '[[]'))
+    if not match(granted):
+        return False
+    if '*' not in granted and '?' not in granted:
+        return True
+    return wildcards_covered(granted, match, denied)
+
+
+def wildcards_covered(granted: str, match, denied: str) -> bool:
+    """True when *match* accepts every expansion of the *granted* pattern:
+    each '*' independently none / one / twelve characters absent from
+    *denied*, each '?' one such character (a uniform expansion missed b/a*aa*
+    against a Deny on b/*aa?*: b/Xaa is granted, not denied). More than six
+    '*' is not decided (False: the conservative answer)."""
+    filler = next((c for c in '\x01\x02\x03\x04\x05\x06\x07' if c not in denied), None)
+    parts = granted.replace('?', filler or '').split('*')
+    if filler is None or len(parts) > 7:
+        return False
+    return all(match(''.join(p + s for p, s in zip(parts, stars + ('',))))
+               for stars in itertools.product(('', filler, filler * 12), repeat=len(parts) - 1))
 
 
 def _denied_by(allow: Dict[str, Any], deny: Dict[str, Any]) -> bool:
@@ -242,7 +358,7 @@ def _denied_by(allow: Dict[str, Any], deny: Dict[str, Any]) -> bool:
     if 'NotResource' in allow:
         resources_ok = '*' in deny_resources
     else:
-        resources_ok = _covered(_as_list(allow.get('Resource')), deny_resources)
+        resources_ok = _covered(_as_list(allow.get('Resource')), deny_resources, fold_case=False)
     return actions_ok and resources_ok
 
 

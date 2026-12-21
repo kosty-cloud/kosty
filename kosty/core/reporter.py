@@ -30,6 +30,7 @@ Report integrity:
 """
 
 import asyncio
+from .interrupts import run_async
 import hashlib
 import json
 import csv
@@ -38,18 +39,24 @@ from datetime import datetime, timezone
 from io import StringIO
 from typing import Dict, List, Any
 
-from .models import savings_entries, total_savings_of
+from .models import (PRICING_BASIS, PRICING_BASIS_LINE, attributed_cents, deduplicated_savings,
+                     savings_entries, total_savings_of)
 
 # Characters that trigger formula evaluation when a cell is opened in a
 # spreadsheet. A value starting with one of these is a CSV-injection vector.
-_CSV_FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r', '\n')  # leading whitespace too (OWASP)
+# OWASP "CSV Injection" lists the full-width (double-byte) variants too:
+# ＝ ＋ － ＠ "may be interpreted as formulas in some locales (e.g., Japanese
+# environments)"; a tag value starting with ＝ was written as is.
+_CSV_FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r', '\n',  # leading whitespace too (OWASP)
+                         '\uff1d', '\uff0b', '\uff0d', '\uff20')  # ＝ ＋ － ＠
 
 
 def sanitize_csv_field(value: Any) -> str:
     """Neutralize spreadsheet formula injection in a CSV cell.
 
     AWS-provided strings (resource names, tags) are untrusted. A value whose
-    first character is one of = + - @ is prefixed with a single quote so a
+    first character is one of = + - @ (or their full-width forms ＝ ＋ － ＠,
+    a tab, CR or LF) is prefixed with a single quote so a
     spreadsheet treats it as text instead of evaluating it as a formula.
     Non-string values are returned stringified and untouched.
     """
@@ -59,8 +66,18 @@ def sanitize_csv_field(value: Any) -> str:
     return text
 
 
-def _write_with_hash(content: str, filename: str) -> None:
-    """Write content to filename and a SHA-256 sidecar alongside it.
+def _is_cost(item: Dict[str, Any]) -> bool:
+    """A cost finding: to_dict()'s 'type', or a legacy dict's 'Type'."""
+    return (item.get('type') or item.get('Type') or '').lower() == 'cost'
+
+
+def _write_with_hash(content: str, filename: str, allow_outside_cwd: bool = False,
+                     new_name: bool = False, first: int = 1) -> str:
+    """Write content to filename and a SHA-256 sidecar alongside it; return the name written.
+
+    With *new_name* (a default report name), the report is created, never rewritten: a
+    name taken by another run's report gives name_2, name_3 ... (storage.open_new_report_file),
+    the suffix *first* tried first (the one the run's first file got).
 
     The sidecar uses the same format as sha256sum(1) so it can be verified
     with a single command:  sha256sum -c <filename>.sha256
@@ -68,17 +85,63 @@ def _write_with_hash(content: str, filename: str) -> None:
     The sidecar records the basename, not the full path, so verification
     works when run from the report directory regardless of where the report
     was written.
+
+    Both files are confined to the current directory unless allow_outside_cwd,
+    and neither is written through a symbolic link (storage.open_report_file):
+    SaveLocationError otherwise.
     """
+    from .interrupts import stop_if_interrupted
+    from .storage import open_new_report_file, open_report_file
+    stop_if_interrupted()   # nothing written after Ctrl-C / SIGTERM
     # Write the exact bytes that are hashed. Text mode used the locale
     # encoding and translated '\n' to '\r\n' on Windows, so the sidecar
     # never matched the file there (and CSV rows became '\r\r\n').
     data = content.encode('utf-8')
-    with open(filename, 'wb') as f:
+    if new_name:
+        filename, report = open_new_report_file(filename, allow_outside_cwd, first=first)
+    else:
+        report = open_report_file(filename, allow_outside_cwd)
+    with report as f:
         f.write(data)
     digest = hashlib.sha256(data).hexdigest()
     # UTF-8 too: a profile name such as 审计 cannot be written in cp1252.
-    with open(f'{filename}.sha256', 'wb') as f:
-        f.write(f'{digest}  {os.path.basename(filename)}\n'.encode('utf-8'))
+    from .exceptions import SaveLocationError, SidecarNotSaved
+    sidecar = f'{filename}.sha256'
+    line = f'{digest}  {os.path.basename(filename)}\n'.encode('utf-8')
+    try:
+        with open_report_file(sidecar, allow_outside_cwd) as f:
+            f.write(line)
+    except SaveLocationError as exc:
+        # the report is on disk: "not saved" would be false. What was refused (a link, a
+        # FIFO, a hard link) is named by the message ("Remove it") and left to the user.
+        raise SidecarNotSaved(filename, exc) from None
+    except OSError as exc:
+        # A read-only .sha256, a directory at its name, a full disk: the report was
+        # overwritten, and what is left at the .sha256 name is said, never deleted: kosty
+        # removes no file (a read-only one is the user's choice; a removal through a directory
+        # swapped for a link deleted a file outside).
+        raise SidecarNotSaved(filename, exc, _sidecar_left_note(sidecar, line, digest,
+                                                                allow_outside_cwd)) from None
+    return filename
+
+
+def _sidecar_left_note(sidecar: str, line: bytes, digest: str, allow_outside_cwd: bool) -> str:
+    """What the .sha256 kosty could not rewrite says of the report now: '' when nothing is at
+    its name; "still matches it" when it holds the very line kosty writes (a report rewritten
+    byte for byte: `sha256sum -c` still passes); "does not match it" when the report's digest
+    is not in it (an old digest, emptied by a failed write); else (a link, a directory, a file
+    kosty cannot read or that names the digest otherwise) only that it was not rewritten.
+    "does not match" was said whatever the content (lot 174)."""
+    from .storage import report_name_taken, read_report_file
+    if not report_name_taken(sidecar):
+        return ''
+    # read as the report is written: confined, no link followed, a FIFO not blocking, bounded
+    left = read_report_file(sidecar, allow_outside_cwd)
+    if left == line:
+        return f'; the {sidecar} left there still matches it'
+    if left is not None and digest.encode('ascii') not in left.lower():
+        return f'; the {sidecar} left there does not match it'
+    return f'; the {sidecar} there was not rewritten'
 
 
 class CostOptimizationReporter:
@@ -99,6 +162,8 @@ class CostOptimizationReporter:
         # are counted) and the scan's errors, written to the JSON report.
         self.accounts_scanned = None
         self.scan_errors: List[str] = []
+        # suffix the run's first default-named report got (_2 ...): its sibling tries it first
+        self._report_suffix = 1
 
     def _report_scope(self) -> str:
         """Account named in report file names: the account scanned, even when clean."""
@@ -153,11 +218,20 @@ class CostOptimizationReporter:
         owned = {}
         for value, owner in best.values():
             owned[owner] = owned.get(owner, 0) + value
+        # In whole cents adding up to the headline (its very sum: deduplicated_savings over
+        # the same values in the same order); each rounded on its own, the rows and the
+        # account totals could be a cent off the headline.
+        headline = deduplicated_savings((key, value) for key, (value, _owner) in best.items())
+        cents = attributed_cents(list(owned.values()), headline)
+        if cents is not None:
+            figures = {owner: share / 100 for owner, share in zip(owned, cents)}
+        else:   # an infinite figure (a corrupt price) or beyond exact cents (~$45 trillion):
+            # each row rounded alone, as 3.13.0 did
+            figures = {owner: round(value, 2) for owner, value in owned.items()}
         for account_id, account_data in self.results.items():
             for service, service_data in account_data.items():
                 for command, command_data in service_data.items():
-                    savings = round(owned.get((account_id, service, command), 0), 2)
-                    command_data['monthly_savings'] = savings if savings > 0 else 0
+                    command_data['monthly_savings'] = figures.get((account_id, service, command), 0)
 
     def generate_summary_report(self) -> str:
         """Build the console summary printed at the end of every scan.
@@ -194,7 +268,7 @@ class CostOptimizationReporter:
             for svc in acc.values():
                 for cmd_data in svc.values():
                     for item in cmd_data.get('items', []):
-                        if (item.get('type') or item.get('Type') or '').lower() == 'cost':
+                        if _is_cost(item):
                             total_cost += 1
                         else:
                             total_security += 1
@@ -203,6 +277,7 @@ class CostOptimizationReporter:
         if total_savings > 0:
             report.append(f"Potential Monthly Savings: ${total_savings:,.2f}")
             report.append(f"Potential Annual Savings: ${total_savings * 12:,.2f}")
+            report.append(PRICING_BASIS_LINE)   # us-east-1 prices, whatever the region
         report.append("")
 
         for account_id, account_data in self.results.items():
@@ -235,21 +310,28 @@ class CostOptimizationReporter:
             report.append("-" * 40)
 
             cost_items = []
-            for account_data in self.results.values():
+            # an organization scan: "EC2 audit" of each account, named
+            several = len(self.results) > 1
+            for account_id, account_data in self.results.items():
                 for service, service_data in account_data.items():
                     for command, command_data in service_data.items():
                         savings = command_data.get('monthly_savings', 0)
                         if savings > 0:
                             cost_items.append({
+                                'account': f"{account_id} " if several else '',
                                 'service': service,
                                 'command': command,
-                                'count': command_data['count'],
+                                # a savings ranking: the line's cost findings, not
+                                # the security findings grouped with them under
+                                # 'audit' (25 issues for 1 priced instance)
+                                'count': sum(1 for item in command_data.get('items', []) if _is_cost(item)),
                                 'savings': savings,
                             })
 
             cost_items.sort(key=lambda x: x['savings'], reverse=True)
             for i, item in enumerate(cost_items[:10], 1):
-                report.append(f"  {i}. {item['service'].upper()} {item['command']}: ${item['savings']:,.2f}/mo ({item['count']} issues)")
+                report.append(f"  {i}. {item['account']}{item['service'].upper()} {item['command']}:"
+                              f" ${item['savings']:,.2f}/mo ({item['count']} issues)")
             report.append("")
 
         # Deduplicate security findings by (service, issue text) so a finding
@@ -305,8 +387,7 @@ class CostOptimizationReporter:
         AccountId are injected if a plugin forgot to set them (shouldn't happen
         in practice, but defensive is better than a broken dashboard).
         """
-        from .storage import StorageManager
-
+        default_name = not filename
         if not filename:
             timestamp = self.scan_timestamp.strftime('%Y%m%d_%H%M%S')
             if organization:
@@ -347,16 +428,27 @@ class CostOptimizationReporter:
             # checks or accounts that could not complete: an empty account is
             # not necessarily a clean one
             'errors': list(self.scan_errors),
+            # what the monthly_savings figures are (models.PRICING_BASIS)
+            'pricing_basis': PRICING_BASIS,
         }
 
         content = json.dumps(report_data, indent=2, default=str)
 
-        if save_to:
-            return asyncio.run(StorageManager(session=session).save_file(
-                content, filename, save_to, 'json', allow_outside_cwd=allow_outside_cwd))
+        return self._save_default(content, filename, save_to, 'json', allow_outside_cwd, session, default_name)
 
-        _write_with_hash(content, filename)
-        return filename
+    def _save_default(self, content, filename, save_to, file_format, allow_outside_cwd, session, default_name):
+        """Write one report of the run; the name a default one got (name_2 ...) gives the
+        suffix its siblings try first, so the JSON and CSV of one run share one name."""
+        from .storage import StorageManager, report_suffix
+        first = getattr(self, '_report_suffix', 1)
+        if save_to:
+            written = run_async(StorageManager(session=session).save_file(
+                content, filename, save_to, file_format, allow_outside_cwd=allow_outside_cwd, first=first))
+        else:
+            written = _write_with_hash(content, filename, new_name=default_name, first=first)
+        if default_name and first == 1:
+            self._report_suffix = report_suffix(filename, written)
+        return written
 
     def save_csv_report(self, filename: str = None, organization: bool = False,
                         org_admin_account_id: str = None, save_to: str = None,
@@ -366,8 +458,7 @@ class CostOptimizationReporter:
         Intentionally coarse-grained: the CSV is meant for a quick spreadsheet
         overview, not a full finding dump. Use the JSON report for that.
         """
-        from .storage import StorageManager
-
+        default_name = not filename
         if not filename:
             timestamp = self.scan_timestamp.strftime('%Y%m%d_%H%M%S')
             if organization:
@@ -407,9 +498,4 @@ class CostOptimizationReporter:
         csv_content = output.getvalue()
         output.close()
 
-        if save_to:
-            return asyncio.run(StorageManager(session=session).save_file(
-                csv_content, filename, save_to, 'csv', allow_outside_cwd=allow_outside_cwd))
-
-        _write_with_hash(csv_content, filename)
-        return filename
+        return self._save_default(csv_content, filename, save_to, 'csv', allow_outside_cwd, session, default_name)

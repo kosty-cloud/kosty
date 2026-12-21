@@ -9,11 +9,11 @@ from datetime import datetime, timezone
 
 import boto3
 import pytest
-from botocore.stub import ANY, Stubber
+from botocore.stub import ANY
 from unittest.mock import MagicMock
 
 from kosty.providers.aws import session_utils
-from tests.aws_stubs import stub_metric_data
+from tests.aws_stubs import stub_metric_data, strict_clients, RecordingStubber
 
 REGION = "us-east-1"
 ACCOUNT_ID = "123456789012"
@@ -36,7 +36,7 @@ def _client(service):
 def _sagemaker(instance_type):
     """SageMaker client stubbed for one InService endpoint of instance_type."""
     sm = _client("sagemaker")
-    stub = Stubber(sm)
+    stub = RecordingStubber(sm)
     stub.add_response("list_endpoints", {"Endpoints": [{
         "EndpointName": "ep-one", "EndpointArn": ARN, "CreationTime": NOW,
         "LastModifiedTime": NOW, "EndpointStatus": "InService"}]},
@@ -58,12 +58,12 @@ def _sagemaker(instance_type):
 
 def _session(clients):
     sts = _client("sts")
-    sts_stub = Stubber(sts)
+    sts_stub = RecordingStubber(sts)
     sts_stub.add_response("get_caller_identity", {"Account": ACCOUNT_ID, "UserId": "AIDA",
                                                   "Arn": "arn:aws:iam::x:user/x"})
     clients = dict(clients, sts=sts)
     session = MagicMock()
-    session.client.side_effect = lambda service, *a, **kw: clients[service]
+    session.client.side_effect = strict_clients(clients)
     return session, sts_stub
 
 
@@ -72,7 +72,7 @@ def _idle_findings(instance_type):
 
     sm, sm_stub = _sagemaker(instance_type)
     cw = _client("cloudwatch")
-    cw_stub = Stubber(cw)
+    cw_stub = RecordingStubber(cw)
     stub_metric_data(cw_stub, [("AWS/SageMaker", "Invocations", [{"Name": "EndpointName", "Value": "ep-one"},
                                                                  {"Name": "VariantName", "Value": "AllTraffic"}])],
                      [[]], 86400, "Sum")
@@ -110,6 +110,10 @@ def test_gpu_endpoint_without_inference_components_is_flagged():
     sm, stub = _sagemaker("ml.g5.xlarge")
     stub.add_response("list_inference_components", {"InferenceComponents": []},
                       {"EndpointNameEquals": "ep-one"})
+    # a single-model model (no MultiModel container mode): flagged (lot 143)
+    stub.add_response("describe_model", {"ModelName": "m", "ModelArn": f"arn:aws:sagemaker:{REGION}:{ACCOUNT_ID}:model/m",
+                                         "CreationTime": NOW, "PrimaryContainer": {"Image": "img"}},
+                      {"ModelName": "m"})
     session, sts_stub = _session({"sagemaker": sm})
 
     with stub, sts_stub:

@@ -95,6 +95,8 @@ def test_s3_003_lifecycle_missing_on_a_bucket_with_data():
                             expected_params={"Bucket": name})
         s3.add_response("list_objects_v2", {"Contents": contents} if contents else {},
                         {"Bucket": name, "MaxKeys": 1})
+        if not contents:   # no current object: the check looks for old versions too (none)
+            s3.add_response("list_object_versions", {}, {"Bucket": name, "MaxKeys": 1})
     with aws:
         findings = check_no_lifecycle(session=aws.session, region=aws.region)
     assert [(f.resource_id, f.severity.value) for f in findings] == [("data", "high")]
@@ -133,6 +135,7 @@ def test_cloudtrail_001_critical_cases(trails, logging, issue):
     ct.add_response("describe_trails", {"trailList": trails}, {"includeShadowTrails": True})
     if trails:
         ct.add_response("get_trail_status", {"IsLogging": logging}, {"Name": ANY})
+    ct.add_response("list_event_data_stores", {"EventDataStores": []}, {})   # no CloudTrail Lake store (lot 179)
     with aws:
         findings = check_not_enabled(session=aws.session, region=aws.region)
     assert [(f.issue, f.severity.value) for f in findings] == [(issue, "critical")]
@@ -161,6 +164,7 @@ def test_rds_002_oversized_database():
     stub_metric_data(aws.stub("cloudwatch"), [("AWS/RDS", "CPUUtilization",
                                                [{"Name": "DBInstanceIdentifier", "Value": "db1"}])],
                      [[4.0]], 3600, "Average")
+    rds.add_response("describe_blue_green_deployments", {"BlueGreenDeployments": []}, {})   # lot 163
     with aws:
         findings = check_oversized_instances(session=aws.session, region=aws.region)
     assert len(findings) == 1 and findings[0].severity.value == "high" and findings[0].monthly_savings > 0

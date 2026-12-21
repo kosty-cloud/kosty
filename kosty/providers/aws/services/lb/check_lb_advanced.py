@@ -13,7 +13,8 @@ if TYPE_CHECKING:  # annotations only
     import boto3
 
 # Load balancer type -> (namespace, metric, unit label) used to measure traffic.
-# Below this many bytes over the window, an NLB with few new flows is idle.
+# Below this many bytes over the window, an NLB with few new flows (an ALB
+# with few requests) is idle.
 NLB_IDLE_BYTES = 1e9
 
 _TRAFFIC_METRICS = {
@@ -32,6 +33,9 @@ DEPRECATED_TLS_POLICIES = {
     'ELBSecurityPolicy-FS-1-1-2019-08',
     'ELBSecurityPolicy-TLS13-1-0-2021-06',
     'ELBSecurityPolicy-TLS13-1-1-2021-06',
+    # Classic Load Balancer predefined policies (all accept TLS 1.0)
+    'ELBSecurityPolicy-2015-03', 'ELBSecurityPolicy-2015-02', 'ELBSecurityPolicy-2014-10',
+    'ELBSecurityPolicy-2014-01', 'ELBSecurityPolicy-2011-08',
 }
 # Newer variants (FIPS, post-quantum ...) keep the minimum version in the name.
 _DEPRECATED_TLS_NAME = re.compile(r'TLS13-1-[01](?![0-9])|TLS-1-[01](?![0-9])|-FS-1-1-')
@@ -40,7 +44,8 @@ _DEPRECATED_TLS_NAME = re.compile(r'TLS13-1-[01](?![0-9])|TLS-1-[01](?![0-9])|-F
 def accepts_deprecated_tls(policy: str) -> bool:
     """True for an ELB security policy that accepts TLS 1.0 or TLS 1.1."""
     policy = str(policy or '')
-    return policy in DEPRECATED_TLS_POLICIES or bool(_DEPRECATED_TLS_NAME.search(policy))
+    return (policy in DEPRECATED_TLS_POLICIES or bool(_DEPRECATED_TLS_NAME.search(policy))
+            or policy.startswith('ELBSample-'))   # CLB sample policies
 
 
 @register_check(check_id="aws-lb-003", service="LB", provider="aws", finding_type=FindingType.COST, description="Find underutilized load balancers")
@@ -50,6 +55,13 @@ def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwa
     ALBs are measured with AWS/ApplicationELB RequestCount and NLBs with
     AWS/NetworkELB NewFlowCount. Gateway Load Balancers are skipped: they
     publish neither metric, so they always looked like "0 requests".
+    Both also need low ProcessedBytes (a few long-lived connections move
+    data); an ALB also needs low ActiveConnectionCount: a WebSocket or gRPC
+    stream is one request for hours (the Sum of the per-minute concurrent
+    connections reaches the minutes of the window when one stays open).
+    An NLB is in use when at least one flow was open (ActiveFlowCount daily
+    Maximum >= 1) on at least half of the days: a database pool or MQTT
+    clients keep a few flows open all week, or every working day.
     """
     elb = session.client('elbv2', region_name=region)
     cw = session.client('cloudwatch', region_name=region)
@@ -72,29 +84,42 @@ def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwa
         for lb, metric, suffix in measured:
             dims = [{'Name': 'LoadBalancer', 'Value': suffix}]
             queries.append((lb['LoadBalancerArn'], metric[0], metric[1], dims))
-            if metric[0] == 'AWS/NetworkELB':
-                # A few long-lived connections (database, MQTT) open few new
-                # flows but move a lot of data: bytes must be low too.
-                queries.append(((lb['LoadBalancerArn'], 'bytes'), metric[0], 'ProcessedBytes', dims))
+            # A few long-lived connections (database, MQTT; WebSocket, gRPC
+            # streams behind an ALB, whose ProcessedBytes counts "traffic over
+            # Websocket connections") open few new flows / requests but move
+            # data: bytes must be low too.
+            queries.append(((lb['LoadBalancerArn'], 'bytes'), metric[0], 'ProcessedBytes', dims))
+            if metric[0] == 'AWS/ApplicationELB':
+                queries.append(((lb['LoadBalancerArn'], 'connections'), metric[0], 'ActiveConnectionCount', dims))
         traffic = metric_values(cw, queries, start, end, 86400, 'Sum') if measured else {}
+        # NLB concurrent flows, read only for the NLBs the counters call quiet.
+        # ActiveFlowCount is a gauge ("Average, Maximum, Minimum"; no Sum)
+        # reported by the load balancer nodes: the daily Maximum does not
+        # depend on how many nodes report.
+        quiet_nlbs = [(lb, suffix) for lb, metric, suffix in measured
+                      if metric[0] == 'AWS/NetworkELB' and _quiet(traffic, lb['LoadBalancerArn'], metric[0], days)]
+        flows = metric_values(cw, [(lb['LoadBalancerArn'], 'AWS/NetworkELB', 'ActiveFlowCount',
+                                    [{'Name': 'LoadBalancer', 'Value': suffix}]) for lb, suffix in quiet_nlbs],
+                              start, end, 86400, 'Maximum') if quiet_nlbs else {}
         for lb, metric, _suffix in measured:
             namespace, metric_name, unit = metric
             try:
                 arn = lb['LoadBalancerArn']
-                if arn not in traffic or (namespace == 'AWS/NetworkELB' and (arn, 'bytes') not in traffic):
-                    continue  # metric unknown (error recorded), not zero traffic
-                total = sum(traffic[arn])
-                if namespace == 'AWS/NetworkELB' and sum(traffic[(arn, 'bytes')]) >= NLB_IDLE_BYTES:
+                if not _quiet(traffic, arn, namespace, days):
                     continue
-                if total < 100:
-                    findings.append(Finding(
-                        check_id="aws-lb-003", service="LB",
-                        resource_id=lb['LoadBalancerName'], region=region, account_id=account_id,
-                        issue=f"Underutilized ({int(total)} {unit} in {days} days)",
-                        severity=Severity.MEDIUM, finding_type=FindingType.COST,
-                        risk="$16.43/mo for near-zero traffic",
-                        arn=lb['LoadBalancerArn'], monthly_savings=16.43,
-                    ))
+                if namespace == 'AWS/NetworkELB':
+                    if arn not in flows:
+                        continue  # ActiveFlowCount unknown (error recorded): not shown idle
+                    if sum(1 for v in flows[arn] if v >= 1) * 2 >= days:
+                        continue  # a flow open on at least half of the days: in use
+                findings.append(Finding(
+                    check_id="aws-lb-003", service="LB",
+                    resource_id=lb['LoadBalancerName'], region=region, account_id=account_id,
+                    issue=f"Underutilized ({int(sum(traffic[arn]))} {unit} in {days} days)",
+                    severity=Severity.MEDIUM, finding_type=FindingType.COST,
+                    risk="$16.43/mo for near-zero traffic",
+                    arn=lb['LoadBalancerArn'], monthly_savings=16.43,
+                ))
             except Exception as _exc:
                 handle_check_error(_exc)
                 continue
@@ -103,7 +128,19 @@ def check_underutilized_lbs(session: 'boto3.Session', region: str, days=7, **kwa
     return findings
 
 
-@register_check(check_id="aws-lb-004", service="LB", provider="aws", finding_type=FindingType.SECURITY, description="Find ALBs using deprecated TLS versions")
+def _quiet(traffic, arn, namespace, days) -> bool:
+    """Few requests / new flows, little data and (ALB) no connection held open."""
+    needed = [arn, (arn, 'bytes')] + ([(arn, 'connections')] if namespace == 'AWS/ApplicationELB' else [])
+    if any(key not in traffic for key in needed):
+        return False  # metric unknown (error recorded), not zero traffic
+    if sum(traffic[(arn, 'bytes')]) >= NLB_IDLE_BYTES:
+        return False
+    if namespace == 'AWS/ApplicationELB' and sum(traffic[(arn, 'connections')]) >= days * 1440:
+        return False  # on average a connection open the whole window: in use
+    return sum(traffic[arn]) < 100
+
+
+@register_check(check_id="aws-lb-004", service="LB", provider="aws", finding_type=FindingType.SECURITY, description="Find load balancers using deprecated TLS versions (ALB, NLB, Classic)")
 def check_deprecated_tls(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag listeners accepting TLS 1.0 or 1.1 connections."""
     elb = session.client('elbv2', region_name=region)
@@ -129,10 +166,30 @@ def check_deprecated_tls(session: 'boto3.Session', region: str, **kwargs) -> Lis
                 continue
     except Exception as _exc:
         handle_check_error(_exc)
+    try:
+        from kosty.providers.aws.services.lb._classic import classic_arn, classic_load_balancers, deprecated_policy
+        elb_classic, classic = classic_load_balancers(session, region)
+        for clb in classic:
+            try:
+                policy = deprecated_policy(elb_classic, clb, accepts_deprecated_tls)
+            except Exception as _exc:
+                handle_check_error(_exc)
+                continue
+            if policy:
+                findings.append(Finding(
+                    check_id="aws-lb-004", service="LB",
+                    resource_id=clb['LoadBalancerName'], region=region, account_id=account_id,
+                    issue=f"Deprecated TLS policy on a Classic Load Balancer: {policy}",
+                    severity=Severity.HIGH, finding_type=FindingType.SECURITY,
+                    risk="TLS 1.0/1.1 vulnerable to POODLE and BEAST attacks",
+                    arn=classic_arn(region, account_id, clb['LoadBalancerName']),
+                ))
+    except Exception as _exc:
+        handle_check_error(_exc)
     return findings
 
 
-@register_check(check_id="aws-lb-005", service="LB", provider="aws", finding_type=FindingType.SECURITY, description="Find ALBs without access logs enabled")
+@register_check(check_id="aws-lb-005", service="LB", provider="aws", finding_type=FindingType.SECURITY, description="Find load balancers without access logs enabled (ALB, NLB, Classic)")
 def check_no_access_logs(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag load balancers with no access logging — blind to abuse patterns."""
     elb = session.client('elbv2', region_name=region)
@@ -163,6 +220,26 @@ def check_no_access_logs(session: 'boto3.Session', region: str, **kwargs) -> Lis
             except Exception as _exc:
                 handle_check_error(_exc)
                 continue
+    except Exception as _exc:
+        handle_check_error(_exc)
+    try:
+        from kosty.providers.aws.services.lb._classic import classic_arn, classic_load_balancers
+        elb_classic, classic = classic_load_balancers(session, region)
+        for clb in classic:
+            try:
+                attrs = elb_classic.describe_load_balancer_attributes(LoadBalancerName=clb['LoadBalancerName'])
+            except Exception as _exc:
+                handle_check_error(_exc)
+                continue
+            if not ((attrs.get('LoadBalancerAttributes') or {}).get('AccessLog') or {}).get('Enabled'):
+                findings.append(Finding(
+                    check_id="aws-lb-005", service="LB",
+                    resource_id=clb['LoadBalancerName'], region=region, account_id=account_id,
+                    issue="Access logs not enabled (Classic Load Balancer)",
+                    severity=Severity.MEDIUM, finding_type=FindingType.SECURITY,
+                    risk="No visibility into request patterns for forensics",
+                    arn=classic_arn(region, account_id, clb['LoadBalancerName']),
+                ))
     except Exception as _exc:
         handle_check_error(_exc)
     return findings

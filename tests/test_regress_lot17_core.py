@@ -1,5 +1,6 @@
 """Regression tests (lot 17): core / CLI / config findings of the third audit."""
 
+import pathlib
 import asyncio
 import json
 import os
@@ -50,7 +51,8 @@ def test_profiles_honour_group_output_and_yaml_save_to(tmp_path, monkeypatch):
         outcome = _cli("--config-file", cfg, "--output", "json", "audit", "--profiles")
     assert outcome.exit_code == 0, outcome.output
     summary.assert_not_called()
-    assert save.call_args.kwargs == {"output_format": "json", "output_dir": "yamldir/"}
+    assert save.call_args.kwargs == {"output_format": "json", "output_dir": "yamldir/",
+                                     "allow_outside_cwd": False}   # lot 169: every file confined
 
 
 def test_profiles_reject_an_invalid_output(tmp_path):
@@ -80,7 +82,10 @@ def test_profile_with_every_region_excluded_fails(tmp_path):
     assert result["status"] == "error" and "region" in result["error"]
 
 
-def test_profiles_report_write_error_exits_1(tmp_path):
+def test_profiles_report_write_error_exits_1(tmp_path, monkeypatch):
+    # in tmp_path: `audit --profiles` validates (creates) ./output before the scan, and
+    # this test left an empty output/ in the source root (audit 50)
+    monkeypatch.chdir(tmp_path)
     cfg = _yaml(tmp_path, "profiles:\n  a: {}\n")
     with patch("kosty.core.multi_profile_runner.MultiProfileRunner.run_parallel", _fake_runs({})), \
             patch("kosty.core.multi_profile_runner.MultiProfileRunner.save_reports", side_effect=OSError("disk full")):
@@ -312,7 +317,7 @@ def test_local_validation_keeps_an_existing_test_file(tmp_path, monkeypatch):
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "report.test").write_text("keep me")
     assert asyncio.run(StorageManager().validate_save_location("out/report.json"))
-    assert (tmp_path / "out" / "report.test").read_text() == "keep me"
+    assert (tmp_path / "out" / "report.test").read_text(encoding="utf-8") == "keep me"
     assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["report.test"]
 
 
@@ -355,7 +360,7 @@ def test_max_attempts_from_the_aws_configuration(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------
 
 def _dashboard_js():
-    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    text = pathlib.Path(os.path.join(ROOT, "dashboard", "index.html")).read_text(encoding="utf-8")
     start, end = text.index("// kosty:data-begin"), text.index("// kosty:data-end")
     return text[start:end]
 
@@ -387,7 +392,7 @@ def test_dashboard_external_assets_are_pinned_with_integrity():
     loaded unpinned and without Subresource Integrity, on a page that handles
     account data. Expected: exact versions and an integrity hash on each."""
     import re
-    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    text = pathlib.Path(os.path.join(ROOT, "dashboard", "index.html")).read_text(encoding="utf-8")
     tags = re.findall(r"<(?:script|link)\b[^>]*(?:src|href)=\"https?://[^\"]+\"[^>]*>", text)
     assert tags
     for tag in tags:
@@ -409,7 +414,7 @@ def test_dashboard_sri_only_on_cors_enabled_hosts():
     the dashboard rendered with no styling at all. Expected: that script stays
     pinned to an exact version but carries no integrity/crossorigin attribute."""
     import re
-    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    text = pathlib.Path(os.path.join(ROOT, "dashboard", "index.html")).read_text(encoding="utf-8")
     tags = re.findall(r"<script\b[^>]*src=\"https?://[^\"]+\"[^>]*>", text)
     no_cors = [t for t in tags if any(h in t for h in _NO_CORS_HOSTS)]
     assert no_cors, "the Tailwind script is expected in the page"

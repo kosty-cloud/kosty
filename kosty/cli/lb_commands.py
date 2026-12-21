@@ -39,7 +39,7 @@ def lb_check_no_targets(ctx, profile, organization, region, max_workers, regions
 @common_options
 @click.pass_context
 def lb_check_no_https(ctx, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
-    """Find HTTP listeners without HTTPS redirect"""
+    """Find HTTP listeners that serve content without HTTPS (no redirect, or a rule forwarding in clear)"""
     execute_engine_command(ctx, 'LB', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-lb-002')
 
 @lb.command('check-underutilized')
@@ -53,14 +53,14 @@ def lb_check_underutilized(ctx, profile, organization, region, max_workers, regi
 @common_options
 @click.pass_context
 def lb_check_deprecated_tls(ctx, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
-    """Find ALBs using deprecated TLS"""
+    """Find load balancers (ALB, NLB, Classic) using deprecated TLS"""
     execute_engine_command(ctx, 'LB', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-lb-004')
 
 @lb.command('check-no-access-logs')
 @common_options
 @click.pass_context
 def lb_check_no_access_logs(ctx, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
-    """Find ALBs without access logs"""
+    """Find load balancers (ALB, NLB, Classic) without access logs"""
     execute_engine_command(ctx, 'LB', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-lb-005')
 
 @lb.command('check-classic-lb')

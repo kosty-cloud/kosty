@@ -23,9 +23,13 @@ _PLACEHOLDER_VOLUME = 'vol-ffffffff'
 
 
 def _chain_key(snap):
-    """Group snapshots by source volume; copies / placeholders stand alone."""
+    """Group snapshots by source volume; copies / placeholders stand alone.
+
+    An archived snapshot stands alone too: archiving "converts the incremental
+    snapshot to a full snapshot" (EBS user guide), billed at the archive rate.
+    """
     volume = snap.get('VolumeId')
-    if not volume or volume == _PLACEHOLDER_VOLUME:
+    if not volume or volume == _PLACEHOLDER_VOLUME or snap.get('StorageTier') == 'archive':
         return snap['SnapshotId']
     return volume
 

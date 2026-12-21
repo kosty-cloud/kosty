@@ -223,6 +223,8 @@ def test_rds_public_snapshots_read_from_own_manual_snapshots():
     rds.add_response("describe_db_snapshot_attributes", {"DBSnapshotAttributesResult": {
         "DBSnapshotIdentifier": "priv", "DBSnapshotAttributes": [{"AttributeName": "restore", "AttributeValues": []}]}},
         {"DBSnapshotIdentifier": "priv"})
+    # no Aurora cluster snapshot
+    rds.add_response("describe_db_cluster_snapshots", {"DBClusterSnapshots": []}, {"SnapshotType": "manual"})
     with aws:
         results = PublicExposureService()._check_rds_snapshots_public(aws.session, aws.region)
     assert [r["ResourceId"] for r in results] == ["pub"]

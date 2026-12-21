@@ -5,7 +5,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import error_code, handle_check_error
-from kosty.providers.aws.sg_utils import WORLD_IPV4, covered_ports, security_groups_contained, world_sources
+from kosty.providers.aws.sg_utils import WORLD_IPV4, security_groups_contained, world_open_port_sources
 from kosty.providers.aws.pagination import iter_items
 from kosty.providers.aws.services._pricing import PUBLIC_IPV4_MONTHLY, is_byoip
 from typing import List, TYPE_CHECKING
@@ -98,20 +98,20 @@ def check_eips_with_dangerous_sg(session: 'boto3.Session', region: str, **kwargs
         # DescribeSecurityGroups per 200 groups, not one of each per address.
         instances = _instances_by_id(ec2, [a['InstanceId'] for a in addresses])
         groups = security_groups_contained(
-            ec2, [sg['GroupId'] for inst in instances.values() for sg in inst.get('SecurityGroups', [])])
+            ec2, [g for addr in addresses if addr['InstanceId'] in instances
+                  for g in _address_group_ids(addr, instances[addr['InstanceId']])])
         for addr in addresses:
             try:
                 for inst in [instances[addr['InstanceId']]] if addr['InstanceId'] in instances else []:
-                    group_ids = [sg['GroupId'] for sg in inst.get('SecurityGroups', [])]
+                    group_ids = _address_group_ids(addr, inst)
                     if not group_ids:
                         continue
-                    open_ports = []
-                    for sg_detail in (groups[g] for g in group_ids if g in groups):
-                        for rule in sg_detail.get('IpPermissions', []):
-                            # An Elastic IP is IPv4: ::/0 rules do not expose it.
-                            if WORLD_IPV4 in world_sources(rule):
-                                open_ports.extend(p for p in covered_ports(rule, (22, 3389))
-                                                  if p not in open_ports)
+                    # The rules of all the interface's groups together (0.0.0.0/1 in one
+                    # + 128.0.0.0/1 in another is the internet). An Elastic IP is IPv4:
+                    # ::/0 rules do not expose it.
+                    rules = [rule for g in group_ids if g in groups for rule in groups[g].get('IpPermissions', [])]
+                    open_ports = [port for port, sources in world_open_port_sources(rules, (22, 3389)).items()
+                                  if WORLD_IPV4 in sources]
                     if open_ports:
                         port = '/'.join(str(p) for p in sorted(open_ports))
                         findings.append(Finding(
@@ -128,3 +128,14 @@ def check_eips_with_dangerous_sg(session: 'boto3.Session', region: str, **kwargs
     except Exception as _exc:
         handle_check_error(_exc)
     return findings
+
+
+def _address_group_ids(addr, inst) -> list:
+    """The security groups guarding Elastic IP *addr*: those of the interface it is
+    associated with (an instance's interfaces may have different groups), else the
+    instance's."""
+    for eni in inst.get('NetworkInterfaces') or []:
+        if addr.get('NetworkInterfaceId') and eni.get('NetworkInterfaceId') == addr['NetworkInterfaceId'] \
+                and 'Groups' in eni:
+            return [g['GroupId'] for g in eni.get('Groups') or [] if g.get('GroupId')]
+    return [sg['GroupId'] for sg in inst.get('SecurityGroups', [])]

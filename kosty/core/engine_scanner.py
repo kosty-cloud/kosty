@@ -33,7 +33,6 @@ Notes on temporary credential lifecycle:
     in memory for the duration of the scan.
 """
 
-import os
 import sys
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -41,12 +40,46 @@ from typing import List
 
 import boto3
 
+from kosty.providers.aws.error_utils import describe_error, mask_secrets, refuse_html_pages
 from .engine import ScanEngine
 from .registry import registry
 from .reporter import CostOptimizationReporter
 from .models import Finding, ScanResult
 from .scan_progress import SingleAccountProgress, MultiAccountProgress
 
+
+# Loader / registry warnings already printed by this process.
+_PRINTED_WARNINGS: set = set()
+
+
+
+def _failed_check_count(errors) -> int:
+    """Checks that failed (one per check and region), not accounts not scanned."""
+    from .exit_codes import failed_check_count
+    return failed_check_count(errors)
+
+
+def _print_completion(kind: str, total: int, errors, label: str = '') -> None:
+    """The closing banner: not "completed" with a clean ✅ when checks failed
+    or accounts could not be scanned. *label* names the --profiles profile."""
+    from .exit_codes import NOT_SCANNED_MARKER
+    failed = _failed_check_count(errors)
+    accounts = sum(NOT_SCANNED_MARKER in str(e) for e in errors or [])
+    loader_errors = [str(e) for e in errors or [] if str(e).startswith('plugin loader:')]
+    loader = len(loader_errors)
+    problems = ([f"{failed} check(s) could not run or were incomplete"] if failed else []) \
+        + ([f"{accounts} account(s) not scanned"] if accounts else []) \
+        + (["every plugin refused by the plugin loader (strict mode)"]
+           if any('Refused all plugins' in e for e in loader_errors)
+           else [f"{loader} plugin loader error(s) (see ❌ above)"] if loader else [])
+    print("\n" + "=" * 60)
+    if problems:
+        print(f"⚠️  {label}{kind} scan completed: {'; '.join(problems)}")
+        print(f"📊 {label}Issues found by the checks that completed: {total}")
+    else:
+        print(f"✅ {label}{kind} scan completed!")
+        print(f"📊 {label}Total issues found: {total}")
+    print("=" * 60)
 
 class EngineScanner:
     """Bridges the CLI audit command and the ScanEngine.
@@ -97,6 +130,7 @@ class EngineScanner:
         self.debug = debug
         self.deep = deep
         self.errors: List[str] = []  # check errors from the last scan (ScanResult.errors)
+        self.label = ''   # "[profile] " under --profiles: its lines interleave with the others
         self.strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
 
         self.reporter = CostOptimizationReporter()
@@ -112,24 +146,28 @@ class EngineScanner:
         Loader warnings (e.g. a plugin missing from the manifest) are routed
         to stderr so they surface outside --debug.
         """
-        plugins_dir = os.path.join(
-            os.path.dirname(__file__), '..', 'providers', 'aws', 'services'
-        )
-        plugins_dir = os.path.abspath(plugins_dir)
-        if os.path.isdir(plugins_dir):
-            self._engine.load_plugins(plugins_dir, debug=self.debug, strict=self.strict_plugins)
-            for warning in self._engine.loader_warnings:
-                print(f"⚠️  plugin loader: {warning}", file=sys.stderr)
-            for warning in registry.warnings:
-                print(f"⚠️  registry: {warning}", file=sys.stderr)
+        from . import loader
+        plugins_dir = loader.native_plugins_dir()
+        # Not skipped when it is no directory (kosty run from a zip): the loader
+        # says so, a loader error (exit 1), instead of a clean scan of 0 checks.
+        self._engine.load_plugins(plugins_dir, debug=self.debug, strict=self.strict_plugins)
+        self._engine.require_checks(plugins_dir)
+        # --profiles loads the plugins once per profile: each warning once.
+        messages = ([f"❌ plugin loader: {e}" for e in self._engine.loader_errors]
+                    + [f"⚠️  plugin loader: {w}" for w in self._engine.loader_warnings]
+                    + [f"⚠️  registry: {w}" for w in registry.warnings])
+        for message in messages:   # a refused plugin is named, not only counted
+            if message not in _PRINTED_WARNINGS:
+                _PRINTED_WARNINGS.add(message)
+                print(message, file=sys.stderr)
 
     async def run_comprehensive_scan(self) -> CostOptimizationReporter:
         """Run all registered checks and return a populated reporter."""
-        print("🚀 KOSTY - AWS Cost Optimization Comprehensive Scan")
+        print(f"🚀 {self.label}KOSTY - AWS Cost Optimization Comprehensive Scan")
         print("=" * 60)
 
         if self.organization and not await self._validate_organization_access():
-            print("\n🛑 Scan aborted due to access validation failure")
+            print(f"\n🛑 {self.label}Scan aborted due to access validation failure", file=sys.stderr)
             self.errors.append(f"organization: access validation failed{self._org_failure_suffix()}")
             return self.reporter
 
@@ -144,7 +182,7 @@ class EngineScanner:
                 if self.config_manager.should_exclude_service(s)
             ]
             if excluded:
-                print(f"⚠️  {', '.join(s.upper() for s in excluded)} service(s) excluded by config")
+                print(f"⚠️  {self.label}{', '.join(s.upper() for s in excluded)} service(s) excluded by config")
 
         active_services = set(
             c['metadata'].service
@@ -155,12 +193,12 @@ class EngineScanner:
         print("  • Cost optimization opportunities across all services")
         print("  • Security vulnerabilities and misconfigurations")
         print("")
-        print(f"📊 Services to scan: {len(active_services)}")
-        print(f"🌍 Regions: {', '.join(self.regions)}")
-        print(f"🏢 Scope: {'Organization-wide' if self.organization else 'Single account'}")
-        print(f"⚡ Parallel workers: {self.max_workers}")
+        print(f"📊 {self.label}Services to scan: {len(active_services)}")
+        print(f"🌍 {self.label}Regions: {', '.join(self.regions)}")
+        print(f"🏢 {self.label}Scope: {'Organization-wide' if self.organization else 'Single account'}")
+        print(f"⚡ {self.label}Parallel workers: {self.max_workers}")
         if self.organization:
-            print(f"🏢 Accounts in parallel: {self.max_accounts}")
+            print(f"🏢 {self.label}Accounts in parallel: {self.max_accounts}")
         print("=" * 60)
 
         if self.organization:
@@ -210,21 +248,18 @@ class EngineScanner:
         except Exception:
             pass  # unknown: the report falls back to the accounts with findings
         if self.debug and result.errors:
-            print(f"\n[DEBUG] {len(result.errors)} check error(s):", file=sys.stderr)
+            print(f"\n[DEBUG] {self.label}{len(result.errors)} check error(s):", file=sys.stderr)
             for err in result.errors:
-                print(f"[DEBUG]   ✗ {err}", file=sys.stderr)
-        elif result.errors:
+                print(f"[DEBUG]   ✗ {self.label}{err}", file=sys.stderr)
+        elif _failed_check_count(result.errors):
+            from .exit_codes import errors_hint
             print(
-                f"\n⚠️  {len(result.errors)} check(s) could not complete or returned partial"
-                f" results; re-run with --debug for per-check details.",
+                f"\n⚠️  {self.label}{_failed_check_count(result.errors)} check(s) could not complete or returned"
+                f" partial results{errors_hint(result.errors)}; re-run with --debug for per-check details.",
                 file=sys.stderr,
             )
 
-        total = len(findings)
-        print("\n" + "=" * 60)
-        print("✅ Comprehensive scan completed!")
-        print(f"📊 Total issues found: {total}")
-        print("=" * 60)
+        _print_completion("Comprehensive", len(findings), result.errors, self.label)
 
     async def _run_organization_scan(self, excluded_services: List[str]):
         """Run engine across all organization accounts."""
@@ -238,15 +273,17 @@ class EngineScanner:
             ]
         if not accounts:
             # No account, or every account excluded: an error (exit 1), as on
-            # the per-service path.
-            print("❌ No account to scan in the organization (none found, or all excluded)", file=sys.stderr)
+            # the per-service path (after a listing failure, already printed)
+            if not getattr(self, '_org_failure', None):
+                print(f"❌ {self.label}No account to scan in the organization (none found, or all excluded)",
+                      file=sys.stderr)
             self.errors.append(f"organization: no account to scan{self._org_failure_suffix()}")
             return
 
         checks = ScanEngine.select_checks('aws', exclude_services=excluded_services)
         total_checks = self._count_check_runs(checks)
 
-        print(f"\n📋 Scanning {len(accounts)} accounts...\n")
+        print(f"\n📋 {self.label}Scanning {len(accounts)} accounts...\n")
         progress = MultiAccountProgress(accounts, total_checks, debug=self.debug)
 
         semaphore = asyncio.Semaphore(self.max_accounts)
@@ -282,16 +319,17 @@ class EngineScanner:
                     scanned.append(account_id)
                     if self.debug and result.errors:
                         for err in result.errors:
-                            print(f"[DEBUG]   ✗ {account_id}: {err}", file=sys.stderr)
+                            print(f"[DEBUG]   ✗ {self.label}{account_id}: {err}", file=sys.stderr)
                     return result.findings
                 except Exception as e:
                     # e.g. AssumeRole denied: the account was not scanned at all,
                     # which must count as an error, not as "0 issues".
-                    print(f"  ✗ {account_id}: {e}", file=sys.stderr)
-                    self.errors.append(f"{account_id}: account not scanned: {type(e).__name__}: {e}")
+                    print(f"  ✗ {self.label}{account_id}: {mask_secrets(e)}", file=sys.stderr)
+                    self.errors.append(f"{account_id}: account not scanned: {describe_error(e)}")
                     return []
 
-        self.errors.extend(self._engine.loader_errors)  # once, not once per account
+        # once, not once per account; named as such (not a failed check)
+        self.errors.extend(f"plugin loader: {e}" for e in self._engine.loader_errors)
         tasks = [scan_account(acc) for acc in accounts]
         try:
             results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -308,18 +346,17 @@ class EngineScanner:
         self.reporter.accounts_scanned = sorted(scanned)
         self.reporter.scan_errors = list(self.errors)
 
-        if self.errors and not self.debug:
+        failed_checks = _failed_check_count(self.errors)
+        if failed_checks and not self.debug:
+            # accounts not scanned are listed above ("✗ <account>"), not counted as checks
+            from .exit_codes import errors_hint
             print(
-                f"\n⚠️  {len(self.errors)} check(s) could not complete or returned partial"
-                f" results; re-run with --debug for per-check details.",
+                f"\n⚠️  {self.label}{failed_checks} check(s) could not complete or returned partial"
+                f" results{errors_hint(self.errors)}; re-run with --debug for per-check details.",
                 file=sys.stderr,
             )
 
-        total = len(all_findings)
-        print("\n" + "=" * 60)
-        print("✅ Organization scan completed!")
-        print(f"📊 Total issues found: {total}")
-        print("=" * 60)
+        _print_completion("Organization", len(all_findings), self.errors, self.label)
 
     @property
     def loader_errors(self) -> List[str]:
@@ -355,7 +392,7 @@ class EngineScanner:
         """
         result = ScanResult()
         if not await self._validate_organization_access():
-            print("\n🛑 Organization scan aborted: access validation failed", file=sys.stderr)
+            print(f"\n🛑 {self.label}Organization scan aborted: access validation failed", file=sys.stderr)
             result.errors.append(f"organization: access validation failed{self._org_failure_suffix()}")
             return result
 
@@ -398,14 +435,18 @@ class EngineScanner:
                     return account_id, account_result
                 except Exception as e:
                     failed = ScanResult()
-                    failed.errors.append(f"account not scanned: {type(e).__name__}: {e}")
+                    failed.errors.append(f"account not scanned: {describe_error(e)}")
                     return account_id, failed
 
-        result.errors.extend(self._engine.loader_errors)
+        result.errors.extend(f"plugin loader: {e}" for e in self._engine.loader_errors)   # not a failed check
         try:
             account_results = await asyncio.gather(*(scan_account(a) for a in accounts))
         finally:
             executor.shutdown(wait=False, cancel_futures=True)
+        # summary.total_accounts of the report: the accounts actually scanned
+        result.accounts_scanned = sum(
+            not any('account not scanned' in str(e) for e in account_result.errors)
+            for _account_id, account_result in account_results)
         for account_id, account_result in account_results:
             result.findings.extend(account_result.findings)
             for error in account_result.errors:
@@ -429,7 +470,7 @@ class EngineScanner:
             if self.debug:
                 excluded = len(findings) - len(kept)
                 if excluded:
-                    print(f"[DEBUG] excluded {excluded} finding(s) by ARN", file=sys.stderr)
+                    print(f"[DEBUG] {self.label}excluded {excluded} finding(s) by ARN", file=sys.stderr)
             findings = kept
 
         grouped: dict = {}
@@ -446,22 +487,27 @@ class EngineScanner:
         try:
             validation_session = await self._org_session(self.session or boto3.Session())
 
-            org_client = validation_session.client('organizations')
+            org_client = validation_session.client('organizations', config=self._boto_config(validation_session))
+            refuse_html_pages(org_client)   # a proxy's 200 page is no account list
             loop = asyncio.get_running_loop()
             await loop.run_in_executor(None, org_client.list_accounts)
             return True
         except Exception as e:
-            error_msg = str(e)
+            error_msg = mask_secrets(e)   # URL / proxy user info never printed (lot 188)
             # The type too: str(EndpointConnectionError) carries no code, and the
             # exit code (5 when AWS could not answer) is read from this text.
-            self._org_failure = f"{type(e).__name__}: {e}"
-            print(f"\n❌ Organization access validation failed:")
-            if "AWSOrganizationsNotInUseException" in error_msg:
-                print("   • Your account is not a member of an organization")
+            self._org_failure = describe_error(e)
+            print(f"\n❌ {self.label}Organization access validation failed:", file=sys.stderr)
+            if getattr(e, 'operation_name', '') == 'AssumeRole':
+                # the role into --org-admin-account-id, not the Organizations API
+                role = f"role/{self.cross_account_role} in account {self.org_admin_account_id}"
+                print(f"   • Could not assume {role}: {' '.join(error_msg.split())}", file=sys.stderr)
+            elif "AWSOrganizationsNotInUseException" in error_msg:
+                print("   • Your account is not a member of an organization", file=sys.stderr)
             elif "AccessDenied" in error_msg:
-                print("   • Insufficient permissions to access Organizations API")
+                print("   • Insufficient permissions to access Organizations API", file=sys.stderr)
             else:
-                print(f"   • {error_msg}")
+                print(f"   • {error_msg}", file=sys.stderr)
             return False
 
     async def _list_org_accounts(self, session) -> List[str]:
@@ -469,7 +515,8 @@ class EngineScanner:
         try:
             org_session = await self._org_session(session)
 
-            org_client = org_session.client('organizations')
+            org_client = org_session.client('organizations', config=self._boto_config(org_session))
+            refuse_html_pages(org_client)   # a proxy's 200 page is no account list
             accounts = []
             paginator = org_client.get_paginator('list_accounts')
             for page in paginator.paginate():
@@ -479,8 +526,8 @@ class EngineScanner:
                         accounts.append(acc['Id'])
             return accounts
         except Exception as e:
-            self._org_failure = f"{type(e).__name__}: {e}"
-            print(f"❌ Failed to list accounts: {e}")
+            self._org_failure = describe_error(e)
+            print(f"❌ {self.label}Failed to list accounts: {mask_secrets(e)}", file=sys.stderr)
             return []
 
     async def _org_session(self, session):
@@ -495,6 +542,16 @@ class EngineScanner:
         if await self._caller_account(session) == self.org_admin_account_id:
             return session
         return await self._assume_role(session, self.org_admin_account_id)
+
+    def _boto_config(self, session=None):
+        """kosty.yaml timeouts and retries for the Organizations clients too, with the
+        environment's AWS_MAX_ATTEMPTS and the profile's retry_mode, as the check clients."""
+        from .config import build_boto_config
+        from kosty.providers.aws.boto_session import _aws_max_attempts_set, _profile_retry_mode
+        if session is None:
+            return build_boto_config(self.config_manager)
+        return build_boto_config(self.config_manager, _profile_retry_mode(session),
+                                 aws_max_attempts=_aws_max_attempts_set(session))
 
     def cancel(self) -> None:
         """Stop scheduling checks (Ctrl-C from a caller running this scan in a thread)."""

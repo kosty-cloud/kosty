@@ -12,7 +12,8 @@ if TYPE_CHECKING:  # annotations only
 
 @register_check(check_id="aws-s3-010", service="S3", provider="aws", finding_type=FindingType.SECURITY, description="Find buckets without MFA delete", region_scope="global")
 def check_no_mfa_delete(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
-    """Flag buckets where versioned objects can be deleted without MFA."""
+    """Flag buckets without MFA delete (unversioned buckets included: MFA delete
+    needs versioning)."""
     s3 = session.client('s3')
     account_id = get_account_id(session)
     findings = []
@@ -20,7 +21,7 @@ def check_no_mfa_delete(session: 'boto3.Session', region: str, **kwargs) -> List
         for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
                 v = s3.get_bucket_versioning(Bucket=bucket['Name'])
-                if v.get('MfaDelete') != 'Enabled':
+                if v.get('MFADelete') != 'Enabled':   # boto3's key (MfaDelete is the XML name)
                     loc = bucket_location(session, s3, bucket)
                     findings.append(Finding(
                         check_id="aws-s3-010", service="S3",

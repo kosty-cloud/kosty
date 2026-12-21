@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import pytest
+from unittest.mock import patch
 
 from kosty.providers.aws.error_utils import collect_contained_errors
 from tests.aws_stubs import ACCOUNT_ID, REGION, StubbedAWS
@@ -189,8 +190,8 @@ def _instances(aws, filters, *instances):
                                  {"Filters": filters})
 
 
-@pytest.mark.parametrize("itype,flagged", [("t2.micro", True), ("m4.large", True), ("t3.micro", False),
-                                           ("m7g.large", False)])
+@pytest.mark.parametrize("itype,flagged", [("t2.micro", False), ("m4.large", True), ("t3.micro", False),
+                                           ("m7g.large", False)])   # T2 is current generation (lot 70)
 def test_ec2_004_previous_generation(itype, flagged):
     """Bug: no test reached the ec2-004 finding. Expected: previous-generation
     families (t2, m4 ...) are flagged; current ones are not."""
@@ -255,6 +256,8 @@ def test_s3_001_empty_bucket(contents, versions, flagged):
     if versions is not None:
         s3.add_response("list_object_versions", versions, {"Bucket": "b1", "MaxKeys": 1})
     if flagged:
+        # no incomplete multipart upload either (lot 178)
+        s3.add_response("list_multipart_uploads", {"Bucket": "b1"}, {"Bucket": "b1", "MaxUploads": 1})
         _location(s3)
     with aws, _clean():
         findings = check_empty_buckets(session=aws.session, region=aws.region)
@@ -348,6 +351,9 @@ def test_sg_003_unattached_security_group(attached, expected):
         {"GroupId": "sg-web", "GroupName": "web"}, {"GroupId": "sg-default", "GroupName": "default"}]}, {})
     ec2.add_response("describe_network_interfaces", {"NetworkInterfaces": [
         {"NetworkInterfaceId": "eni-1", "Groups": [{"GroupId": g, "GroupName": g} for g in sorted(attached)]}]}, {})
+    if expected:   # a group looks unused: the resource configurations are read (lot 190), none here
+        from tests.test_regress_lot190_cost import _stub_sources
+        _stub_sources(aws)
     with aws, _clean():
         findings = check_unused_security_groups(session=aws.session, region=aws.region)
     assert [f.resource_id for f in findings] == expected
@@ -398,13 +404,18 @@ def test_cloudtrail_003_trail_without_kms(kms_key, flagged):
     ([], True), ([{"id": "v1", "name": "body", "validateRequestBody": True}], False)])
 def test_apigateway_009_missing_request_validation(validators, flagged):
     """Bug: no test reached the apigateway-009 finding. Expected: a REST API
-    with no request validator is flagged; one with a validator is not."""
+    with no request validator is flagged; one whose method uses a validator is not
+    (the methods are read since lot 188)."""
     from kosty.providers.aws.services.apigateway.check_missing_request_validation import \
         check_missing_request_validation
     aws = StubbedAWS()
     apigw = aws.stub("apigateway")
     apigw.add_response("get_rest_apis", {"items": [{"id": "a1", "name": "orders"}]}, {})
     apigw.add_response("get_request_validators", {"items": validators}, {"restApiId": "a1"})
+    apigw.add_response("get_resources", {"items": [{"id": "r1", "path": "/orders", "resourceMethods": {
+        # a body model: something to validate (lot 188 review: a method without one is not counted)
+        "POST": {"requestModels": {"application/json": "Order"}, **({"requestValidatorId": "v1"} if validators else {})}}}]},
+        {"restApiId": "a1", "embed": ["methods"]})
     with aws, _clean():
         findings = check_missing_request_validation(session=aws.session, region=aws.region)
     assert [f.resource_id for f in findings] == (["orders"] if flagged else [])
@@ -484,19 +495,22 @@ def test_backup_002_cross_region_copy_on_dev(plan_name, dest_region, flagged):
     assert [f.resource_id for f in findings] == ([plan_name] if flagged else [])
 
 
-@pytest.mark.parametrize("providers,expected", [
-    (["Anthropic", "Amazon", "Meta"], ["2 cache-compatible models — verify caching is enabled in your app"]),
-    (["Meta", "Mistral AI"], []),
+@pytest.mark.parametrize("models,expected", [
+    (["anthropic.claude-sonnet-4-6", "amazon.nova-micro-v1:0", "meta.llama3-70b-instruct-v1:0"],
+     ["2 cache-compatible models — verify caching is enabled in your app"]),
+    (["meta.llama3-70b-instruct-v1:0", "mistral.mistral-large-2407-v1:0"], []),
 ])
-def test_bedrock_007_prompt_caching_advisory(providers, expected):
+def test_bedrock_007_prompt_caching_advisory(models, expected):
     """Bug: no test reached the bedrock-007 finding. Expected: the advisory is
-    reported when Anthropic / Amazon models are offered; not otherwise."""
+    reported when models supporting prompt caching are offered; not otherwise.
+    3.13.1 (lot 84): by model family, and only where Bedrock is used."""
+    from kosty.providers.aws.services.bedrock import _usage
     from kosty.providers.aws.services.bedrock.check_no_prompt_caching import check_no_prompt_caching
     aws = StubbedAWS()
     aws.stub("bedrock").add_response("list_foundation_models", {"modelSummaries": [
-        {"modelArn": f"arn:aws:bedrock:{REGION}::foundation-model/m{n}", "modelId": f"m{n}", "providerName": p}
-        for n, p in enumerate(providers)]}, {})
-    with aws, _clean():
+        {"modelArn": f"arn:aws:bedrock:{REGION}::foundation-model/{m}", "modelId": m, "providerName": m.split(".")[0],
+         "outputModalities": ["TEXT"]} for m in models]}, {})
+    with aws, _clean(), patch.object(_usage, "bedrock_used", return_value=True):
         findings = check_no_prompt_caching(session=aws.session, region=aws.region, primary_region=REGION)
     assert [f.issue for f in findings] == expected
 
@@ -526,7 +540,7 @@ def _distribution(enabled, protected):
 
 
 @pytest.mark.parametrize("enabled,protected,expected", [
-    (True, False, [("high", ["WAF ✗", "HTTPS ✗", "TLS 1.2 ✗"])]),
+    (True, False, [("critical", ["WAF ✗", "HTTPS ✗", "TLS 1.2 ✗"])]),   # lot 175: no protection holds: critical
     (True, True, [("info", ["WAF ✓", "HTTPS ✓", "TLS 1.2 ✓"])]),
     (False, False, []),                                   # disabled: serves nothing
 ])
@@ -563,9 +577,11 @@ def _domain(vpc, protected):
 
 
 @pytest.mark.parametrize("vpc,protected,expected", [
-    (False, False, [("high", ["VPC ✗ (public endpoint)", "Access Policy ✗ (wildcard)", "Encryption ✗",
-                              "HTTPS enforced ✗"])]),
-    (False, True, [("high", ["VPC ✗ (public endpoint)", "Access Policy ✓", "Encryption ✓", "HTTPS enforced ✓"])]),
+    (False, False, [("critical", ["VPC ✗ (public endpoint)", "Access Policy ✗ (wildcard)",
+                                  "Fine-grained access control ✗",   # lot 176
+                                  "Encryption ✗", "HTTPS enforced ✗"])]),   # lot 175: no protection holds: critical
+    (False, True, [("high", ["VPC ✗ (public endpoint)", "Access Policy ✓", "Fine-grained access control ✗",
+                             "Encryption ✓", "HTTPS enforced ✓"])]),
     (True, False, []),                                    # VPC domain: no public endpoint
 ])
 def test_public_exposure_opensearch(vpc, protected, expected):
@@ -584,7 +600,7 @@ def test_public_exposure_opensearch(vpc, protected, expected):
 
 
 @pytest.mark.parametrize("public,cidr,encrypted,expected", [
-    (True, "0.0.0.0/0", False, [("high", ["SG open to internet (ports 5439) ✗", "Encrypted ✗"])]),
+    (True, "0.0.0.0/0", False, [("critical", ["SG open to internet (ports 5439) ✗", "Encrypted ✗"])]),   # lot 175: no protection holds: critical
     (True, "10.0.0.0/16", True, [("info", ["SG restricted ✓", "Encrypted ✓"])]),
     (False, "0.0.0.0/0", False, []),                      # not publicly accessible
 ])
@@ -613,7 +629,7 @@ def test_public_exposure_redshift(public, cidr, encrypted, expected):
 
 @pytest.mark.parametrize("vpc_config,audit,expected", [
     ({"endpointPublicAccess": True, "endpointPrivateAccess": False, "publicAccessCidrs": ["0.0.0.0/0"]}, False,
-     [("high", ["Private endpoint ✗", "Public CIDR 0.0.0.0/0 ✗", "Audit logging ✗"])]),
+     [("critical", ["Private endpoint ✗", "Public CIDR 0.0.0.0/0 ✗", "Audit logging ✗"])]),   # lot 175: no protection holds: critical
     ({"endpointPublicAccess": True, "endpointPrivateAccess": True, "publicAccessCidrs": ["203.0.113.0/24"]}, True,
      [("info", ["Private endpoint ✓", "Public CIDR restricted ✓", "Audit logging ✓"])]),
     ({"endpointPublicAccess": False, "endpointPrivateAccess": True}, True, []),   # private endpoint only

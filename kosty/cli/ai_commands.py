@@ -4,36 +4,70 @@ from datetime import datetime, timezone
 
 import click
 
+from ..core.models import PRICING_BASIS, PRICING_BASIS_LINE
 from .utils import (
+    AGE_DAYS,
     common_options,
     execute_engine_command,
     _ensure_plugins_loaded,
+    service_checks_or_exit,
     _resolve_scan_params,
     _run_scan,
     check_overrides,
     _serialize_findings_csv,
     _persist_report,
+    report_suffix,
     _empty_findings_csv,
     exit_with_status,
-    resolve_output,
     validate_save_or_exit,
     scanned_regions_or_exit,
     _save_errors,
+    not_saved_line,
+    _report_account,
+    shows_an_estimate,
+    report_scan_errors,
+    save_to_notice,
+    verbose_notice,
 )
+
+
+def _as_one_scan(service_errors, finding_type):
+    """The errors of the Bedrock and SageMaker scans, as those of one scan.
+
+    The engine fails the checks of a scan AWS answered no check of (exit 5):
+    the Bedrock checks all throttled while SageMaker answered is a partial
+    scan (contained errors, exit 0) as in `kosty audit`, not an unreachable
+    AWS. Per account in an organization scan.
+    """
+    from ..core.engine import ScanEngine, restore_contained, unanswered_accounts
+    from ..core.exit_codes import NOT_SCANNED_MARKER
+    answered = set()   # accounts that a service with checks answered
+    for service_name, errors in service_errors:
+        if not ScanEngine.select_service_checks(service_name, finding_type=finding_type):
+            continue   # nothing ran: no answer
+        unanswered = unanswered_accounts(errors) | {
+            str(e).split(':', 1)[0] for e in errors if NOT_SCANNED_MARKER in str(e)}
+        for other_name, other_errors in service_errors:
+            if other_name != service_name:
+                answered |= unanswered_accounts(other_errors) - unanswered
+    return [e for _name, errors in service_errors for e in restore_contained(errors, answered)]
 
 
 def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, **kwargs):
     """Run Bedrock + SageMaker through the engine, merge results, output once."""
     from ..core.models import FindingType
 
-    session, reg_list, workers, config_manager, org = _resolve_scan_params(
-        ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id
+    cli_save_to = save_to
+    session, reg_list, workers, config_manager, org, output, save_to = _resolve_scan_params(
+        ctx, profile, organization, region, max_workers, regions, cross_account_role, org_admin_account_id,
+        output=output, save_to=save_to
     )
     kwargs = {k: v for k, v in kwargs.items() if v is not None and v != {}}
-    output, save_to = resolve_output(ctx, config_manager, output, save_to)
 
     debug = ctx.obj.get('debug', False) if ctx.obj else False
     verbose = ctx.obj.get('verbose', False) if ctx.obj else False
+    verbose_notice(verbose, output)
+    save_to_notice(cli_save_to, output)
     allow_outside_cwd = bool(ctx.obj.get('allow_outside_cwd')) if ctx.obj else False
     if config_manager and config_manager.get('save_to_allow_outside', False):
         allow_outside_cwd = True
@@ -43,6 +77,8 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
     strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
     validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=session)
     plugin_errors = _ensure_plugins_loaded(strict=strict_plugins, debug=debug)
+    service_checks_or_exit(ctx, [name for name in ('Bedrock', 'SageMaker')
+                                 if not (config_manager and config_manager.should_exclude_service(name))])
 
     finding_type_filter = None
     if method == 'cost_audit':
@@ -51,8 +87,10 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         finding_type_filter = FindingType.SECURITY
 
     all_findings = []
+    accounts_scanned = None   # organization scans: the accounts actually scanned
     all_errors = [f"plugin loader: {e}" for e in plugin_errors]
     saved = True
+    service_errors = []   # (service, errors) of each service scanned
     for service_name in ['Bedrock', 'SageMaker']:
         if config_manager and config_manager.should_exclude_service(service_name):
             # Documented as "completely skipped", as for `kosty ai bedrock audit`.
@@ -67,27 +105,26 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         aborted = [e for e in result.errors if str(e).startswith('organization:')]
         if aborted:
             # The organization scan never started (the same for every service):
-            # no (empty) report, as for the other commands.
-            for err in aborted:
-                print(f"❌ {err}", file=sys.stderr)
-            exit_with_status(ctx, all_errors + list(result.errors), plugin_errors=plugin_errors)
+            # no (empty) report, as for the other commands. The scanner printed
+            # a failed validation's cause; "no account to scan" is said here.
+            report_scan_errors(list(result.errors), debug)
+            # with the errors of the services scanned before (Bedrock's AccessDenied: 4 over 5)
+            exit_with_status(ctx, all_errors + _as_one_scan(service_errors, finding_type_filter)
+                             + list(result.errors), plugin_errors=plugin_errors)
             return
-        print(f"\n🤖 {service_name} Audit: {len(result.findings)} issues")
-        all_findings.extend(result.findings)
-        all_errors.extend(result.errors)
+        accounts_scanned = getattr(result, 'accounts_scanned', accounts_scanned)
+        # exclude.arns before the per-service count (the total was filtered,
+        # the per-service lines were not: "SageMaker 4" + "Bedrock 3" = "Total 4")
+        kept = [f for f in result.findings
+                if not (config_manager and f.arn and config_manager.should_exclude_arn(f.arn))]
+        print(f"\n🤖 {service_name} Audit: {len(kept)} issues")
+        all_findings.extend(kept)
+        service_errors.append((service_name, list(result.errors)))
+    all_errors.extend(_as_one_scan(service_errors, finding_type_filter))
 
-    if config_manager:
-        all_findings = [
-            f for f in all_findings
-            if not (f.arn and config_manager.should_exclude_arn(f.arn))
-        ]
-
-    if all_errors:
-        print(
-            f"\n⚠️  {len(all_errors)} check(s) could not complete (e.g. missing"
-            f" permissions); re-run with --debug for per-check details.",
-            file=sys.stderr,
-        )
+    # Accounts not scanned are named once (console and report), not once per service.
+    all_errors = list(dict.fromkeys(all_errors))
+    report_scan_errors(all_errors, debug)
 
     total = len(all_findings)
     items = [f.to_dict() for f in all_findings]
@@ -95,24 +132,34 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
     if output in ['console', 'all']:
         if total > 0:
             print(f"\n{'─' * 50}")
+            priced = False
             for item in items:
                 sev_icon = {'critical': '🔴', 'high': '🟠', 'medium': '🟡', 'low': '🔵'}.get(item.get('severity', ''), '⚪')
-                print(f"  {sev_icon} [{item.get('Service')}] {item.get('Issue')}")
-                print(f"     Resource: {item.get('ResourceId', '')} ({item.get('Region', '')})")
+                lines = [f"  {sev_icon} [{item.get('Service')}] {item.get('Issue')}",
+                         f"     Resource: {item.get('ResourceId', '')} ({item.get('Region', '')})"]
                 if verbose:
                     if item.get('Risk'):
-                        print(f"     Risk: {item['Risk']}")
+                        lines.append(f"     Risk: {item['Risk']}")
                     if item.get('ARN'):
-                        print(f"     ARN: {item['ARN']}")
+                        lines.append(f"     ARN: {item['ARN']}")
                     savings = item.get('monthly_savings') or item.get('MonthlySavings')
                     if savings:
-                        print(f"     Savings: ${savings:.2f}/mo")
+                        lines.append(f"     Savings: ${savings:.2f}/mo")
                     if item.get('check'):
-                        print(f"     Check: {item['check']}")
+                        lines.append(f"     Check: {item['check']}")
+                for line in lines:
+                    print(line)
+                # as the per-service console: with a dollar estimate shown (an issue text's
+                # "($0.40/mo)" without --verbose too)
+                priced = priced or shows_an_estimate(item, lines)
+            if priced:
+                print(PRICING_BASIS_LINE)   # us-east-1 prices, whatever the region
 
+    timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
+    first = 1   # the suffix the JSON got: the CSV of this run tries it first
+    account_id = (_report_account(items, bool(org.get('organization')), session)
+                  if output in ('json', 'csv', 'all') else None)
     if output in ['json', 'all']:
-        timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-        account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_ai_{account_id}_{timestamp}.json"
         # AI report shape is preserved (method + results keyed by account);
         # each finding goes under its own account (org scans used to file
@@ -121,28 +168,38 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
         for item in items:
             by_account.setdefault(item.get('AccountId') or 'unknown', []).append(item)
         report = {'scan_timestamp': datetime.now(timezone.utc).isoformat(), 'method': f'ai_{method}', 'total_issues': total,
-                  'results': by_account or {account_id: []}}
+                  'results': by_account or ({} if account_id in ('org', 'unknown') else {account_id: []}),
+                  'summary': {'total_issues': total, 'accounts_with_findings': len(by_account),
+                              # accounts scanned (the dashboard's account count)
+                              'total_accounts': (accounts_scanned if org.get('organization')
+                                                 else (1 if account_id not in (None, 'unknown') else 0))},
+                  'errors': [str(e) for e in all_errors],
+                  # what the monthly_savings figures are (models.PRICING_BASIS)
+                  'pricing_basis': PRICING_BASIS}
         content = json.dumps(report, indent=2, default=str)
         try:
             dest = _persist_report(content, filename, save_to, 'json', allow_outside_cwd, session=session)
+            first = report_suffix(filename, dest)   # the CSV of this run tries the JSON's suffix first
             print(f"\n📄 AI audit JSON report saved: {dest}")
         except _save_errors() as e:
-            print(f"\n❌ JSON report not saved: {e}", file=sys.stderr)
+            print(not_saved_line('JSON', e), file=sys.stderr)
             saved = False
 
     if output in ['csv', 'all']:
-        timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-        account_id = items[0].get('AccountId', 'unknown') if items else 'unknown'
         filename = f"kosty_ai_{account_id}_{timestamp}.csv"
         content = _serialize_findings_csv(items) if items else _empty_findings_csv()
         try:
-            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd, session=session)
+            dest = _persist_report(content, filename, save_to, 'csv', allow_outside_cwd, session=session,
+                                   **({'first': first} if first != 1 else {}))
             print(f"📊 AI audit CSV report saved: {dest}")
         except _save_errors() as e:
-            print(f"\n❌ CSV report not saved: {e}", file=sys.stderr)
+            print(not_saved_line('CSV', e), file=sys.stderr)
             saved = False
 
-    print(f"\n🎯 AI Audit Total: {total} issues (Bedrock + SageMaker)")
+    print(f"\n🎯 AI Audit Total: {total} issues (Bedrock + SageMaker)"
+          + ((" — incomplete: the plugin loader refused every plugin"
+              if any('Refused all plugins' in str(e) for e in plugin_errors)
+              else f" — {len(plugin_errors)} plugin loader error(s) (see ❌ above)") if plugin_errors else ""))
     exit_with_status(ctx, all_errors, plugin_errors=plugin_errors, saved=saved)
 
 
@@ -156,7 +213,7 @@ def ai_audit(ctx):
 # --- Top-level ai commands (runs both services) ---
 
 @ai_audit.command('audit')
-@click.option('--days', default=None, type=click.IntRange(min=1), help='Days threshold for idle SageMaker endpoints (default: 7)')
+@click.option('--days', default=None, type=AGE_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def ai_full_audit(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -166,7 +223,7 @@ def ai_full_audit(ctx, days, profile, organization, region, max_workers, regions
 
 
 @ai_audit.command('cost-audit')
-@click.option('--days', default=None, type=click.IntRange(min=1), help='Days threshold for idle SageMaker endpoints (default: 7)')
+@click.option('--days', default=None, type=AGE_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def ai_cost_audit(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -297,18 +354,18 @@ def bedrock_check_cross_account(ctx, profile, organization, region, max_workers,
 
 
 @bedrock.command('check-model-sizing')
-@click.option('--deep', is_flag=True, help='Analyze CloudWatch Logs to detect premium models used for simple tasks')
-@click.option('--days', default=None, type=click.IntRange(min=1), help='Days of logs to analyze (default: 7)')
+@click.option('--deep', is_flag=True, help='Analyze CloudWatch Logs to detect premium Claude models used for simple tasks')
+@click.option('--days', default=None, type=AGE_DAYS, help='Days of logs to analyze (default: 7) (1-36500)')
 @common_options
 @click.pass_context
 def bedrock_check_model_sizing(ctx, deep, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
-    """Detect premium models used for simple tasks (requires --deep)"""
+    """Detect premium Claude models used for simple tasks (requires --deep)"""
     execute_engine_command(ctx, 'Bedrock', None, output, organization, region, max_workers, regions, cross_account_role, org_admin_account_id, save_to, profile, check_id='aws-bedrock-011', deep=deep, days=days)
 
 
 @bedrock.command('check-batch-eligible')
 @click.option('--deep', is_flag=True, help='Analyze CloudWatch Logs to detect batch-eligible workloads')
-@click.option('--days', default=None, type=click.IntRange(min=1), help='Days of logs to analyze (default: 7)')
+@click.option('--days', default=None, type=AGE_DAYS, help='Days of logs to analyze (default: 7) (1-36500)')
 @common_options
 @click.pass_context
 def bedrock_check_batch(ctx, deep, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -326,7 +383,7 @@ def sagemaker(ctx):
 
 
 @sagemaker.command('audit')
-@click.option('--days', default=None, type=click.IntRange(min=1), help='Days threshold for idle SageMaker endpoints (default: 7)')
+@click.option('--days', default=None, type=AGE_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def sagemaker_audit(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -336,7 +393,7 @@ def sagemaker_audit(ctx, days, profile, organization, region, max_workers, regio
 
 
 @sagemaker.command('cost-audit')
-@click.option('--days', default=None, type=click.IntRange(min=1), help='Days threshold for idle SageMaker endpoints (default: 7)')
+@click.option('--days', default=None, type=AGE_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def sagemaker_cost(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):
@@ -354,7 +411,7 @@ def sagemaker_security(ctx, profile, organization, region, max_workers, regions,
 
 
 @sagemaker.command('check-idle-endpoints')
-@click.option('--days', default=None, type=click.IntRange(min=1), help='Days threshold for idle SageMaker endpoints (default: 7)')
+@click.option('--days', default=None, type=AGE_DAYS, help='Days threshold for idle SageMaker endpoints (default: 7) (1-36500; a CloudWatch window above 455 days uses 455)')
 @common_options
 @click.pass_context
 def sagemaker_check_idle(ctx, days, profile, organization, region, max_workers, regions, output, save_to, cross_account_role, org_admin_account_id):

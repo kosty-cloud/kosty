@@ -1,12 +1,8 @@
-# Kosty v3.0.0 — Plugin Architecture
+# Kosty v3 — Plugin Architecture
 
 ## Overview
 
-Kosty v3 is a plugin-based scan engine. Each check is an independent Python function that self-registers at import time. The core is an importable library — no CLI dependency.
-
-- **Pro integration** — import the engine, inject a session, get JSON results
-- **Premium gating** — load additional plugin paths for paid features
-- **Extensible** — drop a `.py` file in the plugins directory, it's live
+Kosty v3 is a plugin-based scan engine. Each check is an independent Python function that self-registers at import time. The core is an importable library with no CLI dependency: callers import the engine, inject a boto3 session, and get JSON results. Extra plugin directories (for example paid features) load through additional `load_plugins()` calls, and a new check is a `.py` file dropped into a plugins directory.
 
 ## Architecture Diagram
 
@@ -139,13 +135,30 @@ command. This is what "zero legacy execution paths" below refers to: there is a
 single executor and a single file-write path (`StorageManager`) across the CLI.
 
 `ScanResult.errors` holds two kinds of entries, never findings:
-- a check that raised (including a permission error re-raised by `handle_check_error`):
+- a check that raised (a bug, expired credentials, an error the check did not contain):
   `"<check_id> [<region>]: <Type>: <message>"`;
-- an error a check contained and continued past (`handle_check_error` on a non-permission
-  error, e.g. throttling or an unexpected response): the same prefix, followed by
+- an error a check contained and continued past (`handle_check_error` under the engine:
+  a permission error on one resource, throttling, an unexpected response): the same prefix, followed by
   `(check continued; results may be incomplete)`. It is recorded once per check, region and
   error code. Errors meaning "no such configuration" (codes starting with `NoSuch`, or
   containing `NotFound` or `Nonexistent`) are a normal answer and are not recorded.
+  When AWS answered no call of the scan (every check that returned found nothing, recorded
+  an "AWS could not answer" error: unreachable endpoint or TLS failure, 5xx whatever its
+  error code, 429, throttling, a proxy's error page without AWS request id and AWS error
+  code, or one botocore cannot parse (`ResponseParserError`; `refuse_html_page`, a
+  `before-parse` handler registered on every session kosty builds and on its STS,
+  Organizations and S3 save clients, raises it for an HTML page answered with HTTP 200
+  without AWS request id: the block page of a TLS-inspecting proxy), and got no other HTTP answer: `record_aws_answer`, a botocore `after-call` handler
+  the engine's session puts on each non-STS client, credits the check running the call;
+  a check that called no observable client, per `record_aws_call` on `before-call`, answered
+  nothing either), those
+  entries end with `(check failed: AWS answered no check of the scan)` instead: nothing was
+  scanned, exit code 5 (`ScanEngine._run_tasks`, once per account and per profile).
+  `error_utils.is_unavailable_error` (exceptions) and `exit_codes.is_unreachable_error`
+  (recorded messages) classify the same errors: a recorded message whose error code does
+  not say it carries `error_utils.unanswered_note`, `(HTTP 500)` or `(HTTP 403, not an AWS
+  answer)`. Public exposure (`aws-exposure-001`) contains the errors of its sections like
+  every other check: one region down is a partial outage (exit 0 with warnings).
 
 `kosty audit` and the per-service commands print the number of such entries to stderr after
 the scan; `--debug` prints each one.
@@ -241,7 +254,7 @@ def myservice_check_something(ctx, profile, ...):
 3. Use `get_account_id(session)` — never call STS directly
 4. Check ID format: `aws-{service}-{number:03d}`
 5. One check per file (or closely related checks in one file)
-6. After adding or modifying a plugin, regenerate the manifest: `python scripts/generate_manifest.py`
+6. After adding, modifying, removing or renaming a plugin, regenerate the manifest: `python scripts/generate_manifest.py`
 7. The `compliance_ids` field is reserved for the Pro version
 
 ### Finding Fields Reference
@@ -260,7 +273,7 @@ def myservice_check_something(ctx, profile, ...):
 | `arn` | Optional | Full ARN of the resource |
 | `resource_name` | Optional | Friendly name (defaults to resource_id) |
 | `details` | Optional | Dict of extra context (flattened in JSON output) |
-| `monthly_savings` | Optional | For COST findings only |
+| `monthly_savings` | Optional | For COST findings only: USD at us-east-1 On-Demand list prices, whatever the resource's region (`models.PRICING_BASIS`, the reports' `pricing_basis`) |
 | `compliance_ids` | Reserved | Pro version — maps to CIS/PCI/GDPR controls |
 
 ## Gating (OSS vs Pro)
@@ -286,11 +299,12 @@ on one resource sets exit code 4 without discarding the findings of the other re
 credential errors stop the check (exit code 3). A bare `except: pass` hides AccessDenied, and
 the user never learns the results are partial.
 
-After adding or editing a plugin file, run `python scripts/generate_manifest.py` (the loader
-refuses files whose SHA-256 differs from `plugins.sha256`) and `python scripts/check_iam_policy.py`
+After adding, editing, removing or renaming a plugin file, run `python scripts/generate_manifest.py`
+(the loader refuses files whose SHA-256 differs from `plugins.sha256`, and a listed file that is
+missing is an error) and `python scripts/check_iam_policy.py`
 (the documented IAM policy must grant every new API call).
 
-## Current State (v3.13.0)
+## Current State (v3.13.1)
 
 - **151 native plugin checks** across 32 services
 - **CLI fully wired to engine** — zero legacy execution paths. `kosty audit` uses `ScanEngine.run()`; every per-service command (and `kosty ai …`) uses `ScanEngine.run_service()`. There is a single executor and a single file-write path (`StorageManager`).
@@ -299,7 +313,8 @@ refuses files whose SHA-256 differs from `plugins.sha256`) and `python scripts/c
   batched security-group / instance lookups
 - **One thread pool for every (check, region) pair**, global checks first; Ctrl-C cancels the queued checks
 - **Progress bars** on TTY (silent when piped)
-- **Global checks run once** — IAM and S3 checks have `region_scope='global'` and execute only on the first region, avoiding N duplicate scans in multi-region mode. This now applies to per-service commands too, not just `kosty audit`. The engine also passes `primary_region` (that first region) to every check in `**kwargs`, so a regional check with an account-wide part can run that part once; the public-exposure scan (`aws-exposure-001`) uses it to list S3 buckets once and report each public bucket under its own region.
+- **Global checks run once** — the IAM and S3 checks (except `aws-iam-016`, regional: it lists each region's Lambda functions) have `region_scope='global'` and execute only on the first region, avoiding N duplicate scans in multi-region mode. This now applies to per-service commands too, not just `kosty audit`. The engine also passes `primary_region` (that first region) to every check in `**kwargs`, so a regional check with an account-wide part can run that part once; the public-exposure scan (`aws-exposure-001`) uses it to list S3 buckets once and report each public bucket under its own region.
 - **Plugin integrity** — SHA-256 manifest at `providers/aws/services/plugins.sha256` (every `.py` file, package `__init__.py` included) verified at load time; with `strict_plugins: true` a missing or unreadable manifest refuses every plugin. The manifest is unsigned and stored next to the plugins, so it detects stray or edited files; directory permissions remain the control against someone with write access
+- **Plugins from disk only** — the loader hashes each plugin file and runs the bytes it hashed, so kosty imported from a zip (zipapp, pex) does not read its checks from the archive: it says so ("kosty cannot load its checks ...: install kosty as a directory", exit 1) instead of a clean scan of no check; an unreadable plugin file is refused like a modified one, and a scan (or a service) with no check loaded exits 1, never "No issues found"
 - **Report integrity** — every JSON/CSV report written to a filesystem path (current directory, local or network `--save-to`, `--profiles` output) gets a `.sha256` sidecar through `reporter._write_with_hash`; S3 uploads do not. A sidecar next to the report detects corruption; it shows tampering only when the digest is also kept through a separate channel.
 - **All legacy code removed** — no `kosty/core/services/` (old monolithic classes), no adapter, no bridge

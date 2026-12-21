@@ -116,9 +116,17 @@ def test_every_runtime_call_is_granted(policy_check):
             ScanEngine(max_workers=4).run(aws.session, ['us-east-1'], deep=True)
         calls.update(aws.calls)
     documented = policy_check.documented_actions()
-    missing = sorted({policy_check.action_for_operation(s, op) for s, op in calls}
-                     - {a for a in (policy_check.action_for_operation(s, op) for s, op in calls)
-                        if policy_check.is_covered(a, documented)})
+    statements = policy_check.documented_statements()
+    # each call's action plus the other services' actions it needs (lot 129:
+    # wafv2:ListResourcesForWebACL -> appsync:ListResourcesForWebACL ...)
+    needed = {a for s, op in calls for a in policy_check.actions_for_operation(s, op)}
+    assert ("wafv2", "ListResourcesForWebACL") not in calls or "appsync:ListResourcesForWebACL" in needed
+    missing = sorted(a for a in needed if not policy_check.is_covered(a, documented))
+    # API Gateway: the request path must be a documented resource too
+    missing += sorted({f"{policy_check.action_for_operation(s, op)} on {r}" for s, op in calls
+                       for r in [policy_check.api_gateway_resource(s, op)]
+                       if r and not policy_check.is_granted_on(policy_check.action_for_operation(s, op), r,
+                                                               statements)})
     assert missing == []
 
 
