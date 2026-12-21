@@ -27,6 +27,8 @@ import fnmatch
 from pathlib import Path
 from typing import Dict, Any, Optional, List, TYPE_CHECKING
 
+from .output_formats import ALL_FORMATS
+
 if TYPE_CHECKING:  # annotations only
     from botocore.config import Config
 from .exceptions import ConfigValidationError, ConfigNotFoundError, AuthenticationError, AWSUnavailableError
@@ -919,7 +921,7 @@ def _sts_unavailable(exc) -> bool:
 
 _MFA_PROMPT_LOCK = threading.Lock()
 
-_OUTPUT_FORMATS = ('console', 'json', 'csv', 'all')
+_OUTPUT_FORMATS = ALL_FORMATS  # single source of truth: kosty.core.output_formats
 _TOP_LEVEL_KEYS = {'default', 'profiles', 'exclude', 'thresholds'}
 _BLOCK_KEYS = set(DEFAULT_CONFIG) | {'region', 'exclude', 'thresholds', 'external_id'}
 _EXCLUDE_KEYS = {'accounts', 'regions', 'services', 'arns', 'tags'}

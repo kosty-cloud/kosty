@@ -8,7 +8,7 @@
 ```bash
 kosty [--config-file PATH] [--profile NAME] [--region REGION] [--max-workers N]
       [--organization] [--cross-account-role NAME] [--org-admin-account-id ID] COMMAND
-kosty --all [--output console|json|csv|all]   # same as `kosty audit`
+kosty --all [--output console|json|csv|all|junit]   # same as `kosty audit`
 kosty --version                               # or: kosty version
 ```
 `--config-file` and `--profile` are group options: put them **before** the
@@ -28,7 +28,7 @@ kosty audit [OPTIONS]
 - `--region TEXT` - Single AWS region (overrides `regions` in kosty.yaml)
 - `--regions TEXT` - Comma-separated regions (e.g., us-east-1,eu-west-1)
 - `--max-workers INTEGER` - Parallel workers, 1–200 (default: 5)
-- `--output [console|json|csv|all]` - Output format (default: `output` in kosty.yaml, else console)
+- `--output [console|json|csv|all|junit]` - Output format (default: `output` in kosty.yaml, else console)
 - `--save-to TEXT` - S3 bucket (`s3://bucket/path`: a mistyped `S3://` or `s3:/` is refused, exit 2), local path, or network share
 - `--cross-account-role TEXT` - Role name for cross-account access
 - `--org-admin-account-id TEXT` - Organization admin account ID
@@ -756,7 +756,7 @@ the subcommand unless it sets its own. Precedence: command option > group option
 - `--region TEXT` - AWS region to scan; overrides `regions` in kosty.yaml (default: us-east-1)
 - `--regions TEXT` - Comma-separated regions
 - `--max-workers INTEGER` - Parallel workers, 1–200 (default: 5)
-- `--output [console|json|csv|all]` - Output format (default: console); `all` = console + JSON + CSV, accepted by every command
+- `--output [console|json|csv|all|junit]` - Output format (default: console); `all` = console + JSON + CSV, accepted by every command. `junit` writes a JUnit XML report (`.xml`, one failing testcase per finding) for CI pipelines; it is explicit and never part of `all`
 - `--save-to TEXT` - S3 URI (`s3://bucket/prefix/`), local path, or network share. The value is validated before the scan: a malformed `s3:` prefix (`S3://bkt/`, `s3:/bkt/`, `" s3://bkt/"`), an S3 URI without a valid bucket name (`s3://`, `s3://my bucket/x`), an empty or all-blank value, any path segment made of or padded with invisible characters, and a non-UTF-8 value are all refused (exit 2). `~` is expanded before a network share is detected. See [Save path validation](CONFIGURATION.md#save-location-confinement) for the exact character rules.
 - `--profile TEXT` - Configuration profile from kosty.yaml
 - `--cross-account-role TEXT` - Role assumed in each member account with `--organization` (default: OrganizationAccountAccessRole)
