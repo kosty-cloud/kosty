@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import click
 
 from ..core.models import PRICING_BASIS, PRICING_BASIS_LINE
+from ..core.output_formats import findings_to_junit, writes_file, prints_console
 from .utils import (
     AGE_DAYS,
     common_options,
@@ -129,7 +130,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
     total = len(all_findings)
     items = [f.to_dict() for f in all_findings]
 
-    if output in ['console', 'all']:
+    if prints_console(output):
         if total > 0:
             print(f"\n{'─' * 50}")
             priced = False
@@ -158,7 +159,7 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
     timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
     first = 1   # the suffix the JSON got: the CSV of this run tries it first
     account_id = (_report_account(items, bool(org.get('organization')), session)
-                  if output in ('json', 'csv', 'all') else None)
+                  if writes_file(output) else None)
     if output in ['json', 'all']:
         filename = f"kosty_ai_{account_id}_{timestamp}.json"
         # AI report shape is preserved (method + results keyed by account);
@@ -194,6 +195,16 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             print(f"📊 AI audit CSV report saved: {dest}")
         except _save_errors() as e:
             print(not_saved_line('CSV', e), file=sys.stderr)
+            saved = False
+
+    if output == 'junit':   # additive, explicit — never implied by 'all'
+        filename = f"kosty_ai_{account_id}_{timestamp}.xml"
+        content = findings_to_junit(items, datetime.now(timezone.utc))
+        try:
+            dest = _persist_report(content, filename, save_to, 'junit', allow_outside_cwd, session=session)
+            print(f"🧪 AI audit JUnit report saved: {dest}")
+        except _save_errors() as e:
+            print(not_saved_line('JUnit', e), file=sys.stderr)
             saved = False
 
     print(f"\n🎯 AI Audit Total: {total} issues (Bedrock + SageMaker)"

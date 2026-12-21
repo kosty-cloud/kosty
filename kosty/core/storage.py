@@ -24,6 +24,7 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 from .exceptions import SaveLocationError
+from .output_formats import REPORT_FILE_EXTENSIONS, report_content_type, report_extension
 
 
 
@@ -435,7 +436,8 @@ def _symlink_refused(target: Path) -> SaveLocationError:
 
 
 # Extensions that make the last path part a file name (others are directories).
-_REPORT_SUFFIXES = ('.json', '.csv')
+# Derived from the output-format registry so a new format cannot move json/csv.
+_REPORT_SUFFIXES = tuple(REPORT_FILE_EXTENSIONS.values())
 
 
 def _is_directory_target(path, file_path: str) -> bool:
@@ -449,8 +451,12 @@ def _is_directory_target(path, file_path: str) -> bool:
 
 
 def _formats_written(output: str = None) -> tuple:
-    """The report formats `--output` writes to a file ('json', 'csv'; both for all or unknown)."""
-    return (output,) if output in ('json', 'csv') else ('json', 'csv')
+    """The report formats `--output` writes to a file.
+
+    A single file format (json, csv, junit, …) writes just itself; `all` writes
+    exactly the core pair json+csv (never an additive format), and so do console /
+    None / an unknown value (defensive)."""
+    return (output,) if output in REPORT_FILE_EXTENSIONS else ('json', 'csv')
 
 
 def _s3_directory(key_prefix: str) -> str:
@@ -578,7 +584,7 @@ class StorageManager:
                 # (out/report.csv, out/report.json.sha256) was refused only after the whole
                 # scan; lstat only, as the write refuses them (the write still checks: a race).
                 for file_format in _formats_written(output):
-                    report = path.with_suffix(f'.{file_format}')
+                    report = path.with_suffix(report_extension(file_format))
                     refuse_unwritable_name(report)
                     refuse_unwritable_name(report.with_name(report.name + '.sha256'))
             # A unique name: path.with_suffix('.test') overwrote and then
@@ -731,12 +737,12 @@ class StorageManager:
             # An explicit object name, as with a local path: report.json, with
             # the extension of each requested format (report.csv for CSV).
             stem = key_prefix.rsplit('.', 1)[0]
-            s3_key = f"{stem}.{file_format}" if file_format else key_prefix
+            s3_key = f"{stem}{report_extension(file_format)}" if file_format else key_prefix
         else:
             directory = key_prefix.rstrip('/')
             s3_key = f"{directory}/{filename}" if directory else filename
 
-        content_type = 'application/json' if file_format == 'json' else 'text/csv'
+        content_type = report_content_type(file_format)
         s3_client = self._get_s3_client()
         await _in_thread(lambda: s3_client.put_object(
             Bucket=bucket, Key=s3_key, Body=content.encode('utf-8'), ContentType=content_type,
@@ -762,7 +768,7 @@ class StorageManager:
             # An explicit file name serves every requested format: the JSON
             # and the CSV of `--output all --save-to out/report.json` used to
             # land on the same file, the CSV overwriting the JSON.
-            final_path = path.with_suffix(f'.{file_format}') if file_format else path
+            final_path = path.with_suffix(report_extension(file_format)) if file_format else path
 
         from .reporter import _write_with_hash
         # Each file written (the CSV sibling and the .sha256 sidecars too) is confined
