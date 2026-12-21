@@ -4,6 +4,8 @@ The first section protects CRITICAL / HIGH branches that a mutation (the
 branch disabled or inverted) left the whole suite green.
 """
 
+import pathlib
+import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -39,15 +41,28 @@ def test_iam_008_fallback_admin_through_a_group(group_policies, flagged):
                          expected_params={"Filter": ["User", "Role", "Group", "LocalManagedPolicy"]})
     iam.add_response("list_users", {"Users": [{"UserName": "bob", "UserId": "AIDAXXXXXXXXXXXXXXXXX", "Path": "/",
                                                "Arn": f"arn:aws:iam::{ACCOUNT_ID}:user/bob", "CreateDate": NOW}]})
+    # 3.13.1 (lot 65): the fallback reads the user's policies through _get_actions
+    # (Deny statements included), no AdministratorAccess-by-name shortcut.
+    iam.add_response("list_user_policies", {"PolicyNames": []}, {"UserName": "bob"})
     iam.add_response("list_attached_user_policies", {"AttachedPolicies": []}, {"UserName": "bob"})
     iam.add_response("list_groups_for_user", {"Groups": [{"GroupName": "admins", "GroupId": "AGPAXXXXXXXXXXXXXXXXX",
                                                           "Path": "/", "Arn": "arn:aws:iam::1:group/admins",
                                                           "CreateDate": NOW}]}, {"UserName": "bob"})
+    iam.add_response("list_group_policies", {"PolicyNames": []}, {"GroupName": "admins"})
     iam.add_response("list_attached_group_policies", {"AttachedPolicies": group_policies}, {"GroupName": "admins"})
-    if flagged:
+    if not flagged:
+        arn = group_policies[0]["PolicyArn"]
+        iam.add_response("get_policy", {"Policy": {"PolicyName": "ReadOnlyAccess", "Arn": arn,
+                                                   "DefaultVersionId": "v1"}}, {"PolicyArn": arn})
+        iam.add_response("get_policy_version", {"PolicyVersion": {"VersionId": "v1", "Document": json.dumps({
+            "Statement": [{"Effect": "Allow", "Action": ["s3:Get*", "ec2:Describe*"], "Resource": "*"}]})}},
+            {"PolicyArn": arn, "VersionId": "v1"})
+    if flagged:   # an admin: its boundary is read (lot 179), none here
+        iam.add_response("get_user", {"User": {"UserName": "bob", "UserId": "AIDAXXXXXXXXXXXXXXXXX", "Path": "/",
+                                               "Arn": f"arn:aws:iam::{ACCOUNT_ID}:user/bob", "CreateDate": NOW}},
+                         {"UserName": "bob"})
         iam.add_response("list_mfa_devices", {"MFADevices": []}, {"UserName": "bob"})
-    with aws, patch.object(module, "grants_everything", return_value=False), \
-            patch.object(module, "_get_actions", return_value=MagicMock()):
+    with aws:
         findings = check_admin_no_mfa(session=aws.session, region=aws.region)
     assert [f.resource_id for f in findings] == (["bob"] if flagged else [])
 
@@ -99,12 +114,11 @@ def test_s3_005_account_ignore_public_acls(ignore_public_acls, flagged):
 @pytest.mark.parametrize("days_left,severity", [(3, "critical"), (10, "high"), (20, "medium"), (60, None)])
 def test_acm_001_expiry_severity(days_left, severity):
     from kosty.providers.aws.services.acm.check_expiring_certificates import check_expiring_certificates
+    from tests.test_regress_lot188_security import stub_acm_listings   # two listings (lot 188)
     aws = StubbedAWS()
-    aws.stub("acm").add_response("list_certificates", {"CertificateSummaryList": [{
+    stub_acm_listings(aws.stub("acm"), [{
         "CertificateArn": "arn:aws:acm:us-east-1:1:certificate/c", "DomainName": "example.com",
-        "NotAfter": NOW + timedelta(days=days_left, hours=12)}]},
-        {"CertificateStatuses": ["ISSUED"], "Includes": {"keyTypes": pytest.importorskip(
-            "kosty.providers.aws.services.acm.check_expiring_certificates").ALL_KEY_TYPES}})
+        "NotAfter": NOW + timedelta(days=days_left, hours=12)}])
     with aws:
         findings = check_expiring_certificates(session=aws.session, region=aws.region)
     assert [f.severity.value for f in findings] == ([severity] if severity else [])
@@ -179,7 +193,7 @@ def test_suite_ignores_the_developer_aws_profile():
 def test_sdist_manifest_ships_what_the_tests_read():
     """Bug: the sdist could not run its own tests (scripts/, install.sh and the
     Dockerfile missing) and shipped 6 MB of screenshots."""
-    lines = [line.split() for line in open(os.path.join(ROOT, "MANIFEST.in"), encoding="utf-8")
+    lines = [line.split() for line in pathlib.Path(os.path.join(ROOT, "MANIFEST.in")).read_text(encoding="utf-8").splitlines(keepends=True)
              if line.strip() and not line.startswith("#")]
     included = {name for words in lines if words[0] == "include" for name in words[1:]}
     assert {"install.sh", "Dockerfile"} <= included
@@ -192,7 +206,7 @@ def test_dashboard_sri_hashes_are_well_formed():
     """The SRI test only checked the 'sha384-' prefix: a truncated hash passed."""
     import base64
     import re
-    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    text = pathlib.Path(os.path.join(ROOT, "dashboard", "index.html")).read_text(encoding="utf-8")
     hashes = re.findall(r'integrity="sha384-([^"]+)"', text)
     assert hashes
     for value in hashes:
@@ -238,7 +252,7 @@ def _node(script):
     import subprocess
     if shutil.which("node") is None:
         pytest.skip("node not installed")
-    text = open(os.path.join(ROOT, "dashboard", "index.html"), encoding="utf-8").read()
+    text = pathlib.Path(os.path.join(ROOT, "dashboard", "index.html")).read_text(encoding="utf-8")
     start, end = text.index("// kosty:data-begin"), text.index("// kosty:data-end")
     out = subprocess.run(["node", "-e", text[start:end] + script], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr

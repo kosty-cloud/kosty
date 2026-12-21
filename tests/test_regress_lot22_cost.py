@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 from botocore.stub import ANY
 
-from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_metric_data
+from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_ec2_network, stub_metric_data
 
 OLD = datetime.now(timezone.utc) - timedelta(days=400)
 NAT_DIMS = lambda gw: [{"Name": "NatGatewayId", "Value": gw}]  # noqa: E731
@@ -70,10 +70,11 @@ def test_common_instance_types_are_priced(instance_type):
 
 def test_accelerated_sizes_are_not_scaled_linearly():
     """GPU prices are not linear in size (g4dn.2xlarge is not 2x g4dn.xlarge):
-    an unknown accelerated size is unpriced rather than guessed."""
+    an unknown accelerated size is unpriced rather than guessed (g6e.xlarge, unpriced
+    here before, is in the price list table since lot 190)."""
     from kosty.providers.aws.services._pricing import ec2_monthly
     assert ec2_monthly("g4dn.2xlarge") == round(0.752 * 730, 2)
-    assert ec2_monthly("g6e.xlarge") == 0.0
+    assert ec2_monthly("g6e.64xlarge") == 0.0
 
 
 def _cpu_run(check, instance_type, cpu=3.0):
@@ -105,6 +106,7 @@ def test_ec2_002_says_when_the_price_is_unknown():
         {"Filters": [{"Name": "instance-state-name", "Values": ["running"]}]})
     stub_metric_data(aws.stub("cloudwatch"), [("AWS/EC2", "CPUUtilization", [{"Name": "InstanceId", "Value": "i-1"}])],
                      [[1.0]], 3600, "Average")
+    stub_ec2_network(aws.stub("cloudwatch"), ["i-1"])   # lot 135: low network I/O too
     with aws:
         findings = check_idle_instances(session=aws.session, region=aws.region)
     assert len(findings) == 1
@@ -118,12 +120,13 @@ def test_ec2_002_says_when_the_price_is_unknown():
 
 @pytest.mark.parametrize("volume,monthly", [
     ({"VolumeType": "io2", "Size": 1000, "Iops": 64000}, 125 + 32000 * 0.065 + 32000 * 0.0455),
-    ({"VolumeType": "io2", "Size": 4000, "Iops": 256000}, 500 + 32000 * 0.065 + 32000 * 0.0455 + 192000 * 0.032),
+    ({"VolumeType": "io2", "Size": 4000, "Iops": 256000}, 500 + 32000 * 0.065 + 32000 * 0.0455 + 192000 * 0.03185),
     ({"VolumeType": "io1", "Size": 1000, "Iops": 64000}, 125 + 64000 * 0.065),   # io1 is flat
 ])
 def test_io2_iops_are_tiered(volume, monthly):
     """Bug: io2 IOPS were billed at the first-tier $0.065 for every IOPS
-    (+68% on a 256k IOPS volume). AWS bills 0.065 / 0.0455 / 0.032."""
+    (+68% on a 256k IOPS volume). AWS bills 0.065 / 0.0455 / 0.03185 (the price list; the
+    pricing page rounds the last one to 0.032, lot 178)."""
     from kosty.providers.aws.services._pricing import ebs_volume_monthly
     assert ebs_volume_monthly(volume) == round(monthly, 2)
 
@@ -153,6 +156,9 @@ def test_lb_003_nlb_needs_low_bytes_too(processed_bytes, flagged):
     stub_metric_data(aws.stub("cloudwatch"), [("AWS/NetworkELB", "NewFlowCount", dims),
                                               ("AWS/NetworkELB", "ProcessedBytes", dims)],
                      [[10.0], [processed_bytes]], 86400, "Sum")
+    if flagged:   # lot 135: a quiet NLB also needs no flow held open (none here)
+        stub_metric_data(aws.stub("cloudwatch"), [("AWS/NetworkELB", "ActiveFlowCount", dims)],
+                         [[0.0] * 7], 86400, "Maximum")
     with aws:
         assert bool(check_underutilized_lbs(session=aws.session, region=aws.region)) is flagged
 
@@ -363,16 +369,22 @@ def test_ec2_cpu_threshold_also_reaches_ec2_013():
 
 
 def test_rds_unknown_class_says_the_price_is_unknown():
-    """Classes missing from the price table (db.r8g, db.m7i ...) are not
-    guessed: the finding says the price is unknown instead of showing $0."""
+    """Classes missing from the price table (a family the price list does not have yet:
+    db.r8g was one until lot 178) are not guessed: the finding says the price is unknown
+    instead of showing $0."""
     from kosty.providers.aws.services.rds.check_idle_instances import check_idle_instances
     aws = StubbedAWS()
-    aws.stub("rds").add_response("describe_db_instances", {"DBInstances": [{
-        "DBInstanceIdentifier": "db1", "DBInstanceClass": "db.r8g.large", "DBInstanceStatus": "available",
+    rds = aws.stub("rds")
+    rds.add_response("describe_db_instances", {"DBInstances": [{
+        "DBInstanceIdentifier": "db1", "DBInstanceClass": "db.r99g.large", "DBInstanceStatus": "available",
         "Engine": "mysql", "InstanceCreateTime": OLD, "DBInstanceArn": "arn:aws:rds:us-east-1:1:db:db1"}]})
+    rds.add_response("describe_blue_green_deployments", {"BlueGreenDeployments": []}, {})   # lot 163
     stub_metric_data(aws.stub("cloudwatch"), [("AWS/RDS", "CPUUtilization",
                                                [{"Name": "DBInstanceIdentifier", "Value": "db1"}])],
                      [[0.5]], 3600, "Average")
+    stub_metric_data(aws.stub("cloudwatch"), [("AWS/RDS", "DatabaseConnections",
+                                               [{"Name": "DBInstanceIdentifier", "Value": "db1"}])],
+                     [[0.0]], 3600, "Maximum")   # 3.13.1: idle also needs no connection
     with aws:
         findings = check_idle_instances(session=aws.session, region=aws.region)
-    assert findings and "price unknown for db.r8g.large" in findings[0].risk
+    assert findings and "price unknown for db.r99g.large" in findings[0].risk

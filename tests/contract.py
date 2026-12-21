@@ -75,6 +75,14 @@ def _string(name: str, shape) -> str:
     return value if len(value) >= min_len else value.ljust(min_len, 'x')
 
 
+# Optional members whose presence makes the resource a different kind (an
+# asynchronous SageMaker endpoint publishes no Invocations metric): generated
+# resources are the common kind. An RDS instance with replicas of its own is a
+# relay, not the leaf replica rds-003 judges (lot 157).
+_KIND_MEMBERS = frozenset({'AsyncInferenceConfig', 'ReadReplicaDBInstanceIdentifiers',
+                           'ReadReplicaDBClusterIdentifiers'})
+
+
 def generate(shape, name: str = '', mode: str = 'one', depth: int = 0, n: int = 1) -> Any:
     """A value for *shape* (botocore Shape) suitable as a parsed response."""
     if shape is None or depth > 12:
@@ -84,6 +92,8 @@ def generate(shape, name: str = '', mode: str = 'one', depth: int = 0, n: int = 
         result = {}
         for member_name, member in shape.members.items():
             if member.metadata.get('location'):  # headers / status codes
+                continue
+            if member_name in _KIND_MEMBERS:  # would turn the resource into another kind
                 continue
             value = generate(member, member_name, mode, depth + 1, n)
             if value is not None:
@@ -142,6 +152,10 @@ def _respond(model, params, context=None, **kwargs):
         return (http, {"MetricDataResults": [{"Id": q['Id'], "Label": q['Id'], "Values": list(values),
                                               "StatusCode": fake.metric_status} for q in queries]})
     output = generate(model.output_shape, model.name, fake.mode, n=fake.n) if model.output_shape else {}
+    if service == 'logs' and model.name == 'GetQueryResults':
+        # The status enum's first value is "Scheduled": a query that never
+        # completes, which the Bedrock checks record as an error (lot 143).
+        output['status'] = 'Complete'
     return (http, output or {})
 
 

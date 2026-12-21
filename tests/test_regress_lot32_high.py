@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from kosty.providers.aws.error_utils import collect_contained_errors
-from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_metric_data
+from tests.aws_stubs import ACCOUNT_ID, StubbedAWS, stub_ec2_network, stub_metric_data
 from tests.test_regress_lot20_security_high import FILTER, _managed
 from tests.test_regress_lot25_iam import _snapshot, _user
 
@@ -134,6 +134,8 @@ def _ec2(check, instance_type, **extra):
     with aws, collect_contained_errors("t", "us-east-1") as errors:
         stub_metric_data(cw, [("AWS/EC2", "CPUUtilization", [{"Name": "InstanceId", "Value": "i-1"}])],
                          [[2.0, 3.0]], 3600, "Average")
+        if check == "idle":
+            stub_ec2_network(cw, ["i-1"])   # lot 135: ec2-002 also needs low network I/O
         cw.assert_no_pending_responses = lambda: None   # ec2-003 skips some types before querying
         out = [(f.severity.name, f.monthly_savings, f.risk) for f in func(session=aws.session, region=aws.region)]
     assert errors.messages == []

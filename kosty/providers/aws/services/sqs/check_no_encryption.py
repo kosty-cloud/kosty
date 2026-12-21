@@ -3,6 +3,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.arn_utils import partition_of
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -33,6 +34,7 @@ def check_no_encryption(session: 'boto3.Session', region: str, **kwargs) -> List
                         check_id="aws-sqs-001", service="SQS",
                         resource_id=queue_url.split('/')[-1],
                         region=region, account_id=account_id,
+                        arn=f"arn:{partition_of(region)}:sqs:{region}:{account_id}:{queue_url.split('/')[-1]}",
                         issue="SQS queue not encrypted",
                         severity=Severity.MEDIUM, finding_type=FindingType.SECURITY,
                         risk="Messages at rest are not protected",

@@ -12,11 +12,13 @@ import asyncio
 import importlib
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from botocore.exceptions import ClientError
 from click.testing import CliRunner
 
 from kosty.core.engine import ScanEngine
 from kosty.core.models import ScanResult
 from kosty.providers.aws import session_utils
+from tests.aws_stubs import strict_clients
 
 ACCOUNT_ID = "123456789012"
 USER_ARN = f"arn:aws:iam::{ACCOUNT_ID}:user/alice"
@@ -33,6 +35,12 @@ def _iam_client(eval_decision="allowed"):
 
     def _paginator(name):
         paginator = MagicMock()
+        if name == "get_account_authorization_details":
+            # the snapshot is refused: the per-resource path, on purpose (it
+            # was a KeyError from this dict)
+            paginator.paginate.side_effect = ClientError(
+                {"Error": {"Code": "AccessDenied", "Message": "x"}}, "GetAccountAuthorizationDetails")
+            return paginator
         paginator.paginate.return_value = pages[name]
         return paginator
 
@@ -42,6 +50,7 @@ def _iam_client(eval_decision="allowed"):
         "Statement": [{"Effect": "Allow", "Action": "iam:CreatePolicyVersion", "Resource": "*"}],
     }}
     iam.list_attached_user_policies.return_value = {"AttachedPolicies": []}
+    iam.get_user.return_value = {"User": {"UserName": "alice", "Arn": USER_ARN}}   # no boundary (lot 179)
     iam.simulate_principal_policy.return_value = {
         "EvaluationResults": [{"EvalDecision": eval_decision}],
     }
@@ -54,7 +63,7 @@ def _session(iam):
     sts.get_caller_identity.return_value = {"Account": ACCOUNT_ID}
     clients = {"iam": iam, "sts": sts}
     session = MagicMock()
-    session.client.side_effect = lambda service, *a, **kw: clients[service]
+    session.client.side_effect = strict_clients(clients)
     return session
 
 
@@ -79,9 +88,9 @@ def test_privilege_escalation_runs_without_deep(clean_registry):
 
 
 def test_privilege_escalation_deep_drops_rejected_path(clean_registry):
-    """With deep=True _simulate runs, and a path it rejects is dropped."""
+    """With deep=True _simulate runs, and a path it explicitly denies is dropped."""
     _load_iam_check()
-    iam = _iam_client(eval_decision="implicitDeny")
+    iam = _iam_client(eval_decision="explicitDeny")
 
     result = ScanEngine(max_workers=1).run(_session(iam), ["us-east-1"], deep=True)
 
@@ -159,3 +168,14 @@ def test_iam_audit_commands_accept_deep():
             outcome = CliRunner().invoke(cli, ["iam", command, "--deep"])
         assert outcome.exit_code == 0, outcome.output
         assert execute.call_args.kwargs["deep"] is True
+
+
+def test_privilege_escalation_deep_keeps_an_implicitly_denied_path(clean_registry):
+    """Audit 32: the simulation runs on resource "*", which an Allow scoped to
+    role/* or user/${aws:username} does not match as written: an implicit deny
+    there does not close the path, which is kept (not confirmed)."""
+    _load_iam_check()
+    iam = _iam_client(eval_decision="implicitDeny")
+    result = ScanEngine(max_workers=1).run(_session(iam), ["us-east-1"], deep=True)
+    iam.simulate_principal_policy.assert_called()
+    assert [f.resource_id for f in result.findings] == ["alice"]

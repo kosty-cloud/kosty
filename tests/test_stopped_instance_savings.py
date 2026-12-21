@@ -6,10 +6,10 @@ STS is stubbed for the account id lookup.
 
 import boto3
 import pytest
-from botocore.stub import Stubber
 from unittest.mock import MagicMock
 
 from kosty.providers.aws import session_utils
+from tests.aws_stubs import strict_clients, RecordingStubber
 
 REGION = "us-east-1"
 ACCOUNT_ID = "123456789012"
@@ -30,13 +30,13 @@ def _client(service):
 
 def _session(clients):
     session = MagicMock()
-    session.client.side_effect = lambda service, *a, **kw: clients[service]
+    session.client.side_effect = strict_clients(clients)
     return session
 
 
 def _sts():
     sts = _client("sts")
-    stub = Stubber(sts)
+    stub = RecordingStubber(sts)
     stub.add_response("get_caller_identity", {"Account": ACCOUNT_ID, "UserId": "AIDA",
                                               "Arn": "arn:aws:iam::x:user/x"})
     return sts, stub
@@ -62,7 +62,7 @@ def test_stopped_instance_savings_is_ebs_cost():
     from kosty.providers.aws.services._pricing import ec2_monthly
 
     ec2 = _client("ec2")
-    ec2_stub = Stubber(ec2)
+    ec2_stub = RecordingStubber(ec2)
     ec2_stub.add_response("describe_instances", _instances([_mapping("vol-0root")]), STOPPED_FILTER)
     ec2_stub.add_response(
         "describe_volumes",
@@ -86,7 +86,7 @@ def test_stopped_instance_without_volumes_saves_nothing():
     from kosty.providers.aws.services.ec2.check_stopped_instances import check_stopped_instances
 
     ec2 = _client("ec2")
-    ec2_stub = Stubber(ec2)
+    ec2_stub = RecordingStubber(ec2)
     ec2_stub.add_response("describe_instances", _instances([]), STOPPED_FILTER)
     sts, sts_stub = _sts()
 
@@ -102,7 +102,7 @@ def test_stopped_instance_volume_lookup_failure_saves_nothing():
     from kosty.providers.aws.services.ec2.check_stopped_instances import check_stopped_instances
 
     ec2 = _client("ec2")
-    ec2_stub = Stubber(ec2)
+    ec2_stub = RecordingStubber(ec2)
     ec2_stub.add_response("describe_instances", _instances([_mapping("vol-0gone")]), STOPPED_FILTER)
     ec2_stub.add_client_error("describe_volumes", service_error_code="InvalidVolume.NotFound",
                               http_status_code=400)

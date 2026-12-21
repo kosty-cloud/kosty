@@ -38,7 +38,7 @@ def test_docker_dependencies_are_pinned_by_hash():
     resolve other boto3 / botocore / PyYAML versions than the smoke-tested build."""
     dockerfile = _read("Dockerfile")
     assert "--require-hashes -r requirements-docker.txt" in dockerfile
-    assert "pip install --no-cache-dir --no-deps ." in dockerfile
+    assert "--no-deps --no-build-isolation" in dockerfile   # the build backend is locked too (3.13.1)
     lock = _read("requirements-docker.txt")
     pins = re.findall(r"^([A-Za-z0-9_.-]+)==", lock, re.M)
     for requirement in re.findall(r"^([A-Za-z0-9_.-]+)", _read("requirements.txt"), re.M):
@@ -124,16 +124,17 @@ def _bedrock(check_name, rows):
                                                "roleArn": f"arn:aws:iam::{ACCOUNT_ID}:role/r"}}}, {})
     aws.stub("logs")
     table = [[{"field": k, "value": str(v)} for k, v in row.items()] for row in rows]
+    aws.bedrock_in_use()
     with aws, patch.object(module, "run_query", return_value=table):
         return [f.resource_id for f in getattr(module, func)(session=aws.session, region=aws.region, deep=True)]
 
 
 @pytest.mark.parametrize("row,flagged", [
-    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "avgIn": 200, "avgOut": 80, "n": 500}, True),
-    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "avgIn": 2000, "avgOut": 80, "n": 500}, False),
-    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "avgIn": 200, "avgOut": 800, "n": 500}, False),
-    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "avgIn": 200, "avgOut": 80, "n": 50}, False),
-    ({"modelId": "anthropic.claude-3-haiku-20240307-v1:0", "avgIn": 200, "avgOut": 80, "n": 500}, False),
+    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "sumIn": 100000, "avgOut": 80, "nIn": 500, "nOut": 500, "n": 500}, True),
+    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "sumIn": 1000000, "avgOut": 80, "nIn": 500, "nOut": 500, "n": 500}, False),
+    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "sumIn": 100000, "avgOut": 800, "nIn": 500, "nOut": 500, "n": 500}, False),
+    ({"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "sumIn": 10000, "avgOut": 80, "nIn": 50, "nOut": 50, "n": 50}, False),
+    ({"modelId": "anthropic.claude-3-haiku-20240307-v1:0", "sumIn": 100000, "avgOut": 80, "nIn": 500, "nOut": 500, "n": 500}, False),
 ])
 def test_bedrock_011_premium_model_for_short_prompts(row, flagged):
     """No test reached the bedrock-011 finding (mutations of its thresholds survived)."""
@@ -141,9 +142,9 @@ def test_bedrock_011_premium_model_for_short_prompts(row, flagged):
 
 
 @pytest.mark.parametrize("row,flagged", [
-    ({"modelId": "m", "peak": 400, "avg": 20}, True),
-    ({"modelId": "m", "peak": 40, "avg": 2}, False),     # peak at or below 50 req/h
-    ({"modelId": "m", "peak": 400, "avg": 0}, False),
+    ({"modelId": "anthropic.claude-3-haiku-20240307-v1:0", "peak": 400, "perActiveHour": 20}, True),
+    ({"modelId": "anthropic.claude-3-haiku-20240307-v1:0", "peak": 40, "perActiveHour": 2}, False),     # peak at or below 50 req/h
+    ({"modelId": "anthropic.claude-3-haiku-20240307-v1:0", "peak": 400, "perActiveHour": 0}, False),
 ])
 def test_bedrock_012_burst_pattern(row, flagged):
     assert bool(_bedrock("check_batch_eligible", [row])) is flagged

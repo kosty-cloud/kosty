@@ -4,7 +4,8 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_pages, iter_items
-from kosty.providers.aws.policy_utils import _denied_by, is_wildcard_principal, public_statements, statements
+from kosty.providers.aws.policy_utils import (CALLER_RESTRICTING_KEYS, _denied_by, is_wildcard_principal,
+                                             public_statements, statements)
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -77,7 +78,9 @@ def check_cloudfront_bypass(session: 'boto3.Session', region: str, **kwargs) -> 
 # it pins the caller to the distribution. StringNotEquals, Null or a wildcard
 # value do not.
 _REFERER_POSITIVE = ('stringequals', 'stringequalsignorecase', 'stringlike')
-_REFERER_NEGATED = ('stringnotequals', 'stringnotequalsignorecase', 'stringnotlike')
+# ...IfExists too: on a Deny it also denies callers without the header.
+_REFERER_NEGATED = ('stringnotequals', 'stringnotequalsignorecase', 'stringnotlike',
+                    'stringnotequalsifexists', 'stringnotequalsignorecaseifexists', 'stringnotlikeifexists')
 
 
 def _referer_values(condition, operators):
@@ -109,4 +112,12 @@ def _deny_unless_referer(statement) -> bool:
         return False
     if not is_wildcard_principal(statement.get('Principal')):
         return False
-    return _literal(_referer_values(statement.get('Condition'), _REFERER_NEGATED))
+    condition = statement.get('Condition')
+    # Every condition must be a negated one: another key (IpAddress on one /24)
+    # narrows the Deny to some callers, the others get through.
+    for operator, pairs in (condition or {}).items():
+        if str(operator).lower() not in _REFERER_NEGATED or not isinstance(pairs, dict):
+            return False
+        if any(str(key).lower() not in ('aws:referer',) + CALLER_RESTRICTING_KEYS for key in pairs):
+            return False
+    return _literal(_referer_values(condition, _REFERER_NEGATED))

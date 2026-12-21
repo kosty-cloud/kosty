@@ -33,20 +33,27 @@ def endpoint_instance_types(sm, endpoint_detail: dict) -> List[str]:
     except Exception as _exc:
         handle_check_error(_exc)
         return []
-    return [
-        variant['InstanceType']
-        for variant in config.get('ProductionVariants', [])
-        if variant.get('InstanceType')
-    ]
+    variants = (config.get('ProductionVariants') or []) + (config.get('ShadowProductionVariants') or [])
+    # once each (a production and a shadow variant on the same type)
+    return list(dict.fromkeys(itype for variant in variants for itype in variant_instance_types(variant)))
+
+
+def variant_instance_types(variant):
+    """Instance types of a production variant: InstanceType, or its InstancePools."""
+    if variant.get('InstanceType'):
+        return [variant['InstanceType']]
+    return [pool['InstanceType'] for pool in variant.get('InstancePools') or [] if pool.get('InstanceType')]
 
 
 def endpoint_config_variants(sm, endpoint_detail):
-    """ProductionVariants of the endpoint's configuration, or None if unreadable."""
+    """Production and shadow variants of the endpoint's configuration (both
+    run billed instances), or None if unreadable."""
     config_name = endpoint_detail.get('EndpointConfigName')
     if not config_name:
         return None
     try:
-        return sm.describe_endpoint_config(EndpointConfigName=config_name).get('ProductionVariants', [])
+        config = sm.describe_endpoint_config(EndpointConfigName=config_name)
+        return (config.get('ProductionVariants') or []) + (config.get('ShadowProductionVariants') or [])
     except Exception as _exc:
         handle_check_error(_exc)
         return None

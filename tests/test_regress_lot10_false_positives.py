@@ -204,6 +204,7 @@ def test_gateway_lb_and_nlb_without_tls_have_no_access_log_finding():
     elb.add_response("describe_load_balancers", {"LoadBalancers": [_lb("gateway", "gw"), nlb]})
     elb.add_response("describe_listeners", {"Listeners": [{"Protocol": "TCP", "Port": 443}]},
                      {"LoadBalancerArn": nlb["LoadBalancerArn"]})
+    aws.no_classic_load_balancers()
     with aws:
         assert check_no_access_logs(session=aws.session, region=aws.region) == []
 
@@ -232,9 +233,11 @@ def test_exposure_nlb_has_no_waf_entry_and_tls_counts_as_https():
     elb.add_response("describe_listeners", {"Listeners": [{"Protocol": "TLS", "Port": 443}]},
                      {"LoadBalancerArn": nlb["LoadBalancerArn"]})
     aws.stub("wafv2").add_response("list_web_acls", {"WebACLs": []}, {"Scope": "REGIONAL"})
+    aws.no_classic_load_balancers()
     with aws:
         result = PublicExposureService()._check_load_balancers(aws.session, aws.region)
-    assert result[0]["Protections"] == ["HTTPS ✓"]
+    # lot 176: an NLB without security groups lets every client reach its listeners
+    assert result[0]["Protections"] == ["HTTPS ✓", "SG unknown (no security group on the NLB: the targets' groups decide)"]
 
 
 def test_recent_lambda_is_not_unused():

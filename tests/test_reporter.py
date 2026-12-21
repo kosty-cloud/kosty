@@ -87,7 +87,7 @@ def test_save_json_report_writes_valid_json_and_sidecar(tmp_path, monkeypatch):
     filename = reporter.save_json_report(filename="report.json")
     assert os.path.exists(filename)
 
-    with open(filename) as fh:
+    with open(filename, encoding='utf-8') as fh:
         payload = json.load(fh)
     assert payload['total_issues'] == 1
     assert "123456789012" in payload['results']
@@ -95,7 +95,8 @@ def test_save_json_report_writes_valid_json_and_sidecar(tmp_path, monkeypatch):
     assert os.path.exists(filename + ".sha256")
 
 
-def test_sidecar_records_basename_only(tmp_path):
+def test_sidecar_records_basename_only(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)   # reports are confined to the current directory (lot 169)
     """_write_with_hash records the basename, not the full path, in the sidecar."""
     target = tmp_path / "sub"
     target.mkdir()
@@ -103,7 +104,7 @@ def test_sidecar_records_basename_only(tmp_path):
     _write_with_hash("content", report_path)
 
     sidecar = report_path + ".sha256"
-    with open(sidecar) as fh:
+    with open(sidecar, encoding='utf-8') as fh:
         line = fh.read().strip()
     digest, name = line.split("  ", 1)
     assert name == "report.json"
@@ -122,7 +123,7 @@ def test_save_csv_report_neutralizes_injection(tmp_path, monkeypatch):
     reporter.add_results("ec2", "idle", data, account_id="123456789012")
 
     filename = reporter.save_csv_report(filename="report.csv")
-    with open(filename) as fh:
+    with open(filename, encoding='utf-8') as fh:
         text = fh.read()
     assert "'=HYPERLINK(1)" in text
     assert "\n=HYPERLINK(1)" not in text

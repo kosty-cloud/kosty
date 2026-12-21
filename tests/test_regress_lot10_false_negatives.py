@@ -29,9 +29,13 @@ def test_iam_014_015_read_policies_like_iam_018(check_name, statement):
     """Bug: iam-014/015 only matched exact action names on Resource '*'
     (no partial wildcard, NotAction or resource pattern)."""
     from kosty.providers.aws.services.iam import check_escalation_policies as mod
-    aws = StubbedAWS()
+    aws = StubbedAWS().no_iam_authorization_details()  # per-resource path
     iam = aws.stub("iam")
     arn = f"arn:aws:iam::{ACCOUNT_ID}:policy/p"
+    # no user, group or role holds an inline policy: the managed policy alone grants it
+    iam.add_response("list_users", {"Users": []})
+    iam.add_response("list_groups", {"Groups": []})
+    iam.add_response("list_roles", {"Roles": []})
     iam.add_response("list_policies", {"Policies": [{"PolicyName": "p", "Arn": arn, "DefaultVersionId": "v1"}]},
                      {"Scope": "Local", "OnlyAttached": True})  # unattached policies grant nothing (lot 21)
     iam.add_response("get_policy_version", _version({"Statement": [statement]}), {"PolicyArn": arn, "VersionId": "v1"})
@@ -42,7 +46,7 @@ def test_iam_014_015_read_policies_like_iam_018(check_name, statement):
 def test_shadow_ai_sees_wildcard_actions():
     """Bug: an inline Action '*' or 'bedrock:*' role was never detected."""
     from kosty.providers.aws.services.bedrock.check_shadow_ai import check_shadow_ai
-    aws = StubbedAWS()
+    aws = StubbedAWS().no_iam_authorization_details()  # per-resource path
     iam = aws.stub("iam")
     role = {"Path": "/", "RoleName": "ml", "RoleId": "AROAMLMLMLMLMLMLMLM1",
             "Arn": f"arn:aws:iam::{ACCOUNT_ID}:role/ml", "CreateDate": OLD}
@@ -67,18 +71,16 @@ def test_admin_detection_by_policy_content_not_name():
     """Bug: 'Administrator' in PolicyName was the admin test: AWSCloud9Administrator
     users were 'admin', inline '*' on '*' admins were missed."""
     from kosty.providers.aws.services.iam.check_admin_no_mfa import check_admin_no_mfa
-    aws = StubbedAWS()
+    aws = StubbedAWS().no_iam_authorization_details()  # per-resource path
     iam = aws.stub("iam")
     iam.add_response("list_users", {"Users": [_user()]})
-    iam.add_response("list_attached_user_policies", {"AttachedPolicies": [
-        {"PolicyName": "AWSCloud9Administrator", "PolicyArn": "arn:aws:iam::aws:policy/AWSCloud9Administrator"}]},
-        {"UserName": "bob"})
-    iam.add_response("list_groups_for_user", {"Groups": []}, {"UserName": "bob"})
+    # 3.13.1 (lot 65): read by content through _get_actions only (no shortcut).
     iam.add_response("list_user_policies", {"PolicyNames": ["god"]}, {"UserName": "bob"})
     iam.add_response("get_user_policy", {"UserName": "bob", "PolicyName": "god", "PolicyDocument": json.dumps(
         {"Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]})}, {"UserName": "bob", "PolicyName": "god"})
     iam.add_response("list_attached_user_policies", {"AttachedPolicies": []}, {"UserName": "bob"})
     iam.add_response("list_groups_for_user", {"Groups": []}, {"UserName": "bob"})
+    iam.add_response("get_user", {"User": _user()}, {"UserName": "bob"})   # an admin: its boundary (lot 179)
     iam.add_response("list_mfa_devices", {"MFADevices": []}, {"UserName": "bob"})
     with aws:
         assert [f.resource_id for f in check_admin_no_mfa(session=aws.session, region=aws.region)] == ["bob"]
@@ -86,7 +88,7 @@ def test_admin_detection_by_policy_content_not_name():
 
 def test_inline_policies_on_groups_are_reported():
     from kosty.providers.aws.services.iam.check_inline_policies import check_inline_policies
-    aws = StubbedAWS()
+    aws = StubbedAWS().no_iam_authorization_details()  # per-resource path
     iam = aws.stub("iam")
     iam.add_response("list_users", {"Users": []})
     iam.add_response("list_groups", {"Groups": [{"GroupName": "ops", "GroupId": "AGPAOPSOPSOPSOPSOPS1", "Path": "/",
@@ -173,11 +175,8 @@ def test_redundant_nat_gateways_grouped_by_az_not_subnet():
 @pytest.mark.parametrize("model", ["anthropic.claude-sonnet-4-5-20250929-v1:0", "anthropic.claude-opus-4-1-v1:0",
                                    "anthropic.claude-3-7-sonnet-20250219-v1:0"])
 def test_recent_premium_models_are_known(model):
-    import inspect
-    from kosty.providers.aws.services.bedrock import check_premium_model_sizing as mod
-    source = inspect.getsource(mod)
-    premium = eval(source.split("premium = ", 1)[1].split("]", 1)[0] + "]")
-    assert any(p in model for p in premium)
+    from kosty.providers.aws.services.bedrock.check_premium_model_sizing import premium_model
+    assert premium_model(model)   # 3.13.1 (lot 77): by family, not a version list
 
 
 @pytest.mark.parametrize("runtime", ["nodejs20.x", "python3.10", "dotnet8"])

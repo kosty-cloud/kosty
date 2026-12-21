@@ -4,6 +4,7 @@ from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_items
+from kosty.providers.aws.services.ebs._bpa import public_sharing_blocked
 from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
@@ -19,8 +20,11 @@ def check_public_snapshots(session: 'boto3.Session', region: str, **kwargs) -> L
     try:
         # RestorableByUserIds=['all'] lists only the public snapshots: one call
         # instead of DescribeSnapshotAttribute per snapshot.
-        for snap in iter_items(ec2, 'describe_snapshots', 'Snapshots', OwnerIds=[account_id],
-                               RestorableByUserIds=['all']):
+        public = list(iter_items(ec2, 'describe_snapshots', 'Snapshots', OwnerIds=[account_id],
+                                 RestorableByUserIds=['all']))
+        if public and public_sharing_blocked(ec2):
+            return findings   # Block Public Access: they are no longer public
+        for snap in public:
             if excluded_by_tags(snap, kwargs):
                 continue
             findings.append(Finding(

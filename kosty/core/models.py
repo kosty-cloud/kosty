@@ -10,8 +10,9 @@ The Finding model is designed to be consumed by:
 - The future kosty-compliance module (CIS/PCI/GDPR mapping)
 """
 
+import math
 from dataclasses import dataclass, field
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
 from enum import Enum
 
@@ -110,6 +111,29 @@ class CheckMetadata:
     region_scope: str = 'regional'  # 'regional' | 'global' — global checks run once per scan
 
 
+# What every monthly_savings figure is: the checks price a resource at its us-east-1
+# On-Demand list price (services/_pricing.py and the figures written in the checks),
+# whatever its region; prices vary by region (an ALB is $0.0225/h in us-east-1,
+# $0.034/h in sa-east-1) and China regions bill in CNY. Printed on the console where
+# a dollar estimate is shown (a total, a finding's savings or its risk text naming the
+# amount: cli.utils.shows_an_estimate) and written in every JSON report
+# ("pricing_basis"); the figures are not converted.
+PRICING_BASIS = ("estimates at us-east-1 On-Demand list prices, in USD; other regions are"
+                 " priced differently, and China regions bill in CNY")
+PRICING_BASIS_LINE = f"Pricing basis: {PRICING_BASIS}"
+
+
+def plain_sum(values) -> float:
+    """The savings *values* added one after the other, left to right, as the dashboard adds
+    them (dashboard/index.html, Array.reduce). sum() of floats is compensated since Python
+    3.12: 0.001 + 0.092 + 0.302 rounded to $0.39 on Python 3.13 and to $0.40 on 3.10 and on
+    the dashboard. Every savings total kosty computes goes through here (lot 174)."""
+    total = 0
+    for value in values:
+        total += value
+    return total
+
+
 def deduplicated_savings(keyed_savings) -> float:
     """Sum savings keeping only the largest value per key.
 
@@ -121,7 +145,59 @@ def deduplicated_savings(keyed_savings) -> float:
         savings = savings or 0
         if savings > best.get(key, 0):
             best[key] = savings
-    return round(sum(best.values()), 2)
+    return round(plain_sum(best.values()), 2)
+
+
+# Whole cents of a headline from this many on are not all floats apart (2**53 is the first
+# integer a float skips past; 2**52 leaves room for the rows' floors), nor added exactly
+# by the dashboard: about $45 trillion a month.
+EXACT_CENTS = 2 ** 52
+
+
+def attributed_cents(amounts, total: float) -> Optional[List[int]]:
+    """Whole cents of each exact amount of *amounts* (a list, in order) adding up exactly to
+    *total*, the headline (deduplicated_savings: already rounded to cents).
+
+    Largest remainder: each amount gets its cents rounded down, then the cents left go one
+    each to the largest fractions of a cent (the earlier on a tie); were the floors above the
+    total, the smallest fractions give one back. Each amount rounded to cents on its own made
+    the rows add up to a cent more or less than the headline (four findings of $3.796 in three
+    rows: $7.59 + $3.80 + $3.80 = $15.19 under a headline of $15.18). The dashboard
+    (dashboard/index.html, attributedCents) does the same, operation for operation.
+
+    None when the figures are beyond exact cents (a headline of EXACT_CENTS cents or more,
+    infinite or not a number, or the amounts' floors adding up, row after row, to as much):
+    the caller rounds each amount alone, as 3.13.0 did. The cents
+    left were handed out one pass of len(amounts) cents at a time: a headline of ~1e25 $/month
+    left ~1e16 cents, an endless loop. The passes are now counted (divmod), not run.
+    """
+    if not total * 100 < EXACT_CENTS:   # inf and NaN too
+        return None
+    # 7.59 * 100 is 758.9999999999999: 758 cents and a fraction of .99..., the largest, so its
+    # cent comes back first
+    floors = [math.floor(amount * 100) for amount in amounts]
+    order = sorted(range(len(floors)), key=lambda i: (-(amounts[i] * 100 - floors[i]), i))
+    floored = 0
+    for floor in floors:
+        floored += floor
+        # the rows' cents beyond exact cents too (a total far below its amounts): the dashboard's
+        # float sum stays exact, and decides as here, while every partial sum is under the bound
+        if not -EXACT_CENTS < floored < EXACT_CENTS:
+            return None
+    left = round(total * 100) - floored
+    if left > 0 and order:
+        # every amount gets one cent per full pass, the first `rest` in order one more
+        passes, rest = divmod(left, len(order))
+        for k, i in enumerate(order):
+            floors[i] += passes + (k < rest)
+        left = 0
+    for i in reversed(order):
+        if left >= 0:
+            break
+        if floors[i] > 0:
+            floors[i] -= 1
+            left += 1
+    return floors
 
 
 def savings_entries(item: Any):
@@ -142,6 +218,13 @@ def savings_entries(item: Any):
     if isinstance(volumes, dict) and volumes:
         for volume_id, cost in volumes.items():
             yield (account, region, 'ebs', volume_id), cost or 0
+        return
+    # a Multi-AZ DB cluster finding prices its member instances (rds-001 and
+    # rds-002 on one cluster, or an instance named like a cluster, counted once)
+    instances = details.get('priced_instances') if isinstance(details, dict) else None
+    if isinstance(instances, dict) and instances:
+        for instance_id, cost in instances.items():
+            yield (account, region, 'rds', instance_id), cost or 0
         return
     yield (account, region, str(service or '').lower(), resource or id(item)), savings or 0
 

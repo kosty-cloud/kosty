@@ -7,7 +7,7 @@ from kosty.providers.aws.error_utils import handle_check_error
 from kosty.providers.aws.pagination import iter_instances, iter_items
 from kosty.providers.aws.cloudwatch_utils import metric_values
 from kosty.providers.aws.services._age import created_after
-from kosty.providers.aws.services._pricing import is_smallest_size
+from kosty.providers.aws.services._pricing import fits_burst_baseline, is_accelerated, is_smallest_size, next_smaller_size
 from kosty.core.config import resolve_threshold
 from typing import List, TYPE_CHECKING
 
@@ -109,6 +109,8 @@ def check_no_recent_backup(session: 'boto3.Session', region: str, days=30, **kwa
             created = _parse_ami_date(img.get('CreationDate', ''))
             if created is None or created <= cutoff:
                 continue
+            if img.get('State') != 'available':
+                continue   # a failed (or still pending) AMI is no recovery point (lot 188)
             if img.get('SourceInstanceId'):
                 recent_instance_ids.add(img['SourceInstanceId'])
             for tag in img.get('Tags', []):
@@ -153,8 +155,9 @@ def check_imdsv1_oversized(session: 'boto3.Session', region: str, days=14, **kwa
                 options = inst.get('MetadataOptions', {})
                 if options.get('HttpEndpoint') == 'disabled' or options.get('HttpTokens', 'optional') != 'optional':
                     continue
-                if created_after(inst.get('LaunchTime'), start) or is_smallest_size(inst.get('InstanceType', '')):
-                    continue  # too new to judge, or nothing smaller to move to
+                if (created_after(inst.get('LaunchTime'), start) or is_smallest_size(inst.get('InstanceType', ''))
+                        or is_accelerated(inst.get('InstanceType', ''))):
+                    continue  # too new, nothing smaller, or a GPU whose use low CPU does not show
                 candidates.append(inst)
         cpu = metric_values(cw, [(i['InstanceId'], 'AWS/EC2', 'CPUUtilization',
                                   [{'Name': 'InstanceId', 'Value': i['InstanceId']}]) for i in candidates],
@@ -164,7 +167,9 @@ def check_imdsv1_oversized(session: 'boto3.Session', region: str, days=14, **kwa
                 values = cpu.get(inst['InstanceId'], [])
                 if values:
                     avg = sum(values) / len(values)
-                    if avg < cpu_threshold:
+                    itype = inst.get('InstanceType', '')
+                    # a burstable above the smaller size's CPU baseline is not oversized (ec2-003)
+                    if avg < cpu_threshold and fits_burst_baseline(itype, next_smaller_size(itype), avg):
                         findings.append(Finding(
                             check_id="aws-ec2-013", service="EC2",
                             resource_id=inst['InstanceId'], region=region, account_id=account_id,

@@ -49,8 +49,9 @@ Representative check samples (one per pattern), in `test_checks_stubber.py`:
   `monthly_savings`.
 - **Security** — a security group with SSH open to `0.0.0.0/0` yields a security
   `Finding`.
-- **Permission denied** — a Bedrock `AccessDeniedException` is re-raised by
-  `handle_check_error` and lands in `ScanResult.errors` (not swallowed).
+- **Permission denied** — a Bedrock `AccessDeniedException` is recorded by
+  `handle_check_error` (the check continues) and lands in `ScanResult.errors`
+  (not swallowed).
 
 Regression tests added in 3.8.0 (every fixed bug has a test that fails on 3.7.0):
 
@@ -83,6 +84,9 @@ Regression tests added in 3.8.0 (every fixed bug has a test that fails on 3.7.0)
   Ctrl-C (real SIGINT on a subprocess through `_sigint_scan.py`), `__init__.py` integrity,
   security / cost checks, kosty.yaml validation, regional STS, refreshing AssumeRole sessions,
   `--profiles` options, reports, dashboard (node, skipped without it).
+- `test_regress_lot<N>_*.py` (N ≥ 19) — the fix lots of 3.10.1 → 3.13.1
+  (a lot's tests may live in a neighbouring lot's file); each test's docstring names the bug
+  it pins, and docs/RELEASE_NOTES.md describes the lot.
 - `tests/checks/test_critical_high_more.py` — CRITICAL / HIGH branches no other test reached
   (s3-006/007/013, s3-003, guardduty-001, cloudtrail-001, rds-002/012, apigateway-010) and the
   organization account listing.
@@ -132,10 +136,12 @@ pytest -k regress -q        # only the regression tests (tests/test_regress_*.py
 ```
 
 No credentials or network access are required. CI (`.github/workflows/tests.yml`)
-runs the same suite on Python 3.10 → 3.13 for pull requests and for pushes to
+runs the same suite on Python 3.10 → 3.14 for pull requests and for pushes to
 `main`, `release/**` and `fix/**`, plus a job at the minimum declared dependency
 versions, and fails if `plugins.sha256` is out of date. The suite neutralises the
-developer's AWS environment (`AWS_PROFILE`, config and credentials files).
+developer's AWS environment: profiles, config and credentials files, exported keys and
+role / web-identity / container credentials, endpoint overrides; instance metadata is
+disabled.
 
 ## Writing a check test with `tests/aws_stubs.py`
 

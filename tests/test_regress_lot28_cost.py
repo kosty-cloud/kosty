@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from tests.aws_stubs import StubbedAWS, stub_metric_data
+from tests.aws_stubs import StubbedAWS, stub_ec2_network, stub_metric_data
 
 OLD = datetime.now(timezone.utc) - timedelta(days=90)
 
@@ -25,6 +25,8 @@ def _ec2(check, lifecycle):
                                  {"Filters": [{"Name": "instance-state-name", "Values": ["running"]}]})
     stub_metric_data(aws.stub("cloudwatch"), [("AWS/EC2", "CPUUtilization",
                      [{"Name": "InstanceId", "Value": "i-1"}])], [[1.0, 1.5]], 3600, "Average")
+    if check == "idle":
+        stub_ec2_network(aws.stub("cloudwatch"), ["i-1"])   # lot 135: low network I/O too
     func = getattr(module, {"idle": "check_idle_instances", "oversized": "check_oversized_instances"}[check])
     with aws:
         return [(f.monthly_savings, f.risk) for f in func(session=aws.session, region=aws.region)]
@@ -88,8 +90,10 @@ def test_lb_001_priced_by_type(lb_type, savings, word):
     elb.add_response("describe_load_balancers", {"LoadBalancers": [
         {"LoadBalancerArn": arn, "LoadBalancerName": "fw", "Type": lb_type}]})
     elb.add_response("describe_target_groups", {"TargetGroups": [{"TargetGroupArn": tg}]}, {"LoadBalancerArn": arn})
-    elb.add_response("describe_target_health", {"TargetHealthDescriptions": [
-        {"Target": {"Id": "10.0.0.5"}, "TargetHealth": {"State": "unhealthy"}}]}, {"TargetGroupArn": tg})
+    # 3.13.1 (lot 96): no registered target (unhealthy ones are still served: fail-open)
+    elb.add_response("describe_target_health", {"TargetHealthDescriptions": []}, {"TargetGroupArn": tg})
+    elb.add_response("describe_listeners", {"Listeners": [{"DefaultActions": [{"Type": "forward"}]}]},
+                     {"LoadBalancerArn": arn})
     with aws:
         [finding] = check_no_healthy_targets(session=aws.session, region=aws.region)
     assert finding.monthly_savings == savings

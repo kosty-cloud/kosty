@@ -10,6 +10,7 @@ Bugs:
 The wheel is built offline (--no-build-isolation, --no-deps) into tmp_path.
 """
 
+import pathlib
 import os
 import re
 import subprocess
@@ -21,12 +22,30 @@ import pytest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
 
+def _copy_ignore(dest):
+    """copytree ignore callable: the build leftovers, and *dest* itself and every
+    folder that contains it. With `pytest --basetemp` inside the tree, dest is
+    under ROOT and copying it into itself recursed until the disk was full."""
+    import shutil
+    target = os.path.realpath(dest)
+    leftovers = shutil.ignore_patterns("build", "*.egg-info", "__pycache__", ".pytest_cache")
+
+    def ignore(directory, names):
+        holds_dest = {name for name in names
+                      if (target + os.sep).startswith(os.path.realpath(os.path.join(directory, name)) + os.sep)}
+        return set(leftovers(directory, names)) | holds_dest
+    return ignore
+
+
 def _clean_source_tree(dest):
     """Copy the git-tracked files to *dest* (a stale ./build dir must not leak in)."""
     import shutil
     listed = subprocess.run(["git", "-C", ROOT, "ls-files", "-z"], capture_output=True, text=True)
     if listed.returncode != 0:
-        return ROOT
+        # Not a git checkout (sdist, git archive): copy the tree, so the build
+        # leaves no build/ or kosty.egg-info/ in it.
+        shutil.copytree(ROOT, dest, dirs_exist_ok=True, ignore=_copy_ignore(dest))
+        return str(dest)
     for rel in filter(None, listed.stdout.split("\0")):
         src = os.path.join(ROOT, rel)
         if os.path.isfile(src):
@@ -47,7 +66,8 @@ def wheel(tmp_path_factory):
     out = tmp_path_factory.mktemp("wheel")
     src = _clean_source_tree(tmp_path_factory.mktemp("src"))
     result = subprocess.run(
-        [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "-q", "-w", str(out), src],
+        [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "--disable-pip-version-check",
+         "-q", "-w", str(out), src],
         capture_output=True, text=True)
     if result.returncode != 0:
         # Skipped only when the build tools are missing (offline, no
@@ -80,8 +100,8 @@ def test_wheel_manifest_lists_every_shipped_plugin(wheel):
 
 
 def test_dockerfile_copies_manifest_before_install():
-    dockerfile = open(os.path.join(ROOT, "Dockerfile")).read()
-    install = dockerfile.index("pip install --no-cache-dir --no-deps .")
+    dockerfile = pathlib.Path(os.path.join(ROOT, "Dockerfile")).read_text(encoding="utf-8")
+    install = dockerfile.index("pip wheel --no-cache-dir --no-deps --no-build-isolation")
     copied = re.search(r"^COPY [^\n]*\bMANIFEST\.in\b", dockerfile, re.M)
     assert copied and copied.start() < install
 

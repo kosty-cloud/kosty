@@ -78,12 +78,15 @@ def test_output_findings_console_does_not_write(capsys):
 # ---------------------------------------------------------------------------
 
 def test_serialize_findings_json_shape():
-    """JSON report keeps {scan_timestamp, service, total_issues, results}."""
+    """JSON report keeps {scan_timestamp, service, total_issues, results}; summary,
+    errors and pricing_basis are added (3.13.1: the dashboard banner reads errors, lot 153:
+    the price basis of the savings)."""
     import json
     items = [_finding().to_dict()]
     content = _serialize_findings_json(items, "EC2", len(items))
     data = json.loads(content)
-    assert set(data.keys()) == {"scan_timestamp", "service", "total_issues", "results"}
+    assert set(data.keys()) == {"scan_timestamp", "service", "total_issues", "results", "summary", "errors",
+                                 "pricing_basis"}
     assert data["service"] == "EC2"
     assert data["total_issues"] == 1
     assert data["results"][0]["ResourceId"] == "i-abc"
@@ -117,10 +120,10 @@ def test_local_service_write_produces_sidecar(tmp_path, monkeypatch):
         StorageManager().save_file("payload", "report.json", "", "json")
     )
 
-    assert (tmp_path / "report.json").read_text() == "payload"
+    assert (tmp_path / "report.json").read_text(encoding="utf-8") == "payload"
     sidecar = tmp_path / "report.json.sha256"
     assert sidecar.exists()
-    digest, name = sidecar.read_text().strip().split("  ", 1)
+    digest, name = sidecar.read_text(encoding="utf-8").strip().split("  ", 1)
     assert name == "report.json"
     assert "/" not in name
     assert dest == "report.json"

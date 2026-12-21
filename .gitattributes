@@ -1,0 +1,15 @@
+# The plugin integrity manifest (plugins.sha256) hashes the exact bytes of each
+# plugin: a Windows checkout with core.autocrlf=true rewrote *.py with CRLF and
+# the loader refused every check. Text files are always checked out with LF.
+*.py      text eol=lf
+*.sha256  text eol=lf
+*.yml     text eol=lf
+*.yaml    text eol=lf
+*.md      text eol=lf
+*.json    text eol=lf
+*.html    text eol=lf
+*.sh      text eol=lf
+*.txt     text eol=lf
+*.in      text eol=lf
+Dockerfile text eol=lf
+*.png     binary

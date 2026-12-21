@@ -6,12 +6,41 @@ table ... per region. ``GetMetricData`` answers up to 500 metric queries per
 call, so a region with 300 instances needs 1 call instead of 300.
 """
 
+import sys
+import threading
 from typing import Any, Dict, Hashable, Iterable, List, Sequence, Tuple
 
 from kosty.providers.aws.error_utils import handle_check_error, is_permission_error, record_check_error
 from kosty.providers.aws.pagination import iter_pages
 
 MAX_QUERIES_PER_CALL = 500
+
+_CLAMP_WARNED = set()
+_CLAMP_LOCK = threading.Lock()
+
+
+def metric_window_days(days):
+    """The days of a window read from CloudWatch metrics: *days*, at most METRIC_DAYS_MAX (455).
+
+    "Data points with a period of 3600 seconds (1 hour) are available for 455 days (15
+    months)" (CloudWatch User Guide, Metrics concepts, Metrics retention): a longer window
+    reads no more data, and judging "launched inside the window" on it left out instances
+    with 455 days of history. A larger --days / idle_days is accepted (as in 3.13.0) and
+    clamped here, said once per value on stderr; an age (ec2-001's part of `ec2 audit
+    --days`) keeps the full value.
+    """
+    from kosty.core.config import METRIC_DAYS_MAX
+    if not isinstance(days, (int, float)) or isinstance(days, bool) or days <= METRIC_DAYS_MAX:
+        return days
+    with _CLAMP_LOCK:
+        first = days not in _CLAMP_WARNED
+        _CLAMP_WARNED.add(days)
+    if first:
+        print(f"⚠️  {days} days: CloudWatch keeps hourly metric data {METRIC_DAYS_MAX} days, the metric "
+              f"windows (idle / oversized EC2 and RDS, idle SageMaker endpoints) use {METRIC_DAYS_MAX} days",
+              file=sys.stderr)
+    return METRIC_DAYS_MAX
+
 
 # (key, namespace, metric name, dimensions)
 MetricQuery = Tuple[Hashable, str, str, Sequence[Dict[str, str]]]

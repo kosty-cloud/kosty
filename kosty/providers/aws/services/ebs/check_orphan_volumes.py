@@ -5,7 +5,7 @@ from kosty.core.models import Finding, FindingType, Severity
 from kosty.providers.aws.session_utils import get_account_id
 from kosty.core.tag_utils import excluded_by_tags
 from kosty.providers.aws.error_utils import handle_check_error
-from kosty.providers.aws.services._pricing import ebs_volume_monthly
+from kosty.providers.aws.services._pricing import adaptive_storage_note, ebs_volume_monthly
 from kosty.providers.aws.pagination import iter_items
 from typing import List, TYPE_CHECKING
 
@@ -27,13 +27,15 @@ def check_orphan_volumes(session: 'boto3.Session', region: str, **kwargs) -> Lis
                 continue  # created minutes ago, probably about to be attached
             name = next((t['Value'] for t in vol.get('Tags', []) if t['Key'] == 'Name'), vol['VolumeId'])
             monthly = ebs_volume_monthly(vol)
+            # an Adaptive volume's stored data is billed too, its amount unknown here
+            note = adaptive_storage_note(vol)
             findings.append(Finding(
                 check_id="aws-ebs-001", service="EBS",
                 resource_id=vol['VolumeId'], resource_name=name,
                 region=region, account_id=account_id,
                 issue=f"Orphaned volume ({vol['Size']}GB {vol['VolumeType']})",
                 severity=Severity.HIGH, finding_type=FindingType.COST,
-                risk=f"~${monthly:.2f}/mo wasted",
+                risk=f"~${monthly:.2f}/mo wasted" + (f" ({note})" if note else ""),
                 monthly_savings=monthly,
             ))
     except Exception as _exc:

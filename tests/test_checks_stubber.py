@@ -18,12 +18,11 @@ the proxy/engine path stays entirely in-process.
 
 import boto3
 import pytest
-from botocore.stub import Stubber
 
 from kosty.core.engine import ScanEngine
 from kosty.core.models import FindingType
 from kosty.providers.aws import session_utils
-from tests.aws_stubs import dispatch_session, sts_stub
+from tests.aws_stubs import dispatch_session, sts_stub, RecordingStubber
 
 
 REGION = "us-east-1"
@@ -56,7 +55,7 @@ def test_ebs_orphan_volume_cost_finding():
 
     ec2 = boto3.client("ec2", region_name=REGION,
                        aws_access_key_id="x", aws_secret_access_key="y")
-    ec2_stub = Stubber(ec2)
+    ec2_stub = RecordingStubber(ec2)
     ec2_stub.add_response(
         "describe_volumes",
         {"Volumes": [{
@@ -93,7 +92,7 @@ def test_sg_open_ssh_security_finding():
 
     ec2 = boto3.client("ec2", region_name=REGION,
                        aws_access_key_id="x", aws_secret_access_key="y")
-    ec2_stub = Stubber(ec2)
+    ec2_stub = RecordingStubber(ec2)
     ec2_stub.add_response(
         "describe_security_groups",
         {"SecurityGroups": [{
@@ -135,7 +134,7 @@ def test_access_denied_surfaces_in_scan_errors(monkeypatch):
 
     bedrock = boto3.client("bedrock", region_name=REGION,
                            aws_access_key_id="x", aws_secret_access_key="y")
-    bedrock_stub = Stubber(bedrock)
+    bedrock_stub = RecordingStubber(bedrock)
     bedrock_stub.add_client_error(
         "list_guardrails",
         service_error_code="AccessDeniedException",

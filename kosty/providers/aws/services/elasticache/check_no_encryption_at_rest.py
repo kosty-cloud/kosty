@@ -14,7 +14,7 @@ if TYPE_CHECKING:  # annotations only
     service="ElastiCache",
     provider="aws",
     finding_type=FindingType.SECURITY,
-    description="Find Redis clusters without encryption at rest",
+    description="Find Redis and Valkey clusters without encryption at rest (Memcached has none)",
 )
 def check_no_encryption_at_rest(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
     """Flag replication groups storing data unencrypted on disk."""

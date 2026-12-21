@@ -15,7 +15,7 @@ import sys
 from pyflakes.api import checkRecursive
 from pyflakes.reporter import Reporter
 
-GATED = ('undefined name',)
+GATED = ('undefined name', 'referenced before assignment')
 
 
 def main(paths) -> int:

@@ -14,14 +14,14 @@ if TYPE_CHECKING:  # annotations only
 
 @register_check(check_id="aws-s3-001", service="S3", provider="aws", finding_type=FindingType.COST, description="Find empty S3 buckets", region_scope="global")
 def check_empty_buckets(session: 'boto3.Session', region: str, **kwargs) -> List[Finding]:
-    """Flag buckets with zero objects."""
+    """Flag buckets with zero objects, versions and multipart uploads."""
     s3 = session.client('s3')
     account_id = get_account_id(session)
     findings = []
     try:
         for bucket in iter_items(s3, 'list_buckets', 'Buckets'):
             try:
-                if _holds_data(s3, bucket['Name']):
+                if _holds_data(s3, bucket['Name']) or _has_uploads(s3, bucket['Name']):
                     continue
                 loc = bucket_location(session, s3, bucket)
                 bucket_region = loc['LocationConstraint'] or 'us-east-1'
@@ -118,3 +118,11 @@ def _holds_data(s3, bucket: str) -> bool:
         return True
     versions = s3.list_object_versions(Bucket=bucket, MaxKeys=1)
     return bool(versions.get('Versions') or versions.get('DeleteMarkers'))
+
+
+def _has_uploads(s3, bucket: str) -> bool:
+    """True when the bucket holds an incomplete multipart upload: its parts are
+    billed until it is completed or aborted (s3-002 reports the stale ones), so
+    the bucket is not empty. s3-003 does not use it: "tiering/expiration" is not
+    what uploads need (an AbortIncompleteMultipartUpload rule)."""
+    return bool(s3.list_multipart_uploads(Bucket=bucket, MaxUploads=1).get('Uploads'))

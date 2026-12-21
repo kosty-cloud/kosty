@@ -1,5 +1,6 @@
 """Regression tests for lot 36 (3.13.0): low core findings of the 6th audit."""
 
+import pathlib
 import json
 import os
 from unittest.mock import AsyncMock, patch
@@ -90,7 +91,7 @@ def test_profile_report_has_a_summary_and_errors(tmp_path, monkeypatch):
     with findings), and their `errors` list was untested."""
     _profiles(tmp_path, monkeypatch, "profiles:\n  a: {}\n", ["--output", "json", "--save-to", "out/"])
     [name] = [n for n in os.listdir(tmp_path / "out") if n.startswith("kosty_audit_a_") and n.endswith(".json")]
-    data = json.load(open(tmp_path / "out" / name))
+    data = json.loads(pathlib.Path(tmp_path / "out" / name).read_text(encoding="utf-8"))
     assert data["summary"] == {"total_accounts": 2, "accounts_with_findings": 1, "total_issues": 1}
     assert data["errors"] == ["210987654321: aws-s3-001 [us-east-1]: AccessDenied (check continued)"]
 
@@ -112,6 +113,7 @@ def test_sha256_sidecar_is_utf8_whatever_the_locale(tmp_path, monkeypatch):
         return real_open(file, mode, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "open", latin1_open)
+    monkeypatch.chdir(tmp_path)   # reports are confined to the current directory (lot 169)
     target = tmp_path / "kosty_audit_审计_x.json"
     _write_with_hash("{}", str(target))
     assert (tmp_path / "kosty_audit_审计_x.json.sha256").read_bytes().decode("utf-8").endswith("kosty_audit_审计_x.json\n")

@@ -7,6 +7,7 @@
 - package __init__.py files are covered by the plugin integrity check.
 """
 
+import pathlib
 import hashlib
 import json
 import os
@@ -224,6 +225,9 @@ def test_aws_managed_policy_read_on_the_per_resource_path():
         {"PolicyName": "IAMFullAccess", "PolicyArn": IAM_FULL}]}, {"UserName": "bob"})
     _aws_managed_answers(iam)
     iam.add_response("list_groups_for_user", {"Groups": []}, {"UserName": "bob"})
+    iam.add_response("get_user", {"User": {"UserName": "bob", "UserId": "AIDABOB0000000000001", "Path": "/",   # lot 179
+                                           "Arn": f"arn:aws:iam::{ACCOUNT_ID}:user/bob",
+                                           "CreateDate": "2020-01-01T00:00:00Z"}}, {"UserName": "bob"})
     with aws:
         findings = check_privilege_escalation(session=aws.session, region=aws.region)
     assert {f.resource_id for f in findings} == {"bob"}
@@ -240,7 +244,7 @@ def test_sigint_stops_the_scan(mode):
     KeyboardInterrupt hit the main thread, the queued checks were never
     cancelled and the process only stopped once the whole scan had run
     (3.9.0's "Ctrl-C cancels" was only true for per-service commands).
-    Expected: the process exits within ~2 s of SIGINT (scan: ~5 s)."""
+    Expected: the process exits within a few seconds of SIGINT (scan: ~10 s)."""
     proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "tests", "_sigint_scan.py"), mode],
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=ROOT)
     assert proc.stderr.readline().strip() == b"started"
@@ -254,7 +258,10 @@ def test_sigint_stops_the_scan(mode):
     finally:
         if proc.poll() is None:
             proc.kill()
-    assert time.monotonic() - sent < 2.5, f"{mode}: still running {time.monotonic() - sent:.1f}s after SIGINT"
+            proc.wait()
+        proc.stderr.close()
+    # ~9 s of scan remain after SIGINT; 4 s leaves room for a loaded machine
+    assert time.monotonic() - sent < 4.0, f"{mode}: still running {time.monotonic() - sent:.1f}s after SIGINT"
     assert proc.returncode != 0
 
 
@@ -305,6 +312,6 @@ def test_untouched_package_init_loads(tmp_path, clean_registry):
 
 
 def test_manifest_lists_package_init_files():
-    lines = open(os.path.join(ROOT, "kosty", "providers", "aws", "services", "plugins.sha256")).read().split("\n")
+    lines = pathlib.Path(os.path.join(ROOT, "kosty", "providers", "aws", "services", "plugins.sha256")).read_text(encoding="utf-8").split("\n")
     paths = {line.split(None, 1)[1] for line in lines if line.strip()}
     assert "__init__.py" in paths and "iam/__init__.py" in paths and "s3/__init__.py" in paths

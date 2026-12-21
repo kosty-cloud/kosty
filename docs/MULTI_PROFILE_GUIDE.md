@@ -47,21 +47,34 @@ profiles:
 
 With only `profiles:`, the profiles listed run (3 here). A top-level `default:` block
 is a profile too: add one and `default` is audited as well, with the ambient
-credentials. `output:` and `save_to:` are read from `default:` and the command line
-only (one format and one folder for every profile); set in a profile block, they are
-reported as ignored.
+credentials. `output:`, `save_to:` and `save_to_allow_outside:` are read from `default:` and
+the command line only (one format and one folder for every profile); set in a profile block,
+they are reported as ignored, and not validated (`output: xml`, `save_to: 123` or
+`save_to_allow_outside: "yes"` in a profile block does not stop its scan). Used alone
+(`kosty audit --profile b`), the profile's `output` and `save_to_allow_outside` are validated
+(exit 1), and its `save_to`, whatever its type (`123`, an unquoted `~`, `""`), only where it is
+used: `--save-to` replaces it, and it is then not validated.
 
 ## Output Structure
 
-When using `--profiles`, Kosty generates:
+With `--profiles --output json`, Kosty writes one report per profile, a summary, and a
+`.sha256` sidecar next to each file (see [Verify Reports](#best-practices)):
 
 ```
 output/
 ├── kosty_audit_customer01_20250115_103000.json
+├── kosty_audit_customer01_20250115_103000.json.sha256
 ├── kosty_audit_customer02_20250115_103000.json
+├── kosty_audit_customer02_20250115_103000.json.sha256
 ├── kosty_audit_production_20250115_103000.json
-└── kosty_summary_20250115_103000.json
+├── kosty_audit_production_20250115_103000.json.sha256
+├── kosty_summary_20250115_103000.json
+└── kosty_summary_20250115_103000.json.sha256
 ```
+
+With `--output csv`, each profile gets a `.csv` report (and its `.csv.sha256`) instead of the
+`.json` one; `--output all` writes both. The summary is always JSON. `--output console`
+writes no file.
 
 ### Individual Profile Reports
 
@@ -74,41 +87,63 @@ Each profile gets its own report with:
 ```json
 {
   "profile": "customer01",
-  "timestamp": "2025-01-15T10:30:00+00:00",
+  "timestamp": "2026-01-15T10:30:00+00:00",
   "total_issues": 15,
   "total_savings": 1234.56,
   "results": { ... },
-  "errors": []
+  "summary": {"total_accounts": 1, "accounts_with_findings": 1, "total_issues": 15},
+  "errors": [],
+  "pricing_basis": "estimates at us-east-1 On-Demand list prices, in USD; ..."
 }
 ```
 
+`pricing_basis` (also in the summary report) says what the savings figures are: us-east-1
+On-Demand list prices, in USD, whatever the region.
+
 ### Summary Report
 
-Aggregated view across all profiles:
+Aggregated view across all profiles. `errors` holds the profiles that failed (credentials,
+configuration); `incomplete_profiles` the ones that ran but whose checks, accounts or plugins
+could not all run (the console says "(incomplete …)" for them).
+
+`total_issues` and `total_savings` count a resource seen by several profiles once: two
+profiles of one account, or an organization profile and a member account's profile, scan the
+same resources. A finding is the same when its account, region, check and resource (id or ARN)
+are; savings are deduplicated per resource as within one report. The `profiles` lines keep
+each profile's own figures, so they may add up to more than the totals (`totals_note` says
+so), never to less. Profiles of different accounts are simply added: profiles that price no
+resource in common (a saving above $0 in each) count `total_savings` as the sum of their
+lines, to the cent, in the console, the summary and their CSV reports; profiles that do share
+one count it once.
 
 ```json
 {
-  "timestamp": "2025-01-15T10:31:00+00:00",
+  "timestamp": "2026-01-15T10:31:00+00:00",
   "total_profiles": 3,
   "successful_profiles": 3,
   "failed_profiles": 0,
   "total_issues": 46,
   "total_savings": 5257.89,
+  "totals_note": "A resource seen by several profiles (profiles of one account, an organization profile and a member account's) is counted once in the totals: the profiles' figures may add up to more.",
+  "pricing_basis": "estimates at us-east-1 On-Demand list prices, in USD; ...",
   "profiles": {
     "customer01": {
       "issues": 15,
       "savings": 1234.56,
-      "timestamp": "2025-01-15T10:30:00+00:00"
+      "timestamp": "2026-01-15T10:30:00+00:00"
     },
     "customer02": { ... },
     "production": { ... }
-  }
+  },
+  "errors": {},
+  "incomplete_profiles": ["customer02"]
 }
 ```
 
 ## Console Output
 
-Real-time progress tracking:
+Real-time progress tracking (abridged). Each profile's scan lines carry its name,
+since profiles run in parallel and their lines interleave:
 
 ```
 🚀 Running audits for 3 profiles in parallel (max 3 concurrent)
@@ -117,8 +152,13 @@ Real-time progress tracking:
 [customer01] Starting audit...
 [customer02] Starting audit...
 [production] Starting audit...
+🚀 [customer01] KOSTY - AWS Cost Optimization Comprehensive Scan
+🌍 [customer01] Regions: us-east-1
+...
+⚠️  [customer02] 2 check(s) could not complete or returned partial results (e.g. missing permissions); re-run with --debug for per-check details.
+⚠️  [customer02] Comprehensive scan completed: 2 check(s) could not run or were incomplete
 [customer01] ✓ Completed: 15 issues, $1,234.56/month
-[customer02] ✓ Completed: 8 issues, $567.00/month
+[customer02] ✓ Completed: 8 issues, $567.00/month (incomplete: see the warnings above)
 [production] ✓ Completed: 23 issues, $3,456.33/month
 
 ======================================================================
@@ -127,9 +167,11 @@ MULTI-PROFILE AUDIT SUMMARY
 Total Profiles: 3
 Successful: 3
 Failed: 0
+⚠️  Incomplete: 1 profile(s) (customer02): checks, accounts or plugins could not run, see their warnings
 
 Total Issues: 46
 Total Savings: $5,257.89/month ($63,094.68/year)
+A resource seen by several profiles (profiles of one account, an organization profile and a member account's) is counted once in the totals: the profiles' figures may add up to more.
 
 ----------------------------------------------------------------------
 Profile              Issues     Monthly Savings     
@@ -219,7 +261,7 @@ kosty audit --profiles --max-parallel-profiles 2
 # Balanced (default)
 kosty audit --profiles --max-parallel-profiles 3
 
-# Aggressive (good for powerful machines)
+# Aggressive (more CPU/RAM available)
 kosty audit --profiles --max-parallel-profiles 5
 ```
 
@@ -251,6 +293,16 @@ profiles:
     max_accounts: 3      # 3 accounts × 10 threads for this profile
 ```
 
+### Profiles with MFA
+
+A profile that asks an MFA code (`mfa_serial` with `role_arn` in kosty.yaml, or a
+`~/.aws/config` role with `mfa_serial` reached through `aws_profile`, `AWS_PROFILE` or a
+`source_profile` chain) asks it on the terminal when the profile starts, that is when one of
+the `--max-parallel-profiles` slots frees. Prompts never overlap and Ctrl-C at a prompt stops
+the run. The profiles without MFA start first and do not wait for you; the MFA profiles
+start after them, as slots free. Stay at the terminal until the last MFA profile has
+started; an empty code fails that profile (exit 3).
+
 ## Error Handling
 
 Multi-profile execution continues even if one profile fails:
@@ -275,7 +327,7 @@ Failed profiles are tracked in the summary report:
       "profile": "customer02",
       "status": "error",
       "error": "Access denied for role assumption",
-      "timestamp": "2025-01-15T10:30:45+00:00"
+      "timestamp": "2026-01-15T10:30:45+00:00"
     }
   }
 }
@@ -298,13 +350,11 @@ kosty audit --profiles --output csv
 
 ## Best Practices
 
-1. **Start Small** — test with 2–3 profiles before scaling up
-2. **Monitor Resources** — watch CPU and memory during parallel execution
-3. **Adjust Concurrency** — use `--max-parallel-profiles` based on your machine
-4. **Profile Naming** — use descriptive names (`customer01`, `prod_us`, `dev_eu`)
-5. **Error Tracking** — check the summary report for failed profiles
-6. **Verify Reports** — each JSON/CSV report gets a `.sha256` sidecar; verify before reading in CI: `(cd output && sha256sum -c kosty_audit_*.json.sha256)` (the sidecar holds the file name only)
-7. **Regular Audits** — schedule multi-profile audits for consistent monitoring
+- Test with 2–3 profiles before scaling up.
+- Tune `--max-parallel-profiles` to your machine: each parallel profile is a full scan with its own CPU and memory footprint.
+- Use descriptive profile names (`customer01`, `prod_us`, `dev_eu`).
+- Check the summary report for failed profiles after each run.
+- Verify report integrity before reading in CI: each JSON/CSV report gets a `.sha256` sidecar — `(cd output && sha256sum -c kosty_audit_*.json.sha256)` (the sidecar holds the file name only).
 
 ## Troubleshooting
 

@@ -17,7 +17,7 @@ def _assert_sidecar(path):
     """Assert path has a sha256sum-compatible sidecar holding its digest and basename."""
     sidecar = path.with_name(path.name + ".sha256")
     assert sidecar.exists(), f"no sidecar for {path.name}"
-    digest, name = sidecar.read_text().strip().split("  ", 1)
+    digest, name = sidecar.read_text(encoding="utf-8").strip().split("  ", 1)
     assert name == path.name
     assert digest == hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -39,7 +39,8 @@ def test_save_to_local_file_writes_sidecar(tmp_path, monkeypatch):
     _assert_sidecar(tmp_path / "out" / "audit.csv")
 
 
-def test_multi_profile_reports_write_sidecars(tmp_path):
+def test_multi_profile_reports_write_sidecars(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)   # reports are confined to the current directory (lot 169)
     reporter = CostOptimizationReporter()
     reporter.add_results("ec2", "audit", [{"Issue": "x", "severity": "low", "type": "cost"}],
                          "123456789012")

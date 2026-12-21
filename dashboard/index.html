@@ -64,7 +64,7 @@
             </div>
         );
 
-        const IssueCard = ({ service, items, count, type, totalMonthlySavings, onIssueClick, onViewAll, severityColors }) => {
+        const IssueCard = ({ service, items, count, type, totalMonthlySavings, onIssueClick, onViewAll, severityColors, money }) => {
             const typeColors = {
                 cost: 'border-orange-500',
                 security: 'border-red-500',
@@ -92,7 +92,7 @@
                             {groupSavings > 0 && (
                                 <span className="text-xs font-semibold text-green-600 mt-1">
                                     <i className="fas fa-dollar-sign mr-0.5" aria-hidden="true"></i>
-                                    ${groupSavings.toFixed(2)}/mo
+                                    ${money(groupSavings)}/mo
                                 </span>
                             )}
                         </div>
@@ -125,7 +125,7 @@
                                     {item.monthly_savings > 0 && (
                                         <p className="text-xs text-green-600 font-semibold mt-1">
                                             <i className="fas fa-dollar-sign mr-1" aria-hidden="true"></i>
-                                            ${item.monthly_savings.toFixed(2)}/month
+                                            ${money(item.monthly_savings)}/month
                                         </p>
                                     )}
                                     <p className="text-xs text-blue-600 mt-1">
@@ -242,28 +242,101 @@
             // Savings counted like the CLI (kosty/core/models.savings_entries):
             // one resource priced by several checks counts once (largest
             // saving); a stopped instance's priced volumes count per volume, so
-            // ebs-002 on the same volume is not added on top.
+            // ebs-002 on the same volume is not added on top; a Multi-AZ DB
+            // cluster's priced instances count per instance.
             const savingsEntries = (item) => {
                 const account = item.AccountId || item.account_id || '';
                 const region = item.Region || item.region || '';
                 const volumes = item.priced_volumes;
                 if (volumes && typeof volumes === 'object' && Object.keys(volumes).length) {
-                    return Object.entries(volumes).map(([vol, cost]) => [`${account}|${region}|ebs|${vol}`, cost || 0]);
+                    // Number(): a hand-made report may give "10" (string concatenation)
+                    return Object.entries(volumes).map(([vol, cost]) => [`${account}|${region}|ebs|${vol}`, Number(cost) || 0]);
+                }
+                // a Multi-AZ DB cluster prices its member instances (as the CLI)
+                const instances = item.priced_instances;
+                if (instances && typeof instances === 'object' && Object.keys(instances).length) {
+                    return Object.entries(instances).map(([db, cost]) => [`${account}|${region}|rds|${db}`, Number(cost) || 0]);
                 }
                 const service = (item.Service || item.service || '').toLowerCase();
                 const resource = item.ResourceId || item.resource_id || Math.random().toString(36);
-                return [[`${account}|${region}|${service}|${resource}`, item.monthly_savings || 0]];
+                return [[`${account}|${region}|${service}|${resource}`, Number(item.monthly_savings) || 0]];
+            };
+            // Python's f"{x:.2f}" of a finite x: the exact value of x to the nearest cent, a tie
+            // to the even cent. toFixed(2) rounds the exact value too, but a tie up ($0.125 read
+            // "0.13", "0.12" in the CLI): the cents of a tie are taken from x's exact digits
+            // (BigInt). From 1e21 on, a float is a whole number toFixed writes in exponent form:
+            // its exact digits, as Python writes them.
+            const fixed2 = (x) => {
+                const sign = x < 0 || Object.is(x, -0) ? '-' : '';
+                const size = Math.abs(x);
+                if (size >= 1e21) return `${sign}${BigInt(size)}.00`;
+                const exact = size.toFixed(100);   // the exact decimal value of x
+                const point = exact.indexOf('.');
+                if (!/^50*$/.test(exact.slice(point + 3))) return sign + size.toFixed(2);   // no tie
+                let cents = BigInt(exact.slice(0, point) + exact.slice(point + 1, point + 3));
+                if (cents % 2n === 1n) cents += 1n;   // the tie goes to the even cent
+                const digits = cents.toString().padStart(3, '0');
+                return `${sign}${digits.slice(0, -2)}.${digits.slice(-2)}`;
+            };
+            // Python's round(x, 2), as the CLI's totals (models.deduplicated_savings): the float
+            // nearest fixed2(x) (Python parses its correctly rounded digits back). Math.round(x * 100)
+            // rounded x * 100, itself rounded (10.045 is 10.04499..., x * 100 is 1004.5): the
+            // dashboard total could be a cent above the CLI's; down / up built from x * 100 were off
+            // from ~$4.5e13 on ($74,567,129,437,223.83 read .81).
+            const roundCents = (x) => (Number.isFinite(x) ? Number(fixed2(x)) : x);
+            // Python's round() of a float to a whole number: a tie to the even one (Math.round: up).
+            const roundHalfEven = (v) => {
+                const r = Math.round(v);
+                return r - v === 0.5 && r % 2 !== 0 ? r - 1 : r;
+            };
+            // A money amount as the dashboard writes it: as the CLI writes it (f"{x:.2f}"), an
+            // infinite figure "inf" ("Infinity" in JavaScript).
+            const money = (x) => {
+                const value = Number(x) || 0;
+                if (!Number.isFinite(value)) return value > 0 ? 'inf' : '-inf';
+                return fixed2(value);
             };
             const dedupSavings = (items) => {
                 const best = {};
                 items.forEach(item => savingsEntries(item).forEach(([key, value]) => {
                     if (value > (best[key] || 0)) best[key] = value;
                 }));
-                return Math.round(Object.values(best).reduce((a, b) => a + b, 0) * 100) / 100;
+                return roundCents(Object.values(best).reduce((a, b) => a + b, 0));
+            };
+            // Whole cents of each exact amount adding up to total (the headline,
+            // rounded to cents): largest remainder, as the CLI (kosty/core/models.py
+            // attributed_cents, operation for operation). Each group rounded on its
+            // own made the cards add up to a cent more or less than the total.
+            // null beyond exact cents (a total of 2 ** 52 cents or more, infinite): each rounded
+            // alone. The cents left are handed out by counting the passes (a total of ~1e25
+            // left ~1e16 cents, one per amount per pass: an endless loop).
+            const attributedCents = (amounts, total) => {
+                if (!(total * 100 < 2 ** 52)) return null;
+                const floors = amounts.map(amount => Math.floor(amount * 100));
+                const order = floors.map((_, i) => i).sort((i, j) =>
+                    (amounts[j] * 100 - floors[j]) - (amounts[i] * 100 - floors[i]) || i - j);
+                let floored = 0;
+                for (const floor of floors) {   // exact while under the bound, as the CLI decides
+                    floored += floor;
+                    if (!(-(2 ** 52) < floored && floored < 2 ** 52)) return null;
+                }
+                let left = roundHalfEven(total * 100) - floored;   // round(), as Python
+                if (left > 0 && order.length) {
+                    // one cent per full pass to every amount, the first `rest` in order one more
+                    const passes = Math.floor(left / order.length), rest = left % order.length;
+                    order.forEach((i, k) => { floors[i] += passes + (k < rest ? 1 : 0); });
+                    left = 0;
+                }
+                for (const i of order.slice().reverse()) {
+                    if (left >= 0) break;
+                    if (floors[i] > 0) { floors[i] -= 1; left += 1; }
+                }
+                return floors;
             };
             // Savings per group (service card, chart bar) that add up to
             // dedupSavings: a resource priced by several findings counts once,
-            // in the group of its largest saving (like the CLI reports).
+            // in the group of its largest saving (like the CLI reports), in
+            // whole cents adding up to the total of those savings.
             const attributedSavings = (items, groupOf) => {
                 const best = {};
                 items.forEach(item => {
@@ -272,9 +345,17 @@
                         if (value > 0 && value > (best[key] ? best[key][0] : 0)) best[key] = [value, group];
                     });
                 });
+                const owned = new Map();
+                Object.values(best).forEach(([value, group]) => { owned.set(group, (owned.get(group) || 0) + value); });
+                // dedupSavings of the same values, in the same order
+                const total = roundCents(Object.values(best).reduce((a, [value]) => a + value, 0));
                 const out = {};
-                Object.values(best).forEach(([value, group]) => { out[group] = (out[group] || 0) + value; });
-                Object.keys(out).forEach(group => { out[group] = Math.round(out[group] * 100) / 100; });
+                const cents = attributedCents([...owned.values()], total);
+                if (cents === null) {   // infinite or beyond exact cents: each rounded alone, as the CLI
+                    owned.forEach((value, group) => { out[group] = roundCents(value); });
+                    return out;
+                }
+                [...owned.keys()].forEach((group, i) => { out[group] = cents[i] / 100; });
                 return out;
             };
             const serviceOf = (item) => (item.Service || item.service || 'unknown').toUpperCase();
@@ -359,7 +440,7 @@
             const getSavingsByService = (currentData) => {
                 const services = attributedSavings(getItems(currentData, 'cost'), serviceOf);
                 const sorted = Object.entries(services).filter(([,v]) => v > 0).sort(([,a], [,b]) => b - a);
-                return { labels: sorted.map(([s]) => s), values: sorted.map(([,v]) => Number(v.toFixed(2))) };
+                return { labels: sorted.map(([s]) => s), values: sorted.map(([,v]) => roundCents(v)) };
             };
 
             // Colours follow the label, not the position: with no critical
@@ -469,13 +550,25 @@
             // an account that was not scanned has no findings but is not clean.
             // A --profiles summary keeps one entry per failed profile.
             const scanErrors = (currentData) => {
-                const errors = (currentData || {}).errors;
-                if (Array.isArray(errors)) return errors.map(String);
+                const data = currentData || {};
+                const errors = data.errors;
+                // a --profiles summary also lists the profiles that ran incompletely
+                const incomplete = Array.isArray(data.incomplete_profiles)
+                    ? data.incomplete_profiles.map(name => `${name}: incomplete (checks, accounts or plugins could not run)`)
+                    : [];
+                if (Array.isArray(errors)) return errors.map(String).concat(incomplete);
                 if (errors && typeof errors === 'object') {
-                    return Object.entries(errors).map(([name, e]) => `${name}: ${(e && e.error) || e}`);
+                    return Object.entries(errors).map(([name, e]) => `${name}: ${(e && e.error) || e}`).concat(incomplete);
                 }
-                return [];
+                return incomplete;
             };
+            // A `kosty audit --profiles` summary file: per-profile totals, no findings
+            const isProfilesSummary = (currentData) =>
+                !!currentData && currentData.total_profiles !== undefined && !currentData.results;
+            // What the savings figures are (report `pricing_basis`, 3.13.1+: us-east-1
+            // On-Demand list prices in USD, whatever the region); '' for older reports.
+            const pricingBasis = (currentData) =>
+                (currentData && typeof currentData.pricing_basis === 'string') ? currentData.pricing_basis : '';
             // kosty:data-end
 
             const getFilteredIssues = (issues) => filterGroups(issues, filters);
@@ -534,7 +627,7 @@
                             },
                             options: {
                                 indexAxis: 'y', responsive: true, maintainAspectRatio: false,
-                                plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `$${c.parsed.x.toFixed(2)}/mo` } } },
+                                plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `$${money(c.parsed.x)}/mo` } } },
                                 scales: { x: { beginAtZero: true } }
                             }
                         });
@@ -678,6 +771,7 @@
             const costStats = getStats(data, 'cost');
             const totalAccounts = accountCount(data);
             const incomplete = scanErrors(data);
+            const basis = pricingBasis(data);
 
             // --- Header (shared across views) ---
 
@@ -705,10 +799,21 @@
                                 </label>
                             </div>
                         </div>
+                        {isProfilesSummary(data) && (
+                            <div role="note" className="mt-4 bg-blue-50 text-blue-900 rounded-lg px-4 py-3 text-sm">
+                                <i className="fas fa-circle-info mr-2" aria-hidden="true"></i>
+                                This is a --profiles summary ({Number(data.total_profiles) || 0} profile(s),
+                                ${money(data.total_savings)}/month in total): it holds no findings.
+                                Open a profile's report (kosty_audit_&lt;profile&gt;_*.json) to see them.
+                                {basis && Number(data.total_savings) > 0 && (
+                                    <span className="block mt-1">Pricing basis: {basis}</span>
+                                )}
+                            </div>
+                        )}
                         {incomplete.length > 0 && (
                             <div role="alert" className="mt-4 bg-yellow-100 text-yellow-900 rounded-lg px-4 py-3 text-sm">
                                 <i className="fas fa-triangle-exclamation mr-2" aria-hidden="true"></i>
-                                {incomplete.length} check(s) or account(s) could not complete: the results are partial.
+                                {incomplete.length} check(s), account(s) or profile(s) could not complete: the results are partial.
                                 <details className="mt-1">
                                     <summary className="cursor-pointer">Details</summary>
                                     <ul className="list-disc ml-6">
@@ -735,6 +840,11 @@
                                 <div className="text-center py-12">
                                     <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
                                     <p className="mt-4 text-gray-600">Loading report...</p>
+                                </div>
+                            ) : isProfilesSummary(data) ? (
+                                // no findings to count: the notice above says where they are
+                                <div className="text-center py-12 text-gray-600">
+                                    Load a profile's report to see its findings.
                                 </div>
                             ) : (
                                 <>
@@ -788,7 +898,7 @@
                                         {/* Cost card */}
                                         <button type="button"
                                                 onClick={() => enterView('cost')}
-                                                aria-label={`Open the cost dashboard, ${costStats.costIssues} optimizations, $${costStats.totalMonthlySavings.toFixed(2)} monthly savings`}
+                                                aria-label={`Open the cost dashboard, ${costStats.costIssues} optimizations, $${money(costStats.totalMonthlySavings)} monthly savings`}
                                                 className="text-left bg-gradient-to-br from-green-500 to-emerald-600 rounded-2xl p-8 card-shadow text-white hover:scale-[1.02] transition-transform focus:outline-none focus:ring-4 focus:ring-green-300">
                                             <div className="flex items-center justify-between mb-6">
                                                 <div className="flex items-center space-x-3">
@@ -805,13 +915,16 @@
                                             <div className="grid grid-cols-2 gap-6 mb-6">
                                                 <div>
                                                     <p className="text-green-100 text-sm font-medium">Monthly savings</p>
-                                                    <p className="text-4xl font-bold">${costStats.totalMonthlySavings.toFixed(2)}</p>
+                                                    <p className="text-4xl font-bold">${money(costStats.totalMonthlySavings)}</p>
                                                 </div>
                                                 <div>
                                                     <p className="text-green-100 text-sm font-medium">Annual savings</p>
-                                                    <p className="text-4xl font-bold">${annualSavings.toFixed(2)}</p>
+                                                    <p className="text-4xl font-bold">${money(annualSavings)}</p>
                                                 </div>
                                             </div>
+                                            {basis && costStats.totalMonthlySavings > 0 && (
+                                                <p className="text-green-100 text-xs mb-4">Pricing basis: {basis}</p>
+                                            )}
                                             <div className="flex items-center justify-between text-sm">
                                                 <span className="bg-white bg-opacity-20 rounded-lg px-3 py-2">
                                                     {costStats.costIssues} cost optimizations
@@ -903,7 +1016,7 @@
                                                 {item.monthly_savings > 0 && (
                                                     <p className="text-xs text-green-600 font-semibold mb-1">
                                                         <i className="fas fa-dollar-sign mr-1" aria-hidden="true"></i>
-                                                        ${item.monthly_savings.toFixed(2)}/month
+                                                        ${money(item.monthly_savings)}/month
                                                     </p>
                                                 )}
                                                 <p className="text-xs text-blue-600">
@@ -997,8 +1110,8 @@
                                                 <div className="flex items-center justify-between">
                                                     <div>
                                                         <p className="text-sm font-semibold text-green-900">Potential Monthly Savings</p>
-                                                        <p className="text-2xl font-bold text-green-700 mt-1">${selectedIssue.monthly_savings.toFixed(2)}</p>
-                                                        <p className="text-xs text-green-600 mt-1">Annual: ${(selectedIssue.monthly_savings * 12).toFixed(2)}</p>
+                                                        <p className="text-2xl font-bold text-green-700 mt-1">${money(selectedIssue.monthly_savings)}</p>
+                                                        <p className="text-xs text-green-600 mt-1">Annual: ${money(selectedIssue.monthly_savings * 12)}</p>
                                                     </div>
                                                     <i className="fas fa-piggy-bank text-4xl text-green-600" aria-hidden="true"></i>
                                                 </div>
@@ -1063,16 +1176,19 @@
                                             <div className="flex items-center space-x-8">
                                                 <div>
                                                     <p className="text-green-100 text-sm font-medium">Monthly Savings</p>
-                                                    <p className="text-4xl font-bold">${stats.totalMonthlySavings.toFixed(2)}</p>
+                                                    <p className="text-4xl font-bold">${money(stats.totalMonthlySavings)}</p>
                                                 </div>
                                                 <div>
                                                     <p className="text-green-100 text-sm font-medium">Annual Savings</p>
-                                                    <p className="text-4xl font-bold">${(stats.totalMonthlySavings * 12).toFixed(2)}</p>
+                                                    <p className="text-4xl font-bold">${money(stats.totalMonthlySavings * 12)}</p>
                                                 </div>
                                             </div>
                                             <p className="text-green-100 text-sm mt-2">
                                                 Based on {stats.costIssues} cost optimization opportunities
                                             </p>
+                                            {basis && (
+                                                <p className="text-green-100 text-xs mt-1">Pricing basis: {basis}</p>
+                                            )}
                                         </div>
                                     </div>
                                 </div>
@@ -1182,7 +1298,7 @@
                                                 <IssueCard key={idx} {...issue}
                                                            onIssueClick={setSelectedIssue}
                                                            onViewAll={(service, type, items) => setViewAllModal({ service, type, items })}
-                                                           severityColors={severityColors} />
+                                                           severityColors={severityColors} money={money} />
                                             ))}
                                         </div>
                                     </>

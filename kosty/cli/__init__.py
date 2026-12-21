@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 import click
 import asyncio
+from ..core.interrupts import run_async
 import os
 import sys
 from .. import __version__
 from ..core.config import DEFAULT_MAX_WORKERS
-from .utils import (MAX_WORKERS_RANGE, account_id_option, exit_with_status, implied_output, explicit_option, group_args,
-                    load_config_or_exit, print_config_error, scanned_regions_or_exit,
-                    session_or_exit, settings_or_exit)
+from .utils import (MAX_WORKERS_RANGE, account_id_option, config_save_to_or_exit, exit_with_status, implied_output,
+                    explicit_option, group_args, load_config_or_exit, print_config_error, scanned_regions_or_exit,
+                    save_to_notice, session_or_exit, settings_or_exit, verbose_notice, nonempty_save_to,
+                    nonempty_option, not_saved_line)
 
 from .ec2_commands import ec2
 from .s3_commands import s3
@@ -47,18 +49,24 @@ def _tolerate_narrow_encodings():
     On Windows, stdout redirected to a file uses the locale code page
     (cp1252): the first emoji raised UnicodeEncodeError and the scan died.
     Unencodable characters are replaced instead.
+
+    A UTF-8 console cannot encode a lone surrogate either: the bytes that are not UTF-8 of
+    a path (a Linux directory name, HOME, the current directory: PEP 383) printed in a
+    "report saved" line raised UnicodeEncodeError, a traceback. They print as \\udcff.
     """
     for stream in (sys.stdout, sys.stderr):
         try:
             if (getattr(stream, 'encoding', '') or '').lower().replace('-', '') != 'utf8':
                 stream.reconfigure(errors='replace')
+            elif stream.errors == 'strict':   # (surrogateescape writes the bytes back: kept)
+                stream.reconfigure(errors='backslashreplace')
         except (AttributeError, ValueError, OSError):
             pass  # not a TextIOWrapper (test runners, pipes wrapped by tools)
 
 
 @click.group(invoke_without_command=True)
-@click.option('--config-file', help='Path to configuration file (default: ./kosty.yaml or ~/.kosty/config.yaml)')
-@click.option('--profile', default='default', help='Configuration profile to use')
+@click.option('--config-file', callback=nonempty_option, help='Path to configuration file (default: ./kosty.yaml or ~/.kosty/config.yaml)')
+@click.option('--profile', default=None, callback=nonempty_option, help='Configuration profile to use (default: default)')
 @click.option('--organization/--no-organization', default=False,
               help='Run across organization accounts (applies to the subcommand unless it sets its own)')
 @click.option('--region', default=None, help='AWS region (applies to the subcommand unless it sets its own)')
@@ -67,7 +75,7 @@ def _tolerate_narrow_encodings():
 @click.option('--all', 'run_all', is_flag=True, help='Run comprehensive scan of all services (same as `kosty audit`)')
 @click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
               help='Output format for --all')
-@click.option('--cross-account-role', default=None, help='Role name for cross-account access')
+@click.option('--cross-account-role', default=None, callback=nonempty_option, help='Role name for cross-account access')
 @click.option('--org-admin-account-id', callback=account_id_option, help='Organization admin account ID (if different from current account)')
 @click.version_option(version=__version__, prog_name='Kosty')
 @click.pass_context
@@ -76,7 +84,8 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
     _tolerate_narrow_encodings()
     ctx.ensure_object(dict)
     ctx.obj['config_file'] = config_file
-    ctx.obj['profile'] = profile
+    ctx.obj['profile'] = profile or 'default'
+    ctx.obj['profile_given'] = profile is not None   # --profiles refuses an explicit one
     # Only options the user actually passed; None never overrides kosty.yaml.
     ctx.obj['group_args'] = {
         'output': output,
@@ -97,7 +106,7 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
         click.echo(ctx.get_help())
 
 @cli.command('audit')
-@click.option('--profile', help='Configuration profile to use')
+@click.option('--profile', callback=nonempty_option, help='Configuration profile to use')
 @click.option('--organization/--no-organization', default=False,
               help='Run across organization accounts (default: organization in kosty.yaml)')
 @click.option('--regions', help='Comma-separated list of regions (e.g., us-east-1,eu-west-1)')
@@ -105,10 +114,11 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
 @click.option('--max-workers', type=MAX_WORKERS_RANGE, help='Maximum concurrent workers, 1-200')
 @click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
               help='Output format (default: output in kosty.yaml, else console)')
-@click.option('--save-to', help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')
+@click.option('--save-to', callback=nonempty_save_to,
+              help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')
 @click.option('--allow-outside-cwd', is_flag=True, default=False,
               help='Permit --save-to local paths outside the current working directory')
-@click.option('--cross-account-role', help='Role name for cross-account access')
+@click.option('--cross-account-role', callback=nonempty_option, help='Role name for cross-account access')
 @click.option('--org-admin-account-id', callback=account_id_option, help='Organization admin account ID')
 @click.option('--profiles', is_flag=True, help='Run audit on all profiles from config file')
 @click.option('--max-parallel-profiles', type=click.IntRange(1, 50), default=3, help='Max profiles to run in parallel (default: 3)')
@@ -139,11 +149,20 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     }
 
     if profiles:
+        if profile or ctx.obj.get('profile_given'):
+            # --profiles runs every profile: a --profile was silently ignored.
+            raise click.UsageError("--profile cannot be used with --profiles (it runs every profile)")
         try:
             runner = MultiProfileRunner(config_file=ctx.obj.get('config_file'))
         except (ConfigValidationError, ConfigNotFoundError) as e:
             print_config_error(e)
             ctx.exit(1)
+        # An invalid --region / --regions is an argument error (2), checked once
+        # here: inside each profile it failed every profile (1), once per profile.
+        given = {k: v for k, v in (('region', region), ('regions', regions)) if v is not None}
+        group_regions = {k: v for k, v in group_args(ctx).items() if k in ('region', 'regions') and v is not None}
+        if given or group_regions:
+            settings_or_exit(ctx, runner.base_config, dict(cli_args, **given), group_args(ctx))
         # Same precedence as a single run: command, group, kosty.yaml, console.
         # --save-to on the command line alone writes JSON, as for `kosty audit`.
         output = implied_output(output or group_args(ctx).get('output')
@@ -152,9 +171,13 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
                   file=sys.stderr)
             ctx.exit(1)
+        verbose_notice(verbose, output)
+        save_to_notice(save_to, output)
         cli_save_to = save_to
         save_to = save_to or group_args(ctx).get('save_to') or runner.base_config.get('save_to')
         output_dir = 'output'
+        # The opt-out of kosty.yaml counts for the default ./output too, not only for a save_to.
+        allow_outside_cwd = allow_outside_cwd or bool(runner.base_config.get('save_to_allow_outside'))
         # Only when a file is written: console output saves nothing.
         if save_to and output in ('json', 'csv', 'all'):
             if (not save_to.endswith(('/', '\\'))
@@ -169,25 +192,61 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                       file=sys.stderr)
                 ctx.exit(1)
             from ..core.storage import StorageManager
-            if not asyncio.run(StorageManager().validate_save_location(
-                    save_to, allow_outside_cwd=allow_outside_cwd or bool(runner.base_config.get('save_to_allow_outside')))):
+            if not run_async(StorageManager().validate_save_location(
+                    save_to, allow_outside_cwd=allow_outside_cwd)):
                 print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
                 ctx.exit(1)
-            output_dir = save_to
+            from ..core.storage import expand_home
+            output_dir = expand_home(save_to)   # ~/reports, as single runs (lot 94)
+        elif output in ('json', 'csv', 'all'):
+            # ./output (no save_to) is validated before the scan as a save_to is: confined
+            # (`output -> ../elsewhere` was refused only after the whole scan), created if
+            # absent and written to (a read-only current directory or ./output failed after
+            # the whole scan; a link loop at its name raised a traceback on Python 3.10-3.12).
+            from ..core.storage import StorageManager
+            if not run_async(StorageManager().validate_save_location(
+                    output_dir, allow_outside_cwd=allow_outside_cwd)):
+                print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
+                ctx.exit(1)
         runner.run_parallel(dict(cli_args, debug=debug, deep=deep), max_parallel=max_parallel_profiles,
                             group_args=group_args(ctx))
+        if output not in ['console', 'all'] and any(round(result.get('total_savings') or 0, 2) > 0
+                                                    for result in runner.results.values()):
+            # a "[profile] ✓ Completed: ... $X/month" line (stderr) showed a dollar
+            # figure and no summary follows: its basis, once (stdout stays clean)
+            from ..core.models import PRICING_BASIS_LINE
+            print(PRICING_BASIS_LINE, file=sys.stderr)
         if output in ['console', 'all']:
             runner.print_summary()
             if verbose:
                 for name, result in sorted(runner.results.items()):
                     print(f"\n### Profile {name}")
                     _print_verbose_findings(result['reporter'])
+        saved = True
         if output in ['json', 'csv', 'all']:
+            from ..core.exceptions import SaveLocationError
             try:
-                runner.save_reports(output_format=output, output_dir=output_dir)
-            except OSError as exc:
-                print(f"\n❌ Could not write the reports to {output_dir}: {exc}", file=sys.stderr)
-                ctx.exit(1)
+                runner.save_reports(output_format=output, output_dir=output_dir,
+                                    allow_outside_cwd=allow_outside_cwd)
+            except (OSError, SaveLocationError) as exc:
+                # A general error (1), unless a profile's credentials (3),
+                # permissions (4) or AWS availability (5) say more.
+                from ..core.exceptions import ReportsNotSaved
+                if isinstance(exc, ReportsNotSaved):
+                    # the other files were written (listed above): each failure, by file
+                    print(f"\n❌ Reports in {output_dir} not all saved:", file=sys.stderr)
+                    for failure in exc.failures:
+                        print(f"   • {failure}", file=sys.stderr)
+                elif isinstance(exc, TimeoutError):
+                    # A network share that stops answering ("operation timed out
+                    # after 30s"), as a single run's "report not saved". The write
+                    # abandoned may have left a report cut short or without its
+                    # .sha256 (a hung open of the sidecar, a hung write / close).
+                    print(f"\n❌ Report not saved to {output_dir}: {exc}; a report being written may be"
+                          f" incomplete or lack its .sha256", file=sys.stderr)
+                else:
+                    print(f"\n❌ Could not write the reports to {output_dir}: {exc}", file=sys.stderr)
+                saved = False
         # Check errors of every profile count (AccessDenied -> 4, ...); a
         # profile that failed outright is a general error (1).
         scan_errors = [err for result in runner.results.values() for err in result.get('errors', [])]
@@ -197,8 +256,9 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                         if str(err.get('error', '')).startswith('organization:')]
         refused = [err for result in runner.results.values() for err in result.get('loader_errors', [])]
         credentials_failed = any(err.get('credentials') for err in runner.errors.values())
-        exit_with_status(ctx, scan_errors, plugin_errors=list(runner.errors) + refused,
-                         credentials_failed=credentials_failed)
+        unavailable_failed = any(err.get('unavailable') for err in runner.errors.values())
+        exit_with_status(ctx, scan_errors, plugin_errors=list(runner.errors) + refused, saved=saved,
+                         credentials_failed=credentials_failed, unavailable_failed=unavailable_failed)
         return
 
     profile_name = profile or ctx.obj.get('profile') or 'default'
@@ -206,26 +266,33 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     settings = settings_or_exit(ctx, config_manager, cli_args, group_args(ctx))
     # STS and the session use the first region actually scanned: an excluded
     # region (often an opt-in one not enabled) would fail before any scan.
-    session_region = scanned_regions_or_exit(ctx, config_manager, settings['regions'])[0]
+    scanned = scanned_regions_or_exit(ctx, config_manager, settings['regions'])
+    session_region = scanned[0]
     output = implied_output(output or group_args(ctx).get('output')
                             or getattr(config_manager, 'file_config', {}).get('output'), save_to)
     if output not in ('console', 'json', 'csv', 'all'):
         print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
               file=sys.stderr)
         ctx.exit(1)
-    save_to = settings['save_to']
+    verbose_notice(verbose, output)
+    save_to_notice(save_to, output)
+    # --save-to, else kosty.yaml's: a profile's save_to is validated here, where it is used
+    # (S3://bkt/ was written to ./S3:/bkt/ and reported "saved"; save_to: ~ to the current directory)
+    save_to = config_save_to_or_exit(ctx, config_manager, save_to)
 
     # The opt-out is enabled by either the CLI flag or the config key.
     if config_manager.get('save_to_allow_outside', False):
         allow_outside_cwd = True
 
+    config_manager.scan_regions = scanned   # the proxies of every scanned region are checked (lot 188)
     session = session_or_exit(ctx, config_manager, region=session_region)
 
     if save_to and output in ['json', 'csv', 'all']:
         from ..core.storage import StorageManager
         print(f"\n🔍 Validating save location: {save_to}")
-        if not asyncio.run(StorageManager(session=session).validate_save_location(save_to, allow_outside_cwd=allow_outside_cwd)):
-            print("\n🛑 Save location validation failed. Aborting scan.")
+        if not run_async(StorageManager(session=session).validate_save_location(
+                save_to, allow_outside_cwd=allow_outside_cwd, output=output)):
+            print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
             ctx.exit(1)
         print("✅ Save location validated successfully")
 
@@ -241,7 +308,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         deep=deep,
         max_accounts=settings['max_accounts'],
     )
-    reporter = asyncio.run(scanner.run_comprehensive_scan())
+    reporter = run_async(scanner.run_comprehensive_scan())
     scan_errors = list(getattr(scanner, 'errors', None) or [])
     if any(str(e).startswith('organization:') for e in scan_errors):
         # The organization scan never started: no (empty) report, no "All
@@ -266,7 +333,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             )
             print(f"\n📄 Detailed JSON report saved: {json_file}")
         except _save_errors() as e:
-            print(f"\n❌ JSON report not saved: {e}", file=sys.stderr)
+            print(not_saved_line('JSON', e), file=sys.stderr)
             saved = False
     if output in ['csv', 'all']:
         try:
@@ -279,7 +346,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             )
             print(f"📊 CSV report saved: {csv_file}")
         except _save_errors() as e:
-            print(f"\n❌ CSV report not saved: {e}", file=sys.stderr)
+            print(not_saved_line('CSV', e), file=sys.stderr)
             saved = False
     if output == 'all':
         total = sum(sum(cmd['count'] for cmd in svc.values()) for acc in reporter.results.values() for svc in acc.values())
@@ -344,3 +411,109 @@ cli.add_command(ai_audit)
 
 if __name__ == '__main__':
     cli()
+
+
+def main(prog_name: str = 'kosty', restore_signals: bool = False):
+    """Console entry point (`kosty`, `python -m kosty`, Docker).
+
+    After Ctrl-C, click prints "Aborted!" and exits 1; the interpreter then
+    joined the scan's worker threads, still waiting on AWS calls (up to the
+    read timeout × retries: minutes). They are abandoned instead: nothing is
+    written after Ctrl-C.
+    """
+    import os
+    import signal
+    import threading
+    import time
+    from ..core import interrupts
+    # Before click parses: the eager --help / --version options print before
+    # the group callback runs (cp1252 stdout: UnicodeEncodeError on an emoji).
+    _tolerate_narrow_encodings()
+    interrupted = interrupts.reset()
+    previous = {}
+    for name in ('SIGINT', 'SIGTERM'):
+        if hasattr(signal, name):
+            try:
+                previous[getattr(signal, name)] = signal.getsignal(getattr(signal, name))
+            except (ValueError, OSError):
+                pass
+
+    first_at = []
+
+    def on_sigint(signum, frame):
+        interrupted.append(signum)
+        now = time.monotonic()
+        if not first_at:
+            first_at.append(now)
+        elif now - first_at[0] < 2:
+            # a repeat while kosty is already stopping: recorded only (raised
+            # inside the shutdown, a KeyboardInterrupt escaped main() and the
+            # interpreter then joined the scan's threads); one more than 2 s
+            # later raises again, in case the first was swallowed
+            return
+        if interrupts.cancel_running_loop():
+            return   # the main thread's own asyncio loop: its tasks are cancelled
+        signal.default_int_handler(signum, frame)   # KeyboardInterrupt, as before
+
+    try:
+        # Only over Python's own handler: an ignored SIGINT (a background job of
+        # a script) stays ignored, as asyncio.Runner does.
+        if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+            signal.signal(signal.SIGINT, on_sigint)
+        # SIGTERM (`docker stop`) stops the scan as Ctrl-C does: as PID 1 in a
+        # container, Python ignored it and was killed after the grace period.
+        if hasattr(signal, 'SIGTERM') and signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+            signal.signal(signal.SIGTERM, on_sigint)
+    except (ValueError, OSError):   # not the main thread / no signals: keep the default
+        pass
+    try:
+        try:
+            cli.main(prog_name=prog_name)
+        except KeyboardInterrupt:
+            # a second Ctrl-C while the first one was handled: still exit 1, not
+            # death by SIGINT (130)
+            print("Aborted!", file=sys.stderr)
+            raise SystemExit(1)
+    except SystemExit as exc:
+        try:
+            # teardown (reports flushed, threads ending): a late Ctrl-C must not
+            # turn the run's exit code into 130
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            # a second SIGTERM (ours) during teardown: no KeyboardInterrupt traceback
+            if hasattr(signal, 'SIGTERM') and signal.getsignal(signal.SIGTERM) is on_sigint:
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        except (ValueError, OSError):
+            pass
+        code = exc.code if isinstance(exc.code, int) else 1
+        if interrupted and hasattr(signal, 'SIGTERM') and interrupted[-1] == signal.SIGTERM:
+            code = 128 + signal.SIGTERM   # 143, as when the process was killed by it
+        elif interrupted and code == 0:
+            code = 1   # an interrupt that reached no code path still is not a success
+        # any thread still running (daemon ones too: the per-service engine
+        # thread's pool workers inherit daemon=True, and the interpreter still
+        # joins concurrent.futures workers at exit, up to the AWS read timeout)
+        # (not for an embedding program: its own threads are alive too, and
+        # it gets SystemExit back to decide)
+        # (always after an interrupt: under `python -m`, CPython re-raises a
+        # KeyboardInterrupt it saw unhandled in code compiled from a string and
+        # dies by SIGINT, 130, whatever code kosty chose)
+        if interrupted and not restore_signals:
+            for stream in (sys.stdout, sys.stderr):
+                try:
+                    stream.flush()
+                except Exception:  # noqa: BLE001 - exiting anyway
+                    pass
+            os._exit(code)
+        if code != exc.code:
+            raise SystemExit(code) from exc
+        raise
+    finally:
+        if restore_signals:
+            interrupts.reset()   # the embedding program's next kosty calls start clean
+            # a program embedding kosty gets its own handlers back (the console
+            # entry point keeps SIGINT ignored for the interpreter's teardown)
+            for signum, handler in previous.items():
+                try:
+                    signal.signal(signum, handler)
+                except (ValueError, OSError, TypeError):
+                    pass

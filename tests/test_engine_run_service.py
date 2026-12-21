@@ -58,7 +58,8 @@ def test_run_service_surfaces_loader_errors(clean_registry):
 
     result = engine.run_service(MagicMock(), ["us-east-1"], service="EC2")
 
-    assert "Integrity check failed: check_boom.py" in result.errors
+    # 3.13.1 (lot 86): named as a loader error, not counted as a failed check
+    assert "plugin loader: Integrity check failed: check_boom.py" in result.errors
 
 
 def test_run_service_routes_check_error_into_errors(clean_registry):

@@ -86,7 +86,7 @@ def test_deny_is_not_a_grant():
 def test_group_inline_policy_escalation_is_found():
     """Bug: group policies (inherited by users) were never read."""
     from kosty.providers.aws.services.iam.check_privilege_escalation import check_privilege_escalation
-    aws = StubbedAWS()
+    aws = StubbedAWS().no_iam_authorization_details()  # per-resource path
     iam = aws.stub("iam")
     iam.add_response("list_users", {"Users": [{"UserName": "alice", "UserId": "AIDAALICEALICEALICE1",
                                                "Arn": USER_ARN, "Path": "/", "CreateDate": CREATED}]})
@@ -101,6 +101,9 @@ def test_group_inline_policy_escalation_is_found():
                                           "PolicyDocument": _doc(_allow("iam:AttachUserPolicy"))},
                      {"GroupName": "ops", "PolicyName": "ops-inline"})
     iam.add_response("list_attached_group_policies", {"AttachedPolicies": []}, {"GroupName": "ops"})
+    # a finding: its boundary is read (lot 179), none here
+    iam.add_response("get_user", {"User": {"UserName": "alice", "UserId": "AIDAALICEALICEALICE1", "Arn": USER_ARN,
+                                           "Path": "/", "CreateDate": CREATED}}, {"UserName": "alice"})
     with aws:
         findings = check_privilege_escalation(session=aws.session, region=aws.region)
     assert any("AttachUserPolicy" in f.issue and f.resource_id == "alice" for f in findings)
@@ -155,7 +158,7 @@ def test_wildcard_policy_on_role_and_managed_policy():
     """Bug: aws-iam-009 only read user inline policies (roles, groups and
     customer-managed policies were never examined)."""
     from kosty.providers.aws.services.iam.check_wildcard_policies import check_wildcard_policies
-    aws = StubbedAWS()
+    aws = StubbedAWS().no_iam_authorization_details()  # per-resource path
     iam = aws.stub("iam")
     iam.add_response("list_users", {"Users": []})
     iam.add_response("list_roles", {"Roles": [dict(_role("app", {"Service": "ec2.amazonaws.com"}))]})

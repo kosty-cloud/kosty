@@ -41,7 +41,7 @@ import importlib
 import importlib.abc
 import importlib.util
 import threading
-from typing import List, Dict, Optional, Set
+from typing import List, Dict, Optional, Set, Tuple
 from dataclasses import dataclass, field
 
 # One plugin load at a time, process-wide. In `--profiles` mode every profile
@@ -65,9 +65,18 @@ class _RefusedPluginBlocker(importlib.abc.MetaPathFinder):
         # a refusal in one plugin directory never blocks a same-named module
         # elsewhere.
         self.refused: Dict[str, Set[str]] = {}
+        # module name -> (real path, manifest SHA-256 or None) of verified files:
+        # a native import of one (bedrock -> iam._authz before the loader reaches
+        # iam/) runs the verified source, never a __pycache__/*.pyc.
+        self.verified: Dict[str, Tuple[str, Optional[str]]] = {}
+
+    def verify(self, module_name: str, filepath: str, digest: Optional[str]) -> None:
+        self.verified[module_name] = (os.path.realpath(filepath), digest)
 
     def refuse(self, module_name: str, filepath: str) -> None:
         self.refused.setdefault(module_name, set()).add(os.path.realpath(filepath))
+        if self.verified.get(module_name, ('',))[0] == os.path.realpath(filepath):
+            del self.verified[module_name]
 
     def allow(self, module_name: str, filepath: str) -> None:
         paths = self.refused.get(module_name)
@@ -78,16 +87,68 @@ class _RefusedPluginBlocker(importlib.abc.MetaPathFinder):
 
     def find_spec(self, fullname, path=None, target=None):
         paths = self.refused.get(fullname)
-        if not paths:
+        verified = self.verified.get(fullname)
+        if not paths and not verified:
             return None
         from importlib.machinery import PathFinder
         spec = PathFinder.find_spec(fullname, path)
-        if spec is not None and spec.origin and os.path.realpath(spec.origin) in paths:
+        if spec is None or not spec.origin:
+            return None
+        real = os.path.realpath(spec.origin)
+        if paths and real in paths:
             raise ImportError(f"plugin module {fullname} refused by the integrity check")
+        if verified and (real == verified[0] or os.path.dirname(real) == os.path.dirname(verified[0])):
+            # The verified file, also when the import system preferred another
+            # file of the same directory (an extension module _helper.<abi>.so).
+            origin = verified[0]
+            package = os.path.basename(origin) == '__init__.py'
+            return importlib.util.spec_from_file_location(
+                fullname, origin, loader=_VerifiedSourceLoader(origin, verified[1]),
+                submodule_search_locations=[os.path.dirname(origin)] if package else None)
         return None
 
 
+class _VerifiedSourceLoader(importlib.abc.Loader):
+    """Execute a plugin file's source, re-checked against its manifest hash."""
+
+    def __init__(self, filepath: str, digest: Optional[str]):
+        self.filepath = filepath
+        self.digest = digest
+
+    def create_module(self, spec):
+        return None
+
+    def exec_module(self, module):
+        with open(self.filepath, 'rb') as fh:
+            source = fh.read()
+        if self.digest is not None and hashlib.sha256(source).hexdigest() != self.digest:
+            raise ImportError(f"plugin module {module.__name__} changed since its integrity check")
+        exec(compile(source, self.filepath, 'exec'), module.__dict__)
+
+
 _BLOCKER = _RefusedPluginBlocker()
+
+
+def native_plugins_dir() -> str:
+    """kosty/providers/aws/services, where the native checks live (a path inside
+    the archive when kosty is imported from a zip)."""
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'providers', 'aws', 'services'))
+
+
+def _archive_holding(path: str) -> Optional[str]:
+    """The file (a zip archive) that *path* lies inside, or None.
+
+    A module imported from a zip has a ``__file__`` such as
+    ``/x/kosty.pyz/kosty/core/loader.py``: the first existing ancestor of the
+    plugins directory is then a file, not a directory.
+    """
+    current = os.path.dirname(path)
+    while current and not os.path.exists(current):
+        parent = os.path.dirname(current)
+        if parent == current:
+            return None
+        current = parent
+    return current if current and os.path.isfile(current) else None
 
 
 def _within(filepath: str, directory: str) -> bool:
@@ -103,6 +164,15 @@ class LoadResult:
     loaded: int = 0
     failed: int = 0
     errors: List[str] = field(default_factory=list)
+
+
+def _listable(path: str) -> bool:
+    """True when the directory *path* can be listed (os.walk can read it)."""
+    try:
+        with os.scandir(path):
+            return True
+    except OSError:
+        return False
 
 
 class PluginLoader:
@@ -151,16 +221,30 @@ class PluginLoader:
     def _load_directory_locked(self, path, package_prefix, debug, strict) -> int:
         path = os.path.abspath(path)
         if not os.path.isdir(path):
-            self._errors.append(f"Directory not found: {path}")
+            archive = _archive_holding(path)
+            if archive:
+                # kosty imported from a zip (zipimport: a zipapp, a pex, a zip on
+                # sys.path): its checks were silently not loaded and the scan of
+                # nothing said "No issues found", exit 0. Not supported: the
+                # integrity check hashes each plugin file and runs the bytes it
+                # hashed, which needs them on disk.
+                self._errors.append(
+                    f"kosty cannot load its checks from {path}: it is inside the file {archive} (kosty run from a"
+                    f" zip archive, zipapp or pex); checks are loaded and integrity-checked only from a directory:"
+                    f" install kosty as a directory (pip install kosty)")
+            else:
+                self._errors.append(f"Directory not found: {path}")
             return 0
 
         if path in self._loaded_paths:
             return 0
 
         self._strict = strict
+        self._plugins_root = path   # names in messages, with or without a manifest
         self._manifest = self._load_manifest(path)
+        self._manifest_root = path if self._manifest is not None else None   # per directory
         if self._manifest is not None:
-            self._manifest_root = path
+            pass
         elif strict:
             # Strict mode is fail-closed: without a readable manifest nothing
             # can be verified, so nothing is loaded.
@@ -170,10 +254,12 @@ class PluginLoader:
             )
             self._loaded_paths.append(path)
             return 0
-        else:
+        elif _listable(path):
             self._warnings.append(
                 f"no plugins.sha256 in {path} — plugin integrity not verified"
             )
+        # (an unlistable directory, chmod 000: its plugins.sha256 cannot be seen, not missing;
+        # "Unreadable plugin directory" below names it, the warning before it was false)
         if debug:
             if self._manifest is not None:
                 print(f"[DEBUG] loader: manifest loaded ({len(self._manifest)} entries) from {path}", file=sys.stderr)
@@ -189,26 +275,62 @@ class PluginLoader:
         # its whole package (and is blocked from native imports).
         candidates = []
         refused_dirs = []
-        for root, dirs, files in os.walk(path):
+        walked = set()   # manifest-style paths of the .py files seen (symlinked dirs are not walked)
+        unlisted = []    # directories os.walk could not list (chmod 000): their files are not seen
+        for root, dirs, files in os.walk(path, onerror=unlisted.append):
             dirs[:] = sorted(d for d in dirs if d != '__pycache__')
             for filename in sorted(files):
+                if filename.endswith('.py'):
+                    walked.add(os.path.relpath(os.path.join(root, filename), path).replace(os.sep, '/'))
                 if not filename.endswith('.py'):
                     continue
                 filepath = os.path.join(root, filename)
                 if filename.startswith('__'):
-                    if not self._verify_plugin(filepath) and filename == '__init__.py':
+                    if filename != '__init__.py':
+                        self._verify_plugin(filepath)
+                        continue
+                    package = self._derive_module_name(filepath, path, package_prefix).rsplit('.', 1)[0]
+                    if self._verify_plugin(filepath):
+                        if not any(_within(filepath, d) for d in refused_dirs):
+                            _BLOCKER.allow(package, filepath)  # e.g. fixed since a previous load
+                            _BLOCKER.verify(package, filepath, self._expected_digest(filepath))
+                    else:
                         refused_dirs.append(root)
-                        package = self._derive_module_name(filepath, path, package_prefix)
-                        _BLOCKER.refuse(package.rsplit('.', 1)[0], filepath)
+                        _BLOCKER.refuse(package, filepath)
                     continue
                 module_name = self._derive_module_name(filepath, path, package_prefix)
                 if any(_within(filepath, d) for d in refused_dirs):
                     self._refuse(module_name, filepath)
                 elif self._verify_plugin(filepath):
                     _BLOCKER.allow(module_name, filepath)  # e.g. fixed since a previous load
+                    _BLOCKER.verify(module_name, filepath, self._expected_digest(filepath))
                     candidates.append((filepath, module_name))
                 else:
                     self._refuse(module_name, filepath)
+
+        # A directory that cannot be listed: os.walk skipped it without a word, its files were
+        # said "Missing plugin ... (deleted, or in a symlinked directory)" (nothing at all
+        # without a manifest), the wrong cause. Named as it is, exit 1 as before.
+        unreadable = []
+        for error in unlisted:
+            directory = getattr(error, 'filename', None) or path
+            unreadable.append(directory)
+            name = self._display_path(directory) if directory != path else path
+            self._errors.append(
+                f"Unreadable plugin directory: {name} ({error.strerror or type(error).__name__}): its checks"
+                f" are not loaded; fix its permissions or reinstall kosty")
+
+        # A file listed in the manifest but gone from disk: its checks are
+        # missing (the scan said "No issues found"): a loader error
+        if self._manifest is not None:
+            for rel_path in sorted(self._manifest):
+                if any(_within(os.path.join(path, rel_path), d) for d in unreadable):
+                    continue   # named by its unreadable directory
+                if rel_path.endswith('.py') and rel_path not in walked:
+                    self._errors.append(
+                        f"Missing plugin: {rel_path} is listed in plugins.sha256 but was not found (deleted, or in a"
+                        f" symlinked directory): restore it (reinstall kosty), or if it was removed on purpose run"
+                        f" scripts/generate_manifest.py")
 
         # Pass 2: import the verified files.
         loaded = 0
@@ -268,6 +390,16 @@ class PluginLoader:
         return f"{prefix}.{rel_path[:-3].replace(os.sep, '.')}"
 
 
+    def _display_path(self, filepath: str) -> str:
+        """The plugin file as the manifest names it (ec2/__init__.py, not __init__.py)."""
+        root = getattr(self, '_manifest_root', None) or getattr(self, '_plugins_root', None)
+        if root:
+            try:
+                return os.path.relpath(filepath, root).replace(os.sep, '/')
+            except ValueError:
+                pass
+        return os.path.basename(filepath)
+
     def _load_manifest(self, plugins_dir: str) -> Optional[Dict[str, str]]:
         """Load plugins.sha256 from the plugins directory if it exists.
 
@@ -321,7 +453,7 @@ class PluginLoader:
 
         if expected is None:
             # Plugin exists on disk but isn't in the manifest.
-            name = os.path.basename(filepath)
+            name = self._display_path(filepath)
             if self._strict:
                 self._errors.append(
                     f"Refused {name}: not in manifest (strict mode) — "
@@ -337,14 +469,23 @@ class PluginLoader:
             return True
 
         h = hashlib.sha256()
-        with open(filepath, 'rb') as f:
-            for chunk in iter(lambda: f.read(65536), b''):
-                h.update(chunk)
+        try:
+            with open(filepath, 'rb') as f:
+                for chunk in iter(lambda: f.read(65536), b''):
+                    h.update(chunk)
+        except OSError as e:
+            # A plugin that cannot be read (chmod 000, an I/O error) cannot be
+            # verified: refused like a tampered one (it raised a traceback that
+            # stopped every command, the scan included).
+            self._errors.append(
+                f"Unreadable plugin: {self._display_path(filepath)} ({e.strerror or type(e).__name__}): its checks"
+                f" are not loaded; fix its permissions or reinstall kosty")
+            return False
         actual = h.hexdigest()
 
         if actual != expected:
             self._errors.append(
-                f"Integrity check failed: {os.path.basename(filepath)} "
+                f"Integrity check failed: {self._display_path(filepath)} "
                 f"(expected {expected[:12]}..., got {actual[:12]}...)"
             )
             return False
@@ -362,6 +503,20 @@ class PluginLoader:
                 if getattr(entry['func'], '__module__', None) == module_name:
                     del registry._checks[check_id]
             del sys.modules[module_name]
+
+    def _expected_digest(self, filepath: str) -> Optional[str]:
+        """The manifest's SHA-256 for *filepath* (None without a manifest or entry)."""
+        if self._manifest is None or self._manifest_root is None:
+            return None
+        return self._manifest.get(os.path.relpath(filepath, self._manifest_root).replace(os.sep, '/'))
+
+    def _bytes_match_manifest(self, filepath: str, source: bytes) -> bool:
+        """True when *source* is what the manifest lists (or no manifest / entry applies)."""
+        if self._manifest is None or self._manifest_root is None:
+            return True
+        rel_path = os.path.relpath(filepath, self._manifest_root).replace(os.sep, '/')
+        expected = self._manifest.get(rel_path)
+        return expected is None or hashlib.sha256(source).hexdigest() == expected
 
     def _import_module(self, filepath: str, module_name: str, debug: bool = False) -> bool:
         """Import a single module by file path with isolation.
@@ -419,11 +574,37 @@ class PluginLoader:
             sys.modules[module_name] = module
 
             try:
-                spec.loader.exec_module(module)
-            except Exception as e:
-                # Rollback: remove from sys.modules on failure
+                # The bytes that were verified, re-checked and compiled here: the
+                # import system would run a matching __pycache__/*.pyc instead
+                # (and the file could change between the check and the import).
+                with open(filepath, 'rb') as fh:
+                    source = fh.read()
+                if not self._bytes_match_manifest(filepath, source):
+                    del sys.modules[module_name]
+                    self._errors.append(f"Integrity check failed: {self._display_path(filepath)} changed before import")
+                    return False
+                from .registry import registry as _registry
+                warnings_before = len(_registry._warnings)   # its duplicate warnings dropped on failure
+                exec(compile(source, filepath, 'exec'), module.__dict__)
+            except (Exception, SystemExit) as e:   # sys.exit() / argparse at import too
+                # Rollback: remove from sys.modules on failure, and the checks it
+                # registered before failing (they ran although the plugin failed);
+                # a check it overrode is put back, with no duplicate warning.
+                # Checks of modules it imported (loaded on their own) stay.
                 del sys.modules[module_name]
-                self._errors.append(f"Failed to exec {os.path.basename(filepath)}: {type(e).__name__}: {e}")
+                if 'warnings_before' in locals():
+                    for check_id, entry in list(_registry._checks.items()):
+                        # the entry before the failing module's own registrations
+                        # (one that a module it imported registered included)
+                        while entry is not None and entry.get('registered_by') == module_name:
+                            entry = entry.get('replaced')
+                        if entry is None:
+                            del _registry._checks[check_id]
+                        elif entry is not _registry._checks[check_id]:
+                            _registry._checks[check_id] = entry
+                    _registry._warnings[warnings_before:] = [
+                        w for w in _registry._warnings[warnings_before:] if f": {module_name} overrides " not in w]
+                self._errors.append(f"Failed to exec {self._display_path(filepath)}: {type(e).__name__}: {e}")
                 return False
 
             self._loaded_modules[module_name] = filepath
@@ -431,7 +612,7 @@ class PluginLoader:
             return True
 
         except Exception as e:
-            self._errors.append(f"Failed to load {os.path.basename(filepath)}: {type(e).__name__}: {e}")
+            self._errors.append(f"Failed to load {self._display_path(filepath)}: {type(e).__name__}: {e}")
             return False
 
     def get_load_summary(self) -> LoadResult:
@@ -461,3 +642,15 @@ class PluginLoader:
     def loaded_count(self) -> int:
         """Number of modules successfully loaded."""
         return len(self._loaded_modules)
+
+    def require_checks(self, path: str, provider: str = 'aws') -> None:
+        """Record an error when no *provider* check is registered after loading *path*.
+
+        A scan that loaded no check ran nothing: it must not say "No issues
+        found" and exit 0 (an empty plugins directory, every file gone without
+        a manifest). Not repeated when the loader already said why.
+        """
+        from .registry import registry
+        if not registry.get_checks_by_provider(provider) and not self._errors:
+            self._errors.append(
+                f"No check loaded from {os.path.abspath(path)}: kosty cannot scan anything; reinstall kosty")
