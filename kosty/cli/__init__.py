@@ -6,6 +6,7 @@ import os
 import sys
 from .. import __version__
 from ..core.config import DEFAULT_MAX_WORKERS
+from ..core.output_formats import ALL_FORMATS, REPORT_FILE_EXTENSIONS, writes_file, prints_console
 from .utils import (MAX_WORKERS_RANGE, account_id_option, config_save_to_or_exit, exit_with_status, implied_output,
                     explicit_option, group_args, load_config_or_exit, print_config_error, scanned_regions_or_exit,
                     save_to_notice, session_or_exit, settings_or_exit, verbose_notice, nonempty_save_to,
@@ -73,7 +74,7 @@ def _tolerate_narrow_encodings():
 @click.option('--max-workers', type=MAX_WORKERS_RANGE, default=None,
               help=f'Maximum concurrent workers, 1-200 (default: kosty.yaml, else {DEFAULT_MAX_WORKERS})')
 @click.option('--all', 'run_all', is_flag=True, help='Run comprehensive scan of all services (same as `kosty audit`)')
-@click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
+@click.option('--output', default=None, type=click.Choice(list(ALL_FORMATS)),
               help='Output format for --all')
 @click.option('--cross-account-role', default=None, callback=nonempty_option, help='Role name for cross-account access')
 @click.option('--org-admin-account-id', callback=account_id_option, help='Organization admin account ID (if different from current account)')
@@ -112,7 +113,7 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
 @click.option('--regions', help='Comma-separated list of regions (e.g., us-east-1,eu-west-1)')
 @click.option('--region', help='AWS region to scan (overrides regions in kosty.yaml)')
 @click.option('--max-workers', type=MAX_WORKERS_RANGE, help='Maximum concurrent workers, 1-200')
-@click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
+@click.option('--output', default=None, type=click.Choice(list(ALL_FORMATS)),
               help='Output format (default: output in kosty.yaml, else console)')
 @click.option('--save-to', callback=nonempty_save_to,
               help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')
@@ -167,8 +168,8 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         # --save-to on the command line alone writes JSON, as for `kosty audit`.
         output = implied_output(output or group_args(ctx).get('output')
                                 or getattr(runner.base_config, 'file_config', {}).get('output'), save_to)
-        if output not in ('console', 'json', 'csv', 'all'):
-            print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
+        if output not in ALL_FORMATS:
+            print(f"\n❌ Configuration error: invalid output '{output}' ({', '.join(ALL_FORMATS)})",
                   file=sys.stderr)
             ctx.exit(1)
         verbose_notice(verbose, output)
@@ -179,9 +180,9 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         # The opt-out of kosty.yaml counts for the default ./output too, not only for a save_to.
         allow_outside_cwd = allow_outside_cwd or bool(runner.base_config.get('save_to_allow_outside'))
         # Only when a file is written: console output saves nothing.
-        if save_to and output in ('json', 'csv', 'all'):
+        if save_to and writes_file(output):
             if (not save_to.endswith(('/', '\\'))
-                    and os.path.splitext(save_to)[1].lower() in ('.json', '.csv')):
+                    and os.path.splitext(save_to)[1].lower() in tuple(REPORT_FILE_EXTENSIONS.values())):
                 message = "--profiles writes one report per profile: --save-to must be a directory"
                 if cli_save_to:
                     raise click.BadParameter(message, param_hint="'--save-to'")
@@ -198,7 +199,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                 ctx.exit(1)
             from ..core.storage import expand_home
             output_dir = expand_home(save_to)   # ~/reports, as single runs (lot 94)
-        elif output in ('json', 'csv', 'all'):
+        elif writes_file(output):
             # ./output (no save_to) is validated before the scan as a save_to is: confined
             # (`output -> ../elsewhere` was refused only after the whole scan), created if
             # absent and written to (a read-only current directory or ./output failed after
@@ -210,20 +211,20 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                 ctx.exit(1)
         runner.run_parallel(dict(cli_args, debug=debug, deep=deep), max_parallel=max_parallel_profiles,
                             group_args=group_args(ctx))
-        if output not in ['console', 'all'] and any(round(result.get('total_savings') or 0, 2) > 0
-                                                    for result in runner.results.values()):
+        if not prints_console(output) and any(round(result.get('total_savings') or 0, 2) > 0
+                                               for result in runner.results.values()):
             # a "[profile] ✓ Completed: ... $X/month" line (stderr) showed a dollar
             # figure and no summary follows: its basis, once (stdout stays clean)
             from ..core.models import PRICING_BASIS_LINE
             print(PRICING_BASIS_LINE, file=sys.stderr)
-        if output in ['console', 'all']:
+        if prints_console(output):
             runner.print_summary()
             if verbose:
                 for name, result in sorted(runner.results.items()):
                     print(f"\n### Profile {name}")
                     _print_verbose_findings(result['reporter'])
         saved = True
-        if output in ['json', 'csv', 'all']:
+        if writes_file(output):
             from ..core.exceptions import SaveLocationError
             try:
                 runner.save_reports(output_format=output, output_dir=output_dir,
@@ -270,8 +271,8 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     session_region = scanned[0]
     output = implied_output(output or group_args(ctx).get('output')
                             or getattr(config_manager, 'file_config', {}).get('output'), save_to)
-    if output not in ('console', 'json', 'csv', 'all'):
-        print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
+    if output not in ALL_FORMATS:
+        print(f"\n❌ Configuration error: invalid output '{output}' ({', '.join(ALL_FORMATS)})",
               file=sys.stderr)
         ctx.exit(1)
     verbose_notice(verbose, output)
@@ -287,7 +288,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     config_manager.scan_regions = scanned   # the proxies of every scanned region are checked (lot 188)
     session = session_or_exit(ctx, config_manager, region=session_region)
 
-    if save_to and output in ['json', 'csv', 'all']:
+    if save_to and writes_file(output):
         from ..core.storage import StorageManager
         print(f"\n🔍 Validating save location: {save_to}")
         if not run_async(StorageManager(session=session).validate_save_location(
@@ -316,7 +317,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         exit_with_status(ctx, scan_errors, plugin_errors=list(getattr(scanner, 'loader_errors', None) or []))
         return
 
-    if output in ['console', 'all']:
+    if prints_console(output):
         print("\n" + reporter.generate_summary_report())
         if verbose:
             _print_verbose_findings(reporter)
@@ -347,6 +348,19 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             print(f"📊 CSV report saved: {csv_file}")
         except _save_errors() as e:
             print(not_saved_line('CSV', e), file=sys.stderr)
+            saved = False
+    if output == 'junit':
+        try:
+            junit_file = reporter.save_junit_report(
+                organization=settings['organization'],
+                org_admin_account_id=settings['org_admin_account_id'],
+                save_to=save_to,
+                allow_outside_cwd=allow_outside_cwd,
+                session=session,
+            )
+            print(f"\n🧪 JUnit report saved: {junit_file}")
+        except _save_errors() as e:
+            print(not_saved_line('JUnit', e), file=sys.stderr)
             saved = False
     if output == 'all':
         total = sum(sum(cmd['count'] for cmd in svc.values()) for acc in reporter.results.values() for svc in acc.values())

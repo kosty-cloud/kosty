@@ -597,6 +597,13 @@ class MultiProfileRunner:
                 if written:
                     print(f"📊 [{profile}] CSV report: {written}", file=sys.stderr)
 
+            if output_format == 'junit':   # additive, explicit — never implied by 'all'
+                from .output_formats import render_junit
+                filename = f"{output_dir}/kosty_audit_{safe_profile}_{timestamp}.xml"
+                written = write(render_junit(reporter), filename, f"[{profile}] JUnit report")
+                if written:
+                    print(f"🧪 [{profile}] JUnit report: {written}", file=sys.stderr)
+
         summary_file = f"{output_dir}/kosty_summary_{timestamp}.json"
         summary = json.dumps(self._generate_summary(), indent=2, default=str)
         written = write(summary, summary_file, "Summary report")
