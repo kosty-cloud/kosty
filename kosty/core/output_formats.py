@@ -8,7 +8,7 @@ Backward-compatibility contract (frozen):
 - ``CORE_FORMATS`` are the pre-3.14 formats, unchanged and in the same order.
   ``console`` prints the summary; ``json`` / ``csv`` write their reports; ``all``
   means exactly console + json + csv.
-- New formats (``junit`` today; ``sarif`` / ``html`` next) are **additive and
+- New formats (``junit``, ``sarif`` today; ``html`` next) are **additive and
   explicit**: they are requested by name and are never implied by ``all``.
 - ``json`` and ``csv`` keep their file extensions and content types; the storage
   layer derives both from this module, so adding a format cannot move them.
@@ -16,6 +16,8 @@ Backward-compatibility contract (frozen):
 
 from __future__ import annotations
 
+import hashlib
+import json
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, Iterator, Tuple
 
@@ -24,7 +26,7 @@ from typing import Any, Dict, Iterator, Tuple
 CORE_FORMATS: Tuple[str, ...] = ('console', 'json', 'csv', 'all')
 
 # Additive formats introduced from 3.14 on. Explicit only — not part of `all`.
-EXTRA_FORMATS: Tuple[str, ...] = ('junit',)
+EXTRA_FORMATS: Tuple[str, ...] = ('junit', 'sarif')
 
 # Every value `--output` accepts (core first, then the additive ones).
 ALL_FORMATS: Tuple[str, ...] = CORE_FORMATS + EXTRA_FORMATS
@@ -35,11 +37,13 @@ REPORT_FILE_EXTENSIONS: Dict[str, str] = {
     'json': '.json',
     'csv': '.csv',
     'junit': '.xml',
+    'sarif': '.sarif',
 }
 CONTENT_TYPES: Dict[str, str] = {
     'json': 'application/json',
     'csv': 'text/csv',
     'junit': 'application/xml',
+    'sarif': 'application/json',   # SARIF is JSON; GitHub reads the file, not this type
 }
 
 
@@ -101,6 +105,119 @@ def findings_to_junit(findings, timestamp) -> str:
 def render_junit(reporter) -> str:
     """JUnit XML for a full-audit reporter (thin wrapper over findings_to_junit)."""
     return findings_to_junit(iter_findings(reporter), reporter.scan_timestamp)
+
+
+# SARIF uses three levels; map kosty severities onto them. GitHub code scanning
+# additionally ranks alerts by the rule's `security-severity` (a CVSS-like number).
+SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json'
+_SARIF_LEVEL = {'critical': 'error', 'high': 'error', 'medium': 'warning', 'low': 'note', 'info': 'note'}
+_SECURITY_SEVERITY = {'critical': '9.5', 'high': '8.0', 'medium': '5.0', 'low': '2.0', 'info': '0.0'}
+
+
+def _sarif_location(item):
+    """A SARIF location for a finding: a logicalLocation carrying the resource
+    identity (ARN preferred) plus a physicalLocation so GitHub renders the result."""
+    resource = str(item.get('ResourceId') or item.get('resource_id') or 'unknown')
+    service = str(item.get('Service') or item.get('service') or '')
+    arn = str(item.get('ARN') or '')
+    # URI reference GitHub keys the alert on: the ARN when present, else service/resource.
+    uri = arn or '/'.join(p for p in (service.lower(), resource) if p) or resource
+    return {
+        'physicalLocation': {
+            'artifactLocation': {'uri': uri},
+            'region': {'startLine': 1},   # cloud resources have no file line; 1 lets GitHub render
+        },
+        'logicalLocations': [{
+            'fullyQualifiedName': arn or resource,
+            'name': resource,
+            'kind': 'resource',
+        }],
+    }
+
+
+def findings_to_sarif(findings, timestamp, tool_version=None) -> str:
+    """Render findings as a SARIF 2.1.0 document (one ``result`` per finding).
+
+    *findings* is any iterable of finding dicts (``Finding.to_dict()`` shape), so
+    the full-audit reporter, the per-service path and the AI path share it. SARIF is
+    the format code-scanning tools ingest (GitHub code scanning, Azure DevOps): each
+    check becomes a ``reportingDescriptor`` (rule) and each finding a ``result`` that
+    references it. A clean scan is a valid run with no results and no rules. Everything
+    is built as plain data and serialised with ``json.dumps``, so quotes/newlines in a
+    resource id or issue cannot break the document.
+    """
+    if tool_version is None:
+        from .. import __version__ as tool_version   # noqa: PLC0415 - avoid import cycle at load
+    items = [f for f in findings if isinstance(f, dict)]
+
+    rules_index: Dict[str, int] = {}
+    rules = []
+    results = []
+    for item in items:
+        check = str(item.get('check') or 'unknown')
+        severity = str(item.get('severity') or 'info').lower()
+        issue = str(item.get('Issue') or '')
+        risk = str(item.get('Risk') or '')
+        if check not in rules_index:
+            rules_index[check] = len(rules)
+            rules.append({
+                'id': check,
+                'name': check,
+                'shortDescription': {'text': issue or check},
+                'properties': {
+                    'security-severity': _SECURITY_SEVERITY.get(severity, '0.0'),
+                    'tags': ['security'],
+                },
+            })
+        else:
+            # Keep the rule at the most severe level any of its findings reported, so
+            # GitHub ranks the alert by the worst case (a check can span severities).
+            rule = rules[rules_index[check]]
+            this_score = _SECURITY_SEVERITY.get(severity, '0.0')
+            if float(this_score) > float(rule['properties']['security-severity']):
+                rule['properties']['security-severity'] = this_score
+
+        account = str(item.get('AccountId') or item.get('account_id') or '')
+        region = str(item.get('Region') or item.get('region') or '')
+        resource = str(item.get('ResourceId') or item.get('resource_id') or 'unknown')
+        fingerprint = hashlib.sha256(
+            '\0'.join((check, account, region, resource)).encode('utf-8')).hexdigest()
+        results.append({
+            'ruleId': check,
+            'ruleIndex': rules_index[check],
+            'level': _SARIF_LEVEL.get(severity, 'note'),
+            'message': {'text': '\n'.join(p for p in (issue, risk) if p) or check},
+            'locations': [_sarif_location(item)],
+            'partialFingerprints': {'kostyFindingId/v1': fingerprint},
+            'properties': {
+                'service': str(item.get('Service') or item.get('service') or ''),
+                'region': region,
+                'accountId': account,
+                'severity': severity,
+                'resourceId': resource,
+                'resourceName': str(item.get('ResourceName') or resource),
+            },
+        })
+
+    document = {
+        '$schema': SARIF_SCHEMA,
+        'version': '2.1.0',
+        'runs': [{
+            'tool': {'driver': {
+                'name': 'kosty',
+                'version': str(tool_version),
+                'informationUri': 'https://github.com/kosty-cloud/kosty',
+                'rules': rules,
+            }},
+            'results': results,
+        }],
+    }
+    return json.dumps(document, indent=2, ensure_ascii=False)
+
+
+def render_sarif(reporter) -> str:
+    """SARIF 2.1.0 for a full-audit reporter (thin wrapper over findings_to_sarif)."""
+    return findings_to_sarif(iter_findings(reporter), reporter.scan_timestamp)
 
 
 def count_findings_at_or_above(findings, threshold) -> int:
