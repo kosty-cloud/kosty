@@ -127,6 +127,28 @@ def _fail_on_exceeded(reporters, fail_on):
     return False
 
 
+def _write_baseline_or_exit(ctx, reporters, path):
+    """Write every reporter's findings to *path* as a baseline file; exit 1 on failure.
+
+    Shared by the single-run and --profiles paths — several reporters write one
+    cross-account baseline (fingerprints carry the account).
+    """
+    from datetime import datetime, timezone
+    from .. import __version__
+    from ..core.baseline import build_baseline, fingerprint_of
+    from ..core.output_formats import iter_findings
+    findings = [item for r in reporters if r is not None for item in iter_findings(r)]
+    count = len({fingerprint_of(item) for item in findings})
+    content = build_baseline(findings, __version__, datetime.now(timezone.utc))
+    try:
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write(content)
+    except OSError as exc:
+        print(f"\n❌ Baseline not written to {path}: {exc}", file=sys.stderr)
+        ctx.exit(1)
+    print(f"\n🧾 Baseline written: {path} ({count} finding(s))")
+
+
 @cli.command('audit')
 @click.option('--profile', callback=nonempty_option, help='Configuration profile to use')
 @click.option('--organization/--no-organization', default=False,
@@ -154,8 +176,14 @@ def _fail_on_exceeded(reporters, fail_on):
               type=click.Choice(['critical', 'high', 'medium', 'low', 'info'], case_sensitive=False),
               help='Exit 6 when a finding at or above this severity is found (for CI gates). '
                    'Off by default: findings never change the exit code. Real errors (1/3/4/5) still win.')
+@click.option('--baseline', 'baseline', default=None, callback=nonempty_option, type=click.Path(),
+              help='Suppress findings already in this baseline file; only new findings are reported '
+                   '(create it with --write-baseline). For CI: fail on what changed, not the backlog.')
+@click.option('--write-baseline', 'write_baseline', default=None, callback=nonempty_option, type=click.Path(),
+              help="Write this scan's findings to this file as a baseline, then exit normally. "
+                   'Use the file later with --baseline. Cannot be combined with --baseline.')
 @click.pass_context
-def audit(ctx, profile, organization, region, regions, max_workers, output, save_to, allow_outside_cwd, cross_account_role, org_admin_account_id, profiles, max_parallel_profiles, max_accounts, verbose, debug, deep, fail_on):
+def audit(ctx, profile, organization, region, regions, max_workers, output, save_to, allow_outside_cwd, cross_account_role, org_admin_account_id, profiles, max_parallel_profiles, max_accounts, verbose, debug, deep, fail_on, baseline, write_baseline):
     """Run a full audit across all 32 services (cost + security)."""
     import sys
     from ..core.engine_scanner import EngineScanner
@@ -165,6 +193,19 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     ctx.ensure_object(dict)
     ctx.obj['verbose'] = verbose
     ctx.obj['debug'] = debug
+
+    # Baseline / suppression file (lot 197): read suppresses known findings; write
+    # snapshots the current ones. The two are mutually exclusive — reading and
+    # overwriting in one run has no sensible meaning.
+    if baseline and write_baseline:
+        raise click.UsageError("--baseline and --write-baseline cannot be used together")
+    baseline_set = frozenset()
+    if baseline:
+        from ..core.baseline import load_baseline, BaselineError
+        try:
+            baseline_set = load_baseline(baseline)
+        except BaselineError as exc:
+            raise click.BadParameter(str(exc), param_hint="'--baseline'")
 
     cli_args = {
         'organization': explicit_option(ctx, 'organization', organization),
@@ -234,8 +275,13 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                     output_dir, allow_outside_cwd=allow_outside_cwd)):
                 print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
                 ctx.exit(1)
-        runner.run_parallel(dict(cli_args, debug=debug, deep=deep), max_parallel=max_parallel_profiles,
-                            group_args=group_args(ctx))
+        runner.run_parallel(dict(cli_args, debug=debug, deep=deep, baseline=baseline_set),
+                            max_parallel=max_parallel_profiles, group_args=group_args(ctx))
+        suppressed = sum(result.get('baseline_suppressed', 0) for result in runner.results.values())
+        if baseline and suppressed:
+            print(f"\n🔇 {suppressed} finding(s) suppressed by baseline ({baseline})")
+        if write_baseline:
+            _write_baseline_or_exit(ctx, [r.get('reporter') for r in runner.results.values()], write_baseline)
         if not prints_console(output) and any(round(result.get('total_savings') or 0, 2) > 0
                                                for result in runner.results.values()):
             # a "[profile] ✓ Completed: ... $X/month" line (stderr) showed a dollar
@@ -336,6 +382,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         debug=debug,
         deep=deep,
         max_accounts=settings['max_accounts'],
+        baseline=baseline_set,
     )
     reporter = run_async(scanner.run_comprehensive_scan())
     scan_errors = list(getattr(scanner, 'errors', None) or [])
@@ -344,6 +391,11 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         # reports generated", only the error and its exit code.
         exit_with_status(ctx, scan_errors, plugin_errors=list(getattr(scanner, 'loader_errors', None) or []))
         return
+
+    if baseline and scanner.baseline_suppressed:
+        print(f"\n🔇 {scanner.baseline_suppressed} finding(s) suppressed by baseline ({baseline})")
+    if write_baseline:
+        _write_baseline_or_exit(ctx, [reporter], write_baseline)
 
     if prints_console(output):
         print("\n" + reporter.generate_summary_report())

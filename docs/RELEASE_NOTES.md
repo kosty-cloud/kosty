@@ -3,8 +3,9 @@
 ## Version 3.14.0 — CI/CD-native output, compliance mapping and new checks (in progress)
 
 Work in progress. CI/CD-native output formats, CIS / FSBP compliance mapping and new security
-checks. New options so far: `--fail-on` on `kosty audit` (exit 6 when a finding at or above a
-chosen severity is found, for CI gates; opt-in — findings otherwise never change the exit code).
+checks. New options so far: `--fail-on` on `kosty audit` (a severity exit gate); `--baseline` on
+`kosty audit` (suppress known findings); `--write-baseline` on `kosty audit` (snapshot current
+findings). All opt-in and backward-compatible.
 
 ### Upgrade notes (behaviour changes)
 - **Exit codes:** a new code `6`. `kosty audit --fail-on <severity>` exits 6 when the scan,
@@ -12,6 +13,11 @@ chosen severity is found, for CI gates; opt-in — findings otherwise never chan
   Opt-in: without `--fail-on`, findings never change the exit code, as before. A real error
   (`1`/`3`/`4`/`5`) always wins, since the scan was then incomplete. Works with `--profiles`
   (findings are counted across every profile).
+- **Baseline / suppression:** `kosty audit --baseline <file>` suppresses findings already recorded
+  in a baseline file, so only new findings are reported (and counted, and seen by `--fail-on`) —
+  the CI pattern of failing on what changed, not the backlog. `--write-baseline <file>` snapshots
+  the current findings to such a file. A finding's identity is (check, account, region, resource)
+  — the ARN when it has one, like `exclude.arns` — hashed to a fingerprint. Works with `--profiles`.
 - **Output formats:** `--output junit` writes a JUnit XML report (one failing testcase per
   finding) for CI pipelines; `--output sarif` writes a SARIF 2.1.0 report (one result per
   finding, with GitHub `security-severity` and stable `partialFingerprints`) for code-scanning
