@@ -8,14 +8,15 @@ Backward-compatibility contract (frozen):
 - ``CORE_FORMATS`` are the pre-3.14 formats, unchanged and in the same order.
   ``console`` prints the summary; ``json`` / ``csv`` write their reports; ``all``
   means exactly console + json + csv.
-- New formats (``junit``, ``sarif`` today; ``html`` next) are **additive and
-  explicit**: they are requested by name and are never implied by ``all``.
+- New formats (``junit``, ``sarif``, ``html``) are **additive and explicit**:
+  they are requested by name and are never implied by ``all``.
 - ``json`` and ``csv`` keep their file extensions and content types; the storage
   layer derives both from this module, so adding a format cannot move them.
 """
 
 from __future__ import annotations
 
+import html
 import json
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, Iterator, Tuple
@@ -25,7 +26,7 @@ from typing import Any, Dict, Iterator, Tuple
 CORE_FORMATS: Tuple[str, ...] = ('console', 'json', 'csv', 'all')
 
 # Additive formats introduced from 3.14 on. Explicit only — not part of `all`.
-EXTRA_FORMATS: Tuple[str, ...] = ('junit', 'sarif')
+EXTRA_FORMATS: Tuple[str, ...] = ('junit', 'sarif', 'html')
 
 # Every value `--output` accepts (core first, then the additive ones).
 ALL_FORMATS: Tuple[str, ...] = CORE_FORMATS + EXTRA_FORMATS
@@ -37,12 +38,14 @@ REPORT_FILE_EXTENSIONS: Dict[str, str] = {
     'csv': '.csv',
     'junit': '.xml',
     'sarif': '.sarif',
+    'html': '.html',
 }
 CONTENT_TYPES: Dict[str, str] = {
     'json': 'application/json',
     'csv': 'text/csv',
     'junit': 'application/xml',
     'sarif': 'application/json',   # SARIF is JSON; GitHub reads the file, not this type
+    'html': 'text/html',
 }
 
 
@@ -219,6 +222,107 @@ def findings_to_sarif(findings, timestamp, tool_version=None) -> str:
 def render_sarif(reporter) -> str:
     """SARIF 2.1.0 for a full-audit reporter (thin wrapper over findings_to_sarif)."""
     return findings_to_sarif(iter_findings(reporter), reporter.scan_timestamp)
+
+
+# Severity → a colour for the HTML report (muted, readable in light and dark;
+# accessible contrast). Order is models.SEVERITY_ORDER (critical first).
+_HTML_SEVERITY_COLOR = {
+    'critical': '#b91c1c', 'high': '#c2410c', 'medium': '#a16207',
+    'low': '#1d4ed8', 'info': '#4b5563',
+}
+
+_HTML_STYLE = """
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body { font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+       margin: 0; padding: 2rem; color: #111; background: #fff; }
+@media (prefers-color-scheme: dark) { body { color: #e5e7eb; background: #0b0f14; } }
+h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+.meta { color: #6b7280; margin: 0 0 1.5rem; font-size: .9rem; }
+.counts { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1.5rem; padding: 0; list-style: none; }
+.counts li { border: 1px solid currentColor; border-radius: 999px; padding: .2rem .7rem; font-size: .85rem; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid rgba(128,128,128,.25); vertical-align: top; }
+th { position: sticky; top: 0; background: inherit; font-weight: 600; }
+.sev { font-weight: 700; white-space: nowrap; }
+.risk { color: #6b7280; font-size: .85rem; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85em; }
+.empty { padding: 2rem; text-align: center; color: #6b7280; }
+""".strip()
+
+
+def findings_to_html(findings, timestamp, tool_version=None) -> str:
+    """Render findings as a self-contained HTML report (one row per finding).
+
+    *findings* is any iterable of finding dicts (``Finding.to_dict()`` shape). The
+    document inlines its own CSS — no external fonts, scripts or network — so it can
+    be opened or archived anywhere, including offline and from a CI artifact store.
+    Rows are ordered most-severe first. Every interpolated value is HTML-escaped
+    (``html.escape``), so a resource name or issue carrying ``<`` / ``&`` / quotes
+    cannot inject markup. A clean scan renders a valid "No findings" page.
+    """
+    if tool_version is None:
+        from .. import __version__ as tool_version   # noqa: PLC0415 - avoid import cycle at load
+    from .models import SEVERITY_ORDER
+
+    items = [f for f in findings if isinstance(f, dict)]
+    rank = {name: i for i, name in enumerate(SEVERITY_ORDER)}
+    items.sort(key=lambda f: rank.get(str(f.get('severity') or '').lower(), len(SEVERITY_ORDER)))
+
+    def esc(value) -> str:
+        return html.escape(str(value), quote=True)
+
+    counts: Dict[str, int] = {}
+    for item in items:
+        severity = str(item.get('severity') or 'info').lower()
+        counts[severity] = counts.get(severity, 0) + 1
+    count_items = ''.join(
+        f'<li style="color:{_HTML_SEVERITY_COLOR.get(sev, "#4b5563")}">{esc(sev.upper())}: {counts[sev]}</li>'
+        for sev in SEVERITY_ORDER if counts.get(sev))
+
+    if items:
+        rows = []
+        for item in items:
+            severity = str(item.get('severity') or 'info').lower()
+            color = _HTML_SEVERITY_COLOR.get(severity, '#4b5563')
+            issue = esc(item.get('Issue') or '')
+            risk = item.get('Risk') or ''
+            issue_cell = issue + (f'<div class="risk">{esc(risk)}</div>' if risk else '')
+            rows.append(
+                '<tr>'
+                f'<td class="sev" style="color:{color}">{esc(severity.upper())}</td>'
+                f'<td>{esc(item.get("Service") or item.get("service") or "")}</td>'
+                f'<td class="mono">{esc(item.get("check") or "")}</td>'
+                f'<td class="mono">{esc(item.get("ResourceId") or item.get("resource_id") or "")}</td>'
+                f'<td>{esc(item.get("Region") or item.get("region") or "")}</td>'
+                f'<td class="mono">{esc(item.get("AccountId") or item.get("account_id") or "")}</td>'
+                f'<td>{issue_cell}</td>'
+                '</tr>')
+        body = (
+            '<table><thead><tr>'
+            '<th>Severity</th><th>Service</th><th>Check</th><th>Resource</th>'
+            '<th>Region</th><th>Account</th><th>Issue</th>'
+            '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table>')
+    else:
+        body = '<p class="empty">No findings. 🎉</p>'
+
+    title = f'kosty audit report — {len(items)} finding(s)'
+    return (
+        '<!DOCTYPE html>\n'
+        '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f'<title>{esc(title)}</title>\n'
+        f'<style>{_HTML_STYLE}</style>\n</head>\n<body>\n'
+        f'<h1>kosty audit report</h1>\n'
+        f'<p class="meta">kosty {esc(tool_version)} · {esc(timestamp.isoformat())} · '
+        f'{len(items)} finding(s)</p>\n'
+        f'<ul class="counts">{count_items}</ul>\n'
+        f'{body}\n</body>\n</html>\n')
+
+
+def render_html(reporter) -> str:
+    """Self-contained HTML report for a full-audit reporter (wrapper over findings_to_html)."""
+    return findings_to_html(iter_findings(reporter), reporter.scan_timestamp)
 
 
 def count_findings_at_or_above(findings, threshold) -> int:
