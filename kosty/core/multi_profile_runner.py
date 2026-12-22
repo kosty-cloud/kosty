@@ -613,6 +613,13 @@ class MultiProfileRunner:
                 if written:
                     print(f"🛡️  [{profile}] SARIF report: {written}", file=sys.stderr)
 
+            if output_format == 'html':   # additive, explicit — never implied by 'all'
+                from .output_formats import render_html
+                filename = f"{output_dir}/kosty_audit_{safe_profile}_{timestamp}.html"
+                written = write(render_html(reporter), filename, f"[{profile}] HTML report")
+                if written:
+                    print(f"📑 [{profile}] HTML report: {written}", file=sys.stderr)
+
         summary_file = f"{output_dir}/kosty_summary_{timestamp}.json"
         summary = json.dumps(self._generate_summary(), indent=2, default=str)
         written = write(summary, summary_file, "Summary report")
