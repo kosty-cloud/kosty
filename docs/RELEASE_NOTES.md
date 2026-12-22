@@ -21,8 +21,10 @@ findings). All opt-in and backward-compatible.
 - **Output formats:** `--output junit` writes a JUnit XML report (one failing testcase per
   finding) for CI pipelines; `--output sarif` writes a SARIF 2.1.0 report (one result per
   finding, with GitHub `security-severity` and stable `partialFingerprints`) for code-scanning
-  tools such as GitHub code scanning. Both are explicit and never part of `--output all`.
-  `console`, `json`, `csv` and `all` are unchanged (same content, extensions and S3 content types).
+  tools such as GitHub code scanning; `--output html` writes a self-contained HTML report (one
+  row per finding, inlined CSS, no external fonts/scripts/network) to open or archive anywhere.
+  These are explicit and never part of `--output all`. `console`, `json`, `csv` and `all` are
+  unchanged (same content, extensions and S3 content types).
 
 ## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
 

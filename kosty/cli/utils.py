@@ -14,7 +14,9 @@ from ..core.config import (AGE_DAYS_MAX, ConfigManager, DEFAULT_MAX_WORKERS, bla
                            config_save_to_problem, save_to_problem,
                            resolve_run_settings)
 from ..core.models import PRICING_BASIS, PRICING_BASIS_LINE
-from ..core.output_formats import ALL_FORMATS, findings_to_junit, findings_to_sarif, writes_file, prints_console
+from ..core.output_formats import (
+    ALL_FORMATS, findings_to_junit, findings_to_sarif, findings_to_html, writes_file, prints_console,
+)
 
 # Bounds shared by every --max-workers option (kosty.yaml enforces the same).
 MAX_WORKERS_RANGE = click.IntRange(1, 200)
@@ -947,6 +949,16 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
             print(f"🛡️  SARIF report saved: {dest}")
         except _save_errors() as e:
             print(not_saved_line('SARIF', e), file=sys.stderr)
+            saved = False
+
+    if output == 'html':   # additive, explicit — never implied by 'all'
+        filename = f"kosty_{service_name}_{account_id}_{timestamp}.html"
+        content = findings_to_html(items, datetime.now(timezone.utc))
+        try:
+            dest = _persist_report(content, filename, save_to, 'html', allow_outside_cwd, session=session)
+            print(f"📑 HTML report saved: {dest}")
+        except _save_errors() as e:
+            print(not_saved_line('HTML', e), file=sys.stderr)
             saved = False
     return saved
 
