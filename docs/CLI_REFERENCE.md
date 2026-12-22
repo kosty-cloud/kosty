@@ -38,6 +38,8 @@ kosty audit [OPTIONS]
 - `--verbose` - Show full finding details (ARN, risk, savings, check ID) after the summary
 - `--debug` - Print check execution details, errors, and timing to stderr
 - `--fail-on [critical|high|medium|low|info]` - Exit `6` when the scan finds a finding at or above this severity, for CI gates (e.g. `--fail-on high` fails on any critical or high finding). Off by default: findings never change the exit code. A real error (`1`/`3`/`4`/`5`) still wins. Works with `--profiles` (findings are counted across every profile)
+- `--baseline PATH` - Suppress findings already recorded in this baseline file; only new findings are reported, counted and seen by `--fail-on` (fail on what changed, not the backlog). Create the file with `--write-baseline`. A finding's identity is (check, account, region, resource — the ARN when it has one). Works with `--profiles`
+- `--write-baseline PATH` - Write this scan's findings to this file as a baseline, then run normally; use it later with `--baseline`. Cannot be combined with `--baseline`
 - `--allow-outside-cwd` - Allow a local `--save-to` path outside the current directory
 - `--deep` - Confirm privilege escalation paths via `iam:SimulatePrincipalPolicy` and run the deep-only checks (`aws-bedrock-011`, `aws-bedrock-012`, which query the Bedrock invocation log group with CloudWatch Logs Insights over the last 7 days, or `--days` on `kosty ai bedrock check-model-sizing` / `check-batch-eligible`; Logs Insights bills per GB scanned). Without it, privilege escalation still runs with pattern matching. A path the simulation explicitly denies (a Deny of the policies, boundary or SCPs) is dropped; one it denies only implicitly is kept, because the simulation runs on resource `*`, which an Allow scoped to some resources does not match as written.
 
@@ -51,6 +53,8 @@ kosty audit --output json --regions us-east-1,eu-west-1
 kosty audit --output all --save-to ./reports
 kosty audit --profiles --max-parallel-profiles 5
 kosty audit --fail-on high        # exit 6 if any critical/high finding (CI gate)
+kosty audit --write-baseline .kosty-baseline.json   # snapshot current findings
+kosty audit --baseline .kosty-baseline.json --fail-on high   # fail only on new critical/high
 kosty audit --verbose
 kosty audit --organization --verbose --output all
 ```
