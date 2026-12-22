@@ -13,8 +13,10 @@ chosen severity is found, for CI gates; opt-in — findings otherwise never chan
   (`1`/`3`/`4`/`5`) always wins, since the scan was then incomplete. Works with `--profiles`
   (findings are counted across every profile).
 - **Output formats:** `--output junit` writes a JUnit XML report (one failing testcase per
-  finding) for CI pipelines; it is explicit and never part of `--output all`. `console`, `json`,
-  `csv` and `all` are unchanged (same content, extensions and S3 content types).
+  finding) for CI pipelines; `--output sarif` writes a SARIF 2.1.0 report (one result per
+  finding, with GitHub `security-severity` and stable `partialFingerprints`) for code-scanning
+  tools such as GitHub code scanning. Both are explicit and never part of `--output all`.
+  `console`, `json`, `csv` and `all` are unchanged (same content, extensions and S3 content types).
 
 ## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
 

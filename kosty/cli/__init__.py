@@ -390,6 +390,19 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         except _save_errors() as e:
             print(not_saved_line('JUnit', e), file=sys.stderr)
             saved = False
+    if output == 'sarif':
+        try:
+            sarif_file = reporter.save_sarif_report(
+                organization=settings['organization'],
+                org_admin_account_id=settings['org_admin_account_id'],
+                save_to=save_to,
+                allow_outside_cwd=allow_outside_cwd,
+                session=session,
+            )
+            print(f"\n🛡️  SARIF report saved: {sarif_file}")
+        except _save_errors() as e:
+            print(not_saved_line('SARIF', e), file=sys.stderr)
+            saved = False
     if output == 'all':
         total = sum(sum(cmd['count'] for cmd in svc.values()) for acc in reporter.results.values() for svc in acc.values())
         if saved:
