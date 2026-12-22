@@ -1,5 +1,21 @@
 # Kosty Release Notes
 
+## Version 3.14.0 — CI/CD-native output, compliance mapping and new checks (in progress)
+
+Work in progress. CI/CD-native output formats, CIS / FSBP compliance mapping and new security
+checks. New options so far: `--fail-on` on `kosty audit` (exit 6 when a finding at or above a
+chosen severity is found, for CI gates; opt-in — findings otherwise never change the exit code).
+
+### Upgrade notes (behaviour changes)
+- **Exit codes:** a new code `6`. `kosty audit --fail-on <severity>` exits 6 when the scan,
+  which otherwise succeeded, found at least one finding at or above that severity (a CI gate).
+  Opt-in: without `--fail-on`, findings never change the exit code, as before. A real error
+  (`1`/`3`/`4`/`5`) always wins, since the scan was then incomplete. Works with `--profiles`
+  (findings are counted across every profile).
+- **Output formats:** `--output junit` writes a JUnit XML report (one failing testcase per
+  finding) for CI pipelines; it is explicit and never part of `--output all`. `console`, `json`,
+  `csv` and `all` are unchanged (same content, extensions and S3 content types).
+
 ## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
 
 One version for every fix of the stabilisation loop (audit, fix, audit again). No check ID
