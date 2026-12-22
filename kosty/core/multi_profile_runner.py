@@ -604,6 +604,13 @@ class MultiProfileRunner:
                 if written:
                     print(f"🧪 [{profile}] JUnit report: {written}", file=sys.stderr)
 
+            if output_format == 'sarif':   # additive, explicit — never implied by 'all'
+                from .output_formats import render_sarif
+                filename = f"{output_dir}/kosty_audit_{safe_profile}_{timestamp}.sarif"
+                written = write(render_sarif(reporter), filename, f"[{profile}] SARIF report")
+                if written:
+                    print(f"🛡️  [{profile}] SARIF report: {written}", file=sys.stderr)
+
         summary_file = f"{output_dir}/kosty_summary_{timestamp}.json"
         summary = json.dumps(self._generate_summary(), indent=2, default=str)
         written = write(summary, summary_file, "Summary report")

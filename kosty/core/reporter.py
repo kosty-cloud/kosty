@@ -457,6 +457,27 @@ class CostOptimizationReporter:
         content = render_junit(self)
         return self._save_default(content, filename, save_to, 'junit', allow_outside_cwd, session, default_name)
 
+    def save_sarif_report(self, filename: str = None, organization: bool = False,
+                          org_admin_account_id: str = None, save_to: str = None,
+                          allow_outside_cwd: bool = False, session=None) -> str:
+        """Write findings as a SARIF 2.1.0 report (one result per finding).
+
+        For code-scanning pipelines (GitHub code scanning, Azure DevOps): each check
+        becomes a rule and each finding a result. A clean scan is a valid, empty run.
+        """
+        from .output_formats import render_sarif
+        default_name = not filename
+        if not filename:
+            timestamp = self.scan_timestamp.strftime('%Y%m%d_%H%M%S')
+            if organization:
+                scope = f"org_{org_admin_account_id}" if org_admin_account_id else "org"
+            else:
+                scope = self._report_scope()
+            filename = f"kosty_full_{scope}_{timestamp}.sarif"
+
+        content = render_sarif(self)
+        return self._save_default(content, filename, save_to, 'sarif', allow_outside_cwd, session, default_name)
+
     def _save_default(self, content, filename, save_to, file_format, allow_outside_cwd, session, default_name):
         """Write one report of the run; the name a default one got (name_2 ...) gives the
         suffix its siblings try first, so the JSON and CSV of one run share one name."""
