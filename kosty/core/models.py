@@ -12,7 +12,7 @@ The Finding model is designed to be consumed by:
 
 import math
 from dataclasses import dataclass, field
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime, timezone
 from enum import Enum
 
@@ -30,6 +30,11 @@ class FindingType(str, Enum):
     """Whether a finding represents wasted spend or a security risk."""
     COST = "cost"
     SECURITY = "security"
+
+
+# Severity values ordered most to least critical (the Severity enum's own order).
+# Single source of truth for "at or above" comparisons such as `--fail-on`.
+SEVERITY_ORDER: Tuple[str, ...] = tuple(s.value for s in Severity)
 
 
 @dataclass
