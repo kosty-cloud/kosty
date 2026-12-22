@@ -483,9 +483,13 @@ class EngineScanner:
         baseline = getattr(self, 'baseline', None)   # may be unset (tests build via __new__)
         if baseline:
             from .baseline import finding_fingerprint
+            # str()-coerce each field exactly as baseline.identity_of does: a field is
+            # never None in a shipped check, but a third-party plugin could leave one unset,
+            # and the write/dict path already coerces — so both sides must agree (and not crash).
             kept = [
                 f for f in findings
-                if finding_fingerprint(f.check_id, f.account_id, f.region, f.arn or f.resource_id)
+                if finding_fingerprint(str(f.check_id or ''), str(f.account_id or ''),
+                                       str(f.region or ''), str(f.arn or f.resource_id or ''))
                 not in baseline
             ]
             self.baseline_suppressed = getattr(self, 'baseline_suppressed', 0) + len(findings) - len(kept)
