@@ -274,6 +274,7 @@ class MultiProfileRunner:
                 debug=cli_args.get('debug', False),
                 deep=cli_args.get('deep', False),
                 max_accounts=settings.get('max_accounts'),
+                baseline=cli_args.get('baseline'),
             )
             scanner.label = f"[{profile}] "
 
@@ -317,6 +318,7 @@ class MultiProfileRunner:
                 'loader_errors': list(getattr(scanner, 'loader_errors', None) or []),
                 'total_issues': total_issues,
                 'total_savings': total_savings,
+                'baseline_suppressed': getattr(scanner, 'baseline_suppressed', 0),
                 'timestamp': datetime.now(timezone.utc).isoformat(),
             }
 
