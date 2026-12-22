@@ -7,8 +7,12 @@
 3  AWS credentials error: no / expired credentials
 4  permission denied: at least one check was refused by IAM
 5  service unavailable: an AWS endpoint could not be reached
+6  findings threshold met: --fail-on <severity> was given and the scan, which
+   otherwise succeeded, found at least one finding at or above that severity
 
-When several apply, the most fundamental wins: 3 > 4 > 5.
+When several apply, the most fundamental wins: 3 > 4 > 5. Code 6 is opt-in
+(only with --fail-on) and applies only to an otherwise-successful scan (0):
+a real error — 1/3/4/5 — always takes precedence, since the scan is incomplete.
 """
 
 import re
@@ -26,6 +30,7 @@ INVALID_ARGUMENTS = 2
 CREDENTIALS_ERROR = 3
 PERMISSION_DENIED = 4
 SERVICE_UNAVAILABLE = 5
+FINDINGS_THRESHOLD = 6
 
 
 def _mentions(message: str, codes) -> bool:
