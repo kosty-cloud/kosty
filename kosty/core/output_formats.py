@@ -16,7 +16,6 @@ Backward-compatibility contract (frozen):
 
 from __future__ import annotations
 
-import hashlib
 import json
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, Iterator, Tuple
@@ -177,11 +176,13 @@ def findings_to_sarif(findings, timestamp, tool_version=None) -> str:
             if float(this_score) > float(rule['properties']['security-severity']):
                 rule['properties']['security-severity'] = this_score
 
+        from .baseline import fingerprint_of
         account = str(item.get('AccountId') or item.get('account_id') or '')
         region = str(item.get('Region') or item.get('region') or '')
         resource = str(item.get('ResourceId') or item.get('resource_id') or 'unknown')
-        fingerprint = hashlib.sha256(
-            '\0'.join((check, account, region, resource)).encode('utf-8')).hexdigest()
+        # Same identity as the baseline/suppression file, so a SARIF fingerprint and a
+        # baseline entry agree on what "the same finding" means.
+        fingerprint = fingerprint_of(item)
         results.append({
             'ruleId': check,
             'ruleIndex': rules_index[check],

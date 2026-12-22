@@ -102,6 +102,7 @@ class EngineScanner:
         deep: bool = False,
         max_accounts: int = None,
         load_plugins: bool = True,
+        baseline=None,
     ):
         """Set up the scanner, reporter, and engine, then load plugins.
 
@@ -111,6 +112,10 @@ class EngineScanner:
 
         deep enables checks registered with requires_deep and the extra API
         calls some checks make under --deep (e.g. SimulatePrincipalPolicy).
+
+        baseline is a set of finding fingerprints (core.baseline) to suppress:
+        findings already in it are dropped before the reporter sees them, so only
+        new findings are reported — the same place and spirit as `exclude.arns`.
         """
         self.organization = organization
         regions = regions if isinstance(regions, list) else [regions]
@@ -130,6 +135,8 @@ class EngineScanner:
         self.debug = debug
         self.deep = deep
         self.errors: List[str] = []  # check errors from the last scan (ScanResult.errors)
+        self.baseline = frozenset(baseline) if baseline else frozenset()
+        self.baseline_suppressed = 0   # findings dropped because they were in the baseline
         self.label = ''   # "[profile] " under --profiles: its lines interleave with the others
         self.strict_plugins = bool(config_manager.get('strict_plugins', False)) if config_manager else False
 
@@ -471,6 +478,17 @@ class EngineScanner:
                 excluded = len(findings) - len(kept)
                 if excluded:
                     print(f"[DEBUG] {self.label}excluded {excluded} finding(s) by ARN", file=sys.stderr)
+            findings = kept
+
+        baseline = getattr(self, 'baseline', None)   # may be unset (tests build via __new__)
+        if baseline:
+            from .baseline import finding_fingerprint
+            kept = [
+                f for f in findings
+                if finding_fingerprint(f.check_id, f.account_id, f.region, f.arn or f.resource_id)
+                not in baseline
+            ]
+            self.baseline_suppressed = getattr(self, 'baseline_suppressed', 0) + len(findings) - len(kept)
             findings = kept
 
         grouped: dict = {}
