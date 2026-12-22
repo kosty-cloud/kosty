@@ -621,8 +621,8 @@ def test_service_and_ai_reports_say_it_too(capsys, monkeypatch, error, hint):
 def test_ai_report_uses_the_same_line():
     with open(os.path.join(ROOT, 'kosty', 'cli', 'ai_commands.py'), encoding='utf-8') as source:
         code = source.read()
-    # JSON, CSV, (lot 194) JUnit and (lot 196) SARIF all report save failures through not_saved_line().
-    assert 'report not saved: {e}' not in code and code.count("not_saved_line(") == 4
+    # JSON, CSV, JUnit (194), SARIF (196) and HTML (198) all report save failures via not_saved_line().
+    assert 'report not saved: {e}' not in code and code.count("not_saved_line(") == 5
 
 
 # --------------------------------------------------------------------------
