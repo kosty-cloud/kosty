@@ -103,6 +103,31 @@ def render_junit(reporter) -> str:
     return findings_to_junit(iter_findings(reporter), reporter.scan_timestamp)
 
 
+def count_findings_at_or_above(findings, threshold) -> int:
+    """Count findings whose severity is at or above *threshold* (e.g. ``'high'``).
+
+    Severity order is CRITICAL > HIGH > MEDIUM > LOW > INFO
+    (``models.SEVERITY_ORDER``), so ``threshold='high'`` counts critical and high
+    findings. *findings* is any iterable of finding dicts. The comparison is
+    case-insensitive; a finding with a missing or unknown severity never counts,
+    and an unknown *threshold* counts nothing. Used by ``--fail-on`` to turn a
+    clean-but-flagged scan into a non-zero exit without touching error codes.
+    """
+    from .models import SEVERITY_ORDER
+    try:
+        cutoff = SEVERITY_ORDER.index(str(threshold).lower())
+    except ValueError:
+        return 0
+    count = 0
+    for item in findings:
+        if not isinstance(item, dict):
+            continue
+        severity = str(item.get('severity') or '').lower()
+        if severity in SEVERITY_ORDER and SEVERITY_ORDER.index(severity) <= cutoff:
+            count += 1
+    return count
+
+
 def report_extension(file_format: str) -> str:
     """The file extension for a report format ('.xml' for junit), '.'+name if unknown."""
     return REPORT_FILE_EXTENSIONS.get(file_format, f'.{file_format}')

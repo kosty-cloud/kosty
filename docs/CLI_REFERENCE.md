@@ -37,6 +37,7 @@ kosty audit [OPTIONS]
 - `--max-accounts INTEGER` - Organization scans: accounts scanned at once, 1–50 (default: `max_accounts` in kosty.yaml, else min(max-workers, 4))
 - `--verbose` - Show full finding details (ARN, risk, savings, check ID) after the summary
 - `--debug` - Print check execution details, errors, and timing to stderr
+- `--fail-on [critical|high|medium|low|info]` - Exit `6` when the scan finds a finding at or above this severity, for CI gates (e.g. `--fail-on high` fails on any critical or high finding). Off by default: findings never change the exit code. A real error (`1`/`3`/`4`/`5`) still wins. Works with `--profiles` (findings are counted across every profile)
 - `--allow-outside-cwd` - Allow a local `--save-to` path outside the current directory
 - `--deep` - Confirm privilege escalation paths via `iam:SimulatePrincipalPolicy` and run the deep-only checks (`aws-bedrock-011`, `aws-bedrock-012`, which query the Bedrock invocation log group with CloudWatch Logs Insights over the last 7 days, or `--days` on `kosty ai bedrock check-model-sizing` / `check-batch-eligible`; Logs Insights bills per GB scanned). Without it, privilege escalation still runs with pattern matching. A path the simulation explicitly denies (a Deny of the policies, boundary or SCPs) is dropped; one it denies only implicitly is kept, because the simulation runs on resource `*`, which an Allow scoped to some resources does not match as written.
 
@@ -49,6 +50,7 @@ kosty audit --organization --max-workers 10 --max-accounts 6
 kosty audit --output json --regions us-east-1,eu-west-1
 kosty audit --output all --save-to ./reports
 kosty audit --profiles --max-parallel-profiles 5
+kosty audit --fail-on high        # exit 6 if any critical/high finding (CI gate)
 kosty audit --verbose
 kosty audit --organization --verbose --output all
 ```
@@ -866,9 +868,10 @@ a default name replaces an object of that name.
 - `3` - AWS credentials error: no, expired or rejected credentials (an expired SSO login or `aws login` session included, a line break or invalid character in the access key or session token), failed `role_arn` / `aws_profile` (an empty MFA code included); with `--profiles`, in any profile
 - `4` - Permission denied: at least one check was refused by IAM (results are partial)
 - `5` - Service unavailable: an AWS endpoint could not be reached (a TLS failure included: an inspecting proxy, a certificate mismatch; an error of the HTTP client before AWS answered, `HTTPClientError`, but a request header value it refuses: 3 for the access key or session token, 1 for the user agent), or a check / account / the organization listing failed on a timeout, a 5xx (whatever its error code: `InternalServerException`, `ServiceException` ...) or throttling after retries (STS too, also when assuming a role: kosty.yaml `role_arn` or a `~/.aws/config` role), or AWS answered no call of the scan (every check found nothing, hit an unreachable endpoint, a 5xx, a 429 or throttling, or a proxy's page instead of AWS — an HTML 403 / 404 / 407 without AWS request id, an HTML page answered with HTTP 200 without AWS request id (the block page of a TLS-inspecting proxy: Zscaler, Netskope), or a page botocore cannot parse (`ResponseParserError`: a Squid error page, an empty 407) —, and got no other answer from AWS; a check that called no AWS API, such as a global check outside the first region, is no answer; STS aside: no network, AWS down; judged per account with `--organization`, per profile with `--profiles`, Bedrock and SageMaker together for `kosty ai audit`)
+- `6` - Findings threshold met: `kosty audit --fail-on <severity>` was given and the scan, which otherwise succeeded, found at least one finding at or above that severity (CI gate). Opt-in only — without `--fail-on`, findings never change the exit code. A real error (`1`/`3`/`4`/`5`) always wins, since the scan was then incomplete
 - Interrupted: Ctrl-C exits `1` (click prints "Aborted!", except for some rapid repeated Ctrl-C), SIGTERM (`docker stop`, systemd, `kill`) exits `143` (GNU `timeout` reports its own 124 unless `--preserve-status`)
 
-When several apply, `3` wins over `4`, `4` over `5`, and `5` over `1`. Errors a check
+When several apply, `3` wins over `4`, `4` over `5`, and `5` over `1`. Code `6` applies only to an otherwise-successful scan (`0`), so any of `1`/`3`/`4`/`5` takes precedence over it. Errors a check
 contained (it continued with the other resources) are listed as warnings; they never
 make the code `1` or `5` while AWS answered a call of the scan (a partial outage such as one
 region down, `public-exposure` included, one throttled bucket of a listing, Bedrock in a region

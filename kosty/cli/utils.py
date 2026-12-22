@@ -594,7 +594,8 @@ def verbose_notice(verbose, output) -> None:
               f"the {output} report always holds every field.")
 
 
-def exit_with_status(ctx, errors, plugin_errors=(), saved=True, credentials_failed=False, unavailable_failed=False):
+def exit_with_status(ctx, errors, plugin_errors=(), saved=True, credentials_failed=False,
+                     unavailable_failed=False, findings_exceed=False):
     """Exit with the documented code (docs/CLI_REFERENCE.md, "Exit Codes").
 
     Credentials (3) > permission denied (4) > service unavailable (5) >
@@ -602,13 +603,22 @@ def exit_with_status(ctx, errors, plugin_errors=(), saved=True, credentials_fail
     never change the exit code. *credentials_failed*: a profile of
     `audit --profiles` stopped on its credentials (3); *unavailable_failed*: one
     could not reach AWS STS (5, unless a stronger code applies).
+
+    *findings_exceed* is the opt-in `--fail-on` policy: when the scan otherwise
+    succeeded (code 0), findings at or above the chosen severity exit 6. A real
+    error (1/3/4/5) always wins — the scan was incomplete, which matters more
+    than a threshold — so 6 never masks it.
     """
-    from ..core.exit_codes import CREDENTIALS_ERROR, GENERAL_ERROR, SERVICE_UNAVAILABLE, exit_code_for_errors
+    from ..core.exit_codes import (
+        CREDENTIALS_ERROR, FINDINGS_THRESHOLD, GENERAL_ERROR, SERVICE_UNAVAILABLE, exit_code_for_errors,
+    )
     code = CREDENTIALS_ERROR if credentials_failed else exit_code_for_errors(errors)
     if unavailable_failed and code in (0, GENERAL_ERROR):
         code = SERVICE_UNAVAILABLE   # 5 over 1
     if not code and (plugin_errors or saved is False):
         code = GENERAL_ERROR
+    if not code and findings_exceed:
+        code = FINDINGS_THRESHOLD   # only an otherwise-clean scan: 1/3/4/5 win
     if code:
         ctx.exit(code)
 

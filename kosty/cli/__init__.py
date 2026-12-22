@@ -6,7 +6,10 @@ import os
 import sys
 from .. import __version__
 from ..core.config import DEFAULT_MAX_WORKERS
-from ..core.output_formats import ALL_FORMATS, REPORT_FILE_EXTENSIONS, writes_file, prints_console
+from ..core.output_formats import (
+    ALL_FORMATS, REPORT_FILE_EXTENSIONS, writes_file, prints_console,
+    iter_findings, count_findings_at_or_above,
+)
 from .utils import (MAX_WORKERS_RANGE, account_id_option, config_save_to_or_exit, exit_with_status, implied_output,
                     explicit_option, group_args, load_config_or_exit, print_config_error, scanned_regions_or_exit,
                     save_to_notice, session_or_exit, settings_or_exit, verbose_notice, nonempty_save_to,
@@ -106,6 +109,24 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())
 
+
+def _fail_on_exceeded(reporters, fail_on):
+    """Return True and print a stderr line when any reporter has a finding at or
+    above *fail_on* severity; False (and silent) otherwise or when *fail_on* is None.
+
+    The line is informational: `exit_with_status` decides the final code, so a real
+    error still outranks the threshold. Shared by the single-run and --profiles paths.
+    """
+    if not fail_on:
+        return False
+    total = sum(count_findings_at_or_above(iter_findings(r), fail_on) for r in reporters if r is not None)
+    if total:
+        print(f"\n❌ --fail-on {fail_on}: {total} finding(s) at or above {fail_on.upper()} severity",
+              file=sys.stderr)
+        return True
+    return False
+
+
 @cli.command('audit')
 @click.option('--profile', callback=nonempty_option, help='Configuration profile to use')
 @click.option('--organization/--no-organization', default=False,
@@ -129,8 +150,12 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
 @click.option('--debug', is_flag=True, help='Print check execution details, errors, and timing to stderr')
 @click.option('--deep', is_flag=True,
               help='Also run deep-only checks and deep confirmations (SimulatePrincipalPolicy, CloudWatch Logs Insights)')
+@click.option('--fail-on', 'fail_on', default=None,
+              type=click.Choice(['critical', 'high', 'medium', 'low', 'info'], case_sensitive=False),
+              help='Exit 6 when a finding at or above this severity is found (for CI gates). '
+                   'Off by default: findings never change the exit code. Real errors (1/3/4/5) still win.')
 @click.pass_context
-def audit(ctx, profile, organization, region, regions, max_workers, output, save_to, allow_outside_cwd, cross_account_role, org_admin_account_id, profiles, max_parallel_profiles, max_accounts, verbose, debug, deep):
+def audit(ctx, profile, organization, region, regions, max_workers, output, save_to, allow_outside_cwd, cross_account_role, org_admin_account_id, profiles, max_parallel_profiles, max_accounts, verbose, debug, deep, fail_on):
     """Run a full audit across all 32 services (cost + security)."""
     import sys
     from ..core.engine_scanner import EngineScanner
@@ -258,8 +283,11 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         refused = [err for result in runner.results.values() for err in result.get('loader_errors', [])]
         credentials_failed = any(err.get('credentials') for err in runner.errors.values())
         unavailable_failed = any(err.get('unavailable') for err in runner.errors.values())
+        findings_exceed = _fail_on_exceeded(
+            [result.get('reporter') for result in runner.results.values()], fail_on)
         exit_with_status(ctx, scan_errors, plugin_errors=list(runner.errors) + refused, saved=saved,
-                         credentials_failed=credentials_failed, unavailable_failed=unavailable_failed)
+                         credentials_failed=credentials_failed, unavailable_failed=unavailable_failed,
+                         findings_exceed=findings_exceed)
         return
 
     profile_name = profile or ctx.obj.get('profile') or 'default'
@@ -368,8 +396,10 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
             print(f"\n🎉 All reports generated successfully!")
         print(f"📊 Total issues found: {total}")
 
+    findings_exceed = _fail_on_exceeded([reporter], fail_on)
     exit_with_status(ctx, list(getattr(scanner, 'errors', None) or []),
-                     plugin_errors=list(getattr(scanner, 'loader_errors', None) or []), saved=saved)
+                     plugin_errors=list(getattr(scanner, 'loader_errors', None) or []), saved=saved,
+                     findings_exceed=findings_exceed)
 
 @cli.command()
 def version():
