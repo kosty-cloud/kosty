@@ -348,7 +348,7 @@ def test_undefined_alias_is_still_yaml_error(tmp_path):
     ('default:\n  regions: [us-east-1]\nthresholds:\n  idle_days: [1, 2]\n',
      "Invalid threshold 'idle_days': a list of 2 items"),
     ('default:\n  regions: [us-east-1]\n  output: [json]\n',
-     "'output' must be one of console, json, csv, all, junit (got a list of 1 item)"),
+     "'output' must be one of console, json, csv, all, junit, sarif (got a list of 1 item)"),
 ])
 def test_value_named_by_type(tmp_path, text, expected):
     assert _config_error(tmp_path, text) == expected
@@ -361,8 +361,8 @@ def test_value_named_by_type(tmp_path, text, expected):
     ('default:\n  regions: [us-east-1]\nexclude:\n  services: [nope]\n', 'Unknown service: nope'),
     ('default:\n  regions: [us-east-1]\nexclude:\n  arns: [123]\n', 'Invalid ARN: 123'),
     ('default:\n  regions: [us-east-1]\nthresholds:\n  idle_days: abc\n', "Invalid threshold 'idle_days': abc"),
-    ('default:\n  regions: [us-east-1]\n  output: xml\n', "'output' must be one of console, json, csv, all, junit (got 'xml')"),
-    ('default:\n  regions: [us-east-1]\n  output: 5\n', "'output' must be one of console, json, csv, all, junit (got 5)"),
+    ('default:\n  regions: [us-east-1]\n  output: xml\n', "'output' must be one of console, json, csv, all, junit, sarif (got 'xml')"),
+    ('default:\n  regions: [us-east-1]\n  output: 5\n', "'output' must be one of console, json, csv, all, junit, sarif (got 5)"),
     ('default:\n  regions: [us-east-1]\nexclude:\n  accounts: ["12345"]\n',
      "exclude.accounts: '12345' is not a 12-digit AWS account id (quote it in kosty.yaml)"),
 ])
@@ -390,7 +390,7 @@ LONG = 'z' * 5000
     (f'default:\n  regions: [us-east-1]\nthresholds:\n  idle_days: {LONG}\n',
      f"Invalid threshold 'idle_days': {'z' * 200}… (5000 characters)"),
     (f'default:\n  regions: [us-east-1]\n  output: {LONG}\n',
-     f"'output' must be one of console, json, csv, all, junit (got '{'z' * 200}'… (5000 characters))"),
+     f"'output' must be one of console, json, csv, all, junit, sarif (got '{'z' * 200}'… (5000 characters))"),
     (f'default:\n  regions: [us-east-1]\nexclude:\n  accounts: ["{LONG}"]\n',
      f"exclude.accounts: '{'z' * 200}'… (5000 characters) is not a 12-digit AWS account id (quote it in kosty.yaml)"),
     (f'default:\n  regions: [us-east-1]\nexclude:\n  tags: [{{key: {LONG}, value: [a]}}]\n',

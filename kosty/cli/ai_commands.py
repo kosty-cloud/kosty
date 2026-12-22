@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import click
 
 from ..core.models import PRICING_BASIS, PRICING_BASIS_LINE
-from ..core.output_formats import findings_to_junit, writes_file, prints_console
+from ..core.output_formats import findings_to_junit, findings_to_sarif, writes_file, prints_console
 from .utils import (
     AGE_DAYS,
     common_options,
@@ -205,6 +205,16 @@ def _run_combined_ai_audit(ctx, method, output, save_to, profile, organization, 
             print(f"🧪 AI audit JUnit report saved: {dest}")
         except _save_errors() as e:
             print(not_saved_line('JUnit', e), file=sys.stderr)
+            saved = False
+
+    if output == 'sarif':   # additive, explicit — never implied by 'all'
+        filename = f"kosty_ai_{account_id}_{timestamp}.sarif"
+        content = findings_to_sarif(items, datetime.now(timezone.utc))
+        try:
+            dest = _persist_report(content, filename, save_to, 'sarif', allow_outside_cwd, session=session)
+            print(f"🛡️  AI audit SARIF report saved: {dest}")
+        except _save_errors() as e:
+            print(not_saved_line('SARIF', e), file=sys.stderr)
             saved = False
 
     print(f"\n🎯 AI Audit Total: {total} issues (Bedrock + SageMaker)"
