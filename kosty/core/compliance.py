@@ -118,8 +118,10 @@ def apply_to_registry(reg=None) -> int:
         metadata = check['metadata']
         if getattr(metadata, 'compliance_ids', None):
             continue  # a declared mapping wins
-        # Fresh lists per check so findings never share a mutable mapping, and
-        # the type matches Finding.compliance_ids (Dict[str, List[str]]).
+        # Fresh dict + lists so this metadata is independent of the module-level
+        # mapping, and its type matches Finding.compliance_ids (Dict[str,List[str]]).
+        # The engine copies again onto each finding (engine._run_check), so findings
+        # never alias this per-check mapping either.
         metadata.compliance_ids = {fw: list(ctrls) for fw, ctrls in frameworks.items()}
         applied += 1
     return applied
