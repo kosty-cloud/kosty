@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-32 services, 152 checks. "Scope: global" checks run once per scan;
+32 services, 153 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -263,12 +263,13 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-sagemaker-007` | `kosty ai sagemaker check-notebook-root-access` | security | regional | Find notebooks with root access enabled |
 | `aws-sagemaker-008` | `kosty ai sagemaker check-no-inference-components` | cost | regional | Find GPU endpoints not using Inference Components |
 
-### SecretsManager (2 checks)
+### SecretsManager (3 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-secretsmanager-001` | `kosty secretsmanager check-unused` | cost | regional | Find secrets never accessed but billed $0.40/mo |
 | `aws-secretsmanager-002` | `kosty secretsmanager check-no-rotation` | security | regional | Find secrets without automatic rotation enabled |
+| `aws-secretsmanager-003` | — | security | regional | Find secrets with a resource policy allowing public access |
 
 ### SG (6 checks)
 
