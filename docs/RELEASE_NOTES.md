@@ -1,12 +1,31 @@
 # Kosty Release Notes
 
-## Version 3.14.0 — CI/CD-native output, compliance mapping and new checks (in progress)
+## Version 3.14.0 — CI/CD-native output, compliance mapping and new security checks
 
-Work in progress. CI/CD-native output formats, CIS / FSBP compliance mapping and new security
-checks. New options so far: `--fail-on` on `kosty audit` (a severity exit gate); `--baseline` on
-`kosty audit` (suppress known findings); `--write-baseline` on `kosty audit` (snapshot current
-findings); `--framework` on `kosty audit` (print a CIS/FSBP compliance coverage summary). All
-opt-in and backward-compatible.
+A minor, fully backward-compatible release along three axes.
+
+**CI/CD-native output.** Three additive report formats for pipelines — `--output junit` (JUnit XML,
+one failing testcase per finding), `--output sarif` (SARIF 2.1.0 for GitHub code scanning) and
+`--output html` (a self-contained HTML report) — plus a severity exit gate and a baseline so a
+pipeline can fail on what changed, not the backlog. New options: `--fail-on` on `kosty audit`
+(a severity exit gate, new exit code `6`); `--baseline` on `kosty audit` (suppress known findings);
+`--write-baseline` on `kosty audit` (snapshot current findings); `--framework` on `kosty audit`
+(print a CIS/FSBP compliance coverage summary). The default formats (`console`, `json`, `csv`,
+`all`) are unchanged, and `all` still means console+json+csv only — the three new formats are
+always explicit.
+
+**Compliance mapping.** Findings now carry the CIS AWS Foundations Benchmark v3.0.0 and AWS
+Foundational Security Best Practices (FSBP) controls they relate to, and `kosty audit --framework
+cis|fsbp` prints a coverage summary (reported against the controls kosty maps, not the whole
+benchmark). This is a metadata layer: no check logic changed.
+
+**New security checks.** 14 new security checks across existing and five new services (EFS,
+OpenSearch, Redshift, EKS, ECR), covering posture the attack-surface map does not — encryption at
+rest, public resource policies on KMS and Secrets Manager, account-level and detection settings,
+and hardcoded secrets in Lambda environment variables. Every check is read-only and additive.
+
+The per-option and per-check details, and the new IAM permissions a read-only role needs, are in
+the upgrade notes below.
 
 ### Upgrade notes (behaviour changes)
 - **Exit codes:** a new code `6`. `kosty audit --fail-on <severity>` exits 6 when the scan,

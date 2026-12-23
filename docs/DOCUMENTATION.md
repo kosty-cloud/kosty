@@ -2,7 +2,7 @@
 
 ## Overview
 
-Kosty is a read-only CLI that audits AWS accounts for cost waste and security issues — 151 checks across 32 services, plus dedicated commands for attack-surface mapping and AI/ML workload auditing. It runs both high-level audits and individual checks.
+Kosty is a read-only CLI that audits AWS accounts for cost waste and security issues — 167 checks across 37 services, plus dedicated commands for attack-surface mapping and AI/ML workload auditing. It runs both high-level audits and individual checks.
 
 ### What Kosty audits
 - **Cost**: unused resources, oversized instances, idle services
@@ -55,7 +55,7 @@ export AWS_DEFAULT_REGION=us-east-1
 Use IAM roles attached to your EC2 instances for secure, credential-free access.
 
 ### Required Permissions
-Kosty requires read-only permissions across all audited services. The minimum policy below covers all 32 services. It is derived from the boto3 calls in `kosty/providers/aws/services/`; `python scripts/check_iam_policy.py` (and the test suite) fails when a check calls an API this policy does not grant. It grants no `s3:GetObject`, so the auditor cannot read bucket contents, and no `lambda:GetFunction`, so it cannot download function code.
+Kosty requires read-only permissions across all audited services. The minimum policy below covers all 37 services. It is derived from the boto3 calls in `kosty/providers/aws/services/`; `python scripts/check_iam_policy.py` (and the test suite) fails when a check calls an API this policy does not grant. It grants no `s3:GetObject`, so the auditor cannot read bucket contents, and no `lambda:GetFunction`, so it cannot download function code.
 
 ```json
 {
@@ -211,7 +211,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
 
 The three statements:
 
-- `KostyReadOnlyAudit`: metadata reads for the 32 services. Actions are listed one by one
+- `KostyReadOnlyAudit`: metadata reads for the 37 services. Actions are listed one by one
   for the services whose wildcards would also read data (EC2 `DescribeInstanceAttribute`
   returns user data, Bedrock `Get*` agent sessions, SSM `List*` command output, WAF
   `GetSampledRequests` request samples, CloudTrail `GetQueryResults` events).
@@ -510,7 +510,7 @@ Kosty validates Organizations access before scanning and reports:
 
 ### Global Commands
 ```bash
-kosty audit                    # Scan all 32 services
+kosty audit                    # Scan all 37 services
 kosty audit --organization    # Organization-wide scan
 ```
 
