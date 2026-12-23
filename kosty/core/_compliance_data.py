@@ -82,6 +82,7 @@ CONTROLS = {
         'RDS.11': 'RDS DB instances should have automatic backups enabled',
         'RDS.13': 'RDS automatic minor version upgrades should be enabled',
         'RDS.25': 'RDS database instances should use a custom administrator username',
+        'Redshift.10': 'Redshift clusters should be encrypted at rest',
         'S3.1': 'S3 general purpose buckets should have block public access settings enabled',
         'S3.2': 'S3 general purpose buckets should block public read access',
         'S3.3': 'S3 general purpose buckets should block public write access',
@@ -144,6 +145,7 @@ COMPLIANCE_MAP = {
     'aws-rds-010': {'FSBP': ('RDS.25',)},
     'aws-rds-012': {'FSBP': ('RDS.11',)},
     'aws-rds-014': {'CIS': ('2.3.2',), 'FSBP': ('RDS.13',)},
+    'aws-redshift-001': {'FSBP': ('Redshift.10',)},
     'aws-s3-004': {'CIS': ('2.1.4',), 'FSBP': ('S3.2',)},
     'aws-s3-005': {'CIS': ('2.1.4',), 'FSBP': ('S3.3',)},
     'aws-s3-008': {'FSBP': ('S3.9',)},
@@ -163,4 +165,4 @@ COMPLIANCE_MAP = {
 }
 
 # SHA-256 of the normalised map (see scripts/generate_compliance_map.py:map_digest)
-MAP_DIGEST = '20e6f568b27c13078450a2fcde28abdd84752477d62f1f0777c53c35f254ac59'
+MAP_DIGEST = '93151d6360ec87b21095c04b817a8fe3bed4878704e5428b445b6c82955bc119'
