@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-36 services, 164 checks. "Scope: global" checks run once per scan;
+37 services, 166 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -117,6 +117,13 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-ec2-011` | `kosty ec2 check-unencrypted-ebs` | security | regional | Find instances with unencrypted EBS volumes |
 | `aws-ec2-012` | `kosty ec2 check-no-recent-backup` | security | regional | Find instances with no recent AMI backup |
 | `aws-ec2-013` | — | security | regional | Find instances that are both IMDSv1 and oversized |
+
+### ECR (2 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-ecr-001` | — | security | regional | Find ECR repositories without scan-on-push |
+| `aws-ecr-002` | — | security | regional | Find ECR repositories with mutable image tags |
 
 ### ECS (2 checks)
 

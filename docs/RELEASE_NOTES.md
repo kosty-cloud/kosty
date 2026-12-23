@@ -78,6 +78,10 @@ opt-in and backward-compatible.
     code execution in it can drop tools and persist. Flagged MEDIUM, per container. Maps to FSBP
     ECS.5. (ecs-001's task-definition target collection is now shared via a helper; behaviour
     unchanged.)
+  - `aws-ecr-001` (ECR, new service) — a private repository without scan-on-push; images are not
+    checked for known CVEs when pushed. Flagged MEDIUM. Maps to FSBP ECR.1.
+  - `aws-ecr-002` (ECR) — a private repository with mutable image tags; a tag can be repointed to a
+    different image, so a pulled tag may not be the reviewed one. Flagged LOW. Maps to FSBP ECR.2.
 - **New IAM permissions (3.14):** actions the 3.13.1 policy did not grant, added to the documented
   policy; a role built from the old policy needs them or the check records an AccessDenied (exit 4).
   - `kms:GetKeyPolicy`, read once per customer-managed key, for kms-002.
@@ -85,6 +89,7 @@ opt-in and backward-compatible.
   - `elasticfilesystem:DescribeFileSystems`, for the new EFS checks (efs-001).
   - `ec2:GetEbsEncryptionByDefault`, read once per region, for ebs-008.
   - `route53:GetDNSSEC`, read once per public hosted zone, for route53-002.
+  - `ecr:DescribeRepositories`, for the new ECR checks (ecr-001, ecr-002).
 
 ## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
 
