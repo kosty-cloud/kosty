@@ -116,7 +116,7 @@ Regression tests added in 3.7.0, one file per fix:
 
 ## What is NOT covered
 
-- **Not every branch of every check.** All 151 checks run in the contract test
+- **Not every branch of every check.** All 152 checks run in the contract test
   (`tests/contract.py`, synthetic inventory), and every CRITICAL / HIGH branch has a
   positive and a negative case; lower-severity branches are covered by sample.
 - **No live AWS.** Nothing here contacts a real account, region, or endpoint.
@@ -195,7 +195,7 @@ the botocore output shapes:
   (by default `Complete` with `[1.0]`, or `[]` in `empty` mode); `calls` lists
   every (service, operation) made.
 
-It takes about a second for all 151 checks. It would have caught the 3.7.0
+It takes about a second for all 152 checks. It would have caught the 3.7.0
 SSM bug (`describe_instance_patch_states` without `InstanceIds`). Behaviour
 (is the finding right?) is tested separately: `tests/checks/` holds positive /
 negative cases for the CRITICAL and HIGH checks.
