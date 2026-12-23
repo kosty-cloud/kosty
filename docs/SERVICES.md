@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-33 services, 157 checks. "Scope: global" checks run once per scan;
+33 services, 158 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -144,11 +144,12 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-elasticache-001` | `kosty elasticache check-no-encryption-at-rest` | security | regional | Find Redis and Valkey clusters without encryption at rest (Memcached has none) |
 | `aws-elasticache-002` | `kosty elasticache check-no-encryption-in-transit` | security | regional | Find Redis, Valkey and Memcached clusters without encryption in transit |
 
-### GuardDuty (1 check)
+### GuardDuty (2 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-guardduty-001` | `kosty guardduty check-enabled` | security | regional | Verify GuardDuty threat detection is enabled |
+| `aws-guardduty-002` | — | security | regional | Find GuardDuty detectors with recommended protection plans disabled |
 
 ### IAM (18 checks)
 
