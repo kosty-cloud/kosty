@@ -107,6 +107,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "elasticloadbalancing:Describe*",
                 "elasticloadbalancing:ListProxyWafAssociations",
                 "route53:List*",
+                "route53:GetDNSSEC",
                 "cloudwatch:Describe*",
                 "cloudwatch:List*",
                 "cloudwatch:GetMetricStatistics",

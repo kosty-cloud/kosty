@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-33 services, 158 checks. "Scope: global" checks run once per scan;
+33 services, 159 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -236,11 +236,12 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-rds-015` | `kosty rds check-no-event-subscriptions` | security | regional | Find missing RDS event subscriptions |
 | `aws-rds-016` | `kosty rds check-no-ssl` | security | regional | Find databases without SSL enforcement |
 
-### Route53 (1 check)
+### Route53 (2 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-route53-001` | `kosty route53 check-empty-zones` | cost | global | Find hosted zones with no record sets beyond NS/SOA |
+| `aws-route53-002` | — | security | global | Find public hosted zones without DNSSEC signing |
 
 ### S3 (13 checks)
 
