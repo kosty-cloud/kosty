@@ -66,6 +66,9 @@ opt-in and backward-compatible.
   - `aws-config-002` (Config) — a recording AWS Config recorder that covers only a subset of
     resource types (`recordingGroup.allSupported` false), leaving blind spots; flagged LOW.
     config-001 already reports a region with no recorder or one not recording.
+  - `aws-opensearch-001` (OpenSearch, new service) — a domain without encryption at rest; flagged
+    HIGH (cannot be enabled in place). Maps to FSBP Opensearch.1. Complements aws-exposure-001,
+    which flags only publicly-reachable domains.
 - **New IAM permissions (3.14):** actions the 3.13.1 policy did not grant, added to the documented
   policy; a role built from the old policy needs them or the check records an AccessDenied (exit 4).
   - `kms:GetKeyPolicy`, read once per customer-managed key, for kms-002.
