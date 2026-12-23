@@ -71,6 +71,9 @@ opt-in and backward-compatible.
     which flags only publicly-reachable domains.
   - `aws-redshift-001` (Redshift, new service) — a cluster without encryption at rest; flagged HIGH.
     Maps to FSBP Redshift.10. Complements aws-exposure-001 (which flags only public clusters).
+  - `aws-eks-001` (EKS, new service) — a cluster whose control-plane audit logging is not enabled;
+    Kubernetes API activity is then untraceable. Flagged MEDIUM. Maps to FSBP EKS.8. Complements
+    aws-exposure-001 (which annotates logging only for public-endpoint clusters).
 - **New IAM permissions (3.14):** actions the 3.13.1 policy did not grant, added to the documented
   policy; a role built from the old policy needs them or the check records an AccessDenied (exit 4).
   - `kms:GetKeyPolicy`, read once per customer-managed key, for kms-002.

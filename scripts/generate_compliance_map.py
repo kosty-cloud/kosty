@@ -86,6 +86,7 @@ CONTROLS = {
         'DynamoDB.6': 'DynamoDB tables should have deletion protection enabled',
         'ECS.4': 'ECS containers should run as non-privileged',
         'EFS.1': 'Elastic File System should be configured to encrypt file data at-rest using AWS KMS',
+        'EKS.8': 'EKS clusters should have audit logging enabled',
         'EC2.1': 'Amazon EBS snapshots should not be configured to be publicly restorable',
         'EC2.2': 'VPC default security groups should not allow inbound or outbound traffic',
         'EC2.3': 'Attached Amazon EBS volumes should be encrypted at-rest',
@@ -187,6 +188,7 @@ RAW_MAP = {
     'aws-ebs-008': {'CIS': ['2.2.1'], 'FSBP': ['EC2.7']},          # EBS encryption by default (account)
     'aws-opensearch-001': {'FSBP': ['Opensearch.1']},             # OpenSearch encryption at rest
     'aws-redshift-001': {'FSBP': ['Redshift.10']},                # Redshift encryption at rest
+    'aws-eks-001': {'FSBP': ['EKS.8']},                           # EKS control-plane audit logging
     'aws-kms-001': {'CIS': ['3.6']},                              # CMK rotation (no FSBP control)
     'aws-kms-002': {'FSBP': ['KMS.5']},                           # public key policy
     'aws-guardduty-001': {'FSBP': ['GuardDuty.1']},
