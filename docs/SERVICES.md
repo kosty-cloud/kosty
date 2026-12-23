@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-36 services, 163 checks. "Scope: global" checks run once per scan;
+36 services, 164 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -118,11 +118,12 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-ec2-012` | `kosty ec2 check-no-recent-backup` | security | regional | Find instances with no recent AMI backup |
 | `aws-ec2-013` | — | security | regional | Find instances that are both IMDSv1 and oversized |
 
-### ECS (1 check)
+### ECS (2 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-ecs-001` | `kosty ecs check-privileged` | security | regional | Find task definitions with privileged containers |
+| `aws-ecs-002` | — | security | regional | Find ECS containers with a writable root filesystem |
 
 ### EFS (1 check)
 
