@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-37 services, 166 checks. "Scope: global" checks run once per scan;
+37 services, 167 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -196,7 +196,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-kms-001` | `kosty kms check-no-rotation` | security | regional | Find customer-managed keys without automatic rotation |
 | `aws-kms-002` | — | security | regional | Find KMS keys whose key policy allows public access |
 
-### Lambda (5 checks)
+### Lambda (6 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
@@ -205,6 +205,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-lambda-003` | `kosty lambda check-outdated-runtime` | security | regional | Find functions using outdated runtimes |
 | `aws-lambda-004` | `kosty lambda check-over-provisioned` | cost | regional | Find over-provisioned Lambda memory |
 | `aws-lambda-005` | `kosty lambda check-long-timeout` | security | regional | Find functions with timeout >5 minutes |
+| `aws-lambda-006` | — | security | regional | Find hardcoded secrets in Lambda environment variables |
 
 ### LB (6 checks)
 

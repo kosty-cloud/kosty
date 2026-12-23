@@ -82,6 +82,10 @@ opt-in and backward-compatible.
     checked for known CVEs when pushed. Flagged MEDIUM. Maps to FSBP ECR.1.
   - `aws-ecr-002` (ECR) — a private repository with mutable image tags; a tag can be repointed to a
     different image, so a pulled tag may not be the reviewed one. Flagged LOW. Maps to FSBP ECR.2.
+  - `aws-lambda-006` (Lambda) — an AWS access key (AKIA/ASIA) or a PEM private key hardcoded in a
+    plaintext environment variable; flagged CRITICAL. Only unambiguous secret *material in the
+    value* is matched (variable names are never used to guess), and the offending variable names are
+    reported, never their values.
 - **New IAM permissions (3.14):** actions the 3.13.1 policy did not grant, added to the documented
   policy; a role built from the old policy needs them or the check records an AccessDenied (exit 4).
   - `kms:GetKeyPolicy`, read once per customer-managed key, for kms-002.
