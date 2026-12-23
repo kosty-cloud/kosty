@@ -61,6 +61,7 @@ CONTROLS = {
         'EC2.19': 'Security groups should not allow unrestricted access to ports with high risk',
         'ECS.4': 'ECS containers should run as non-privileged',
         'EFS.1': 'Elastic File System should be configured to encrypt file data at-rest using AWS KMS',
+        'EKS.8': 'EKS clusters should have audit logging enabled',
         'ELB.1': 'Application Load Balancer should be configured to redirect all HTTP requests to HTTPS',
         'ELB.5': 'Application and Classic Load Balancers logging should be enabled',
         'ELB.17': 'Application and Network Load Balancers with listeners should use recommended security policies',
@@ -119,6 +120,7 @@ COMPLIANCE_MAP = {
     'aws-ec2-011': {'FSBP': ('EC2.3',)},
     'aws-ecs-001': {'FSBP': ('ECS.4',)},
     'aws-efs-001': {'CIS': ('2.4.1',), 'FSBP': ('EFS.1',)},
+    'aws-eks-001': {'FSBP': ('EKS.8',)},
     'aws-elasticache-001': {'FSBP': ('ElastiCache.4',)},
     'aws-elasticache-002': {'FSBP': ('ElastiCache.5',)},
     'aws-guardduty-001': {'FSBP': ('GuardDuty.1',)},
@@ -165,4 +167,4 @@ COMPLIANCE_MAP = {
 }
 
 # SHA-256 of the normalised map (see scripts/generate_compliance_map.py:map_digest)
-MAP_DIGEST = '93151d6360ec87b21095c04b817a8fe3bed4878704e5428b445b6c82955bc119'
+MAP_DIGEST = '0fe599d751d7649930b917f52d90dda9398ce9f29faab846a699c961d6a08a33'

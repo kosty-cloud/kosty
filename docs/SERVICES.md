@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-35 services, 162 checks. "Scope: global" checks run once per scan;
+36 services, 163 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -137,6 +137,12 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-eip-001` | `kosty eip check-unattached` | cost | regional | Find Elastic IPs not attached to any instance |
 | `aws-eip-002` | `kosty eip check-stopped-instance` | cost | regional | Find EIPs attached to stopped instances |
 | `aws-eip-003` | `kosty eip check-dangerous-sg` | security | regional | Find EIPs on instances with dangerous SG rules |
+
+### EKS (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-eks-001` | — | security | regional | Find EKS clusters without control-plane audit logging |
 
 ### ElastiCache (2 checks)
 
