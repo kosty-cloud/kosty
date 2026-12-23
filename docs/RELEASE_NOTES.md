@@ -55,11 +55,15 @@ opt-in and backward-compatible.
     flagged LOW.
   - `aws-efs-001` (EFS, new service) — an Elastic File System not encrypted at rest; flagged HIGH
     (encryption cannot be enabled after creation). Maps to CIS 2.4.1 and FSBP EFS.1.
+  - `aws-ebs-008` (EBS) — a region where EBS encryption by default is disabled; a new volume made
+    without an explicit encryption flag is then unencrypted. Flagged MEDIUM, once per affected
+    region. Maps to CIS 2.2.1 and FSBP EC2.7.
 - **New IAM permissions (3.14):** actions the 3.13.1 policy did not grant, added to the documented
   policy; a role built from the old policy needs them or the check records an AccessDenied (exit 4).
   - `kms:GetKeyPolicy`, read once per customer-managed key, for kms-002.
   - `secretsmanager:GetResourcePolicy`, read once per secret, for secretsmanager-003.
   - `elasticfilesystem:DescribeFileSystems`, for the new EFS checks (efs-001).
+  - `ec2:GetEbsEncryptionByDefault`, read once per region, for ebs-008.
 
 ## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
 
