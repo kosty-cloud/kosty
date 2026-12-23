@@ -207,7 +207,7 @@ def _receiver_name(node: ast.AST):
 _API_VERB = re.compile(r'^(describe|list|get|batch_get|head|lookup|search|query|scan|simulate)_[a-z0-9_]+$')
 # Parameters that are not AWS clients.
 _NOT_CLIENTS = {'self', 'cls', 'session', 'config_manager', 'kwargs', 'snap', 'reporter', 'registry',
-                'loader', 'engine', 'scanner', 'ctx', 'manager', 'item', 'finding', 'perms'}
+                'reg', 'loader', 'engine', 'scanner', 'ctx', 'manager', 'item', 'finding', 'perms'}
 
 
 def _looks_like_unresolved_client_call(node: ast.Call, params: Set[str]) -> bool:

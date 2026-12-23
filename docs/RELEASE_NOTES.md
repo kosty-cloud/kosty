@@ -25,6 +25,14 @@ findings). All opt-in and backward-compatible.
   row per finding, inlined CSS, no external fonts/scripts/network) to open or archive anywhere.
   These are explicit and never part of `--output all`. `console`, `json`, `csv` and `all` are
   unchanged (same content, extensions and S3 content types).
+- **Compliance mapping (metadata):** findings produced by a check that maps to the CIS AWS
+  Foundations Benchmark v3.0.0 or the AWS Foundational Security Best Practices (FSBP) now carry a
+  `compliance_ids` field — `{"CIS": [...], "FSBP": [...]}` of control ids — which appears in JSON
+  reports. This is additive: it is extra data on findings that were already reported, no existing
+  field, finding, severity or exit behaviour changes, and a check that maps to nothing is
+  untouched. The mapping is curated (a check is mapped only where it clearly tests a control),
+  generated and validated by `scripts/generate_compliance_map.py` like the EC2 price table. The
+  `--framework cis|fsbp` selector and coverage summary build on this layer.
 
 ## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
 
