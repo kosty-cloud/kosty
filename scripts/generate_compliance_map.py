@@ -88,6 +88,8 @@ CONTROLS = {
         'ECS.5': 'ECS containers should be limited to read-only access to root filesystems',
         'EFS.1': 'Elastic File System should be configured to encrypt file data at-rest using AWS KMS',
         'EKS.8': 'EKS clusters should have audit logging enabled',
+        'ECR.1': 'ECR private repositories should have image scanning configured',
+        'ECR.2': 'ECR private repositories should have tag immutability configured',
         'EC2.1': 'Amazon EBS snapshots should not be configured to be publicly restorable',
         'EC2.2': 'VPC default security groups should not allow inbound or outbound traffic',
         'EC2.3': 'Attached Amazon EBS volumes should be encrypted at-rest',
@@ -191,6 +193,8 @@ RAW_MAP = {
     'aws-redshift-001': {'FSBP': ['Redshift.10']},                # Redshift encryption at rest
     'aws-eks-001': {'FSBP': ['EKS.8']},                           # EKS control-plane audit logging
     'aws-ecs-002': {'FSBP': ['ECS.5']},                           # ECS read-only root filesystem
+    'aws-ecr-001': {'FSBP': ['ECR.1']},                           # ECR scan on push
+    'aws-ecr-002': {'FSBP': ['ECR.2']},                           # ECR tag immutability
     'aws-kms-001': {'CIS': ['3.6']},                              # CMK rotation (no FSBP control)
     'aws-kms-002': {'FSBP': ['KMS.5']},                           # public key policy
     'aws-guardduty-001': {'FSBP': ['GuardDuty.1']},

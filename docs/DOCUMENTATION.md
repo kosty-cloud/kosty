@@ -80,6 +80,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "ec2:DescribeVpcs",
                 "ec2:GetSnapshotBlockPublicAccessState",
                 "ec2:GetEbsEncryptionByDefault",
+                "ecr:DescribeRepositories",
                 "rds:Describe*",
                 "s3:ListAllMyBuckets",
                 "s3:ListBucket",
