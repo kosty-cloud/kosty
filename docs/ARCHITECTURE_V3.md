@@ -48,7 +48,7 @@ Kosty v3 is a plugin-based scan engine. Each check is an independent Python func
           │
 ┌─────────▼──────────────────────────────────────────┐
 │              Registered Checks                       │
-│  151 native checks across 32 services               │
+│  167 native checks across 37 services               │
 └─────────────────────────────────────────────────────┘
 ```
 
@@ -306,7 +306,7 @@ missing is an error) and `python scripts/check_iam_policy.py`
 
 ## Current State (v3.13.1)
 
-- **151 native plugin checks** across 32 services
+- **167 native plugin checks** across 37 services
 - **CLI fully wired to engine** — zero legacy execution paths. `kosty audit` uses `ScanEngine.run()`; every per-service command (and `kosty ai …`) uses `ScanEngine.run_service()`. There is a single executor and a single file-write path (`StorageManager`).
 - **1 STS call per scan** via `session_utils.get_account_id()` cache; one IAM
   `GetAccountAuthorizationDetails` snapshot per account, CloudWatch `GetMetricData` in batches of 500,
