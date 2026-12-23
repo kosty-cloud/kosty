@@ -54,6 +54,7 @@ CONTROLS = {
         '1.15': 'IAM users should not have IAM policies attached',
         '2.1.2': 'S3 general purpose buckets should have MFA delete enabled',
         '2.1.4': 'S3 general purpose buckets should have block public access settings enabled',
+        '2.2.1': 'EBS default encryption should be enabled',
         '2.3.1': 'RDS DB instances should have encryption at-rest enabled',
         '2.3.2': 'RDS automatic minor version upgrades should be enabled',
         '2.3.3': 'RDS DB Instances should prohibit public access, as determined by the '
@@ -89,6 +90,7 @@ CONTROLS = {
         'EC2.2': 'VPC default security groups should not allow inbound or outbound traffic',
         'EC2.3': 'Attached Amazon EBS volumes should be encrypted at-rest',
         'EC2.6': 'VPC flow logging should be enabled in all VPCs',
+        'EC2.7': 'EBS default encryption should be enabled',
         'EC2.8': 'EC2 instances should use Instance Metadata Service Version 2 (IMDSv2)',
         'EC2.9': 'Amazon EC2 instances should not have a public IPv4 address',
         'EC2.19': 'Security groups should not allow unrestricted access to ports with high risk',
@@ -180,6 +182,7 @@ RAW_MAP = {
     'aws-config-001': {'CIS': ['3.3'], 'FSBP': ['Config.1']},
     'aws-dynamodb-002': {'FSBP': ['DynamoDB.6']},                  # deletion protection
     'aws-efs-001': {'CIS': ['2.4.1'], 'FSBP': ['EFS.1']},          # EFS encryption at rest
+    'aws-ebs-008': {'CIS': ['2.2.1'], 'FSBP': ['EC2.7']},          # EBS encryption by default (account)
     'aws-kms-001': {'CIS': ['3.6']},                              # CMK rotation (no FSBP control)
     'aws-kms-002': {'FSBP': ['KMS.5']},                           # public key policy
     'aws-guardduty-001': {'FSBP': ['GuardDuty.1']},

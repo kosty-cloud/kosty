@@ -25,6 +25,7 @@ CONTROLS = {
         '1.15': 'IAM users should not have IAM policies attached',
         '2.1.2': 'S3 general purpose buckets should have MFA delete enabled',
         '2.1.4': 'S3 general purpose buckets should have block public access settings enabled',
+        '2.2.1': 'EBS default encryption should be enabled',
         '2.3.1': 'RDS DB instances should have encryption at-rest enabled',
         '2.3.2': 'RDS automatic minor version upgrades should be enabled',
         '2.3.3': 'RDS DB Instances should prohibit public access, as determined by the PubliclyAccessible configuration',
@@ -54,6 +55,7 @@ CONTROLS = {
         'EC2.2': 'VPC default security groups should not allow inbound or outbound traffic',
         'EC2.3': 'Attached Amazon EBS volumes should be encrypted at-rest',
         'EC2.6': 'VPC flow logging should be enabled in all VPCs',
+        'EC2.7': 'EBS default encryption should be enabled',
         'EC2.8': 'EC2 instances should use Instance Metadata Service Version 2 (IMDSv2)',
         'EC2.9': 'Amazon EC2 instances should not have a public IPv4 address',
         'EC2.19': 'Security groups should not allow unrestricted access to ports with high risk',
@@ -106,6 +108,7 @@ COMPLIANCE_MAP = {
     'aws-dynamodb-002': {'FSBP': ('DynamoDB.6',)},
     'aws-ebs-004': {'FSBP': ('EC2.3',)},
     'aws-ebs-005': {'FSBP': ('EC2.1',)},
+    'aws-ebs-008': {'CIS': ('2.2.1',), 'FSBP': ('EC2.7',)},
     'aws-ec2-005': {'CIS': ('5.2',), 'FSBP': ('EC2.19',)},
     'aws-ec2-006': {'CIS': ('5.2',), 'FSBP': ('EC2.19',)},
     'aws-ec2-007': {'FSBP': ('EC2.19',)},
@@ -158,4 +161,4 @@ COMPLIANCE_MAP = {
 }
 
 # SHA-256 of the normalised map (see scripts/generate_compliance_map.py:map_digest)
-MAP_DIGEST = '6d983c676ba0a9930fdf90c5906e7a47a3d8fe13fb8bf7bd80a609b71c542e71'
+MAP_DIGEST = '92bcece0e724b3705338045a1fa817bebb0f8b24ac46de8a7e4bda4a6fb0ab72'
