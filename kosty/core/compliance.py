@@ -21,6 +21,12 @@ from kosty.core import _compliance_data as _data
 #: Canonical framework keys, in display order.
 FRAMEWORKS: Tuple[str, ...] = ('CIS', 'FSBP')
 
+#: Human-readable framework names for report headings.
+FRAMEWORK_LABELS = {
+    'CIS': f'CIS AWS Foundations Benchmark v{_data.CIS_VERSION}',
+    'FSBP': 'AWS Foundational Security Best Practices',
+}
+
 #: Accepted spellings on the command line -> canonical key.
 _ALIASES = {
     'cis': 'CIS',
@@ -142,8 +148,44 @@ def coverage(findings, framework: str) -> Dict[str, Dict]:
             'findings': 0,
         }
     for f in findings:
-        ids = getattr(f, 'compliance_ids', None) or {}
+        ids = _compliance_ids_of(f)
         for ctrl in ids.get(canon, ()):  # only count controls in the denominator
             if ctrl in report:
                 report[ctrl]['findings'] += 1
     return report
+
+
+def _compliance_ids_of(finding) -> Dict[str, List[str]]:
+    """The compliance_ids of a finding, whether it is a Finding object or a
+    serialised finding dict (reporter output carries dicts). Empty when absent."""
+    if isinstance(finding, dict):
+        return finding.get('compliance_ids') or {}
+    return getattr(finding, 'compliance_ids', None) or {}
+
+
+def coverage_report_lines(findings, framework: str, verbose: bool = False) -> List[str]:
+    """Human-readable coverage summary lines for *framework* over *findings*.
+
+    The denominator is the controls kosty maps (see ``coverage``); the heading
+    says so, so the figure is never mistaken for whole-benchmark coverage.
+    Flagged controls are listed with their finding count; clean ones are
+    summarised as a count unless *verbose*. Returns [] for an unknown framework.
+    """
+    canon = canonical_framework(framework)
+    if canon is None:
+        return []
+    cov = coverage(findings, canon)
+    flagged = [(c, v) for c, v in cov.items() if v['findings']]
+    clean = [c for c, v in cov.items() if not v['findings']]
+    width = max((len(c) for c in cov), default=0)
+    label = FRAMEWORK_LABELS[canon]
+    lines = [
+        f"🧭 {label} — coverage of the {len(cov)} control(s) kosty maps",
+        f"   {len(flagged)} with findings, {len(clean)} clean in this scan",
+    ]
+    for ctrl, v in flagged:
+        lines.append(f"   ✗ {ctrl:<{width}}  {v['title']}  ({v['findings']})")
+    if verbose:
+        for ctrl in clean:
+            lines.append(f"   ✓ {ctrl:<{width}}  {cov[ctrl]['title']}")
+    return lines

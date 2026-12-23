@@ -5,7 +5,8 @@
 Work in progress. CI/CD-native output formats, CIS / FSBP compliance mapping and new security
 checks. New options so far: `--fail-on` on `kosty audit` (a severity exit gate); `--baseline` on
 `kosty audit` (suppress known findings); `--write-baseline` on `kosty audit` (snapshot current
-findings). All opt-in and backward-compatible.
+findings); `--framework` on `kosty audit` (print a CIS/FSBP compliance coverage summary). All
+opt-in and backward-compatible.
 
 ### Upgrade notes (behaviour changes)
 - **Exit codes:** a new code `6`. `kosty audit --fail-on <severity>` exits 6 when the scan,
@@ -31,8 +32,13 @@ findings). All opt-in and backward-compatible.
   reports. This is additive: it is extra data on findings that were already reported, no existing
   field, finding, severity or exit behaviour changes, and a check that maps to nothing is
   untouched. The mapping is curated (a check is mapped only where it clearly tests a control),
-  generated and validated by `scripts/generate_compliance_map.py` like the EC2 price table. The
-  `--framework cis|fsbp` selector and coverage summary build on this layer.
+  generated and validated by `scripts/generate_compliance_map.py` like the EC2 price table.
+- **Compliance coverage summary:** `kosty audit --framework cis|fsbp` prints, after the scan, a
+  coverage summary for the chosen framework — CIS AWS Foundations Benchmark v3.0.0 or AWS FSBP —
+  grouping the scan's findings by the control they map to. The denominator is the controls kosty
+  maps (stated in the heading), never the whole benchmark, so the figure is honest. Opt-in: with
+  no `--framework`, output is unchanged. The summary prints whatever `--output` is set (JSON still
+  goes to its file). Works with `--profiles` (findings aggregated across accounts).
 
 ## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
 
