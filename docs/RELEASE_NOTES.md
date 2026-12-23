@@ -53,10 +53,13 @@ opt-in and backward-compatible.
   - `aws-dynamodb-003` (DynamoDB) — table encrypted with the AWS owned key rather than AWS KMS (no
     `SSEType` KMS): its key use is not in your CloudTrail and the key cannot be scoped or disabled;
     flagged LOW.
+  - `aws-efs-001` (EFS, new service) — an Elastic File System not encrypted at rest; flagged HIGH
+    (encryption cannot be enabled after creation). Maps to CIS 2.4.1 and FSBP EFS.1.
 - **New IAM permissions (3.14):** actions the 3.13.1 policy did not grant, added to the documented
   policy; a role built from the old policy needs them or the check records an AccessDenied (exit 4).
   - `kms:GetKeyPolicy`, read once per customer-managed key, for kms-002.
   - `secretsmanager:GetResourcePolicy`, read once per secret, for secretsmanager-003.
+  - `elasticfilesystem:DescribeFileSystems`, for the new EFS checks (efs-001).
 
 ## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
 
