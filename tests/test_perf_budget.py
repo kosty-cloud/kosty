@@ -42,9 +42,9 @@ def full_audit():
     from kosty.core.registry import registry
     from pathlib import Path
     services = Path(__file__).resolve().parents[1] / 'kosty' / 'providers' / 'aws' / 'services'
-    if len(registry.get_checks_by_provider('aws')) < 159:  # another test cleared the registry
+    if len(registry.get_checks_by_provider('aws')) < 160:  # another test cleared the registry
         PluginLoader().load_directory(str(services))
-    assert len(registry.get_checks_by_provider('aws')) == 159
+    assert len(registry.get_checks_by_provider('aws')) == 160
     with no_sleep(), FakeAWS('many', n=5, credentials=True) as aws:
         result = ScanEngine(max_workers=8).run(aws.session, ['us-east-1'], deep=True)
     return aws.calls, result
