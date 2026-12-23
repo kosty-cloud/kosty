@@ -74,6 +74,10 @@ opt-in and backward-compatible.
   - `aws-eks-001` (EKS, new service) — a cluster whose control-plane audit logging is not enabled;
     Kubernetes API activity is then untraceable. Flagged MEDIUM. Maps to FSBP EKS.8. Complements
     aws-exposure-001 (which annotates logging only for public-endpoint clusters).
+  - `aws-ecs-002` (ECS) — a container whose root filesystem is writable (no `readonlyRootFilesystem`);
+    code execution in it can drop tools and persist. Flagged MEDIUM, per container. Maps to FSBP
+    ECS.5. (ecs-001's task-definition target collection is now shared via a helper; behaviour
+    unchanged.)
 - **New IAM permissions (3.14):** actions the 3.13.1 policy did not grant, added to the documented
   policy; a role built from the old policy needs them or the check records an AccessDenied (exit 4).
   - `kms:GetKeyPolicy`, read once per customer-managed key, for kms-002.
