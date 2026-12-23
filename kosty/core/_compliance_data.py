@@ -59,6 +59,8 @@ CONTROLS = {
         'EC2.8': 'EC2 instances should use Instance Metadata Service Version 2 (IMDSv2)',
         'EC2.9': 'Amazon EC2 instances should not have a public IPv4 address',
         'EC2.19': 'Security groups should not allow unrestricted access to ports with high risk',
+        'ECR.1': 'ECR private repositories should have image scanning configured',
+        'ECR.2': 'ECR private repositories should have tag immutability configured',
         'ECS.4': 'ECS containers should run as non-privileged',
         'ECS.5': 'ECS containers should be limited to read-only access to root filesystems',
         'EFS.1': 'Elastic File System should be configured to encrypt file data at-rest using AWS KMS',
@@ -119,6 +121,8 @@ COMPLIANCE_MAP = {
     'aws-ec2-008': {'FSBP': ('EC2.9',)},
     'aws-ec2-010': {'CIS': ('5.6',), 'FSBP': ('EC2.8',)},
     'aws-ec2-011': {'FSBP': ('EC2.3',)},
+    'aws-ecr-001': {'FSBP': ('ECR.1',)},
+    'aws-ecr-002': {'FSBP': ('ECR.2',)},
     'aws-ecs-001': {'FSBP': ('ECS.4',)},
     'aws-ecs-002': {'FSBP': ('ECS.5',)},
     'aws-efs-001': {'CIS': ('2.4.1',), 'FSBP': ('EFS.1',)},
@@ -169,4 +173,4 @@ COMPLIANCE_MAP = {
 }
 
 # SHA-256 of the normalised map (see scripts/generate_compliance_map.py:map_digest)
-MAP_DIGEST = '3c58d204bc3aac3ce2be55ab023684059da00846510b47dd12a0e3595c345c35'
+MAP_DIGEST = 'a306d1bb08a6ebc43bdb3b682756fb494fa2c4b97df0f75b58dd1b79d643adfb'
