@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-33 services, 160 checks. "Scope: global" checks run once per scan;
+34 services, 161 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -209,6 +209,12 @@ the others run in every scanned region. `--deep` marks checks that only run with
 |----------|-------------|------|-------|-------------|
 | `aws-nat-001` | `kosty nat check-zero-traffic` | cost | regional | Find NAT Gateways with zero traffic |
 | `aws-nat-002` | `kosty nat check-redundant` | cost | regional | Find redundant NAT Gateways in same AZ |
+
+### OpenSearch (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-opensearch-001` | — | security | regional | Find OpenSearch domains without encryption at rest |
 
 ### PublicExposure (1 check)
 

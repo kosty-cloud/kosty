@@ -109,6 +109,7 @@ CONTROLS = {
         'IAM.7': 'Password policies for IAM users should have strong configurations',
         'IAM.8': 'Unused IAM user credentials should be removed',
         'Lambda.1': 'Lambda function policies should prohibit public access',
+        'Opensearch.1': 'OpenSearch domains should have encryption at rest enabled',
         'Lambda.2': 'Lambda functions should use supported runtimes',
         'RDS.2': 'RDS DB Instances should prohibit public access, as determined by the '
                  'PubliclyAccessible configuration',
@@ -183,6 +184,7 @@ RAW_MAP = {
     'aws-dynamodb-002': {'FSBP': ['DynamoDB.6']},                  # deletion protection
     'aws-efs-001': {'CIS': ['2.4.1'], 'FSBP': ['EFS.1']},          # EFS encryption at rest
     'aws-ebs-008': {'CIS': ['2.2.1'], 'FSBP': ['EC2.7']},          # EBS encryption by default (account)
+    'aws-opensearch-001': {'FSBP': ['Opensearch.1']},             # OpenSearch encryption at rest
     'aws-kms-001': {'CIS': ['3.6']},                              # CMK rotation (no FSBP control)
     'aws-kms-002': {'FSBP': ['KMS.5']},                           # public key policy
     'aws-guardduty-001': {'FSBP': ['GuardDuty.1']},

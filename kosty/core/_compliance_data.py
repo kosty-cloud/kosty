@@ -76,6 +76,7 @@ CONTROLS = {
         'KMS.5': 'KMS keys should not be publicly accessible',
         'Lambda.1': 'Lambda function policies should prohibit public access',
         'Lambda.2': 'Lambda functions should use supported runtimes',
+        'Opensearch.1': 'OpenSearch domains should have encryption at rest enabled',
         'RDS.2': 'RDS DB Instances should prohibit public access, as determined by the PubliclyAccessible configuration',
         'RDS.3': 'RDS DB instances should have encryption at-rest enabled',
         'RDS.11': 'RDS DB instances should have automatic backups enabled',
@@ -137,6 +138,7 @@ COMPLIANCE_MAP = {
     'aws-lb-002': {'FSBP': ('ELB.1',)},
     'aws-lb-004': {'FSBP': ('ELB.17',)},
     'aws-lb-005': {'FSBP': ('ELB.5',)},
+    'aws-opensearch-001': {'FSBP': ('Opensearch.1',)},
     'aws-rds-008': {'CIS': ('2.3.3',), 'FSBP': ('RDS.2',)},
     'aws-rds-009': {'CIS': ('2.3.1',), 'FSBP': ('RDS.3',)},
     'aws-rds-010': {'FSBP': ('RDS.25',)},
@@ -161,4 +163,4 @@ COMPLIANCE_MAP = {
 }
 
 # SHA-256 of the normalised map (see scripts/generate_compliance_map.py:map_digest)
-MAP_DIGEST = '92bcece0e724b3705338045a1fa817bebb0f8b24ac46de8a7e4bda4a6fb0ab72'
+MAP_DIGEST = '20e6f568b27c13078450a2fcde28abdd84752477d62f1f0777c53c35f254ac59'
