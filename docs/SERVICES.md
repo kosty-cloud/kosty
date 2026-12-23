@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-33 services, 159 checks. "Scope: global" checks run once per scan;
+33 services, 160 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -72,11 +72,12 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-cloudwatch-002` | `kosty cloudwatch check-stale-alarms` | security | regional | Find alarms with no state changes in 30+ days |
 | `aws-cloudwatch-003` | `kosty cloudwatch check-unused-metrics` | cost | regional | Find custom metrics that no alarm uses |
 
-### Config (1 check)
+### Config (2 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-config-001` | `kosty awsconfig check-enabled` | security | regional | Verify AWS Config is enabled and recording |
+| `aws-config-002` | — | security | regional | Find AWS Config recorders not recording all resource types |
 
 ### DynamoDB (3 checks)
 
