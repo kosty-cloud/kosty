@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-33 services, 156 checks. "Scope: global" checks run once per scan;
+33 services, 157 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -86,7 +86,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-dynamodb-002` | — | security | regional | Find DynamoDB tables without deletion protection |
 | `aws-dynamodb-003` | — | security | regional | Find DynamoDB tables encrypted with the AWS owned key instead of KMS |
 
-### EBS (7 checks)
+### EBS (8 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
@@ -97,6 +97,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-ebs-005` | `kosty ebs check-public-snapshots` | security | regional | Find public EBS snapshots |
 | `aws-ebs-006` | `kosty ebs check-no-snapshot` | security | regional | Find in-use volumes with no recent snapshot |
 | `aws-ebs-007` | `kosty ebs check-low-io` | cost | regional | Find volumes with very low I/O |
+| `aws-ebs-008` | — | security | regional | Find regions where EBS encryption by default is disabled |
 
 ### EC2 (13 checks)
 
