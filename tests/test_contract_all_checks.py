@@ -2,7 +2,7 @@
 
 See tests/contract.py. botocore validates every request against the real
 service model and the responses follow the real output shapes, so this
-catches, for all 151 checks at once and without AWS:
+catches, for all 152 checks at once and without AWS:
 
 * calls to operations that do not exist, unknown or missing parameters,
   values that violate the model (length, type);
@@ -41,7 +41,7 @@ def _run(check_id, mode):
 
 
 def test_every_check_is_covered():
-    assert len(CHECK_IDS) >= 151
+    assert len(CHECK_IDS) >= 152
 
 
 @pytest.mark.parametrize("mode", ["empty", "one"])

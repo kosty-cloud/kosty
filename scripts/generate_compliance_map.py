@@ -96,6 +96,7 @@ CONTROLS = {
         'ElastiCache.4': 'ElastiCache replication groups should be encrypted at rest',
         'ElastiCache.5': 'ElastiCache replication groups should be encrypted in transit',
         'GuardDuty.1': 'GuardDuty should be enabled',
+        'KMS.5': 'KMS keys should not be publicly accessible',
         'IAM.1': 'IAM policies should not allow full "*" administrative privileges',
         'IAM.2': 'IAM users should not have IAM policies attached',
         'IAM.3': "IAM users' access keys should be rotated every 90 days or less",
@@ -175,6 +176,7 @@ RAW_MAP = {
     'aws-cloudtrail-003': {'CIS': ['3.5'], 'FSBP': ['CloudTrail.2']},
     'aws-config-001': {'CIS': ['3.3'], 'FSBP': ['Config.1']},
     'aws-kms-001': {'CIS': ['3.6']},                              # CMK rotation (no FSBP control)
+    'aws-kms-002': {'FSBP': ['KMS.5']},                           # public key policy
     'aws-guardduty-001': {'FSBP': ['GuardDuty.1']},
     # Compute / app
     'aws-lambda-002': {'FSBP': ['Lambda.1']},                     # public Lambda

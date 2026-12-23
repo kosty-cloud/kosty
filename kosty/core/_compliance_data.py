@@ -68,6 +68,7 @@ CONTROLS = {
         'IAM.5': 'MFA should be enabled for all IAM users that have a console password',
         'IAM.7': 'Password policies for IAM users should have strong configurations',
         'IAM.8': 'Unused IAM user credentials should be removed',
+        'KMS.5': 'KMS keys should not be publicly accessible',
         'Lambda.1': 'Lambda function policies should prohibit public access',
         'Lambda.2': 'Lambda functions should use supported runtimes',
         'RDS.2': 'RDS DB Instances should prohibit public access, as determined by the PubliclyAccessible configuration',
@@ -122,6 +123,7 @@ COMPLIANCE_MAP = {
     'aws-iam-011': {'FSBP': ('IAM.7',)},
     'aws-iam-013': {'CIS': ('1.15',), 'FSBP': ('IAM.2',)},
     'aws-kms-001': {'CIS': ('3.6',)},
+    'aws-kms-002': {'FSBP': ('KMS.5',)},
     'aws-lambda-002': {'FSBP': ('Lambda.1',)},
     'aws-lambda-003': {'FSBP': ('Lambda.2',)},
     'aws-lb-002': {'FSBP': ('ELB.1',)},
@@ -151,4 +153,4 @@ COMPLIANCE_MAP = {
 }
 
 # SHA-256 of the normalised map (see scripts/generate_compliance_map.py:map_digest)
-MAP_DIGEST = 'b3dca477b4f916b6fc0cf588c2ebff701dd0cca7aad453d424b07d581d0266ad'
+MAP_DIGEST = '276d20f117b7a36d6356dd07789aa8d6e567c906e40e30c8fc7f8833e80b94bb'
