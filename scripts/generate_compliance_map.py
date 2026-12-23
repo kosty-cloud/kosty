@@ -81,6 +81,7 @@ CONTROLS = {
         'CloudTrail.2': 'CloudTrail should have encryption at-rest enabled',
         'CloudTrail.4': 'CloudTrail log file validation should be enabled',
         'Config.1': 'AWS Config should be enabled and use the service-linked role for resource recording',
+        'DynamoDB.6': 'DynamoDB tables should have deletion protection enabled',
         'ECS.4': 'ECS containers should run as non-privileged',
         'EC2.1': 'Amazon EBS snapshots should not be configured to be publicly restorable',
         'EC2.2': 'VPC default security groups should not allow inbound or outbound traffic',
@@ -175,6 +176,7 @@ RAW_MAP = {
     'aws-cloudtrail-002': {'CIS': ['3.2'], 'FSBP': ['CloudTrail.4']},
     'aws-cloudtrail-003': {'CIS': ['3.5'], 'FSBP': ['CloudTrail.2']},
     'aws-config-001': {'CIS': ['3.3'], 'FSBP': ['Config.1']},
+    'aws-dynamodb-002': {'FSBP': ['DynamoDB.6']},                  # deletion protection
     'aws-kms-001': {'CIS': ['3.6']},                              # CMK rotation (no FSBP control)
     'aws-kms-002': {'FSBP': ['KMS.5']},                           # public key policy
     'aws-guardduty-001': {'FSBP': ['GuardDuty.1']},
