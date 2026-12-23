@@ -127,6 +127,23 @@ def _fail_on_exceeded(reporters, fail_on):
     return False
 
 
+def _print_compliance_summary(reporters, framework, verbose=False):
+    """Print a CIS/FSBP coverage summary for the findings of *reporters*.
+
+    Findings carry their control ids (the engine attaches metadata.compliance_ids
+    on mapped checks); this groups them by control for the chosen framework. The
+    denominator is the controls kosty maps — the heading says so. Shared by the
+    single-run and --profiles paths. Silent when *framework* is None.
+    """
+    if not framework:
+        return
+    from ..core import compliance
+    findings = [item for r in reporters if r is not None for item in iter_findings(r)]
+    lines = compliance.coverage_report_lines(findings, framework, verbose=verbose)
+    if lines:
+        print("\n" + "\n".join(lines))
+
+
 def _write_baseline_or_exit(ctx, reporters, path):
     """Write every reporter's findings to *path* as a baseline file; exit 1 on failure.
 
@@ -182,8 +199,13 @@ def _write_baseline_or_exit(ctx, reporters, path):
 @click.option('--write-baseline', 'write_baseline', default=None, callback=nonempty_option, type=click.Path(),
               help="Write this scan's findings to this file as a baseline, then exit normally. "
                    'Use the file later with --baseline. Cannot be combined with --baseline.')
+@click.option('--framework', 'framework', default=None,
+              type=click.Choice(['cis', 'fsbp'], case_sensitive=False),
+              help='Print a compliance coverage summary for this framework after the scan: '
+                   'cis (CIS AWS Foundations Benchmark v3.0.0) or fsbp (AWS Foundational Security '
+                   'Best Practices). Findings already carry their control ids in the JSON report.')
 @click.pass_context
-def audit(ctx, profile, organization, region, regions, max_workers, output, save_to, allow_outside_cwd, cross_account_role, org_admin_account_id, profiles, max_parallel_profiles, max_accounts, verbose, debug, deep, fail_on, baseline, write_baseline):
+def audit(ctx, profile, organization, region, regions, max_workers, output, save_to, allow_outside_cwd, cross_account_role, org_admin_account_id, profiles, max_parallel_profiles, max_accounts, verbose, debug, deep, fail_on, baseline, write_baseline, framework):
     """Run a full audit across all 32 services (cost + security)."""
     import sys
     from ..core.engine_scanner import EngineScanner
@@ -294,6 +316,8 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                 for name, result in sorted(runner.results.items()):
                     print(f"\n### Profile {name}")
                     _print_verbose_findings(result['reporter'])
+        _print_compliance_summary([r.get('reporter') for r in runner.results.values()],
+                                  framework, verbose)
         saved = True
         if writes_file(output):
             from ..core.exceptions import SaveLocationError
@@ -401,6 +425,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         print("\n" + reporter.generate_summary_report())
         if verbose:
             _print_verbose_findings(reporter)
+    _print_compliance_summary([reporter], framework, verbose)
     from .utils import _save_errors
     saved = True
     if output in ['json', 'all']:
