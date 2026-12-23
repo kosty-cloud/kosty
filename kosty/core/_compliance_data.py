@@ -48,6 +48,7 @@ CONTROLS = {
         'CloudTrail.2': 'CloudTrail should have encryption at-rest enabled',
         'CloudTrail.4': 'CloudTrail log file validation should be enabled',
         'Config.1': 'AWS Config should be enabled and use the service-linked role for resource recording',
+        'DynamoDB.6': 'DynamoDB tables should have deletion protection enabled',
         'EC2.1': 'Amazon EBS snapshots should not be configured to be publicly restorable',
         'EC2.2': 'VPC default security groups should not allow inbound or outbound traffic',
         'EC2.3': 'Attached Amazon EBS volumes should be encrypted at-rest',
@@ -100,6 +101,7 @@ COMPLIANCE_MAP = {
     'aws-cloudtrail-002': {'CIS': ('3.2',), 'FSBP': ('CloudTrail.4',)},
     'aws-cloudtrail-003': {'CIS': ('3.5',), 'FSBP': ('CloudTrail.2',)},
     'aws-config-001': {'CIS': ('3.3',), 'FSBP': ('Config.1',)},
+    'aws-dynamodb-002': {'FSBP': ('DynamoDB.6',)},
     'aws-ebs-004': {'FSBP': ('EC2.3',)},
     'aws-ebs-005': {'FSBP': ('EC2.1',)},
     'aws-ec2-005': {'CIS': ('5.2',), 'FSBP': ('EC2.19',)},
@@ -153,4 +155,4 @@ COMPLIANCE_MAP = {
 }
 
 # SHA-256 of the normalised map (see scripts/generate_compliance_map.py:map_digest)
-MAP_DIGEST = '276d20f117b7a36d6356dd07789aa8d6e567c906e40e30c8fc7f8833e80b94bb'
+MAP_DIGEST = 'aa55d609fedbfdc5d2b74b047831f128308e1523138f805b2b2c69bd0c0423a6'
