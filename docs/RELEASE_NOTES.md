@@ -58,6 +58,9 @@ opt-in and backward-compatible.
   - `aws-ebs-008` (EBS) — a region where EBS encryption by default is disabled; a new volume made
     without an explicit encryption flag is then unencrypted. Flagged MEDIUM, once per affected
     region. Maps to CIS 2.2.1 and FSBP EC2.7.
+  - `aws-guardduty-002` (GuardDuty) — an active detector with a broadly-recommended protection plan
+    disabled (S3 Protection, Malware Protection for EC2); flagged LOW, listing the gaps. Advisory;
+    workload-specific plans (EKS/RDS/Lambda/runtime) are not flagged to avoid false positives.
 - **New IAM permissions (3.14):** actions the 3.13.1 policy did not grant, added to the documented
   policy; a role built from the old policy needs them or the check records an AccessDenied (exit 4).
   - `kms:GetKeyPolicy`, read once per customer-managed key, for kms-002.
