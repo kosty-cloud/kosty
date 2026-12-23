@@ -69,6 +69,8 @@ opt-in and backward-compatible.
   - `aws-opensearch-001` (OpenSearch, new service) — a domain without encryption at rest; flagged
     HIGH (cannot be enabled in place). Maps to FSBP Opensearch.1. Complements aws-exposure-001,
     which flags only publicly-reachable domains.
+  - `aws-redshift-001` (Redshift, new service) — a cluster without encryption at rest; flagged HIGH.
+    Maps to FSBP Redshift.10. Complements aws-exposure-001 (which flags only public clusters).
 - **New IAM permissions (3.14):** actions the 3.13.1 policy did not grant, added to the documented
   policy; a role built from the old policy needs them or the check records an AccessDenied (exit 4).
   - `kms:GetKeyPolicy`, read once per customer-managed key, for kms-002.
