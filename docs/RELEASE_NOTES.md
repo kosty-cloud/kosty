@@ -48,6 +48,11 @@ opt-in and backward-compatible.
     `Principal: "*"` without a caller condition is readable by any AWS principal; flagged CRITICAL
     (the secret's plaintext is the exposure). A secret with no resource policy, or one pinned by a
     condition, is not flagged.
+  - `aws-dynamodb-002` (DynamoDB) — table without deletion protection; flagged LOW. Maps to FSBP
+    DynamoDB.6. (DynamoDB had no security check before; dynamodb-001 is a cost check.)
+  - `aws-dynamodb-003` (DynamoDB) — table encrypted with the AWS owned key rather than AWS KMS (no
+    `SSEType` KMS): its key use is not in your CloudTrail and the key cannot be scoped or disabled;
+    flagged LOW.
 - **New IAM permissions (3.14):** actions the 3.13.1 policy did not grant, added to the documented
   policy; a role built from the old policy needs them or the check records an AccessDenied (exit 4).
   - `kms:GetKeyPolicy`, read once per customer-managed key, for kms-002.

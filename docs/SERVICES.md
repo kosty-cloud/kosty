@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-32 services, 153 checks. "Scope: global" checks run once per scan;
+32 services, 155 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -78,11 +78,13 @@ the others run in every scanned region. `--deep` marks checks that only run with
 |----------|-------------|------|-------|-------------|
 | `aws-config-001` | `kosty awsconfig check-enabled` | security | regional | Verify AWS Config is enabled and recording |
 
-### DynamoDB (1 check)
+### DynamoDB (3 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-dynamodb-001` | `kosty dynamodb check-idle-tables` | cost | regional | Find DynamoDB tables with near-zero consumed capacity |
+| `aws-dynamodb-002` | — | security | regional | Find DynamoDB tables without deletion protection |
+| `aws-dynamodb-003` | — | security | regional | Find DynamoDB tables encrypted with the AWS owned key instead of KMS |
 
 ### EBS (7 checks)
 
