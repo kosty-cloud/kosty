@@ -44,9 +44,14 @@ opt-in and backward-compatible.
     without a condition pinning the caller (kms:CallerAccount / aws:SourceAccount / …) is publicly
     usable; flagged HIGH. The default key policy (account root) and a wildcard pinned by such a
     condition are not flagged. Maps to FSBP KMS.5.
+  - `aws-secretsmanager-003` (Secrets Manager) — a secret whose resource policy allows
+    `Principal: "*"` without a caller condition is readable by any AWS principal; flagged CRITICAL
+    (the secret's plaintext is the exposure). A secret with no resource policy, or one pinned by a
+    condition, is not flagged.
 - **New IAM permissions (3.14):** actions the 3.13.1 policy did not grant, added to the documented
   policy; a role built from the old policy needs them or the check records an AccessDenied (exit 4).
   - `kms:GetKeyPolicy`, read once per customer-managed key, for kms-002.
+  - `secretsmanager:GetResourcePolicy`, read once per secret, for secretsmanager-003.
 
 ## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
 
