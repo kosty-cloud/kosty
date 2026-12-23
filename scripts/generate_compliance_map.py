@@ -113,6 +113,7 @@ CONTROLS = {
         'Lambda.2': 'Lambda functions should use supported runtimes',
         'RDS.2': 'RDS DB Instances should prohibit public access, as determined by the '
                  'PubliclyAccessible configuration',
+        'Redshift.10': 'Redshift clusters should be encrypted at rest',
         'RDS.3': 'RDS DB instances should have encryption at-rest enabled',
         'RDS.11': 'RDS DB instances should have automatic backups enabled',
         'RDS.13': 'RDS automatic minor version upgrades should be enabled',
@@ -185,6 +186,7 @@ RAW_MAP = {
     'aws-efs-001': {'CIS': ['2.4.1'], 'FSBP': ['EFS.1']},          # EFS encryption at rest
     'aws-ebs-008': {'CIS': ['2.2.1'], 'FSBP': ['EC2.7']},          # EBS encryption by default (account)
     'aws-opensearch-001': {'FSBP': ['Opensearch.1']},             # OpenSearch encryption at rest
+    'aws-redshift-001': {'FSBP': ['Redshift.10']},                # Redshift encryption at rest
     'aws-kms-001': {'CIS': ['3.6']},                              # CMK rotation (no FSBP control)
     'aws-kms-002': {'FSBP': ['KMS.5']},                           # public key policy
     'aws-guardduty-001': {'FSBP': ['GuardDuty.1']},
