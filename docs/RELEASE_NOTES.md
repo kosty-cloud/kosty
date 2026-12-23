@@ -39,6 +39,14 @@ opt-in and backward-compatible.
   maps (stated in the heading), never the whole benchmark, so the figure is honest. Opt-in: with
   no `--framework`, output is unchanged. The summary prints whatever `--output` is set (JSON still
   goes to its file). Works with `--profiles` (findings aggregated across accounts).
+- **New security checks:** additional security checks are being added to existing services.
+  - `aws-kms-002` (KMS) — a customer-managed KMS key whose key policy allows `Principal: "*"`
+    without a condition pinning the caller (kms:CallerAccount / aws:SourceAccount / …) is publicly
+    usable; flagged HIGH. The default key policy (account root) and a wildcard pinned by such a
+    condition are not flagged. Maps to FSBP KMS.5.
+- **New IAM permissions (3.14):** actions the 3.13.1 policy did not grant, added to the documented
+  policy; a role built from the old policy needs them or the check records an AccessDenied (exit 4).
+  - `kms:GetKeyPolicy`, read once per customer-managed key, for kms-002.
 
 ## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
 

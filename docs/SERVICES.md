@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-32 services, 151 checks. "Scope: global" checks run once per scan;
+32 services, 152 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -164,11 +164,12 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-iam-017` | `kosty iam check-multiple-access-keys` | security | global | Find users with multiple active access keys |
 | `aws-iam-018` | `kosty iam check-privilege-escalation` | security | global | Detect privilege escalation paths (25 patterns) |
 
-### KMS (1 check)
+### KMS (2 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-kms-001` | `kosty kms check-no-rotation` | security | regional | Find customer-managed keys without automatic rotation |
+| `aws-kms-002` | — | security | regional | Find KMS keys whose key policy allows public access |
 
 ### Lambda (5 checks)
 
