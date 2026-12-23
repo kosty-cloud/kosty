@@ -60,6 +60,7 @@ CONTROLS = {
         'EC2.9': 'Amazon EC2 instances should not have a public IPv4 address',
         'EC2.19': 'Security groups should not allow unrestricted access to ports with high risk',
         'ECS.4': 'ECS containers should run as non-privileged',
+        'ECS.5': 'ECS containers should be limited to read-only access to root filesystems',
         'EFS.1': 'Elastic File System should be configured to encrypt file data at-rest using AWS KMS',
         'EKS.8': 'EKS clusters should have audit logging enabled',
         'ELB.1': 'Application Load Balancer should be configured to redirect all HTTP requests to HTTPS',
@@ -119,6 +120,7 @@ COMPLIANCE_MAP = {
     'aws-ec2-010': {'CIS': ('5.6',), 'FSBP': ('EC2.8',)},
     'aws-ec2-011': {'FSBP': ('EC2.3',)},
     'aws-ecs-001': {'FSBP': ('ECS.4',)},
+    'aws-ecs-002': {'FSBP': ('ECS.5',)},
     'aws-efs-001': {'CIS': ('2.4.1',), 'FSBP': ('EFS.1',)},
     'aws-eks-001': {'FSBP': ('EKS.8',)},
     'aws-elasticache-001': {'FSBP': ('ElastiCache.4',)},
@@ -167,4 +169,4 @@ COMPLIANCE_MAP = {
 }
 
 # SHA-256 of the normalised map (see scripts/generate_compliance_map.py:map_digest)
-MAP_DIGEST = '0fe599d751d7649930b917f52d90dda9398ce9f29faab846a699c961d6a08a33'
+MAP_DIGEST = '3c58d204bc3aac3ce2be55ab023684059da00846510b47dd12a0e3595c345c35'
