@@ -61,12 +61,15 @@ opt-in and backward-compatible.
   - `aws-guardduty-002` (GuardDuty) — an active detector with a broadly-recommended protection plan
     disabled (S3 Protection, Malware Protection for EC2); flagged LOW, listing the gaps. Advisory;
     workload-specific plans (EKS/RDS/Lambda/runtime) are not flagged to avoid false positives.
+  - `aws-route53-002` (Route 53) — a public hosted zone without DNSSEC signing, open to DNS spoofing
+    / cache poisoning; flagged LOW (advisory). Private zones are not checked.
 - **New IAM permissions (3.14):** actions the 3.13.1 policy did not grant, added to the documented
   policy; a role built from the old policy needs them or the check records an AccessDenied (exit 4).
   - `kms:GetKeyPolicy`, read once per customer-managed key, for kms-002.
   - `secretsmanager:GetResourcePolicy`, read once per secret, for secretsmanager-003.
   - `elasticfilesystem:DescribeFileSystems`, for the new EFS checks (efs-001).
   - `ec2:GetEbsEncryptionByDefault`, read once per region, for ebs-008.
+  - `route53:GetDNSSEC`, read once per public hosted zone, for route53-002.
 
 ## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
 
