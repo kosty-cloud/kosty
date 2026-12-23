@@ -534,7 +534,11 @@ class ScanEngine:
             if metadata.compliance_ids:
                 for f in result:
                     if hasattr(f, 'compliance_ids') and not f.compliance_ids:
-                        f.compliance_ids = metadata.compliance_ids
+                        # Copy so each finding owns its dict and lists: the metadata
+                        # is shared across the whole scan (and, with --profiles, across
+                        # profiles), so a finding must never alias it or its siblings.
+                        f.compliance_ids = {fw: list(ctrls)
+                                            for fw, ctrls in metadata.compliance_ids.items()}
             return result, contained.messages
         return [], contained.messages
 
