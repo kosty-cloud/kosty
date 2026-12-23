@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-34 services, 161 checks. "Scope: global" checks run once per scan;
+35 services, 162 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -242,6 +242,12 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-rds-014` | `kosty rds check-no-auto-upgrade` | security | regional | Find instances without auto minor version upgrade |
 | `aws-rds-015` | `kosty rds check-no-event-subscriptions` | security | regional | Find missing RDS event subscriptions |
 | `aws-rds-016` | `kosty rds check-no-ssl` | security | regional | Find databases without SSL enforcement |
+
+### Redshift (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-redshift-001` | — | security | regional | Find Redshift clusters without encryption at rest |
 
 ### Route53 (2 checks)
 
