@@ -58,6 +58,7 @@ CONTROLS = {
         '2.3.2': 'RDS automatic minor version upgrades should be enabled',
         '2.3.3': 'RDS DB Instances should prohibit public access, as determined by the '
                  'PubliclyAccessible configuration',
+        '2.4.1': 'Elastic File System should be configured to encrypt file data at-rest using AWS KMS',
         '3.1': 'CloudTrail should be enabled and configured with at least one multi-Region '
                'trail that includes read and write management events',
         '3.2': 'CloudTrail log file validation should be enabled',
@@ -83,6 +84,7 @@ CONTROLS = {
         'Config.1': 'AWS Config should be enabled and use the service-linked role for resource recording',
         'DynamoDB.6': 'DynamoDB tables should have deletion protection enabled',
         'ECS.4': 'ECS containers should run as non-privileged',
+        'EFS.1': 'Elastic File System should be configured to encrypt file data at-rest using AWS KMS',
         'EC2.1': 'Amazon EBS snapshots should not be configured to be publicly restorable',
         'EC2.2': 'VPC default security groups should not allow inbound or outbound traffic',
         'EC2.3': 'Attached Amazon EBS volumes should be encrypted at-rest',
@@ -177,6 +179,7 @@ RAW_MAP = {
     'aws-cloudtrail-003': {'CIS': ['3.5'], 'FSBP': ['CloudTrail.2']},
     'aws-config-001': {'CIS': ['3.3'], 'FSBP': ['Config.1']},
     'aws-dynamodb-002': {'FSBP': ['DynamoDB.6']},                  # deletion protection
+    'aws-efs-001': {'CIS': ['2.4.1'], 'FSBP': ['EFS.1']},          # EFS encryption at rest
     'aws-kms-001': {'CIS': ['3.6']},                              # CMK rotation (no FSBP control)
     'aws-kms-002': {'FSBP': ['KMS.5']},                           # public key policy
     'aws-guardduty-001': {'FSBP': ['GuardDuty.1']},
