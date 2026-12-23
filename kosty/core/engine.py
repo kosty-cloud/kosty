@@ -141,7 +141,14 @@ class ScanEngine:
         Returns:
             Number of modules loaded.
         """
-        return self._loader.load_directory(path, debug=debug, strict=strict)
+        loaded = self._loader.load_directory(path, debug=debug, strict=strict)
+        # Attach CIS/FSBP control ids to the checks that map to them (axis B).
+        # Metadata-only and idempotent: findings carry their compliance_ids via
+        # _run_check, which copies metadata.compliance_ids onto findings that do
+        # not set their own. A check that declares its own mapping keeps it.
+        from kosty.core.compliance import apply_to_registry
+        apply_to_registry(registry)
+        return loaded
 
     def require_checks(self, path: str, provider: str = "aws") -> None:
         """A loader error when no *provider* check is registered (PluginLoader.require_checks)."""
