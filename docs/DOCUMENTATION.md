@@ -144,6 +144,7 @@ Kosty requires read-only permissions across all audited services. The minimum po
                 "kms:GetKeyPolicy",
                 "acm:List*",
                 "elasticache:Describe*",
+                "elasticfilesystem:DescribeFileSystems",
                 "sns:ListTopics",
                 "sns:GetTopicAttributes",
                 "sqs:ListQueues",

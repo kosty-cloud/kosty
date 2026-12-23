@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-32 services, 155 checks. "Scope: global" checks run once per scan;
+33 services, 156 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -121,6 +121,12 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-ecs-001` | `kosty ecs check-privileged` | security | regional | Find task definitions with privileged containers |
+
+### EFS (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-efs-001` | — | security | regional | Find EFS file systems without encryption at rest |
 
 ### EIP (3 checks)
 

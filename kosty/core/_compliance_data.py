@@ -28,6 +28,7 @@ CONTROLS = {
         '2.3.1': 'RDS DB instances should have encryption at-rest enabled',
         '2.3.2': 'RDS automatic minor version upgrades should be enabled',
         '2.3.3': 'RDS DB Instances should prohibit public access, as determined by the PubliclyAccessible configuration',
+        '2.4.1': 'Elastic File System should be configured to encrypt file data at-rest using AWS KMS',
         '3.1': 'CloudTrail should be enabled and configured with at least one multi-Region trail that includes read and write management events',
         '3.2': 'CloudTrail log file validation should be enabled',
         '3.3': 'AWS Config should be enabled and use the service-linked role for resource recording',
@@ -57,6 +58,7 @@ CONTROLS = {
         'EC2.9': 'Amazon EC2 instances should not have a public IPv4 address',
         'EC2.19': 'Security groups should not allow unrestricted access to ports with high risk',
         'ECS.4': 'ECS containers should run as non-privileged',
+        'EFS.1': 'Elastic File System should be configured to encrypt file data at-rest using AWS KMS',
         'ELB.1': 'Application Load Balancer should be configured to redirect all HTTP requests to HTTPS',
         'ELB.5': 'Application and Classic Load Balancers logging should be enabled',
         'ELB.17': 'Application and Network Load Balancers with listeners should use recommended security policies',
@@ -111,6 +113,7 @@ COMPLIANCE_MAP = {
     'aws-ec2-010': {'CIS': ('5.6',), 'FSBP': ('EC2.8',)},
     'aws-ec2-011': {'FSBP': ('EC2.3',)},
     'aws-ecs-001': {'FSBP': ('ECS.4',)},
+    'aws-efs-001': {'CIS': ('2.4.1',), 'FSBP': ('EFS.1',)},
     'aws-elasticache-001': {'FSBP': ('ElastiCache.4',)},
     'aws-elasticache-002': {'FSBP': ('ElastiCache.5',)},
     'aws-guardduty-001': {'FSBP': ('GuardDuty.1',)},
@@ -155,4 +158,4 @@ COMPLIANCE_MAP = {
 }
 
 # SHA-256 of the normalised map (see scripts/generate_compliance_map.py:map_digest)
-MAP_DIGEST = 'aa55d609fedbfdc5d2b74b047831f128308e1523138f805b2b2c69bd0c0423a6'
+MAP_DIGEST = '6d983c676ba0a9930fdf90c5906e7a47a3d8fe13fb8bf7bd80a609b71c542e71'
