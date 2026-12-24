@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-32 services, 151 checks. "Scope: global" checks run once per scan;
+37 services, 167 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -72,19 +72,22 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-cloudwatch-002` | `kosty cloudwatch check-stale-alarms` | security | regional | Find alarms with no state changes in 30+ days |
 | `aws-cloudwatch-003` | `kosty cloudwatch check-unused-metrics` | cost | regional | Find custom metrics that no alarm uses |
 
-### Config (1 check)
+### Config (2 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-config-001` | `kosty awsconfig check-enabled` | security | regional | Verify AWS Config is enabled and recording |
+| `aws-config-002` | — | security | regional | Find AWS Config recorders not recording all resource types |
 
-### DynamoDB (1 check)
+### DynamoDB (3 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-dynamodb-001` | `kosty dynamodb check-idle-tables` | cost | regional | Find DynamoDB tables with near-zero consumed capacity |
+| `aws-dynamodb-002` | — | security | regional | Find DynamoDB tables without deletion protection |
+| `aws-dynamodb-003` | — | security | regional | Find DynamoDB tables encrypted with the AWS owned key instead of KMS |
 
-### EBS (7 checks)
+### EBS (8 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
@@ -95,6 +98,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-ebs-005` | `kosty ebs check-public-snapshots` | security | regional | Find public EBS snapshots |
 | `aws-ebs-006` | `kosty ebs check-no-snapshot` | security | regional | Find in-use volumes with no recent snapshot |
 | `aws-ebs-007` | `kosty ebs check-low-io` | cost | regional | Find volumes with very low I/O |
+| `aws-ebs-008` | — | security | regional | Find regions where EBS encryption by default is disabled |
 
 ### EC2 (13 checks)
 
@@ -114,11 +118,25 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-ec2-012` | `kosty ec2 check-no-recent-backup` | security | regional | Find instances with no recent AMI backup |
 | `aws-ec2-013` | — | security | regional | Find instances that are both IMDSv1 and oversized |
 
-### ECS (1 check)
+### ECR (2 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-ecr-001` | — | security | regional | Find ECR repositories without scan-on-push |
+| `aws-ecr-002` | — | security | regional | Find ECR repositories with mutable image tags |
+
+### ECS (2 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-ecs-001` | `kosty ecs check-privileged` | security | regional | Find task definitions with privileged containers |
+| `aws-ecs-002` | — | security | regional | Find ECS containers with a writable root filesystem |
+
+### EFS (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-efs-001` | — | security | regional | Find EFS file systems without encryption at rest |
 
 ### EIP (3 checks)
 
@@ -128,6 +146,12 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-eip-002` | `kosty eip check-stopped-instance` | cost | regional | Find EIPs attached to stopped instances |
 | `aws-eip-003` | `kosty eip check-dangerous-sg` | security | regional | Find EIPs on instances with dangerous SG rules |
 
+### EKS (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-eks-001` | — | security | regional | Find EKS clusters without control-plane audit logging |
+
 ### ElastiCache (2 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
@@ -135,11 +159,12 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-elasticache-001` | `kosty elasticache check-no-encryption-at-rest` | security | regional | Find Redis and Valkey clusters without encryption at rest (Memcached has none) |
 | `aws-elasticache-002` | `kosty elasticache check-no-encryption-in-transit` | security | regional | Find Redis, Valkey and Memcached clusters without encryption in transit |
 
-### GuardDuty (1 check)
+### GuardDuty (2 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-guardduty-001` | `kosty guardduty check-enabled` | security | regional | Verify GuardDuty threat detection is enabled |
+| `aws-guardduty-002` | — | security | regional | Find GuardDuty detectors with recommended protection plans disabled |
 
 ### IAM (18 checks)
 
@@ -164,13 +189,14 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-iam-017` | `kosty iam check-multiple-access-keys` | security | global | Find users with multiple active access keys |
 | `aws-iam-018` | `kosty iam check-privilege-escalation` | security | global | Detect privilege escalation paths (25 patterns) |
 
-### KMS (1 check)
+### KMS (2 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-kms-001` | `kosty kms check-no-rotation` | security | regional | Find customer-managed keys without automatic rotation |
+| `aws-kms-002` | — | security | regional | Find KMS keys whose key policy allows public access |
 
-### Lambda (5 checks)
+### Lambda (6 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
@@ -179,6 +205,7 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-lambda-003` | `kosty lambda check-outdated-runtime` | security | regional | Find functions using outdated runtimes |
 | `aws-lambda-004` | `kosty lambda check-over-provisioned` | cost | regional | Find over-provisioned Lambda memory |
 | `aws-lambda-005` | `kosty lambda check-long-timeout` | security | regional | Find functions with timeout >5 minutes |
+| `aws-lambda-006` | — | security | regional | Find hardcoded secrets in Lambda environment variables |
 
 ### LB (6 checks)
 
@@ -197,6 +224,12 @@ the others run in every scanned region. `--deep` marks checks that only run with
 |----------|-------------|------|-------|-------------|
 | `aws-nat-001` | `kosty nat check-zero-traffic` | cost | regional | Find NAT Gateways with zero traffic |
 | `aws-nat-002` | `kosty nat check-redundant` | cost | regional | Find redundant NAT Gateways in same AZ |
+
+### OpenSearch (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-opensearch-001` | — | security | regional | Find OpenSearch domains without encryption at rest |
 
 ### PublicExposure (1 check)
 
@@ -225,11 +258,18 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-rds-015` | `kosty rds check-no-event-subscriptions` | security | regional | Find missing RDS event subscriptions |
 | `aws-rds-016` | `kosty rds check-no-ssl` | security | regional | Find databases without SSL enforcement |
 
-### Route53 (1 check)
+### Redshift (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-redshift-001` | — | security | regional | Find Redshift clusters without encryption at rest |
+
+### Route53 (2 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-route53-001` | `kosty route53 check-empty-zones` | cost | global | Find hosted zones with no record sets beyond NS/SOA |
+| `aws-route53-002` | — | security | global | Find public hosted zones without DNSSEC signing |
 
 ### S3 (13 checks)
 
@@ -262,12 +302,13 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-sagemaker-007` | `kosty ai sagemaker check-notebook-root-access` | security | regional | Find notebooks with root access enabled |
 | `aws-sagemaker-008` | `kosty ai sagemaker check-no-inference-components` | cost | regional | Find GPU endpoints not using Inference Components |
 
-### SecretsManager (2 checks)
+### SecretsManager (3 checks)
 
 | Check ID | CLI command | Type | Scope | Description |
 |----------|-------------|------|-------|-------------|
 | `aws-secretsmanager-001` | `kosty secretsmanager check-unused` | cost | regional | Find secrets never accessed but billed $0.40/mo |
 | `aws-secretsmanager-002` | `kosty secretsmanager check-no-rotation` | security | regional | Find secrets without automatic rotation enabled |
+| `aws-secretsmanager-003` | — | security | regional | Find secrets with a resource policy allowing public access |
 
 ### SG (6 checks)
 

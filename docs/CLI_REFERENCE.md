@@ -8,7 +8,7 @@
 ```bash
 kosty [--config-file PATH] [--profile NAME] [--region REGION] [--max-workers N]
       [--organization] [--cross-account-role NAME] [--org-admin-account-id ID] COMMAND
-kosty --all [--output console|json|csv|all]   # same as `kosty audit`
+kosty --all [--output console|json|csv|all|junit|sarif|html]   # same as `kosty audit`
 kosty --version                               # or: kosty version
 ```
 `--config-file` and `--profile` are group options: put them **before** the
@@ -28,7 +28,7 @@ kosty audit [OPTIONS]
 - `--region TEXT` - Single AWS region (overrides `regions` in kosty.yaml)
 - `--regions TEXT` - Comma-separated regions (e.g., us-east-1,eu-west-1)
 - `--max-workers INTEGER` - Parallel workers, 1–200 (default: 5)
-- `--output [console|json|csv|all]` - Output format (default: `output` in kosty.yaml, else console)
+- `--output [console|json|csv|all|junit|sarif|html]` - Output format (default: `output` in kosty.yaml, else console)
 - `--save-to TEXT` - S3 bucket (`s3://bucket/path`: a mistyped `S3://` or `s3:/` is refused, exit 2), local path, or network share
 - `--cross-account-role TEXT` - Role name for cross-account access
 - `--org-admin-account-id TEXT` - Organization admin account ID
@@ -37,6 +37,10 @@ kosty audit [OPTIONS]
 - `--max-accounts INTEGER` - Organization scans: accounts scanned at once, 1–50 (default: `max_accounts` in kosty.yaml, else min(max-workers, 4))
 - `--verbose` - Show full finding details (ARN, risk, savings, check ID) after the summary
 - `--debug` - Print check execution details, errors, and timing to stderr
+- `--fail-on [critical|high|medium|low|info]` - Exit `6` when the scan finds a finding at or above this severity, for CI gates (e.g. `--fail-on high` fails on any critical or high finding). Off by default: findings never change the exit code. A real error (`1`/`3`/`4`/`5`) still wins. Works with `--profiles` (findings are counted across every profile)
+- `--baseline PATH` - Suppress findings already recorded in this baseline file; only new findings are reported, counted and seen by `--fail-on` (fail on what changed, not the backlog). Create the file with `--write-baseline`. A finding's identity is (check, account, region, resource — the ARN when it has one). Works with `--profiles`
+- `--write-baseline PATH` - Write this scan's findings to this file as a baseline, then run normally; use it later with `--baseline`. Cannot be combined with `--baseline`
+- `--framework [cis|fsbp]` - Print a compliance coverage summary after the scan for this framework: `cis` (CIS AWS Foundations Benchmark v3.0.0) or `fsbp` (AWS Foundational Security Best Practices). Findings are grouped by the control they map to; the denominator is the controls kosty maps (stated in the heading), not the whole benchmark. Off by default. The summary prints whatever `--output` is set, and findings carry their control ids in the JSON report. Works with `--profiles`
 - `--allow-outside-cwd` - Allow a local `--save-to` path outside the current directory
 - `--deep` - Confirm privilege escalation paths via `iam:SimulatePrincipalPolicy` and run the deep-only checks (`aws-bedrock-011`, `aws-bedrock-012`, which query the Bedrock invocation log group with CloudWatch Logs Insights over the last 7 days, or `--days` on `kosty ai bedrock check-model-sizing` / `check-batch-eligible`; Logs Insights bills per GB scanned). Without it, privilege escalation still runs with pattern matching. A path the simulation explicitly denies (a Deny of the policies, boundary or SCPs) is dropped; one it denies only implicitly is kept, because the simulation runs on resource `*`, which an Allow scoped to some resources does not match as written.
 
@@ -49,6 +53,10 @@ kosty audit --organization --max-workers 10 --max-accounts 6
 kosty audit --output json --regions us-east-1,eu-west-1
 kosty audit --output all --save-to ./reports
 kosty audit --profiles --max-parallel-profiles 5
+kosty audit --fail-on high        # exit 6 if any critical/high finding (CI gate)
+kosty audit --write-baseline .kosty-baseline.json   # snapshot current findings
+kosty audit --baseline .kosty-baseline.json --fail-on high   # fail only on new critical/high
+kosty audit --framework cis       # print a CIS AWS Foundations Benchmark v3.0.0 coverage summary
 kosty audit --verbose
 kosty audit --organization --verbose --output all
 ```
@@ -756,7 +764,7 @@ the subcommand unless it sets its own. Precedence: command option > group option
 - `--region TEXT` - AWS region to scan; overrides `regions` in kosty.yaml (default: us-east-1)
 - `--regions TEXT` - Comma-separated regions
 - `--max-workers INTEGER` - Parallel workers, 1–200 (default: 5)
-- `--output [console|json|csv|all]` - Output format (default: console); `all` = console + JSON + CSV, accepted by every command
+- `--output [console|json|csv|all|junit|sarif|html]` - Output format (default: console); `all` = console + JSON + CSV, accepted by every command. `junit` writes a JUnit XML report (`.xml`, one failing testcase per finding) for CI pipelines; `sarif` writes a SARIF 2.1.0 report (`.sarif`, one result per finding) for code-scanning tools such as GitHub code scanning; `html` writes a self-contained HTML report (`.html`, inlined CSS, no external refs) to open or archive anywhere. These are explicit and never part of `all`
 - `--save-to TEXT` - S3 URI (`s3://bucket/prefix/`), local path, or network share. The value is validated before the scan: a malformed `s3:` prefix (`S3://bkt/`, `s3:/bkt/`, `" s3://bkt/"`), an S3 URI without a valid bucket name (`s3://`, `s3://my bucket/x`), an empty or all-blank value, any path segment made of or padded with invisible characters, and a non-UTF-8 value are all refused (exit 2). `~` is expanded before a network share is detected. See [Save path validation](CONFIGURATION.md#save-location-confinement) for the exact character rules.
 - `--profile TEXT` - Configuration profile from kosty.yaml
 - `--cross-account-role TEXT` - Role assumed in each member account with `--organization` (default: OrganizationAccountAccessRole)
@@ -866,9 +874,10 @@ a default name replaces an object of that name.
 - `3` - AWS credentials error: no, expired or rejected credentials (an expired SSO login or `aws login` session included, a line break or invalid character in the access key or session token), failed `role_arn` / `aws_profile` (an empty MFA code included); with `--profiles`, in any profile
 - `4` - Permission denied: at least one check was refused by IAM (results are partial)
 - `5` - Service unavailable: an AWS endpoint could not be reached (a TLS failure included: an inspecting proxy, a certificate mismatch; an error of the HTTP client before AWS answered, `HTTPClientError`, but a request header value it refuses: 3 for the access key or session token, 1 for the user agent), or a check / account / the organization listing failed on a timeout, a 5xx (whatever its error code: `InternalServerException`, `ServiceException` ...) or throttling after retries (STS too, also when assuming a role: kosty.yaml `role_arn` or a `~/.aws/config` role), or AWS answered no call of the scan (every check found nothing, hit an unreachable endpoint, a 5xx, a 429 or throttling, or a proxy's page instead of AWS — an HTML 403 / 404 / 407 without AWS request id, an HTML page answered with HTTP 200 without AWS request id (the block page of a TLS-inspecting proxy: Zscaler, Netskope), or a page botocore cannot parse (`ResponseParserError`: a Squid error page, an empty 407) —, and got no other answer from AWS; a check that called no AWS API, such as a global check outside the first region, is no answer; STS aside: no network, AWS down; judged per account with `--organization`, per profile with `--profiles`, Bedrock and SageMaker together for `kosty ai audit`)
+- `6` - Findings threshold met: `kosty audit --fail-on <severity>` was given and the scan, which otherwise succeeded, found at least one finding at or above that severity (CI gate). Opt-in only — without `--fail-on`, findings never change the exit code. A real error (`1`/`3`/`4`/`5`) always wins, since the scan was then incomplete
 - Interrupted: Ctrl-C exits `1` (click prints "Aborted!", except for some rapid repeated Ctrl-C), SIGTERM (`docker stop`, systemd, `kill`) exits `143` (GNU `timeout` reports its own 124 unless `--preserve-status`)
 
-When several apply, `3` wins over `4`, `4` over `5`, and `5` over `1`. Errors a check
+When several apply, `3` wins over `4`, `4` over `5`, and `5` over `1`. Code `6` applies only to an otherwise-successful scan (`0`), so any of `1`/`3`/`4`/`5` takes precedence over it. Errors a check
 contained (it continued with the other resources) are listed as warnings; they never
 make the code `1` or `5` while AWS answered a call of the scan (a partial outage such as one
 region down, `public-exposure` included, one throttled bucket of a listing, Bedrock in a region

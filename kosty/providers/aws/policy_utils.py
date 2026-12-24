@@ -50,6 +50,7 @@ CALLER_RESTRICTING_KEYS = (
     'aws:principalarn', 'aws:sourceaccount', 'aws:sourcearn', 'aws:sourceorgid',
     'aws:sourceorgpaths', 'aws:sourcevpce', 'aws:sourcevpc',
     'aws:sourceip', 'aws:sourceowner',  # SNS's legacy owner key (default topic policy)
+    'kms:calleraccount',  # KMS: pins a wildcard key policy to one account's callers
     # S3 access-point delegation ("the meaning of public" in the S3 guide)
     's3:dataaccesspointaccount', 's3:dataaccesspointarn',
     # the caller's unique id (AIDA... / AROA...:session): one principal

@@ -6,6 +6,10 @@ import os
 import sys
 from .. import __version__
 from ..core.config import DEFAULT_MAX_WORKERS
+from ..core.output_formats import (
+    ALL_FORMATS, REPORT_FILE_EXTENSIONS, writes_file, prints_console,
+    iter_findings, count_findings_at_or_above,
+)
 from .utils import (MAX_WORKERS_RANGE, account_id_option, config_save_to_or_exit, exit_with_status, implied_output,
                     explicit_option, group_args, load_config_or_exit, print_config_error, scanned_regions_or_exit,
                     save_to_notice, session_or_exit, settings_or_exit, verbose_notice, nonempty_save_to,
@@ -73,7 +77,7 @@ def _tolerate_narrow_encodings():
 @click.option('--max-workers', type=MAX_WORKERS_RANGE, default=None,
               help=f'Maximum concurrent workers, 1-200 (default: kosty.yaml, else {DEFAULT_MAX_WORKERS})')
 @click.option('--all', 'run_all', is_flag=True, help='Run comprehensive scan of all services (same as `kosty audit`)')
-@click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
+@click.option('--output', default=None, type=click.Choice(list(ALL_FORMATS)),
               help='Output format for --all')
 @click.option('--cross-account-role', default=None, callback=nonempty_option, help='Role name for cross-account access')
 @click.option('--org-admin-account-id', callback=account_id_option, help='Organization admin account ID (if different from current account)')
@@ -105,6 +109,63 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())
 
+
+def _fail_on_exceeded(reporters, fail_on):
+    """Return True and print a stderr line when any reporter has a finding at or
+    above *fail_on* severity; False (and silent) otherwise or when *fail_on* is None.
+
+    The line is informational: `exit_with_status` decides the final code, so a real
+    error still outranks the threshold. Shared by the single-run and --profiles paths.
+    """
+    if not fail_on:
+        return False
+    total = sum(count_findings_at_or_above(iter_findings(r), fail_on) for r in reporters if r is not None)
+    if total:
+        print(f"\n❌ --fail-on {fail_on}: {total} finding(s) at or above {fail_on.upper()} severity",
+              file=sys.stderr)
+        return True
+    return False
+
+
+def _print_compliance_summary(reporters, framework, verbose=False):
+    """Print a CIS/FSBP coverage summary for the findings of *reporters*.
+
+    Findings carry their control ids (the engine attaches metadata.compliance_ids
+    on mapped checks); this groups them by control for the chosen framework. The
+    denominator is the controls kosty maps — the heading says so. Shared by the
+    single-run and --profiles paths. Silent when *framework* is None.
+    """
+    if not framework:
+        return
+    from ..core import compliance
+    findings = [item for r in reporters if r is not None for item in iter_findings(r)]
+    lines = compliance.coverage_report_lines(findings, framework, verbose=verbose)
+    if lines:
+        print("\n" + "\n".join(lines))
+
+
+def _write_baseline_or_exit(ctx, reporters, path):
+    """Write every reporter's findings to *path* as a baseline file; exit 1 on failure.
+
+    Shared by the single-run and --profiles paths — several reporters write one
+    cross-account baseline (fingerprints carry the account).
+    """
+    from datetime import datetime, timezone
+    from .. import __version__
+    from ..core.baseline import build_baseline, fingerprint_of
+    from ..core.output_formats import iter_findings
+    findings = [item for r in reporters if r is not None for item in iter_findings(r)]
+    count = len({fingerprint_of(item) for item in findings})
+    content = build_baseline(findings, __version__, datetime.now(timezone.utc))
+    try:
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write(content)
+    except OSError as exc:
+        print(f"\n❌ Baseline not written to {path}: {exc}", file=sys.stderr)
+        ctx.exit(1)
+    print(f"\n🧾 Baseline written: {path} ({count} finding(s))")
+
+
 @cli.command('audit')
 @click.option('--profile', callback=nonempty_option, help='Configuration profile to use')
 @click.option('--organization/--no-organization', default=False,
@@ -112,7 +173,7 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
 @click.option('--regions', help='Comma-separated list of regions (e.g., us-east-1,eu-west-1)')
 @click.option('--region', help='AWS region to scan (overrides regions in kosty.yaml)')
 @click.option('--max-workers', type=MAX_WORKERS_RANGE, help='Maximum concurrent workers, 1-200')
-@click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
+@click.option('--output', default=None, type=click.Choice(list(ALL_FORMATS)),
               help='Output format (default: output in kosty.yaml, else console)')
 @click.option('--save-to', callback=nonempty_save_to,
               help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')
@@ -128,9 +189,24 @@ def cli(ctx, config_file, profile, run_all, organization, region, max_workers, o
 @click.option('--debug', is_flag=True, help='Print check execution details, errors, and timing to stderr')
 @click.option('--deep', is_flag=True,
               help='Also run deep-only checks and deep confirmations (SimulatePrincipalPolicy, CloudWatch Logs Insights)')
+@click.option('--fail-on', 'fail_on', default=None,
+              type=click.Choice(['critical', 'high', 'medium', 'low', 'info'], case_sensitive=False),
+              help='Exit 6 when a finding at or above this severity is found (for CI gates). '
+                   'Off by default: findings never change the exit code. Real errors (1/3/4/5) still win.')
+@click.option('--baseline', 'baseline', default=None, callback=nonempty_option, type=click.Path(),
+              help='Suppress findings already in this baseline file; only new findings are reported '
+                   '(create it with --write-baseline). For CI: fail on what changed, not the backlog.')
+@click.option('--write-baseline', 'write_baseline', default=None, callback=nonempty_option, type=click.Path(),
+              help="Write this scan's findings to this file as a baseline, then exit normally. "
+                   'Use the file later with --baseline. Cannot be combined with --baseline.')
+@click.option('--framework', 'framework', default=None,
+              type=click.Choice(['cis', 'fsbp'], case_sensitive=False),
+              help='Print a compliance coverage summary for this framework after the scan: '
+                   'cis (CIS AWS Foundations Benchmark v3.0.0) or fsbp (AWS Foundational Security '
+                   'Best Practices). Findings already carry their control ids in the JSON report.')
 @click.pass_context
-def audit(ctx, profile, organization, region, regions, max_workers, output, save_to, allow_outside_cwd, cross_account_role, org_admin_account_id, profiles, max_parallel_profiles, max_accounts, verbose, debug, deep):
-    """Run a full audit across all 32 services (cost + security)."""
+def audit(ctx, profile, organization, region, regions, max_workers, output, save_to, allow_outside_cwd, cross_account_role, org_admin_account_id, profiles, max_parallel_profiles, max_accounts, verbose, debug, deep, fail_on, baseline, write_baseline, framework):
+    """Run a full audit across all 37 services (cost + security)."""
     import sys
     from ..core.engine_scanner import EngineScanner
     from ..core.multi_profile_runner import MultiProfileRunner
@@ -139,6 +215,19 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     ctx.ensure_object(dict)
     ctx.obj['verbose'] = verbose
     ctx.obj['debug'] = debug
+
+    # Baseline / suppression file (lot 197): read suppresses known findings; write
+    # snapshots the current ones. The two are mutually exclusive — reading and
+    # overwriting in one run has no sensible meaning.
+    if baseline and write_baseline:
+        raise click.UsageError("--baseline and --write-baseline cannot be used together")
+    baseline_set = frozenset()
+    if baseline:
+        from ..core.baseline import load_baseline, BaselineError
+        try:
+            baseline_set = load_baseline(baseline)
+        except BaselineError as exc:
+            raise click.BadParameter(str(exc), param_hint="'--baseline'")
 
     cli_args = {
         'organization': explicit_option(ctx, 'organization', organization),
@@ -167,8 +256,8 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         # --save-to on the command line alone writes JSON, as for `kosty audit`.
         output = implied_output(output or group_args(ctx).get('output')
                                 or getattr(runner.base_config, 'file_config', {}).get('output'), save_to)
-        if output not in ('console', 'json', 'csv', 'all'):
-            print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
+        if output not in ALL_FORMATS:
+            print(f"\n❌ Configuration error: invalid output '{output}' ({', '.join(ALL_FORMATS)})",
                   file=sys.stderr)
             ctx.exit(1)
         verbose_notice(verbose, output)
@@ -179,9 +268,9 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         # The opt-out of kosty.yaml counts for the default ./output too, not only for a save_to.
         allow_outside_cwd = allow_outside_cwd or bool(runner.base_config.get('save_to_allow_outside'))
         # Only when a file is written: console output saves nothing.
-        if save_to and output in ('json', 'csv', 'all'):
+        if save_to and writes_file(output):
             if (not save_to.endswith(('/', '\\'))
-                    and os.path.splitext(save_to)[1].lower() in ('.json', '.csv')):
+                    and os.path.splitext(save_to)[1].lower() in tuple(REPORT_FILE_EXTENSIONS.values())):
                 message = "--profiles writes one report per profile: --save-to must be a directory"
                 if cli_save_to:
                     raise click.BadParameter(message, param_hint="'--save-to'")
@@ -198,7 +287,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                 ctx.exit(1)
             from ..core.storage import expand_home
             output_dir = expand_home(save_to)   # ~/reports, as single runs (lot 94)
-        elif output in ('json', 'csv', 'all'):
+        elif writes_file(output):
             # ./output (no save_to) is validated before the scan as a save_to is: confined
             # (`output -> ../elsewhere` was refused only after the whole scan), created if
             # absent and written to (a read-only current directory or ./output failed after
@@ -208,22 +297,29 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                     output_dir, allow_outside_cwd=allow_outside_cwd)):
                 print("\n🛑 Save location validation failed. Aborting scan.", file=sys.stderr)
                 ctx.exit(1)
-        runner.run_parallel(dict(cli_args, debug=debug, deep=deep), max_parallel=max_parallel_profiles,
-                            group_args=group_args(ctx))
-        if output not in ['console', 'all'] and any(round(result.get('total_savings') or 0, 2) > 0
-                                                    for result in runner.results.values()):
+        runner.run_parallel(dict(cli_args, debug=debug, deep=deep, baseline=baseline_set),
+                            max_parallel=max_parallel_profiles, group_args=group_args(ctx))
+        suppressed = sum(result.get('baseline_suppressed', 0) for result in runner.results.values())
+        if baseline and suppressed:
+            print(f"\n🔇 {suppressed} finding(s) suppressed by baseline ({baseline})")
+        if write_baseline:
+            _write_baseline_or_exit(ctx, [r.get('reporter') for r in runner.results.values()], write_baseline)
+        if not prints_console(output) and any(round(result.get('total_savings') or 0, 2) > 0
+                                               for result in runner.results.values()):
             # a "[profile] ✓ Completed: ... $X/month" line (stderr) showed a dollar
             # figure and no summary follows: its basis, once (stdout stays clean)
             from ..core.models import PRICING_BASIS_LINE
             print(PRICING_BASIS_LINE, file=sys.stderr)
-        if output in ['console', 'all']:
+        if prints_console(output):
             runner.print_summary()
             if verbose:
                 for name, result in sorted(runner.results.items()):
                     print(f"\n### Profile {name}")
                     _print_verbose_findings(result['reporter'])
+        _print_compliance_summary([r.get('reporter') for r in runner.results.values()],
+                                  framework, verbose)
         saved = True
-        if output in ['json', 'csv', 'all']:
+        if writes_file(output):
             from ..core.exceptions import SaveLocationError
             try:
                 runner.save_reports(output_format=output, output_dir=output_dir,
@@ -257,8 +353,11 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         refused = [err for result in runner.results.values() for err in result.get('loader_errors', [])]
         credentials_failed = any(err.get('credentials') for err in runner.errors.values())
         unavailable_failed = any(err.get('unavailable') for err in runner.errors.values())
+        findings_exceed = _fail_on_exceeded(
+            [result.get('reporter') for result in runner.results.values()], fail_on)
         exit_with_status(ctx, scan_errors, plugin_errors=list(runner.errors) + refused, saved=saved,
-                         credentials_failed=credentials_failed, unavailable_failed=unavailable_failed)
+                         credentials_failed=credentials_failed, unavailable_failed=unavailable_failed,
+                         findings_exceed=findings_exceed)
         return
 
     profile_name = profile or ctx.obj.get('profile') or 'default'
@@ -270,8 +369,8 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     session_region = scanned[0]
     output = implied_output(output or group_args(ctx).get('output')
                             or getattr(config_manager, 'file_config', {}).get('output'), save_to)
-    if output not in ('console', 'json', 'csv', 'all'):
-        print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
+    if output not in ALL_FORMATS:
+        print(f"\n❌ Configuration error: invalid output '{output}' ({', '.join(ALL_FORMATS)})",
               file=sys.stderr)
         ctx.exit(1)
     verbose_notice(verbose, output)
@@ -287,7 +386,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
     config_manager.scan_regions = scanned   # the proxies of every scanned region are checked (lot 188)
     session = session_or_exit(ctx, config_manager, region=session_region)
 
-    if save_to and output in ['json', 'csv', 'all']:
+    if save_to and writes_file(output):
         from ..core.storage import StorageManager
         print(f"\n🔍 Validating save location: {save_to}")
         if not run_async(StorageManager(session=session).validate_save_location(
@@ -307,6 +406,7 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         debug=debug,
         deep=deep,
         max_accounts=settings['max_accounts'],
+        baseline=baseline_set,
     )
     reporter = run_async(scanner.run_comprehensive_scan())
     scan_errors = list(getattr(scanner, 'errors', None) or [])
@@ -316,10 +416,16 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         exit_with_status(ctx, scan_errors, plugin_errors=list(getattr(scanner, 'loader_errors', None) or []))
         return
 
-    if output in ['console', 'all']:
+    if baseline and scanner.baseline_suppressed:
+        print(f"\n🔇 {scanner.baseline_suppressed} finding(s) suppressed by baseline ({baseline})")
+    if write_baseline:
+        _write_baseline_or_exit(ctx, [reporter], write_baseline)
+
+    if prints_console(output):
         print("\n" + reporter.generate_summary_report())
         if verbose:
             _print_verbose_findings(reporter)
+    _print_compliance_summary([reporter], framework, verbose)
     from .utils import _save_errors
     saved = True
     if output in ['json', 'all']:
@@ -348,14 +454,55 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         except _save_errors() as e:
             print(not_saved_line('CSV', e), file=sys.stderr)
             saved = False
+    if output == 'junit':
+        try:
+            junit_file = reporter.save_junit_report(
+                organization=settings['organization'],
+                org_admin_account_id=settings['org_admin_account_id'],
+                save_to=save_to,
+                allow_outside_cwd=allow_outside_cwd,
+                session=session,
+            )
+            print(f"\n🧪 JUnit report saved: {junit_file}")
+        except _save_errors() as e:
+            print(not_saved_line('JUnit', e), file=sys.stderr)
+            saved = False
+    if output == 'sarif':
+        try:
+            sarif_file = reporter.save_sarif_report(
+                organization=settings['organization'],
+                org_admin_account_id=settings['org_admin_account_id'],
+                save_to=save_to,
+                allow_outside_cwd=allow_outside_cwd,
+                session=session,
+            )
+            print(f"\n🛡️  SARIF report saved: {sarif_file}")
+        except _save_errors() as e:
+            print(not_saved_line('SARIF', e), file=sys.stderr)
+            saved = False
+    if output == 'html':
+        try:
+            html_file = reporter.save_html_report(
+                organization=settings['organization'],
+                org_admin_account_id=settings['org_admin_account_id'],
+                save_to=save_to,
+                allow_outside_cwd=allow_outside_cwd,
+                session=session,
+            )
+            print(f"\n📑 HTML report saved: {html_file}")
+        except _save_errors() as e:
+            print(not_saved_line('HTML', e), file=sys.stderr)
+            saved = False
     if output == 'all':
         total = sum(sum(cmd['count'] for cmd in svc.values()) for acc in reporter.results.values() for svc in acc.values())
         if saved:
             print(f"\n🎉 All reports generated successfully!")
         print(f"📊 Total issues found: {total}")
 
+    findings_exceed = _fail_on_exceeded([reporter], fail_on)
     exit_with_status(ctx, list(getattr(scanner, 'errors', None) or []),
-                     plugin_errors=list(getattr(scanner, 'loader_errors', None) or []), saved=saved)
+                     plugin_errors=list(getattr(scanner, 'loader_errors', None) or []), saved=saved,
+                     findings_exceed=findings_exceed)
 
 @cli.command()
 def version():

@@ -1,5 +1,120 @@
 # Kosty Release Notes
 
+## Version 3.14.0 — CI/CD-native output, compliance mapping and new security checks
+
+New CI output formats, a compliance metadata layer and new security checks. No check ID change;
+all additions, backward-compatible.
+
+Four new options on `kosty audit`, and three report formats. `--fail-on` on `kosty audit` exits 6
+when the scan found a finding at or above the given severity (a CI gate; new exit code).
+`--baseline` on `kosty audit` suppresses findings recorded in a baseline file and `--write-baseline`
+on `kosty audit` snapshots the current ones, so a run reports and fails on what changed, not the
+backlog. `--framework` on `kosty audit` prints a CIS/FSBP compliance coverage summary after the
+scan. The `--output` option gains `junit` (JUnit XML, one failing testcase per finding), `sarif`
+(SARIF 2.1.0, for GitHub code scanning) and `html` (a self-contained report); these are explicit
+and never part of `--output all`, which still means console+json+csv (the `console`/`json`/`csv`/`all`
+defaults are unchanged).
+
+Findings of a check that maps to a control now carry the CIS AWS Foundations Benchmark v3.0.0 or
+AWS Foundational Security Best Practices (FSBP) control ids in a `compliance_ids` field (in JSON
+output). The mapping is metadata: no check logic changed, and the `--framework` summary is reported
+against the controls kosty maps, not the whole benchmark.
+
+14 new security checks, five of them in new services (EFS, OpenSearch, Redshift, EKS, ECR):
+encryption at rest, public resource policies on KMS and Secrets Manager, account-level and
+detection settings, and AWS access keys or private keys hardcoded in Lambda environment variables.
+All read-only.
+
+The per-option and per-check details, and the IAM permissions a read-only role needs, are in the
+upgrade notes below.
+
+### Upgrade notes (behaviour changes)
+- **Exit codes:** a new code `6`. `kosty audit --fail-on <severity>` exits 6 when the scan,
+  which otherwise succeeded, found at least one finding at or above that severity (a CI gate).
+  Opt-in: without `--fail-on`, findings never change the exit code, as before. A real error
+  (`1`/`3`/`4`/`5`) always wins, since the scan was then incomplete. Works with `--profiles`
+  (findings are counted across every profile).
+- **Baseline / suppression:** `kosty audit --baseline <file>` suppresses findings already recorded
+  in a baseline file, so only new findings are reported (and counted, and seen by `--fail-on`) —
+  the CI pattern of failing on what changed, not the backlog. `--write-baseline <file>` snapshots
+  the current findings to such a file. A finding's identity is (check, account, region, resource)
+  — the ARN when it has one, like `exclude.arns` — hashed to a fingerprint. Works with `--profiles`.
+- **Output formats:** `--output junit` writes a JUnit XML report (one failing testcase per
+  finding) for CI pipelines; `--output sarif` writes a SARIF 2.1.0 report (one result per
+  finding, with GitHub `security-severity` and stable `partialFingerprints`) for code-scanning
+  tools such as GitHub code scanning; `--output html` writes a self-contained HTML report (one
+  row per finding, inlined CSS, no external fonts/scripts/network) to open or archive anywhere.
+  These are explicit and never part of `--output all`. `console`, `json`, `csv` and `all` are
+  unchanged (same content, extensions and S3 content types).
+- **Compliance mapping (metadata):** findings produced by a check that maps to the CIS AWS
+  Foundations Benchmark v3.0.0 or the AWS Foundational Security Best Practices (FSBP) now carry a
+  `compliance_ids` field — `{"CIS": [...], "FSBP": [...]}` of control ids — which appears in JSON
+  reports. This is additive: it is extra data on findings that were already reported, no existing
+  field, finding, severity or exit behaviour changes, and a check that maps to nothing is
+  untouched. The mapping is curated (a check is mapped only where it clearly tests a control),
+  generated and validated by `scripts/generate_compliance_map.py` like the EC2 price table.
+- **Compliance coverage summary:** `kosty audit --framework cis|fsbp` prints, after the scan, a
+  coverage summary for the chosen framework — CIS AWS Foundations Benchmark v3.0.0 or AWS FSBP —
+  grouping the scan's findings by the control they map to. The denominator is the controls kosty
+  maps (stated in the heading), never the whole benchmark, so the figure is honest. Opt-in: with
+  no `--framework`, output is unchanged. The summary prints whatever `--output` is set (JSON still
+  goes to its file). Works with `--profiles` (findings aggregated across accounts).
+- **New security checks:** additional security checks are being added to existing services.
+  - `aws-kms-002` (KMS) — a customer-managed KMS key whose key policy allows `Principal: "*"`
+    without a condition pinning the caller (kms:CallerAccount / aws:SourceAccount / …) is publicly
+    usable; flagged HIGH. The default key policy (account root) and a wildcard pinned by such a
+    condition are not flagged. Maps to FSBP KMS.5.
+  - `aws-secretsmanager-003` (Secrets Manager) — a secret whose resource policy allows
+    `Principal: "*"` without a caller condition is readable by any AWS principal; flagged CRITICAL
+    (the secret's plaintext is the exposure). A secret with no resource policy, or one pinned by a
+    condition, is not flagged.
+  - `aws-dynamodb-002` (DynamoDB) — table without deletion protection; flagged LOW. Maps to FSBP
+    DynamoDB.6. (DynamoDB had no security check before; dynamodb-001 is a cost check.)
+  - `aws-dynamodb-003` (DynamoDB) — table encrypted with the AWS owned key rather than AWS KMS (no
+    `SSEType` KMS): its key use is not in your CloudTrail and the key cannot be scoped or disabled;
+    flagged LOW.
+  - `aws-efs-001` (EFS, new service) — an Elastic File System not encrypted at rest; flagged HIGH
+    (encryption cannot be enabled after creation). Maps to CIS 2.4.1 and FSBP EFS.1.
+  - `aws-ebs-008` (EBS) — a region where EBS encryption by default is disabled; a new volume made
+    without an explicit encryption flag is then unencrypted. Flagged MEDIUM, once per affected
+    region. Maps to CIS 2.2.1 and FSBP EC2.7.
+  - `aws-guardduty-002` (GuardDuty) — an active detector with a broadly-recommended protection plan
+    disabled (S3 Protection, Malware Protection for EC2); flagged LOW, listing the gaps. Advisory;
+    workload-specific plans (EKS/RDS/Lambda/runtime) are not flagged to avoid false positives.
+  - `aws-route53-002` (Route 53) — a public hosted zone without DNSSEC signing, open to DNS spoofing
+    / cache poisoning; flagged LOW (advisory). Private zones are not checked.
+  - `aws-config-002` (Config) — a recording AWS Config recorder that covers only a subset of
+    resource types (`recordingGroup.allSupported` false), leaving blind spots; flagged LOW.
+    config-001 already reports a region with no recorder or one not recording.
+  - `aws-opensearch-001` (OpenSearch, new service) — a domain without encryption at rest; flagged
+    HIGH (cannot be enabled in place). Maps to FSBP Opensearch.1. Complements aws-exposure-001,
+    which flags only publicly-reachable domains.
+  - `aws-redshift-001` (Redshift, new service) — a cluster without encryption at rest; flagged HIGH.
+    Maps to FSBP Redshift.10. Complements aws-exposure-001 (which flags only public clusters).
+  - `aws-eks-001` (EKS, new service) — a cluster whose control-plane audit logging is not enabled;
+    Kubernetes API activity is then untraceable. Flagged MEDIUM. Maps to FSBP EKS.8. Complements
+    aws-exposure-001 (which annotates logging only for public-endpoint clusters).
+  - `aws-ecs-002` (ECS) — a container whose root filesystem is writable (no `readonlyRootFilesystem`);
+    code execution in it can drop tools and persist. Flagged MEDIUM, per container. Maps to FSBP
+    ECS.5. (ecs-001's task-definition target collection is now shared via a helper; behaviour
+    unchanged.)
+  - `aws-ecr-001` (ECR, new service) — a private repository without scan-on-push; images are not
+    checked for known CVEs when pushed. Flagged MEDIUM. Maps to FSBP ECR.1.
+  - `aws-ecr-002` (ECR) — a private repository with mutable image tags; a tag can be repointed to a
+    different image, so a pulled tag may not be the reviewed one. Flagged LOW. Maps to FSBP ECR.2.
+  - `aws-lambda-006` (Lambda) — an AWS access key (AKIA/ASIA) or a PEM private key hardcoded in a
+    plaintext environment variable; flagged CRITICAL. Only unambiguous secret *material in the
+    value* is matched (variable names are never used to guess), and the offending variable names are
+    reported, never their values.
+- **New IAM permissions (3.14):** actions the 3.13.1 policy did not grant, added to the documented
+  policy; a role built from the old policy needs them or the check records an AccessDenied (exit 4).
+  - `kms:GetKeyPolicy`, read once per customer-managed key, for kms-002.
+  - `secretsmanager:GetResourcePolicy`, read once per secret, for secretsmanager-003.
+  - `elasticfilesystem:DescribeFileSystems`, for the new EFS checks (efs-001).
+  - `ec2:GetEbsEncryptionByDefault`, read once per region, for ebs-008.
+  - `route53:GetDNSSEC`, read once per public hosted zone, for route53-002.
+  - `ecr:DescribeRepositories`, for the new ECR checks (ecr-001, ecr-002).
+
 ## Version 3.13.1 — Stabilisation: seventh audit and follow-up passes (2026)
 
 One version for every fix of the stabilisation loop (audit, fix, audit again). No check ID
