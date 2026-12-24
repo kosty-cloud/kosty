@@ -2,30 +2,31 @@
 
 ## Version 3.14.0 — CI/CD-native output, compliance mapping and new security checks
 
-A minor, fully backward-compatible release along three axes.
+New CI output formats, a compliance metadata layer and new security checks. No check ID change;
+all additions, backward-compatible.
 
-**CI/CD-native output.** Three additive report formats for pipelines — `--output junit` (JUnit XML,
-one failing testcase per finding), `--output sarif` (SARIF 2.1.0 for GitHub code scanning) and
-`--output html` (a self-contained HTML report) — plus a severity exit gate and a baseline so a
-pipeline can fail on what changed, not the backlog. New options: `--fail-on` on `kosty audit`
-(a severity exit gate, new exit code `6`); `--baseline` on `kosty audit` (suppress known findings);
-`--write-baseline` on `kosty audit` (snapshot current findings); `--framework` on `kosty audit`
-(print a CIS/FSBP compliance coverage summary). The default formats (`console`, `json`, `csv`,
-`all`) are unchanged, and `all` still means console+json+csv only — the three new formats are
-always explicit.
+Four new options on `kosty audit`, and three report formats. `--fail-on` on `kosty audit` exits 6
+when the scan found a finding at or above the given severity (a CI gate; new exit code).
+`--baseline` on `kosty audit` suppresses findings recorded in a baseline file and `--write-baseline`
+on `kosty audit` snapshots the current ones, so a run reports and fails on what changed, not the
+backlog. `--framework` on `kosty audit` prints a CIS/FSBP compliance coverage summary after the
+scan. The `--output` option gains `junit` (JUnit XML, one failing testcase per finding), `sarif`
+(SARIF 2.1.0, for GitHub code scanning) and `html` (a self-contained report); these are explicit
+and never part of `--output all`, which still means console+json+csv (the `console`/`json`/`csv`/`all`
+defaults are unchanged).
 
-**Compliance mapping.** Findings now carry the CIS AWS Foundations Benchmark v3.0.0 and AWS
-Foundational Security Best Practices (FSBP) controls they relate to, and `kosty audit --framework
-cis|fsbp` prints a coverage summary (reported against the controls kosty maps, not the whole
-benchmark). This is a metadata layer: no check logic changed.
+Findings of a check that maps to a control now carry the CIS AWS Foundations Benchmark v3.0.0 or
+AWS Foundational Security Best Practices (FSBP) control ids in a `compliance_ids` field (in JSON
+output). The mapping is metadata: no check logic changed, and the `--framework` summary is reported
+against the controls kosty maps, not the whole benchmark.
 
-**New security checks.** 14 new security checks across existing and five new services (EFS,
-OpenSearch, Redshift, EKS, ECR), covering posture the attack-surface map does not — encryption at
-rest, public resource policies on KMS and Secrets Manager, account-level and detection settings,
-and hardcoded secrets in Lambda environment variables. Every check is read-only and additive.
+14 new security checks, five of them in new services (EFS, OpenSearch, Redshift, EKS, ECR):
+encryption at rest, public resource policies on KMS and Secrets Manager, account-level and
+detection settings, and AWS access keys or private keys hardcoded in Lambda environment variables.
+All read-only.
 
-The per-option and per-check details, and the new IAM permissions a read-only role needs, are in
-the upgrade notes below.
+The per-option and per-check details, and the IAM permissions a read-only role needs, are in the
+upgrade notes below.
 
 ### Upgrade notes (behaviour changes)
 - **Exit codes:** a new code `6`. `kosty audit --fail-on <severity>` exits 6 when the scan,
