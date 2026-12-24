@@ -138,6 +138,7 @@ def test_own_user_deny_with_a_partition_pattern():
 
 def test_ecs_001_one_missing_cluster_keeps_the_others():
     from kosty.providers.aws.services.ecs import check_privileged_tasks as check
+    from kosty.providers.aws.services.ecs import _task_defs
     module = sys.modules[check.check_privileged_tasks.__module__]
     ecs = MagicMock()
     ecs.get_paginator.return_value.paginate.return_value = [{"families": []}]
@@ -154,7 +155,7 @@ def test_ecs_001_one_missing_cluster_keeps_the_others():
         "containerDefinitions": [{"name": "app", "privileged": True}]}}
     session = MagicMock()
     session.client.return_value = ecs
-    with patch.object(module, "iter_items", side_effect=pages), patch.object(module, "get_account_id",
+    with patch.object(_task_defs, "iter_items", side_effect=pages), patch.object(module, "get_account_id",
                                                                            return_value=ACCOUNT_ID):
         with collect_contained_errors("t", "us-east-1"):
             findings = module.check_privileged_tasks(session, "us-east-1")

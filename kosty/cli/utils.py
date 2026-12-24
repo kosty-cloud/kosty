@@ -14,6 +14,9 @@ from ..core.config import (AGE_DAYS_MAX, ConfigManager, DEFAULT_MAX_WORKERS, bla
                            config_save_to_problem, save_to_problem,
                            resolve_run_settings)
 from ..core.models import PRICING_BASIS, PRICING_BASIS_LINE
+from ..core.output_formats import (
+    ALL_FORMATS, findings_to_junit, findings_to_sarif, findings_to_html, writes_file, prints_console,
+)
 
 # Bounds shared by every --max-workers option (kosty.yaml enforces the same).
 MAX_WORKERS_RANGE = click.IntRange(1, 200)
@@ -60,7 +63,7 @@ def common_options(f):
     across all 30+ commands without repeating the definitions.
     """
     f = click.option('--profile', callback=nonempty_option, help='Configuration profile to use')(f)
-    f = click.option('--output', default=None, type=click.Choice(['console', 'json', 'csv', 'all']),
+    f = click.option('--output', default=None, type=click.Choice(list(ALL_FORMATS)),
                      help='Output format (default: output in kosty.yaml, else console)')(f)
     f = click.option('--save-to', callback=nonempty_save_to,
                      help='Save output to S3 (s3://bucket/path) or local path (/path/to/file)')(f)
@@ -322,8 +325,8 @@ def resolve_output(ctx, config_manager, output, save_to):
     chosen = (output or group_args(ctx).get('output')
               or (getattr(config_manager, 'file_config', {}).get('output') if config_manager else None))
     output = implied_output(chosen, save_to)
-    if output not in ('console', 'json', 'csv', 'all'):
-        print(f"\n❌ Configuration error: invalid output '{output}' (console, json, csv, all)",
+    if output not in ALL_FORMATS:
+        print(f"\n❌ Configuration error: invalid output '{output}' ({', '.join(ALL_FORMATS)})",
               file=sys.stderr)
         ctx.exit(1)
     return output, config_save_to_or_exit(ctx, config_manager, save_to)
@@ -581,19 +584,20 @@ def report_scan_errors(errors, debug=False) -> list:
 def save_to_notice(save_to, output) -> None:
     """--save-to with console output writes nothing: say so instead of doing nothing."""
     import sys
-    if save_to and output == 'console':
+    if save_to and not writes_file(output):
         print(f"ℹ️  --save-to {save_to} is ignored: the output is console (no report is written); "
               f"use --output json, csv or all.", file=sys.stderr)
 
 
 def verbose_notice(verbose, output) -> None:
     """--verbose only changes the console output: say so instead of doing nothing."""
-    if verbose and output not in ('console', 'all'):
+    if verbose and not prints_console(output):
         print(f"ℹ️  --verbose only changes the console output (--output console or all); "
               f"the {output} report always holds every field.")
 
 
-def exit_with_status(ctx, errors, plugin_errors=(), saved=True, credentials_failed=False, unavailable_failed=False):
+def exit_with_status(ctx, errors, plugin_errors=(), saved=True, credentials_failed=False,
+                     unavailable_failed=False, findings_exceed=False):
     """Exit with the documented code (docs/CLI_REFERENCE.md, "Exit Codes").
 
     Credentials (3) > permission denied (4) > service unavailable (5) >
@@ -601,13 +605,22 @@ def exit_with_status(ctx, errors, plugin_errors=(), saved=True, credentials_fail
     never change the exit code. *credentials_failed*: a profile of
     `audit --profiles` stopped on its credentials (3); *unavailable_failed*: one
     could not reach AWS STS (5, unless a stronger code applies).
+
+    *findings_exceed* is the opt-in `--fail-on` policy: when the scan otherwise
+    succeeded (code 0), findings at or above the chosen severity exit 6. A real
+    error (1/3/4/5) always wins — the scan was incomplete, which matters more
+    than a threshold — so 6 never masks it.
     """
-    from ..core.exit_codes import CREDENTIALS_ERROR, GENERAL_ERROR, SERVICE_UNAVAILABLE, exit_code_for_errors
+    from ..core.exit_codes import (
+        CREDENTIALS_ERROR, FINDINGS_THRESHOLD, GENERAL_ERROR, SERVICE_UNAVAILABLE, exit_code_for_errors,
+    )
     code = CREDENTIALS_ERROR if credentials_failed else exit_code_for_errors(errors)
     if unavailable_failed and code in (0, GENERAL_ERROR):
         code = SERVICE_UNAVAILABLE   # 5 over 1
     if not code and (plugin_errors or saved is False):
         code = GENERAL_ERROR
+    if not code and findings_exceed:
+        code = FINDINGS_THRESHOLD   # only an otherwise-clean scan: 1/3/4/5 win
     if code:
         ctx.exit(code)
 
@@ -799,7 +812,7 @@ def validate_save_or_exit(ctx, save_to, output, allow_outside_cwd, session=None)
     """Probe --save-to before scanning (exit 1 when unusable), as `kosty audit` does."""
     import asyncio
     import sys
-    if not save_to or output not in ('json', 'csv', 'all'):
+    if not save_to or not writes_file(output):
         return
     from ..core.storage import StorageManager
     try:
@@ -855,7 +868,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
     total = len(items)
     saved = True
 
-    if output == 'console' or output == 'all':
+    if prints_console(output):
         if total == 0 and errors:
             # Not a clean bill of health: some checks or accounts could not run.
             from ..core.exit_codes import NOT_SCANNED_MARKER, failed_check_count
@@ -888,7 +901,7 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
 
     # One name (timestamp, account) for the JSON and the CSV of one run.
     timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
-    account_id = _report_account(items, organization, session) if output in ('json', 'csv', 'all') else None
+    account_id = _report_account(items, organization, session) if writes_file(output) else None
     first = 1   # the suffix the JSON got (another run's report at its name): the CSV tries it first
     if output in ['json', 'all']:
         filename = f"kosty_{service_name}_{account_id}_{timestamp}.json"
@@ -916,6 +929,36 @@ def _output_findings(findings, service_name, output, save_to=None, verbose=False
             print(f"📊 CSV report saved: {dest}" + ("" if items else " (0 findings)"))
         except _save_errors() as e:
             print(not_saved_line('CSV', e), file=sys.stderr)
+            saved = False
+
+    if output == 'junit':   # additive, explicit — never implied by 'all'
+        filename = f"kosty_{service_name}_{account_id}_{timestamp}.xml"
+        content = findings_to_junit(items, datetime.now(timezone.utc))
+        try:
+            dest = _persist_report(content, filename, save_to, 'junit', allow_outside_cwd, session=session)
+            print(f"🧪 JUnit report saved: {dest}")
+        except _save_errors() as e:
+            print(not_saved_line('JUnit', e), file=sys.stderr)
+            saved = False
+
+    if output == 'sarif':   # additive, explicit — never implied by 'all'
+        filename = f"kosty_{service_name}_{account_id}_{timestamp}.sarif"
+        content = findings_to_sarif(items, datetime.now(timezone.utc))
+        try:
+            dest = _persist_report(content, filename, save_to, 'sarif', allow_outside_cwd, session=session)
+            print(f"🛡️  SARIF report saved: {dest}")
+        except _save_errors() as e:
+            print(not_saved_line('SARIF', e), file=sys.stderr)
+            saved = False
+
+    if output == 'html':   # additive, explicit — never implied by 'all'
+        filename = f"kosty_{service_name}_{account_id}_{timestamp}.html"
+        content = findings_to_html(items, datetime.now(timezone.utc))
+        try:
+            dest = _persist_report(content, filename, save_to, 'html', allow_outside_cwd, session=session)
+            print(f"📑 HTML report saved: {dest}")
+        except _save_errors() as e:
+            print(not_saved_line('HTML', e), file=sys.stderr)
             saved = False
     return saved
 

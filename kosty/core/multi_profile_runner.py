@@ -274,6 +274,7 @@ class MultiProfileRunner:
                 debug=cli_args.get('debug', False),
                 deep=cli_args.get('deep', False),
                 max_accounts=settings.get('max_accounts'),
+                baseline=cli_args.get('baseline'),
             )
             scanner.label = f"[{profile}] "
 
@@ -317,6 +318,7 @@ class MultiProfileRunner:
                 'loader_errors': list(getattr(scanner, 'loader_errors', None) or []),
                 'total_issues': total_issues,
                 'total_savings': total_savings,
+                'baseline_suppressed': getattr(scanner, 'baseline_suppressed', 0),
                 'timestamp': datetime.now(timezone.utc).isoformat(),
             }
 
@@ -596,6 +598,27 @@ class MultiProfileRunner:
                 written = write(csv_content, filename, f"[{profile}] CSV report")
                 if written:
                     print(f"📊 [{profile}] CSV report: {written}", file=sys.stderr)
+
+            if output_format == 'junit':   # additive, explicit — never implied by 'all'
+                from .output_formats import render_junit
+                filename = f"{output_dir}/kosty_audit_{safe_profile}_{timestamp}.xml"
+                written = write(render_junit(reporter), filename, f"[{profile}] JUnit report")
+                if written:
+                    print(f"🧪 [{profile}] JUnit report: {written}", file=sys.stderr)
+
+            if output_format == 'sarif':   # additive, explicit — never implied by 'all'
+                from .output_formats import render_sarif
+                filename = f"{output_dir}/kosty_audit_{safe_profile}_{timestamp}.sarif"
+                written = write(render_sarif(reporter), filename, f"[{profile}] SARIF report")
+                if written:
+                    print(f"🛡️  [{profile}] SARIF report: {written}", file=sys.stderr)
+
+            if output_format == 'html':   # additive, explicit — never implied by 'all'
+                from .output_formats import render_html
+                filename = f"{output_dir}/kosty_audit_{safe_profile}_{timestamp}.html"
+                written = write(render_html(reporter), filename, f"[{profile}] HTML report")
+                if written:
+                    print(f"📑 [{profile}] HTML report: {written}", file=sys.stderr)
 
         summary_file = f"{output_dir}/kosty_summary_{timestamp}.json"
         summary = json.dumps(self._generate_summary(), indent=2, default=str)
