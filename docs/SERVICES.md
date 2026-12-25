@@ -1,6 +1,6 @@
 # Kosty — Service Coverage
 
-32 AWS services. 151 checks. The catalogue below is generated from the code.
+37 AWS services. 167 checks. The catalogue below is generated from the code.
 
 ---
 
