@@ -15,7 +15,7 @@ kosty --version                               # or: kosty version
 subcommand (`kosty --config-file ./kosty.yaml audit`).
 
 #### `kosty audit`
-Scans all 32 AWS services (cost + security).
+Scans all 37 AWS services (cost + security).
 
 **Usage:**
 ```bash
