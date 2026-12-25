@@ -304,7 +304,7 @@ After adding, editing, removing or renaming a plugin file, run `python scripts/g
 missing is an error) and `python scripts/check_iam_policy.py`
 (the documented IAM policy must grant every new API call).
 
-## Current State (v3.13.1)
+## Current State (v3.14.0)
 
 - **167 native plugin checks** across 37 services
 - **CLI fully wired to engine** — zero legacy execution paths. `kosty audit` uses `ScanEngine.run()`; every per-service command (and `kosty ai …`) uses `ScanEngine.run_service()`. There is a single executor and a single file-write path (`StorageManager`).

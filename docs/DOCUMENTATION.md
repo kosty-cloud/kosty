@@ -244,7 +244,10 @@ The three statements:
 Upgrading: a role built from an older policy does not keep working as is. This policy is
 narrower than the 3.9 one (wildcards removed), but it grants actions older policies did not:
 add the new IAM permissions named in the [release notes](RELEASE_NOTES.md) of each version
-since yours (3.13.1 adds 17 to the 3.13.0 policy, among them the `aws-waf-001` actions above),
+since yours (3.13.1 adds 17 to the 3.13.0 policy, among them the `aws-waf-001` actions above;
+3.14.0 adds six more — `kms:GetKeyPolicy`, `secretsmanager:GetResourcePolicy`,
+`elasticfilesystem:DescribeFileSystems`, `ec2:GetEbsEncryptionByDefault`, `route53:GetDNSSEC`,
+`ecr:DescribeRepositories`),
 or the checks that call them record an AccessDenied and the run exits 4. In [organization mode](#organization-mode) the identity that runs Kosty
 also needs `sts:AssumeRole` on the cross-account role of each member account
 (`arn:aws:iam::*:role/OrganizationAccountAccessRole`, or the `--cross-account-role` you pass),
@@ -553,7 +556,7 @@ CI log or a signed message) and compare against that copy.
 
 ## Service Coverage
 
-### 32 Services, 151 Checks
+### 37 Services, 167 Checks
 1. **EC2** — stopped, idle, oversized, IMDSv1, open ports, old AMI
 2. **RDS** — public, oversized, unencrypted, outdated engine, no SSL
 3. **S3** — public read/write, no encryption, no versioning, no lifecycle
@@ -585,7 +588,12 @@ CI log or a signed message) and compare against that copy.
 29. **SSM** — non-compliant patches
 30. **Bedrock** — no guardrails, shadow AI, no VPC endpoint, no prompt caching (12 checks)
 31. **SageMaker** — idle endpoints, zombie notebooks, no Spot training (8 checks)
-32. **PublicExposure** — 17 resource types, 3-tier classification
+32. **EFS** — file systems without encryption at rest
+33. **Redshift** — clusters without encryption at rest
+34. **OpenSearch** — domains without encryption at rest
+35. **EKS** — clusters without control-plane audit logging
+36. **ECR** — repositories without scan-on-push, mutable image tags
+37. **PublicExposure** — 17 resource types, 3-tier classification
 
 ## Usage Examples
 
