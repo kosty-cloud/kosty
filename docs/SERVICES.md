@@ -1,6 +1,6 @@
 # Kosty — Service Coverage
 
-38 AWS services. 168 checks. The catalogue below is generated from the code.
+39 AWS services. 169 checks. The catalogue below is generated from the code.
 
 ---
 
@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-38 services, 168 checks. "Scope: global" checks run once per scan;
+39 services, 169 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -188,6 +188,12 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-iam-016` | `kosty iam check-shared-lambda-roles` | security | regional | Find Lambda functions sharing execution roles |
 | `aws-iam-017` | `kosty iam check-multiple-access-keys` | security | global | Find users with multiple active access keys |
 | `aws-iam-018` | `kosty iam check-privilege-escalation` | security | global | Detect privilege escalation paths (25 patterns) |
+
+### Inspector (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-inspector-001` | — | security | regional | Verify Amazon Inspector (v2) is enabled |
 
 ### KMS (2 checks)
 
