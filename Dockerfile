@@ -3,7 +3,7 @@
 # pinned by hash (requirements-docker.txt, requirements-build.txt): every build
 # installs the same files. Dependabot proposes base-image updates;
 # scripts/update_docker_requirements.sh (--upgrade) refreshes the locks.
-FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS builder
+FROM python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d AS builder
 
 WORKDIR /build
 
