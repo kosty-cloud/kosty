@@ -1,5 +1,19 @@
 # Kosty Release Notes
 
+## Version 3.15.0 — Account-posture security checks and deeper compliance (in development)
+
+Security and compliance first: new account-level posture checks, each mapped to a control,
+building toward per-control compliance reporting. Additive and backward-compatible.
+
+### Upgrade notes (behaviour changes)
+- **New service — Security Hub:** `aws-securityhub-001` reports each region where AWS Security
+  Hub is not enabled (one HIGH finding per region). Read-only; runs in `kosty audit`. Maps FSBP
+  SecurityHub.1.
+- **New IAM permissions (3.15):** actions the 3.14.0 policy did not grant, added to the
+  documented policy; a role built from the old policy needs them or the check records an
+  AccessDenied (exit 4).
+  - `securityhub:DescribeHub`, read once per region, for securityhub-001.
+
 ## Version 3.14.0 — CI/CD-native output, compliance mapping and new security checks
 
 New CI output formats, a compliance metadata layer and new security checks. No check ID change;

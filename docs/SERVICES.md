@@ -1,6 +1,6 @@
 # Kosty — Service Coverage
 
-37 AWS services. 167 checks. The catalogue below is generated from the code.
+38 AWS services. 168 checks. The catalogue below is generated from the code.
 
 ---
 
@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-37 services, 167 checks. "Scope: global" checks run once per scan;
+38 services, 168 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### ACM (1 check)
@@ -309,6 +309,12 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-secretsmanager-001` | `kosty secretsmanager check-unused` | cost | regional | Find secrets never accessed but billed $0.40/mo |
 | `aws-secretsmanager-002` | `kosty secretsmanager check-no-rotation` | security | regional | Find secrets without automatic rotation enabled |
 | `aws-secretsmanager-003` | — | security | regional | Find secrets with a resource policy allowing public access |
+
+### SecurityHub (1 check)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-securityhub-001` | — | security | regional | Verify AWS Security Hub is enabled |
 
 ### SG (6 checks)
 

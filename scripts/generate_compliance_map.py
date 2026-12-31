@@ -133,6 +133,7 @@ CONTROLS = {
         'SageMaker.1': 'Amazon SageMaker notebook instances should not have direct internet access',
         'SageMaker.3': 'Users should not have root access to SageMaker notebook instances',
         'SecretsManager.1': 'Secrets Manager secrets should have automatic rotation enabled',
+        'SecurityHub.1': 'Security Hub should be enabled',
     },
 }
 
@@ -198,6 +199,7 @@ RAW_MAP = {
     'aws-kms-001': {'CIS': ['3.6']},                              # CMK rotation (no FSBP control)
     'aws-kms-002': {'FSBP': ['KMS.5']},                           # public key policy
     'aws-guardduty-001': {'FSBP': ['GuardDuty.1']},
+    'aws-securityhub-001': {'FSBP': ['SecurityHub.1']},          # Security Hub enabled
     # Compute / app
     'aws-lambda-002': {'FSBP': ['Lambda.1']},                     # public Lambda
     'aws-lambda-003': {'FSBP': ['Lambda.2']},                     # outdated runtime
