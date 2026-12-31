@@ -97,6 +97,7 @@ CONTROLS = {
         'SageMaker.1': 'Amazon SageMaker notebook instances should not have direct internet access',
         'SageMaker.3': 'Users should not have root access to SageMaker notebook instances',
         'SecretsManager.1': 'Secrets Manager secrets should have automatic rotation enabled',
+        'SecurityHub.1': 'Security Hub should be enabled',
     },
 }
 
@@ -163,6 +164,7 @@ COMPLIANCE_MAP = {
     'aws-sagemaker-006': {'FSBP': ('SageMaker.1',)},
     'aws-sagemaker-007': {'FSBP': ('SageMaker.3',)},
     'aws-secretsmanager-002': {'FSBP': ('SecretsManager.1',)},
+    'aws-securityhub-001': {'FSBP': ('SecurityHub.1',)},
     'aws-sg-001': {'CIS': ('5.2',), 'FSBP': ('EC2.19',)},
     'aws-sg-002': {'FSBP': ('EC2.19',)},
     'aws-sg-004': {'FSBP': ('EC2.19',)},
@@ -173,4 +175,4 @@ COMPLIANCE_MAP = {
 }
 
 # SHA-256 of the normalised map (see scripts/generate_compliance_map.py:map_digest)
-MAP_DIGEST = 'a306d1bb08a6ebc43bdb3b682756fb494fa2c4b97df0f75b58dd1b79d643adfb'
+MAP_DIGEST = 'b51edfd70a6000fd0aaa86c57bb467675b65df7bb45f55fb48e84f43111cf6b0'

@@ -2,7 +2,7 @@
 
 See tests/contract.py. botocore validates every request against the real
 service model and the responses follow the real output shapes, so this
-catches, for all 167 checks at once and without AWS:
+catches, for all 168 checks at once and without AWS:
 
 * calls to operations that do not exist, unknown or missing parameters,
   values that violate the model (length, type);
