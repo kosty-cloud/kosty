@@ -1,6 +1,6 @@
 # Kosty — Service Coverage
 
-40 AWS services. 171 checks. The catalogue below is generated from the code.
+41 AWS services. 176 checks. The catalogue below is generated from the code.
 
 ---
 
@@ -8,7 +8,7 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-40 services, 171 checks. "Scope: global" checks run once per scan;
+41 services, 176 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
 
 ### AccessAnalyzer (2 checks)
@@ -62,6 +62,16 @@ the others run in every scanned region. `--deep` marks checks that only run with
 | `aws-bedrock-010` | `kosty ai bedrock check-cross-account-model-access` | security | regional | Check training data S3 buckets for cross-account access |
 | `aws-bedrock-011` | `kosty ai bedrock check-model-sizing` | cost | regional · --deep | Detect premium Claude models used for simple tasks |
 | `aws-bedrock-012` | `kosty ai bedrock check-batch-eligible` | cost | regional · --deep | Detect On-Demand workloads eligible for Batch Inference |
+
+### CloudFront (5 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-cloudfront-001` | — | security | global | Find CloudFront distributions without a WAF web ACL |
+| `aws-cloudfront-002` | — | security | global | Find CloudFront distributions that allow plaintext HTTP |
+| `aws-cloudfront-003` | — | security | global | Find CloudFront distributions with a minimum TLS version below 1.2 |
+| `aws-cloudfront-004` | — | security | global | Find CloudFront distributions with access logging disabled |
+| `aws-cloudfront-005` | — | security | global | Find CloudFront S3 origins without origin access control (OAC/OAI) |
 
 ### CloudTrail (3 checks)
 

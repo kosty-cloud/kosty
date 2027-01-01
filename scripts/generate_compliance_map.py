@@ -79,6 +79,10 @@ CONTROLS = {
         'APIGateway.4': 'API Gateway should be associated with a WAF Web ACL',
         'APIGateway.8': 'API Gateway routes should specify an authorization type',
         'APIGateway.11': 'API Gateway domain names should use recommended security policies',
+        'CloudFront.3': 'CloudFront distributions should require encryption in transit',
+        'CloudFront.5': 'CloudFront distributions should have logging enabled',
+        'CloudFront.6': 'CloudFront distributions should have WAF enabled',
+        'CloudFront.13': 'CloudFront distributions should use origin access control',
         'CloudTrail.1': 'CloudTrail should be enabled and configured with at least one multi-Region '
                         'trail that includes read and write management events',
         'CloudTrail.2': 'CloudTrail should have encryption at-rest enabled',
@@ -203,6 +207,11 @@ RAW_MAP = {
     'aws-guardduty-001': {'FSBP': ['GuardDuty.1']},
     'aws-securityhub-001': {'FSBP': ['SecurityHub.1']},          # Security Hub enabled
     'aws-accessanalyzer-001': {'CIS': ['1.20'], 'FSBP': ['IAM.28']},  # external-access analyzer enabled
+    # CloudFront
+    'aws-cloudfront-001': {'FSBP': ['CloudFront.6']},             # WAF web ACL
+    'aws-cloudfront-002': {'FSBP': ['CloudFront.3']},             # require encryption in transit
+    'aws-cloudfront-004': {'FSBP': ['CloudFront.5']},             # access logging
+    'aws-cloudfront-005': {'FSBP': ['CloudFront.13']},            # origin access control (OAC/OAI)
     # Compute / app
     'aws-lambda-002': {'FSBP': ['Lambda.1']},                     # public Lambda
     'aws-lambda-003': {'FSBP': ['Lambda.2']},                     # outdated runtime
