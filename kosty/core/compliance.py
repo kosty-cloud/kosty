@@ -191,3 +191,72 @@ def coverage_report_lines(findings, framework: str, verbose: bool = False) -> Li
         for ctrl in clean:
             lines.append(f"   ✓ {ctrl:<{width}}  {cov[ctrl]['title']}")
     return lines
+
+
+#: The per-control matrix statuses, worst-first (display order).
+MATRIX_STATUSES: Tuple[str, ...] = ('non_compliant', 'compliant', 'not_covered')
+
+#: Frameworks whose matrix denominator is the full catalogue, so a control no
+#: check maps shows as ``not_covered``. Others use the mapped subset (no
+#: not_covered axis). CIS carries the full AWS Security Hub v3.0.0 crosswalk.
+_WHOLE_CATALOGUE_FRAMEWORKS = frozenset({'CIS'})
+
+
+def compliance_matrix(findings, framework: str) -> Dict[str, Dict]:
+    """Per-control status matrix for *framework* over a scan's *findings*.
+
+    Returns an ordered ``{control_id: {...}}`` in catalogue order (CIS numeric).
+    For CIS the denominator is the full AWS Security Hub v3.0.0 crosswalk
+    catalogue, so a control no kosty check maps appears with status
+    ``'not_covered'``; for FSBP the denominator is the controls kosty maps, so
+    no control is ``not_covered``. Each value carries:
+
+    - ``title``: the published control title;
+    - ``checks``: the kosty checks mapping to it, sorted (``[]`` if none);
+    - ``findings``: how many of this scan's findings reference it;
+    - ``status``: ``'not_covered'`` (no check maps it), ``'non_compliant'``
+      (mapped and flagged this scan) or ``'compliant'`` (mapped, zero findings).
+
+    Empty dict for an unknown framework.
+    """
+    canon = canonical_framework(framework)
+    if canon is None:
+        return {}
+    checks_by_control: Dict[str, List[str]] = {}
+    for check_id, controls in mapped_checks(canon).items():
+        for ctrl in controls:
+            checks_by_control.setdefault(ctrl, []).append(check_id)
+    if canon in _WHOLE_CATALOGUE_FRAMEWORKS:
+        catalogue = list(_data.CONTROLS.get(canon, {}))
+    else:
+        catalogue = list(all_controls(canon))
+    counts: Dict[str, int] = {}
+    for f in findings:
+        ids = _compliance_ids_of(f)
+        for ctrl in ids.get(canon, ()):
+            counts[ctrl] = counts.get(ctrl, 0) + 1
+    matrix: Dict[str, Dict] = {}
+    for ctrl in catalogue:
+        checks = sorted(checks_by_control.get(ctrl, []))
+        n = counts.get(ctrl, 0) if checks else 0
+        if not checks:
+            status = 'not_covered'
+        elif n:
+            status = 'non_compliant'
+        else:
+            status = 'compliant'
+        matrix[ctrl] = {
+            'title': _data.CONTROLS[canon].get(ctrl, ''),
+            'checks': checks,
+            'findings': n,
+            'status': status,
+        }
+    return matrix
+
+
+def matrix_summary(matrix: Dict[str, Dict]) -> Dict[str, int]:
+    """Counts per status for a :func:`compliance_matrix` result, plus ``total``."""
+    summary = {'total': len(matrix), 'non_compliant': 0, 'compliant': 0, 'not_covered': 0}
+    for value in matrix.values():
+        summary[value['status']] = summary.get(value['status'], 0) + 1
+    return summary

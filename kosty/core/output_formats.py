@@ -325,6 +325,95 @@ def render_html(reporter) -> str:
     return findings_to_html(iter_findings(reporter), reporter.scan_timestamp)
 
 
+# Compliance-matrix status -> (label, colour). Colours are muted and readable in
+# light and dark, matching _HTML_SEVERITY_COLOR's accessibility.
+_HTML_STATUS = {
+    'non_compliant': ('Non-compliant', '#b91c1c'),
+    'compliant': ('Compliant', '#15803d'),
+    'not_covered': ('Not covered', '#6b7280'),
+}
+
+
+def findings_to_compliance_html(findings, timestamp, tool_version=None) -> str:
+    """Render a per-control compliance matrix for CIS and FSBP as self-contained HTML.
+
+    *findings* is any iterable of finding dicts (``Finding.to_dict()`` shape); each
+    carries its control ids in ``compliance_ids`` (the engine attaches them to
+    mapped checks). For every framework the document shows one row per control with
+    its status — non-compliant (mapped and flagged this scan), compliant (mapped,
+    zero findings) or not-covered (no kosty check maps it) — the kosty checks that
+    map to it, and this scan's finding count. The CIS denominator is the full AWS
+    Security Hub v3.0.0 crosswalk catalogue (so not-covered is a real gap); FSBP is
+    the controls kosty maps (no not-covered). The document inlines its own CSS (no
+    network), and every interpolated value is HTML-escaped.
+    """
+    if tool_version is None:
+        from .. import __version__ as tool_version   # noqa: PLC0415 - avoid import cycle at load
+    from . import compliance
+
+    items = [f for f in findings if isinstance(f, dict)]
+
+    def esc(value) -> str:
+        return html.escape(str(value), quote=True)
+
+    sections = []
+    for framework in compliance.FRAMEWORKS:
+        matrix = compliance.compliance_matrix(items, framework)
+        summary = compliance.matrix_summary(matrix)
+        label = compliance.FRAMEWORK_LABELS[framework]
+        whole = framework in compliance._WHOLE_CATALOGUE_FRAMEWORKS
+        denom = ('full AWS Security Hub v3.0.0 crosswalk catalogue'
+                 if whole else 'the controls kosty maps')
+        chips = [
+            f'<li style="color:{_HTML_STATUS["non_compliant"][1]}">Non-compliant: '
+            f'{summary["non_compliant"]}</li>',
+            f'<li style="color:{_HTML_STATUS["compliant"][1]}">Compliant: {summary["compliant"]}</li>',
+        ]
+        if whole:
+            chips.append(f'<li style="color:{_HTML_STATUS["not_covered"][1]}">Not covered: '
+                         f'{summary["not_covered"]}</li>')
+        chips.append(f'<li>Controls: {summary["total"]}</li>')
+        rows = []
+        for ctrl, value in matrix.items():
+            status_label, status_color = _HTML_STATUS[value['status']]
+            checks = ', '.join(value['checks']) if value['checks'] else '—'
+            count = value['findings'] if value['status'] == 'non_compliant' else ''
+            rows.append(
+                '<tr>'
+                f'<td class="mono">{esc(ctrl)}</td>'
+                f'<td>{esc(value["title"])}</td>'
+                f'<td class="sev" style="color:{status_color}">{esc(status_label)}</td>'
+                f'<td class="mono">{esc(checks)}</td>'
+                f'<td>{esc(count)}</td>'
+                '</tr>')
+        sections.append(
+            f'<h2>{esc(label)}</h2>\n'
+            f'<p class="meta">Denominator: {esc(denom)} — {summary["total"]} control(s).</p>\n'
+            f'<ul class="counts">{"".join(chips)}</ul>\n'
+            '<table><thead><tr>'
+            '<th>Control</th><th>Title</th><th>Status</th><th>kosty checks</th><th>Findings</th>'
+            '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table>')
+
+    title = 'kosty compliance report'
+    return (
+        '<!DOCTYPE html>\n'
+        '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f'<title>{esc(title)}</title>\n'
+        f'<style>{_HTML_STYLE}\nh2 {{ font-size: 1.1rem; margin: 2rem 0 .25rem; }}</style>\n'
+        '</head>\n<body>\n'
+        f'<h1>{esc(title)}</h1>\n'
+        f'<p class="meta">kosty {esc(tool_version)} · {esc(timestamp.isoformat())} · '
+        f'{len(items)} finding(s) in this scan</p>\n'
+        + '\n'.join(sections)
+        + '\n</body>\n</html>\n')
+
+
+def render_compliance_html(reporter) -> str:
+    """Self-contained compliance-matrix HTML for a full-audit reporter."""
+    return findings_to_compliance_html(iter_findings(reporter), reporter.scan_timestamp)
+
+
 def count_findings_at_or_above(findings, threshold) -> int:
     """Count findings whose severity is at or above *threshold* (e.g. ``'high'``).
 

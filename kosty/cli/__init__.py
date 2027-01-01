@@ -166,6 +166,27 @@ def _write_baseline_or_exit(ctx, reporters, path):
     print(f"\n🧾 Baseline written: {path} ({count} finding(s))")
 
 
+def _write_compliance_report_or_exit(ctx, reporters, path):
+    """Write a per-control compliance matrix (CIS + FSBP) for *reporters* to *path*
+    as a self-contained HTML file; exit 1 on a write failure.
+
+    Shared by the single-run and --profiles paths — one report spans every
+    reporter's findings. Findings already carry their control ids (the engine
+    attaches them to mapped checks), so this is a pure render, no AWS calls.
+    """
+    from datetime import datetime, timezone
+    from ..core.output_formats import iter_findings, findings_to_compliance_html
+    findings = [item for r in reporters if r is not None for item in iter_findings(r)]
+    content = findings_to_compliance_html(findings, datetime.now(timezone.utc))
+    try:
+        with open(path, 'w', encoding='utf-8', newline='\n') as fh:
+            fh.write(content)
+    except OSError as exc:
+        print(f"\n❌ Compliance report not written to {path}: {exc}", file=sys.stderr)
+        ctx.exit(1)
+    print(f"\n🧭 Compliance report written: {path}")
+
+
 @cli.command('audit')
 @click.option('--profile', callback=nonempty_option, help='Configuration profile to use')
 @click.option('--organization/--no-organization', default=False,
@@ -204,8 +225,13 @@ def _write_baseline_or_exit(ctx, reporters, path):
               help='Print a compliance coverage summary for this framework after the scan: '
                    'cis (CIS AWS Foundations Benchmark v3.0.0) or fsbp (AWS Foundational Security '
                    'Best Practices). Findings already carry their control ids in the JSON report.')
+@click.option('--compliance-report', 'compliance_report', default=None, callback=nonempty_option,
+              type=click.Path(),
+              help='Write a per-control compliance matrix (CIS and FSBP) to this HTML file after '
+                   'the scan: each control is compliant, non-compliant or — for CIS, against the '
+                   'full AWS Security Hub v3.0.0 crosswalk — not covered. Independent of --framework.')
 @click.pass_context
-def audit(ctx, profile, organization, region, regions, max_workers, output, save_to, allow_outside_cwd, cross_account_role, org_admin_account_id, profiles, max_parallel_profiles, max_accounts, verbose, debug, deep, fail_on, baseline, write_baseline, framework):
+def audit(ctx, profile, organization, region, regions, max_workers, output, save_to, allow_outside_cwd, cross_account_role, org_admin_account_id, profiles, max_parallel_profiles, max_accounts, verbose, debug, deep, fail_on, baseline, write_baseline, framework, compliance_report):
     """Run a full audit across all 37 services (cost + security)."""
     import sys
     from ..core.engine_scanner import EngineScanner
@@ -318,6 +344,9 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
                     _print_verbose_findings(result['reporter'])
         _print_compliance_summary([r.get('reporter') for r in runner.results.values()],
                                   framework, verbose)
+        if compliance_report:
+            _write_compliance_report_or_exit(
+                ctx, [r.get('reporter') for r in runner.results.values()], compliance_report)
         saved = True
         if writes_file(output):
             from ..core.exceptions import SaveLocationError
@@ -426,6 +455,8 @@ def audit(ctx, profile, organization, region, regions, max_workers, output, save
         if verbose:
             _print_verbose_findings(reporter)
     _print_compliance_summary([reporter], framework, verbose)
+    if compliance_report:
+        _write_compliance_report_or_exit(ctx, [reporter], compliance_report)
     from .utils import _save_errors
     saved = True
     if output in ['json', 'all']:

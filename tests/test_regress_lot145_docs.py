@@ -78,12 +78,23 @@ def test_every_option_added_in_3131_is_named_in_its_header():
     _assert_added_options_named(before, after, _header('3.13.1'))
 
 
-def test_every_option_added_since_3131_is_named_in_the_3140_header():
-    """The options at the v3.13.1 release are frozen in tests/cli_options_3131.py: an option
-    added in the 3.14.0 cycle must be named in the 3.14.0 header, with the commands that
-    gained it (same contract as 3.13.1, one release on)."""
-    from tests.cli_options_3131 import OPTIONS_3131 as frozen
-    _assert_added_options_named(frozen, _options(), _header('3.14.0'))
+def test_every_option_added_in_3140_is_named_in_the_3140_header():
+    """Historical, frozen: both ends are snapshots — options of the v3.13.1 release
+    (tests/cli_options_3131.py) against those of the v3.14.0 release
+    (tests/cli_options_3140.py) — so a later cycle's new option (e.g. 3.15's
+    `--compliance-report`) never pollutes this check. Every option the 3.14.0 cycle
+    added is named in its header."""
+    from tests.cli_options_3131 import OPTIONS_3131 as before
+    from tests.cli_options_3140 import OPTIONS_3140 as after
+    _assert_added_options_named(before, after, _header('3.14.0'))
+
+
+def test_every_option_added_since_3140_is_named_in_the_3150_header():
+    """The options at the v3.14.0 release are frozen in tests/cli_options_3140.py: an option
+    added in the 3.15.0 cycle must be named in the 3.15.0 header, with the commands that
+    gained it (same contract as earlier cycles, one release on)."""
+    from tests.cli_options_3140 import OPTIONS_3140 as frozen
+    _assert_added_options_named(frozen, _options(), _header('3.15.0'))
 
 
 def test_header_parser_is_exact():

@@ -3,7 +3,9 @@
 ## Version 3.15.0 — Account-posture security checks and deeper compliance (in development)
 
 Security and compliance first: new account-level posture checks, each mapped to a control,
-building toward per-control compliance reporting. Additive and backward-compatible.
+building toward per-control compliance reporting. Additive and backward-compatible. One new
+option on `kosty audit`: `--compliance-report` on `kosty audit` writes a per-control CIS and
+FSBP compliance matrix to a self-contained HTML file after the scan.
 
 ### Upgrade notes (behaviour changes)
 - **New service — Security Hub:** `aws-securityhub-001` reports each region where AWS Security
@@ -30,6 +32,14 @@ building toward per-control compliance reporting. Additive and backward-compatib
   - `aws-cloudfront-004` access logging disabled (MEDIUM). Maps FSBP CloudFront.5.
   - `aws-cloudfront-005` S3 REST origin with no origin access control (OAC) or identity (OAI)
     (HIGH). Maps FSBP CloudFront.13.
+- **Per-control compliance report (`--compliance-report PATH`):** `kosty audit` can now write a
+  self-contained HTML matrix, one row per control, classifying each as compliant (kosty maps it,
+  no finding this scan), non-compliant (mapped and flagged), or not covered. The CIS denominator
+  is the full AWS Security Hub v3.0.0 crosswalk catalogue, so not-covered rows are genuine gaps
+  kosty does not yet check (nine today: CIS 1.2, 1.6, 1.17, 1.19, 1.22, 2.1.1, 3.4, 5.1, 5.3);
+  FSBP uses the controls kosty maps, so it has no not-covered rows. Independent of `--framework`
+  and works with `--profiles`. No new IAM permissions: the report renders from control ids the
+  findings already carry.
 - **New IAM permissions (3.15):** actions the 3.14.0 policy did not grant, added to the
   documented policy; a role built from the old policy needs them or the check records an
   AccessDenied (exit 4).
