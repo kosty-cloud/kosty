@@ -41,6 +41,7 @@ kosty audit [OPTIONS]
 - `--baseline PATH` - Suppress findings already recorded in this baseline file; only new findings are reported, counted and seen by `--fail-on` (fail on what changed, not the backlog). Create the file with `--write-baseline`. A finding's identity is (check, account, region, resource — the ARN when it has one). Works with `--profiles`
 - `--write-baseline PATH` - Write this scan's findings to this file as a baseline, then run normally; use it later with `--baseline`. Cannot be combined with `--baseline`
 - `--framework [cis|fsbp]` - Print a compliance coverage summary after the scan for this framework: `cis` (CIS AWS Foundations Benchmark v3.0.0) or `fsbp` (AWS Foundational Security Best Practices). Findings are grouped by the control they map to; the denominator is the controls kosty maps (stated in the heading), not the whole benchmark. Off by default. The summary prints whatever `--output` is set, and findings carry their control ids in the JSON report. Works with `--profiles`
+- `--compliance-report PATH` - Write a per-control compliance matrix to this self-contained HTML file after the scan. Each control is shown as compliant (kosty maps it, no finding this scan), non-compliant (mapped and flagged), or — for CIS, whose denominator is the full AWS Security Hub v3.0.0 crosswalk catalogue — not covered (no kosty check maps it). FSBP uses the controls kosty maps, so it has no not-covered rows. Independent of `--framework`; works with `--profiles` (one report spans every profile's findings)
 - `--allow-outside-cwd` - Allow a local `--save-to` path outside the current directory
 - `--deep` - Confirm privilege escalation paths via `iam:SimulatePrincipalPolicy` and run the deep-only checks (`aws-bedrock-011`, `aws-bedrock-012`, which query the Bedrock invocation log group with CloudWatch Logs Insights over the last 7 days, or `--days` on `kosty ai bedrock check-model-sizing` / `check-batch-eligible`; Logs Insights bills per GB scanned). Without it, privilege escalation still runs with pattern matching. A path the simulation explicitly denies (a Deny of the policies, boundary or SCPs) is dropped; one it denies only implicitly is kept, because the simulation runs on resource `*`, which an Allow scoped to some resources does not match as written.
 
@@ -57,6 +58,7 @@ kosty audit --fail-on high        # exit 6 if any critical/high finding (CI gate
 kosty audit --write-baseline .kosty-baseline.json   # snapshot current findings
 kosty audit --baseline .kosty-baseline.json --fail-on high   # fail only on new critical/high
 kosty audit --framework cis       # print a CIS AWS Foundations Benchmark v3.0.0 coverage summary
+kosty audit --compliance-report compliance.html   # write a per-control CIS+FSBP matrix (HTML)
 kosty audit --verbose
 kosty audit --organization --verbose --output all
 ```
