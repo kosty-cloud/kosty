@@ -20,12 +20,24 @@ building toward per-control compliance reporting. Additive and backward-compatib
     granting access outside the account): `isPublic` findings are HIGH, cross-account findings
     MEDIUM. Silent when no external-access analyzer exists (001 reports that gap). Not mapped to a
     control (the findings themselves are the signal, not a single "zero findings" control).
+- **New service — CloudFront:** five checks, read-only, run in `kosty audit` (CloudFront is a
+  global service: each runs once per scan and reports findings with region `global`).
+  - `aws-cloudfront-001` distribution with no WAF web ACL (MEDIUM). Maps FSBP CloudFront.6.
+  - `aws-cloudfront-002` viewer protocol policy allows plaintext HTTP (allow-all) (MEDIUM). Maps
+    FSBP CloudFront.3.
+  - `aws-cloudfront-003` viewer minimum TLS below 1.2 on a custom certificate (MEDIUM). Default
+    `*.cloudfront.net` certificates are skipped (their minimum is fixed by AWS). Not mapped.
+  - `aws-cloudfront-004` access logging disabled (MEDIUM). Maps FSBP CloudFront.5.
+  - `aws-cloudfront-005` S3 REST origin with no origin access control (OAC) or identity (OAI)
+    (HIGH). Maps FSBP CloudFront.13.
 - **New IAM permissions (3.15):** actions the 3.14.0 policy did not grant, added to the
   documented policy; a role built from the old policy needs them or the check records an
   AccessDenied (exit 4).
   - `securityhub:DescribeHub`, read once per region, for securityhub-001.
   - `inspector2:BatchGetAccountStatus`, read once per region, for inspector-001.
   - `access-analyzer:ListAnalyzers` and `access-analyzer:ListFindings`, for accessanalyzer-001/002.
+  - `cloudfront:GetDistributionConfig`, read per distribution, for cloudfront-004
+    (`cloudfront:ListDistributions` was already granted).
 
 ## Version 3.14.0 — CI/CD-native output, compliance mapping and new security checks
 

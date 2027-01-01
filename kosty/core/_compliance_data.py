@@ -47,6 +47,10 @@ CONTROLS = {
         'APIGateway.4': 'API Gateway should be associated with a WAF Web ACL',
         'APIGateway.8': 'API Gateway routes should specify an authorization type',
         'APIGateway.11': 'API Gateway domain names should use recommended security policies',
+        'CloudFront.3': 'CloudFront distributions should require encryption in transit',
+        'CloudFront.5': 'CloudFront distributions should have logging enabled',
+        'CloudFront.6': 'CloudFront distributions should have WAF enabled',
+        'CloudFront.13': 'CloudFront distributions should use origin access control',
         'CloudTrail.1': 'CloudTrail should be enabled and configured with at least one multi-Region trail that includes read and write management events',
         'CloudTrail.2': 'CloudTrail should have encryption at-rest enabled',
         'CloudTrail.4': 'CloudTrail log file validation should be enabled',
@@ -111,6 +115,10 @@ COMPLIANCE_MAP = {
     'aws-apigateway-003': {'FSBP': ('APIGateway.8',)},
     'aws-apigateway-004': {'FSBP': ('APIGateway.1',)},
     'aws-apigateway-008': {'FSBP': ('APIGateway.11',)},
+    'aws-cloudfront-001': {'FSBP': ('CloudFront.6',)},
+    'aws-cloudfront-002': {'FSBP': ('CloudFront.3',)},
+    'aws-cloudfront-004': {'FSBP': ('CloudFront.5',)},
+    'aws-cloudfront-005': {'FSBP': ('CloudFront.13',)},
     'aws-cloudtrail-001': {'CIS': ('3.1',), 'FSBP': ('CloudTrail.1',)},
     'aws-cloudtrail-002': {'CIS': ('3.2',), 'FSBP': ('CloudTrail.4',)},
     'aws-cloudtrail-003': {'CIS': ('3.5',), 'FSBP': ('CloudTrail.2',)},
@@ -178,4 +186,4 @@ COMPLIANCE_MAP = {
 }
 
 # SHA-256 of the normalised map (see scripts/generate_compliance_map.py:map_digest)
-MAP_DIGEST = 'df52c0847dd5b675f12810d8a236fcb004ba14ceabaec57b9ef498786309fad2'
+MAP_DIGEST = '89b83aebfeffdc50002aec16ea8e158367449f9103c1e9e4f5f173aa563a86af'
