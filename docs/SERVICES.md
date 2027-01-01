@@ -1,6 +1,6 @@
 # Kosty — Service Coverage
 
-39 AWS services. 169 checks. The catalogue below is generated from the code.
+40 AWS services. 171 checks. The catalogue below is generated from the code.
 
 ---
 
@@ -8,8 +8,15 @@
 
 <!-- BEGIN GENERATED: check catalogue (scripts/generate_cli_reference.py) -->
 
-39 services, 169 checks. "Scope: global" checks run once per scan;
+40 services, 171 checks. "Scope: global" checks run once per scan;
 the others run in every scanned region. `--deep` marks checks that only run with `--deep`.
+
+### AccessAnalyzer (2 checks)
+
+| Check ID | CLI command | Type | Scope | Description |
+|----------|-------------|------|-------|-------------|
+| `aws-accessanalyzer-001` | — | security | regional | Verify an IAM Access Analyzer for external access is enabled |
+| `aws-accessanalyzer-002` | — | security | regional | Report active IAM Access Analyzer external-access findings |
 
 ### ACM (1 check)
 

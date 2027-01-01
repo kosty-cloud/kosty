@@ -52,6 +52,7 @@ CONTROLS = {
         '1.12': 'IAM user credentials unused for 45 days should be removed',
         '1.14': "IAM users' access keys should be rotated every 90 days or less",
         '1.15': 'IAM users should not have IAM policies attached',
+        '1.20': 'IAM Access Analyzer external access analyzer should be enabled',
         '2.1.2': 'S3 general purpose buckets should have MFA delete enabled',
         '2.1.4': 'S3 general purpose buckets should have block public access settings enabled',
         '2.2.1': 'EBS default encryption should be enabled',
@@ -112,6 +113,7 @@ CONTROLS = {
         'IAM.5': 'MFA should be enabled for all IAM users that have a console password',
         'IAM.7': 'Password policies for IAM users should have strong configurations',
         'IAM.8': 'Unused IAM user credentials should be removed',
+        'IAM.28': 'IAM Access Analyzer external access analyzer should be enabled',
         'Lambda.1': 'Lambda function policies should prohibit public access',
         'Opensearch.1': 'OpenSearch domains should have encryption at rest enabled',
         'Lambda.2': 'Lambda functions should use supported runtimes',
@@ -200,6 +202,7 @@ RAW_MAP = {
     'aws-kms-002': {'FSBP': ['KMS.5']},                           # public key policy
     'aws-guardduty-001': {'FSBP': ['GuardDuty.1']},
     'aws-securityhub-001': {'FSBP': ['SecurityHub.1']},          # Security Hub enabled
+    'aws-accessanalyzer-001': {'CIS': ['1.20'], 'FSBP': ['IAM.28']},  # external-access analyzer enabled
     # Compute / app
     'aws-lambda-002': {'FSBP': ['Lambda.1']},                     # public Lambda
     'aws-lambda-003': {'FSBP': ['Lambda.2']},                     # outdated runtime

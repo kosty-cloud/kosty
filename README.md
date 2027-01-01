@@ -6,9 +6,9 @@
 [![AWS](https://img.shields.io/badge/AWS-Compatible-orange?style=flat-square&logo=amazon-aws)](https://aws.amazon.com)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](https://github.com/kosty-cloud/kosty/blob/main/LICENSE)
 
-> **v3.14.0 — CI/CD-native.** 169 checks across 39 services, with SARIF / JUnit / HTML output, a `--fail-on` CI gate, baselines, and CIS / FSBP compliance mapping. One plugin-based scan engine behind every command. [Architecture guide →](https://github.com/kosty-cloud/kosty/blob/main/docs/ARCHITECTURE_V3.md)
+> **v3.14.0 — CI/CD-native.** 171 checks across 40 services, with SARIF / JUnit / HTML output, a `--fail-on` CI gate, baselines, and CIS / FSBP compliance mapping. One plugin-based scan engine behind every command. [Architecture guide →](https://github.com/kosty-cloud/kosty/blob/main/docs/ARCHITECTURE_V3.md)
 
-**Scan 39 AWS services. Find cost waste. Detect security gaps. Audit GenAI workloads. One command.**
+**Scan 40 AWS services. Find cost waste. Detect security gaps. Audit GenAI workloads. One command.**
 
 [Quick Start](#quick-start) • [Key Features](#key-features) • [Service Coverage](#service-coverage) • [Documentation](https://github.com/kosty-cloud/kosty/blob/main/docs/DOCUMENTATION.md)
 
@@ -26,7 +26,7 @@
 
 🏢 **Organization-Wide Scanning** — parallel audit across hundreds of AWS accounts with cross-account role assumption
 
-🛡️ **169 Security & Cost Checks** — WAF hardening, API Gateway auth/throttling/TLS, CloudTrail, GuardDuty, VPC Flow Logs, KMS rotation
+🛡️ **171 Security & Cost Checks** — WAF hardening, API Gateway auth/throttling/TLS, CloudTrail, GuardDuty, VPC Flow Logs, KMS rotation
 
 💰 **Dollar Savings Estimates** — not just recommendations, estimated monthly amounts for 10 services ($700/mo per oversized db.r5.4xlarge, $33/mo per unused NAT Gateway), at us-east-1 On-Demand list prices
 
@@ -37,7 +37,7 @@
 ```bash
 pip install kosty
 
-# Full audit — cost + security across 39 services
+# Full audit — cost + security across 40 services
 kosty audit --output all
 
 # External attack surface mapping
@@ -106,7 +106,7 @@ ports (its purpose), absent (NLB) or unreadable are shown but not rated.
 
 ### Security Audit
 
-123 security checks (169 checks in all, 46 of them cost checks). Highlights:
+125 security checks (171 checks in all, 46 of them cost checks). Highlights:
 
 - **IAM Privilege Escalation** — detects 25 known escalation patterns with optional `--deep` confirmation via SimulatePrincipalPolicy
 - **WAF Hardening** — managed rules, rate limiting, bot control, logging, action mode
@@ -161,7 +161,7 @@ open dashboard/index.html   # visualize savings
 
 ## Service Coverage
 
-**39 services**, organized by category:
+**40 services**, organized by category:
 
 | Category | Services | Key Checks |
 |----------|----------|------------|
@@ -169,7 +169,7 @@ open dashboard/index.html   # visualize savings
 | **Storage** | S3, EBS, EFS, Snapshots | Public access, encryption, lifecycle, object lock |
 | **Database** | RDS, DynamoDB, Redshift, OpenSearch | Public DBs, oversized, encryption, backups |
 | **Network** | EIP, LB, NAT, SG, Route53, VPC | Unused resources, open ports, flow logs |
-| **Security** | IAM, WAFv2, GuardDuty, Security Hub, Inspector, KMS | Privilege escalation, MFA, key rotation, threat detection, posture aggregation, vulnerability scanning |
+| **Security** | IAM, WAFv2, GuardDuty, Security Hub, Inspector, Access Analyzer, KMS | Privilege escalation, MFA, key rotation, threat detection, posture aggregation, vulnerability scanning, external access analysis |
 | **Management** | CloudWatch, Backup, CloudTrail, Config | Logging, audit trail, drift detection |
 | **Application** | API Gateway | WAF, auth, throttling, TLS, CloudFront bypass |
 | **AI/ML** | Bedrock, SageMaker | Guardrails, shadow AI, idle endpoints, prompt caching, VPC endpoints |
@@ -255,7 +255,7 @@ Full configuration guide → [docs/CONFIGURATION.md](https://github.com/kosty-cl
 | Guide | Description |
 |-------|-------------|
 | [Full Documentation](https://github.com/kosty-cloud/kosty/blob/main/docs/DOCUMENTATION.md) | Complete user guide |
-| [Service Coverage](https://github.com/kosty-cloud/kosty/blob/main/docs/SERVICES.md) | All 39 services and their checks |
+| [Service Coverage](https://github.com/kosty-cloud/kosty/blob/main/docs/SERVICES.md) | All 40 services and their checks |
 | [CLI Reference](https://github.com/kosty-cloud/kosty/blob/main/docs/CLI_REFERENCE.md) | Every command and option |
 | [Examples](https://github.com/kosty-cloud/kosty/blob/main/docs/EXAMPLES.md) | Detailed usage examples |
 | [Configuration](https://github.com/kosty-cloud/kosty/blob/main/docs/CONFIGURATION.md) | YAML config, profiles, exclusions |
