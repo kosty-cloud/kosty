@@ -13,11 +13,19 @@ building toward per-control compliance reporting. Additive and backward-compatib
   is not enabled for the account (one HIGH finding per region, for any state other than ENABLED).
   Read-only; runs in `kosty audit`. Not mapped to a compliance control: the FSBP Inspector controls
   are per-scan-type (EC2/ECR/Lambda), none is a single "Inspector enabled" control.
+- **New service — IAM Access Analyzer:** two checks, read-only, run in `kosty audit`.
+  - `aws-accessanalyzer-001` reports each region with no ACTIVE external-access analyzer (type
+    ACCOUNT or ORGANIZATION), one HIGH finding per region. Maps CIS 1.20 / FSBP IAM.28.
+  - `aws-accessanalyzer-002` reports each ACTIVE external-access finding (a resource policy
+    granting access outside the account): `isPublic` findings are HIGH, cross-account findings
+    MEDIUM. Silent when no external-access analyzer exists (001 reports that gap). Not mapped to a
+    control (the findings themselves are the signal, not a single "zero findings" control).
 - **New IAM permissions (3.15):** actions the 3.14.0 policy did not grant, added to the
   documented policy; a role built from the old policy needs them or the check records an
   AccessDenied (exit 4).
   - `securityhub:DescribeHub`, read once per region, for securityhub-001.
   - `inspector2:BatchGetAccountStatus`, read once per region, for inspector-001.
+  - `access-analyzer:ListAnalyzers` and `access-analyzer:ListFindings`, for accessanalyzer-001/002.
 
 ## Version 3.14.0 — CI/CD-native output, compliance mapping and new security checks
 

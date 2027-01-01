@@ -23,6 +23,7 @@ CONTROLS = {
         '1.12': 'IAM user credentials unused for 45 days should be removed',
         '1.14': "IAM users' access keys should be rotated every 90 days or less",
         '1.15': 'IAM users should not have IAM policies attached',
+        '1.20': 'IAM Access Analyzer external access analyzer should be enabled',
         '2.1.2': 'S3 general purpose buckets should have MFA delete enabled',
         '2.1.4': 'S3 general purpose buckets should have block public access settings enabled',
         '2.2.1': 'EBS default encryption should be enabled',
@@ -77,6 +78,7 @@ CONTROLS = {
         'IAM.5': 'MFA should be enabled for all IAM users that have a console password',
         'IAM.7': 'Password policies for IAM users should have strong configurations',
         'IAM.8': 'Unused IAM user credentials should be removed',
+        'IAM.28': 'IAM Access Analyzer external access analyzer should be enabled',
         'KMS.5': 'KMS keys should not be publicly accessible',
         'Lambda.1': 'Lambda function policies should prohibit public access',
         'Lambda.2': 'Lambda functions should use supported runtimes',
@@ -103,6 +105,7 @@ CONTROLS = {
 
 # check_id -> {framework -> (control id, ...)}; a check absent here maps to nothing
 COMPLIANCE_MAP = {
+    'aws-accessanalyzer-001': {'CIS': ('1.20',), 'FSBP': ('IAM.28',)},
     'aws-acm-001': {'FSBP': ('ACM.1',)},
     'aws-apigateway-002': {'FSBP': ('APIGateway.4',)},
     'aws-apigateway-003': {'FSBP': ('APIGateway.8',)},
@@ -175,4 +178,4 @@ COMPLIANCE_MAP = {
 }
 
 # SHA-256 of the normalised map (see scripts/generate_compliance_map.py:map_digest)
-MAP_DIGEST = 'b51edfd70a6000fd0aaa86c57bb467675b65df7bb45f55fb48e84f43111cf6b0'
+MAP_DIGEST = 'df52c0847dd5b675f12810d8a236fcb004ba14ceabaec57b9ef498786309fad2'
