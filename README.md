@@ -6,7 +6,7 @@
 [![AWS](https://img.shields.io/badge/AWS-Compatible-orange?style=flat-square&logo=amazon-aws)](https://aws.amazon.com)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](https://github.com/kosty-cloud/kosty/blob/main/LICENSE)
 
-> **v3.14.0 — CI/CD-native.** 176 checks across 41 services, with SARIF / JUnit / HTML output, a `--fail-on` CI gate, baselines, and CIS / FSBP compliance mapping. One plugin-based scan engine behind every command. [Architecture guide →](https://github.com/kosty-cloud/kosty/blob/main/docs/ARCHITECTURE_V3.md)
+> **v3.15.0 — Security & compliance.** 176 checks across 41 services, with a per-control CIS / FSBP compliance report (`--compliance-report`), SARIF / JUnit / HTML output, a `--fail-on` CI gate, and baselines. One plugin-based scan engine behind every command. [Architecture guide →](https://github.com/kosty-cloud/kosty/blob/main/docs/ARCHITECTURE_V3.md)
 
 **Scan 41 AWS services. Find cost waste. Detect security gaps. Audit GenAI workloads. One command.**
 
@@ -118,6 +118,15 @@ ports (its purpose), absent (NLB) or unreadable are shown but not rated.
 kosty iam security-audit --deep
 kosty waf audit
 kosty apigateway security-audit
+```
+
+### Compliance Mapping
+
+Findings map to CIS AWS Foundations v3.0.0 and AWS FSBP controls. Get a per-control compliance matrix — which controls pass, which fail, and which have no check yet — as a self-contained HTML report.
+
+```bash
+kosty audit --framework cis                  # CIS coverage summary in the console
+kosty audit --compliance-report report.html  # per-control CIS + FSBP matrix (HTML)
 ```
 
 ### AI/ML Audit
