@@ -232,7 +232,7 @@ def _write_compliance_report_or_exit(ctx, reporters, path):
                    'full AWS Security Hub v3.0.0 crosswalk — not covered. Independent of --framework.')
 @click.pass_context
 def audit(ctx, profile, organization, region, regions, max_workers, output, save_to, allow_outside_cwd, cross_account_role, org_admin_account_id, profiles, max_parallel_profiles, max_accounts, verbose, debug, deep, fail_on, baseline, write_baseline, framework, compliance_report):
-    """Run a full audit across all 37 services (cost + security)."""
+    """Run a full audit across all 41 services (cost + security)."""
     import sys
     from ..core.engine_scanner import EngineScanner
     from ..core.multi_profile_runner import MultiProfileRunner
