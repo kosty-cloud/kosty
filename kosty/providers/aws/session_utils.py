@@ -1,8 +1,8 @@
 """Session utilities shared across all AWS plugins.
 
 Centralizes the STS get_caller_identity call so it happens once per
-boto3 session rather than once per check. With 151 checks running in
-parallel, the naive approach would fire 151 identical STS calls.
+boto3 session rather than once per check. With 176 checks running in
+parallel, the naive approach would fire 176 identical STS calls.
 """
 
 import hashlib
