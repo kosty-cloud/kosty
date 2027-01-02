@@ -1,6 +1,6 @@
 # Kosty Release Notes
 
-## Version 3.15.0 — Account-posture security checks and deeper compliance (in development)
+## Version 3.15.0 — Account-posture security checks and deeper compliance
 
 Security and compliance first: new account-level posture checks, each mapped to a control,
 building toward per-control compliance reporting. Additive and backward-compatible. One new
